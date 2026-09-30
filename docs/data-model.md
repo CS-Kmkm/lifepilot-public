@@ -1,6 +1,6 @@
 # データ設計
 
-状態：実装前の論理設計。テーブル名と型は契約案で、実行可能なDDLではない。領域ごとの正規化テーブルを主とし、外部サービス固有の未加工データだけJSONとして保持する。
+状態：生活運用を含む実装前の論理設計。テーブル名と型は契約案で、実行可能なDDLではない。§1〜7の確定記録を維持し、§8〜11に予定・提案・在庫・生活行動、§12〜14に長期目標・手続き・サブスクと共通ライフサイクルを定義する。領域ごとの正規化テーブルを主とし、外部サービス固有の未加工データだけJSONとして保持する。
 
 ## 1. 原本・候補・確定値を分ける
 
@@ -131,3 +131,161 @@ APIの「重複候補未解決で422」は金銭の強い候補、および既�
 既存バックアップ内の値は別の保存期限まで残り得る。運用開始条件としてバックアップ残存を最大30日に収める構成を選び、選定先が対応できなければ保持方針を再決定する。復元時にはバックアップ後の削除台帳を再適用してから利用を再開する。台帳はバックアップと別に保全する。
 
 CSVは閲覧・他ツール利用向け。完全復元は`schema_version`付きJSON＋添付＋manifest（件数・SHA-256）を使う。日時、単位、出所、関連ID、修正版、候補状態も含む。秘密鍵・アクセストークンは含めない。別環境への復元では所有者IDを認証済み本人に写像し、他人の所有者IDを信用しない。
+
+## 8. 目標・提案・計画・実績の共通モデル
+
+以下も本人所有・version・出所・削除規則の対象。`records`は確定実績の親として維持し、計画は別の`plan_items`へ保存する。計画の採用だけではrecordsを作らない。すべてを汎用タスクに変換せず、計画の共通親から型付きの領域別詳細を参照する。
+
+| エンティティ | 主な項目 | 規則 |
+|---|---|---|
+| goals | domain, title, direction, success_criteria, metric?, period?, target?, unit?, priority, lifecycle_state, review_on? | directionはincrease/decrease/maintain/protect。数値目標は任意、metric/target/unitは組で設定。未設定の数値をAIが補完しない。詳細は§12 |
+| constraints | scope, kind, strength, value, valid_from/to | strengthはhard/soft。当日限定条件は日付付きで親設定を上書きしない |
+| calendar_blocks | start/end, timezone, fixed, source_id, external_id?, source_revision? | 固定予定・保護枠。外部予定と内部行動を区別 |
+| availability_windows | date, start/end, timezone, work_mode, buffer_seconds | 本人が明示した利用可能枠。未登録時間は利用不可 |
+| plan_items | domain, state, planned_start/end?, due_at?, due_on?, deadline_precision, timezone, priority, duration_seconds, overhead_seconds, effort?, version | stateはscheduled/unscheduled/completed/skipped/cancelled/missed。missedは期限超過で実績なし。priorityは1〜5（1が最高、既定3）。延期は同一項目の予定時刻変更とrevisionで保持。期限は§13の精度規則を適用 |
+| plan_dependencies | item_id, prerequisite_id | 同一所有者。自己参照・循環を拒否 |
+| plan_actual_links | plan_item_id, record_id, role | 本人が対応付け。既存実績を複製しない。領域別に許される組み合わせを検証 |
+| proposals | engine, rule/model_version, state, expires_at, reason, input_versions, operations | stateはproposed/applied/rejected/expired/stale。operationは型付き操作候補 |
+| proposal_evidence | proposal_id, entity_type/id, version, evidence_kind | 根拠の出所。必須条件・不明状態・棄却した代替案も示せる |
+| action_groups / action_effects | request_key, actor, proposal_id?, state, affected_refs, before/after_versions, reverses_group_id? | 一操作に伴う関連更新をまとめて追跡。再送・取り消しの単位 |
+| feedback | proposal_id?, plan_item_id?, outcome, reason? | 採用／修正／却下等。理由は任意で、未回答を推定しない |
+| notification_preferences | card_limit, paused, later_quiet_hours? | P0はアプリ内表示。通知の既読と実績は独立 |
+
+P0の提案採用は、前提検証・必要なplan_items生成／更新・action_groupの成功・proposalのapplied化を1トランザクションにする。失敗時は採用済みにしない。期限は`now >= expires_at`で失効。参照行のversionに加え、日別の計画変更カウンター等の入力集合版も比較し、新しい固定予定の追加を見逃さない。
+
+状態が変わった提案はstaleとして409、新しい候補を作る。採用済み計画の前提変更は計画を実績へ変えず、競合を示して再計画候補を作る。複数領域をまとめて再計画する場合も、採用した操作集合を一度に反映する。
+
+P0の実績対応は運動・家事・食事・支払いごとの専用操作を使う。完了ボタンは対象の実績作成または既存実績への紐付けを含む確認操作。睡眠保護枠の終了や支払予定日の到来は実績を生成しない。実績が取り消された場合は関連計画の完了状態も再評価する。
+
+## 9. 領域別の計画と周期
+
+| エンティティ | 主な項目 | 規則 |
+|---|---|---|
+| activity_plans | plan_item_id, activity_type, location?, alternative_template_ids | 本人の代替候補を使う。計測ログだけで自動完了しない |
+| rest_windows | calendar_block_id, origin_constraint_id, date_override? | 本人の希望を計画上で保護。sleep_sessionsとは別 |
+| tasks / task_completions | plan_item_id, location?, equipment? / record_id, task_id, completed_at | 完了実績を持ち、延期を完了と区別 |
+| routines | kind, timezone, weekday?, interval_days?, active_from, version | kindはfixed_weekday/after_completion。状態依存はP1 |
+| routine_occurrences | routine_id, occurrence_key, plan_item_id, completion_record_id?, next_review_on? | 定義と各回を分離。user＋routine＋occurrence_keyを一意にする |
+| payment_plans | plan_item_id, expected_amount_minor, currency, effect_kind, account_id?, coverage_state | effect_kindはexpense/transfer。JPY、正の整数。coverage_stateはopen/partial/settled/cancelled |
+| payment_matches | payment_plan_id, transaction_id, matched_amount_minor | 同一所有者・通貨・effect_kindを検証。予定と実績を二重計上しない |
+| meal_plans | plan_item_id, recipe/template_id?, snapshot, planned_servings | 食べる予定。調理する予定とは別項目で必要なら依存関係を持つ |
+| cooking_plans | plan_item_id, recipe_snapshot, expected_yield | 調理実績・原料消費は実行確認時に生成 |
+
+曜日固定のoccurrence_keyは本来の実行予定日と定義版。個別延期でもキーは維持する。ルール編集は未実行の対象回を選んで再生成する操作とし、旧版の未実行回を残したまま重複生成しない。
+
+曜日固定はroutineのtimezoneで次の本来予定日の00:00に、前回のscheduled/unscheduled項目をmissedへ移し、当回をTodayの対象とする。先の回を作る場合も日付単位の一意キーを使い、現在の回として繰り越す未完了は最大1件。延期先は次の本来予定日より前に制限する。今回は不要なら当回をskippedにし、次回の生成日は変えない。未来の計画一覧と、期限超過の履歴はTodayの実行対象と分ける。休止・無効化中の停止と再開時の差分適用は§14を正とする。
+
+完了後N日はroutineのtimezoneでの完了日＋N暦日。初回は本人が基準日を指定する。未完了の回は最大1件。今回は不要の場合は完了日を進めず、次の確認日を指定するか要設定で停止する。完了取り消しで次回候補が影響を受ける場合もaction_groupで整合させる。
+
+支出見込みは同一期間の純支出実績＋open/partialのexpense予定残額とする。予定残額は`max(予定額−照合済み額, 0)`、settled/cancelledなら0。照合を追加したときの既定はpartialで、支払済みは本人がsettledを明示する。実績980円で1,000円の予定を支払済みにする場合は残額20円を残さない。partialなら20円を残す。実績額を超える照合配賦は拒否。1実績を複数予定へ配賦する場合も合計を実績額以下に制限する。支出実績は取引自体を1回だけ集計する。
+
+transfer予定は資金移動の一覧に置き、支出見込みに含めない。対象期間は予定は予定日、実績は§3の発生日で判定し、照合済み予定は元の期間の残額から除く。返金は既存規則に従い、支払予定の復活は本人の明示操作に限定する。
+
+## 10. 食品・日用品・調理・購買
+
+| エンティティ | 主な項目 | 規則 |
+|---|---|---|
+| products | name, kind, stock_mode, canonical_unit?, package_size? | kindはfood/supply/prepared_food、stock_modeはquantity/level |
+| inventory_lots | product_id, storage_location_id?, expiry_date?, expiry_basis?, last_confirmed_at | 期限不明を許容。数量／段階の現在値はイベントから再構成 |
+| inventory_events | lot_id, type, delta?, level?, basis, action_group_id, effective_at, recorded_at | quantityはpurchase/consume/discard/adjust/cook_input/cook_output/reversalの差分。levelは状態の観測・訂正 |
+| storage_locations | name, capacity_level? | 未計測の容量を空きと断定しない。厳密容量計算は後続 |
+| purchases / purchase_items | transaction_id / receipt_line_id?, product_id?, quantity?, unit?, price_minor?, stock_applied_at? | 1支出と購入品を対応。未照合品は在庫へ反映しない |
+| shopping_lists / shopping_items | status / product_id?, requested_quantity?, unit?, demand_key, state, purchase_item_id? | 同一需要の未完了項目は1件。購入予定は実績とは別 |
+| recipes / recipe_ingredients | version, yield, duration, skill_tags? / product_id, amount, unit | P0は本人の定番。計画・調理時に版と量をスナップショット保存 |
+| cooking_batches | record_id, recipe_snapshot, input_event_ids, output_lot_id, produced_servings | 原料消費と調理済み食品生成を同時に確定 |
+| meal_consumptions | meal_item_id, lot_id, quantity, unit, inventory_event_id | 摂取は調理済み在庫を消費。購入価格を再度支出にしない |
+
+P0のlevelはfull/half/low/empty/unknownで、食品・日用品に適した日本語ラベルを表示する。段階を数値へ勝手に換算しない。差分を計算できない消費は、本人の残量確認またはunknownへの変更で記録する。残量観測には0差分の確認イベントを許し、根拠と時刻を残す。
+
+quantityの在庫が不足する操作は黙って負にせず、実行事実を保持した候補として確認待ちにする。本人は数量訂正を含めて確定するか、実績だけを確定し在庫への対応は未解決として明示する。未解決在庫は確実な供給量として次の計画に使わない。
+
+料理は原料を使った時点で消費し、摂取時は調理済み食品を消費する。栄養はレシピ・表示等からの推定スナップショットで、配分の根拠を保持する。P1の食事原価と廃棄額は在庫ロットの購入額からの配賦であり、家計簿の新たな支出ではない。価格不明は0円にしない。
+
+支出先行確定と品目後追い確定を分け、`purchase_item_id＋反映用途`の一意制約で在庫増加を1回にする。レシート再解析は既存購入品への修正候補で、確定した在庫履歴を直接上書きしない。
+
+P1のstores / price_observations / cooking_skills、P2のoffers / flyer_sourcesは拡張境界として予約する。価格観測には商品・容量・通貨・税込区分・値引条件・日時・出所を持たせる。推定原価や将来の特売予測を確定価格へ混ぜない。
+
+## 11. 関連更新・取り消し・保管
+
+一操作によるDB内の実績作成、在庫イベント、計画状態、照合、履歴は単一トランザクション。`user＋operation＋idempotency_key`の規則を適用し、同じ実績の照合を再送しても複製しない。stock等の更新対象にはversion検証または排他制御を行う。
+
+取り消しは元のaction_groupへの補償操作として記録し、元イベントを無言で消さない。後続の摂取・在庫修正・支払照合・次回ルーティン等が元操作に依存している場合は409と影響一覧を返す。初期版は本人が後続から順に取り消すか訂正する方式で、依存分を自動的に巻き戻さない。二重取り消しは同じ結果を返す。
+
+調理取り消しは誤記録の訂正であり、実際に調理済みの食品を原材料へ戻す操作ではない。後続依存がない場合、cook_input/cook_outputを対のreversalで打ち消し、原料を元ロットへ戻し、調理済みロットを0食で閉じる。原料の期限とlast_confirmed_atは元値を維持し、訂正の記録時刻だけを新しくする。元ロットが完全削除済みなら409で復元しない。期限が過ぎた元ロットでも期限を延長せず、訂正後のロットは計画の利用可能在庫から除外する。原料に関する後続訂正がある場合も通常の依存競合として扱う。
+
+ごみ箱削除も業務上の寄与を取り除く操作であり、関連効果の取り消しと整合させる。依存が解消されるまで削除を確定しない。完全削除では§7の規則で関連個人情報も消し、残す必要のあるactive記録へ個人内容を含むスナップショットを残さない。影響対象を表示して削除範囲を確定する。
+
+追加した提案・計画・根拠・操作群・在庫・ルーティン・照合も版付きJSONの出力、復元、削除、バックアップの対象。復元時は通知送信・計画実行・外部API更新を起動せず、参照版の再検証後に候補生成を再開する。監査履歴を理由に個人データを永久保存しない。
+
+## 12. 長期目標と資源配分
+
+| エンティティ | 主な項目 | 規則 |
+|---|---|---|
+| goal_milestones | goal_id, title, success_criteria, due_on?, state | planned/achieved/retired。節目の達成は本人が確認 |
+| goal_plan_links | goal_id, milestone_id?, plan_item_id, role | 目標のための行動を対応付ける。関連だけで達成にはしない |
+| goal_progress | goal_id, record_id?, metric?, value?, observed_at, basis, note? | 活動量・観測・本人の到達確認を区別。user＋goal＋record＋metricの重複を拒否 |
+| resource_intents | goal_id?, resource, direction, amount?, unit?, period?, strength, constraint_ids | resourceはtime/money/effort等。strengthはinformational/soft/hard。計画制約との対応は下記 |
+| goal_reviews | goal_id, reviewed_at, decision, reason?, next_review_on? | 継続・変更・休止・廃止・達成の本人判断。理由は任意 |
+
+goals.lifecycle_stateはactive/paused/achieved/retired。目標の到達確認はgoal_reviewsを通して達成状態へ移し、関連タスクの完了率と分ける。再開・到達確認の取り消しにも版とaction_groupを適用する。基準値不明なら増減率を表示しない。
+
+directionだけでは制約を生成しない。resource_intents.strength=informationalはconstraint_idsを空とし、意図の表示だけに使う。空でない場合は無視せず422。soft/hardは本人が対象期間・値・保護枠を確認して、同じstrengthのconstraintsを1件以上作成または選択し、同一操作で紐付ける。紐付けなしのsoft/hardは422。未紐付けのprotectはstrength=informationalの場合のみ許容し、「意図のみ・配置への強制なし」と表示する。resource_intentを持たないgoals.direction=protectも同じ表示とし、制約を生成しない。hardは採用時に必須検証、softは不一致の理由を表示する。目標の休止だけで紐付く制約を削除せず、制約変更は別途影響確認する。
+
+同じ活動を複数目標の根拠にすることは許すが、横断の活動時間は実績IDで重複排除する。目標ごとの数値を足して全体時間にしない。休止は計画の新規生成対象から外すが、既存計画の取り消しや期限延長は影響一覧を本人が確認してから行う。
+
+## 13. 手続きとサブスクリプション
+
+| エンティティ | 主な項目 | 規則 |
+|---|---|---|
+| procedures | title, destination, state, deadline_id?, guidance_id?, next_check_on? | stateはdraft/preparing/submitted/waiting/action_required/completed/withdrawn。完了・差戻し等は本人確認のイベントで変更 |
+| procedure_steps | procedure_id, plan_item_id, kind, required, state | 準備・予約・提出・結果確認等。既存タスクと依存関係を使う |
+| procedure_documents | procedure_id, name, required, status, attachment_id?, reference_url? | 必要書類チェック。機微情報の添付は任意。収集済みを提出済みと解釈しない |
+| procedure_events | procedure_id, type, occurred_at/on, evidence_ref?, actor, action_group_id | 提出・差戻し・結果確認・取り下げ等。再送は1回、訂正は履歴を保持 |
+| deadlines | kind, due_at?, due_on?, precision, timezone, basis, checked_at?, source_ref? | kindは手続き期限／申出期限等。precisionはinstant/date/unknown |
+| subscriptions | name, purpose?, provider, service_state, tracking_state, currency, term_version | 契約状態とアプリ管理状態を分離。認証情報を保存しない |
+| subscription_terms | subscription_id, version, amount_minor?, billing_interval?, next_charge_on?, renewal_on?, notice_deadline_id?, service_end_on?, auto_renew?, source_ref, checked_at? | 金額・日時・自動更新不明を許容。履歴を上書きせず版を持つ |
+| subscription_cycles | subscription_id, cycle_key, terms_version, charge_on?, amount_minor?, currency, payment_plan_id?, state | stateはunconfirmed/scheduled/settled/cancelled。1請求回に最大1支払予定 |
+| subscription_events | subscription_id, type, effective_on?, observed_at, evidence_ref?, action_group_id | 申出・確認・終了等を記録。契約先への操作ではない |
+
+期限精度instantはdue_atのみ、dateはdue_onのみ、unknownは両方null。timezoneを必須にし、日付から架空の締切時刻を作らない。日付のみは当日を要確認、翌日を期限超過表示とする。計画エンジンでは、date期限の自動配置は前暦日までを候補にし、当日の配置は受付時刻の確認候補として未配置にする。unknownも期限確認を先行させる。日時期限はその時点までに完了する枠だけを使う。期限表示・配置は法的判断ではなく、確認済み案内に依存する。
+
+proceduresの全書類・全準備タスクが完了してもstateをcompletedにしない。提出イベントでsubmitted、本人の待ち状態確認でwaiting、差戻しイベントでaction_required、本人の結果確認でcompletedへ移る。提出済みからも差戻しを許す。完了訂正は結果確認イベントの補償で前状態へ戻し、関連タスク・証跡にも§11の依存検証を適用する。
+
+service_stateはtrial/active/cancellation_requested/ending/ended/unknown。解約申出でcancellation_requested、受付・終了予定を確認するとending、終了確認でended。日付到来だけでendedにしない。tracking_stateはactive/paused/retiredで、変更してもservice_stateを変えない。アプリ管理の終了は外部契約の終了ではない。
+
+cycle_keyは契約内の安定した請求回ID。user＋subscription＋cycle_keyを一意にし、日付・金額・term_versionを変えても別の請求回を自動生成しない。外部IDがなければ本人が新しい回を作る際にUUIDを付与し、再送では同じキーを使う。P0は本人が確認した次回1回のみ予定化し、一般の定期取引推定はP1に残す。
+
+支払予定化は既存payment_plansへリンクし、実績はF20の照合で登録する。契約の比較用月額（年額÷12等）は表示上の派生値で、financeやpayment_plansへ毎月の支出として保存しない。試用中0円は比較表示可能だが、正の金額を要求するpayment_plansを0円で生成しない。不明な請求額も予定化せず確認候補にする。外貨は参照専用でJPY合計から除外し、除外した契約件数を併記する。
+
+支払予定があるcycle.stateはpayment_plans.coverage_stateを正として導出する。open/partialはscheduled、settledはsettled、cancelledはcancelled。予定がない回はunconfirmedまたは本人が取り消したcancelledのみとし、0円・不明額からsettledを推定しない。照合・訂正・取消・取り消しの補償では、支払予定とcycle表示を同一トランザクションで整合させる。cycle画面の取消は、payment_plan_idを持つ回なら共通の支払予定取消処理を呼び、照合済み実績があれば先に照合を取り消すまで409。支払予定を持たない回はcycle単体をcancelledへ更新し、action_groupと補償による取り消しを適用する。部分支払から全額処理済みを本人が選ぶF20の操作も、この対応に従う。
+
+契約条件変更時は未照合の予定に差分を提示し、本人確認で同じcycleを更新する。既照合の予定・支出を無断で再計算しない。解約申出・管理休止では予定を残す。終了確認時は最終請求と影響する未実績cycleの一覧を示し、本人が選んだ回だけ取り消す。終了後の最終請求が残る場合も扱えるよう、service_stateとcycle.stateを独立させる。
+
+## 14. 鮮度・休止・軽減・再開
+
+| エンティティ | 主な項目 | 規則 |
+|---|---|---|
+| evidence_checks | entity_type/id, checked_at?, next_check_at/on?, timezone, source_revision?, validity, trigger_revision | validityはcurrent/review_due/unknown。再確認期限は日時か日付の一方のみ。timezoneは設定時に保持 |
+| review_cases | subject_type/id, reason_set, state, generation | user＋対象にopen案件を最大1件。期限到来と値変更が重なれば理由を統合 |
+| domain_settings | domain, enabled, paused_until?, version | 履歴と外部接続権限から独立。無効化は削除ではない |
+| lifecycle_changes | target_type/id, action, effective_from/to?, previous_state, action_group_id | 休止・再開・廃止・頻度変更を記録 |
+| capacity_overrides | from_date, through_date, timezone, domain_scope, effort_count_limits?, proposal_limit?, version | 段階別の1日件数上限と1回の提案件数上限（非負整数）。少なくとも一方必須。timezoneは設定時に保持 |
+| source_health | source_id, last_attempt_at, last_success_at?, state | stateはavailable/degraded/unavailable/revoked。同期時刻と内容確認時刻を混同しない |
+
+domainの正規値はexercise（運動）、rest（睡眠・休息）、finance（金銭・支払予定）、tasks（タスク・締切）、household（家事・ルーティン）、supplies（日用品・設備）、meals（食事・調理・買い物）、calendar（Calendar・時間配分）、goals（長期目標）、procedures（行政等の手続き・期限付きの用事）、subscriptions（サブスクリプション）の11個。domain_settingsと計画の所属に共通利用する。Today・振り返り・鮮度制御は領域ではない。型付き詳細を共用してもplan_itemの所属は1つとし、サブスク請求はsubscriptions、手続き準備はprocedures、家事のタスクはhouseholdとする。横断提案は変更する全対象の管理状態を検証する。領域を無効化しても他領域の閲覧・手入力や、既存義務の処理を止めない。
+
+evidence_checksは現在の判断の根拠になる在庫・契約条件・手続き案内等へ付ける。確定実績そのものを期限切れにしない。確認時刻または再確認期限がない根拠はunknown。日時期限は到来時、日付期限は対象timezoneの当日00:00からreview_due。source_revisionの変化もreview_dueにする。同じ世代の確認案件を処理しても、根拠確認が更新されなければcurrentにしない。
+
+採用処理ではinput_versionsだけでなく、必要な根拠の鮮度とsource_healthも再検証する。古い・不明な根拠が必須なら409で採用を止め、更新または本人の新しい入力から候補を作り直す。単なる「警告を無視」操作で確認時刻を捏造しない。本人が出所と値を確認して更新した場合はmanualの出所を残す。不要な根拠の不足で全領域の操作を止めない。
+
+目標・ルーティン・管理領域の休止／廃止は任意の候補生成を止める。既存の予定・手続き期限・payment_plansは変更せず、確認一覧に残す。既存予定の見送りや延期は差分を確認して別の操作として適用する。
+
+ルーティンまたは所属領域の休止・無効化中は、occurrence生成と§9の自動missed遷移を停止する。再開時にバックフィルしない。固定曜日で次の本来予定日を過ぎた既存未完了回があれば、missedへの整理と次の該当日からの再開を差分として示し、本人の再開確認と同一操作で適用する。同意前は休止を維持する。次の本来予定日より前の未完了回は再利用する。完了後N日型も既存未完了回を再利用し、なければ現在の候補を最大1件作る。現在の回として扱う未完了は最大1件、休止中の日付の回は作らず、休止に跨るmissedは履歴の休止期間で識別して目標の失敗数には加算しない。固定予定・手続き期限・請求の期限表示は休止中も継続する。
+
+capacity_overridesは当該設定のtimezoneで開始日から終了日を含む期間にだけ適用し、終了翌日の00:00で効果を失う。期間が終わっても既存予定を勝手に戻したり、休止した目標を無断で再開したりしない。今後の提案へ通常の制約を使うだけとする。重なる設定は労力・提案件数の両方について後述の規則ですべて検証する。複数上限が重なるだけでは矛盾とせず、既存予定や必須条件を保持したまま全条件を満たせない場合に競合を表示する。
+
+effort_count_limitsはlight/normal/heavyそれぞれの1日最大件数で、未指定段階は上限なし。本人の通常制約も同じ形式を使い、段階を数値換算して合計しない。対象日の既存予定（完了済みを含む、取消・見送りを除く）と候補をIDで重複排除し、当該上限設定のtimezoneで予定開始日へ帰属させ、1項目1件として数える。対象日にいずれかの段階上限がありeffort不明なら、自動配置せず本人確認へ回す。既存予定が上限超過なら自動削除せず競合を示す。重なる設定は各設定の対象・timezoneで別々に検証してすべて満たす必要がある。domain_scopeは上記11個の正規domainの空でない集合とし、全領域は11個すべてを指定する。proposal_limitはその集合について生成1回の任意候補数を制限するが、必須の確認案件を隠さない。これは通知表示上限notification_preferences.card_limitとは別設定で、F26とL02の通知量検証は後者を指す。
+
+再開時は未処理期限・未照合請求・鮮度不明の根拠をまとめて提示し、任意の計画は本人が選ぶ。期間付き休止は終了日に再開確認案件を出す方式で、自動再開しない。管理領域無効化でも過去履歴は閲覧・持ち出し・削除可能。外部接続解除は別操作で、P1で認可取消と回復を実装する。
+
+§12〜14の目標・手続き資料・契約条件・確認履歴・制御設定も所有者検証、版、操作キー、関連取り消し、JSON出力／復元、削除の対象。復元時は休止・無効状態を維持し、期限や契約終了の外部操作を起動しない。参照元を完全削除する際は、関連提案等の個人内容も§11の規則で処理する。
