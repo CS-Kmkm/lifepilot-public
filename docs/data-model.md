@@ -140,20 +140,26 @@ CSVは閲覧・他ツール利用向け。完全復元は`schema_version`付きJ
 | inbox_links | inbox_id, target_type/id | 整理先への同一リンクは1件。原文は保持 |
 | plan_items | title, domain, state, intended_on?, planned_start/end?, due_on/at?, timezone, duration_seconds?, overhead_seconds?, priority, version | stateはunscheduled/scheduled/completed/skipped/cancelled/missed。skippedは今回の見送り／不要、cancelledは項目自体の取消。タイトルだけなら時刻未配置 |
 | task_completions | plan_item_id, record_id, completed_at | 完了と計画の更新は同じ操作。実績の共通親recordsへ接続 |
-| routines / occurrences | rule, timezone, active, anchor_on / routine_id, occurrence_key, plan_item_id | 曜日固定と完了後N日。定義と今回を分け、同じ回の生成を一意にする |
+| routines / occurrences | rule, timezone, active, anchor_on / routine_id, occurrence_key, plan_item_id | 曜日固定と完了後N日。定義と今回を分け、同じ回の生成を一意にする。ruleの種類は使用回数・状態・出来事を後から足せる形にし、M0はこの2種だけ |
 | calendar_blocks | start/end, timezone, kind, fixed | 固定予定・保護枠。睡眠等の実績ではない |
 | weekly_templates | timezone, version, weekdays | 曜日ごとのwork_modeと任意の利用可能枠。予備時間は各枠の末尾から差し引く秒数（未指定0）、行動の準備時間とは別 |
 | day_overrides | local_date, timezone, work_mode, windows, template_version | 同日・本人に1件。空windowsは明示的な枠なし |
 | proposals | input_versions, expires_at, operations, reasons, state | 候補は計画・実績を変えない。手動操作に提案生成は必須でない |
 | action_groups | operation_key, affected_refs, versions, reversal_of? | 同一操作の二重適用防止、更新のまとまり |
+| capture_credentials | label, scope, secret_hash, created_at, last_used_at?, revoked_at? | scopeはinbox_appendのみ。読取・整理・削除は不可。値はハッシュで保存し、本人が一覧・失効できる |
+| notification_settings / notification_deliveries | channel, enabled, send_time, timezone, content_level / local_date, channel, state, item_count, sent_at? | content_levelは既定count_only、titlesは本人が選ぶ。stateはpending/sent/failed/skipped_empty。送信記録はuser＋local_date＋channelで1件 |
 
 Captureは空でない原文と入力時刻だけで成立する。タスク化はinboxの版・操作キーを検証し、タスク・リンク・organizedへの変更を1トランザクションで行う。既存対象へのリンクでも所有者を確認する。誤った整理はリンクを外してopenへ戻せるが、対象の削除・取り消しは影響を確認する別操作。元メモの訂正は整理先を無断更新しない。全文保存はユーザーの保存操作が成功した場合のみで、通信断を保存済みと表示しない。
+
+アプリ外のCaptureは追加専用の資格情報で原文と操作キーだけを受け、同じ操作キーの再送は1件にする。資格情報が失効・不正なら保存せず、保存済みと表示しない。朝の一覧は送信時点でTodayに出るplan_itemsのうち、stateがunscheduled/scheduledのもの（今日を指定した項目、今日のルーティンの回、当日期限）を数える。期限を過ぎたunscheduled/scheduledの項目は今日の件数ではなく期限超過の件数に数える。completed/skipped/cancelledと、履歴へ移したmissedは数えない。固定予定は含めない。休止中のルーティンの回は、休止前に作られたものも数えない。既存の期限付き項目は休止中も含める。今日の件数と期限超過の件数がどちらも0ならskipped_emptyとして送らない。sentかskipped_emptyになった日は再送しない。pendingは送信処理中を指し、結果が分からないまま残ったpendingは二重送信を避けて自動では再送しない。failedは同じ日のうちだけ再試行し、日付が変わったら新しい日の記録を作る。通知の成否でタスクの状態を変えない。
+
+capture_credentialsは出力・復元に含めず、復元後は本人が再発行する。notification_deliveriesは復元する。バックアップに当日の記録がなくても、復元した日は朝の一覧を送らない（I11）。
 
 Todayは本人が今日を指定した項目、今日のルーティン、固定予定、期限と確認案件を表示する。期限・予定時刻未設定のタスクも手動で今日に置ける。未配置は日程の失敗ではない。期限は日時／日付／なし／不明を分ける。日付のみは時刻を補わず、当日要確認・翌日超過表示。必須期限のある自動配置は日時が既知ならそこまで、日付のみなら前日までを候補とし、当日実行は本人が確認する。
 
 利用可能枠の優先順位は同日のday_override、対応曜日のtemplate、未設定の順。上書きはその日全体を置換しテンプレートと加算しない。未設定／明示的空枠なら自動配置なし。日を跨ぐ枠は日別に分割して入力する。まず各枠の末尾から予備時間を差し引き、その範囲から固定予定・保護枠を除いて、既知の所要時間と準備時間が収まるものを配置する。予備時間が枠長以上なら配置可能時間は0。夏時間で一意でない時刻は確認する。変更は新しい提案の根拠を更新するだけで、採用済み予定を無断で移動しない。
 
-曜日固定は次の本来予定日に古い未完了をmissedとして履歴へ移し、新しい現在回を最大1件にする。完了後N日型は未完了を1件に保ち、完了日から次回を決める。「不要」は完了日を進めず、次の確認日を選ぶか休止する。休止中は生成と自動missed遷移を止める。再開時は固定曜日の古い回の整理を差分確認し、現在以降から開始する。完了後N日は既存未完了を再利用。休止分の回を作らず、整理でmissedとなったものを達成失敗の点数にしない。
+曜日固定の延期先は次の本来予定日より前に限る。それ以後へ回すなら今回を見送るか、単発タスクへ切り出す。曜日固定は次の本来予定日に古い未完了をmissedとして履歴へ移し、新しい現在回を最大1件にする。完了後N日型は未完了を1件に保ち、完了日から次回を決める。「不要」は完了日を進めず、次の確認日を選ぶか休止する。休止中は生成と自動missed遷移を止める。再開時は固定曜日の古い回の整理を差分確認し、現在以降から開始する。完了後N日は既存未完了を再利用。休止分の回を作らず、整理でmissedとなったものを達成失敗の点数にしない。
 
 提案採用時に対象と入力集合の版、必須制約、期限を再検証する。期限切れ・状態変更は409で再確認。本人による明示更新、実績作成、照合は操作キーと所有者・版を検証し原子的に行う。M0の取り消しは後続依存がないものを補償し、依存があれば影響を示して拒否する。汎用の履歴巻き戻しエンジンは作らない。
 
@@ -176,7 +182,7 @@ preparation_sourceはhome_cooked/restaurant/prepared_purchase/mixed/unknown、se
 
 期限表示は本人が選ぶ注意日数以内の既知期限を対象にし、未設定なら期限一覧だけを出す。同一商品に複数期限が混在する場合の最も近い期限は注意用の代表値で、その数量を特定できない。新しい購入日で古い期限を延長せず、近い分を使い切ったら本人が再確認する。期限不明・当日・超過の商品は自動献立の利用可能在庫へ算入せず確認候補とする。ロット・元ロット復元・ロット別原価はP1で必要性を再検討する。
 
-数量型の補充計算は本人が選ぶ需要期間内の採用済み・未完了食事計画を対象にする。Q=現在の確認済み在庫、D=同一単位の必要量の合計、R=補充点、S=常備目標。必要量は同じ需要IDを二重に数えず、出来高のある調理予定は食事と原料を重複展開しない。補充目標TはQ<=RならS、それ以外は0、規則未設定なら0。候補量=max(0,max(D,T)-Q)。例：Q=2、D=5、R=2、S=6なら4個。Dを満たした後にS個を残す式ではない。
+数量型の補充計算は本人が選ぶ需要期間内の採用済み・未完了食事計画を対象にする。Q=現在の確認済み在庫、D=同一単位の必要量の合計、R=補充点、S=常備目標。必要量は同じ需要IDを二重に数えず、出来高のある調理予定は食事と原料を重複展開しない。補充目標Tは需要期間後の見込み在庫Q−DがR以下ならS、それ以外は0、規則未設定なら0。候補量=max(0,max(D,T)-Q)。例：D=5、R=2、S=6なら、Q=2で4個、Q=3で3個（どちらも期間後1個）。Q=7（Q−D=R）とQ=8（T=0）はどちらも0個。今の在庫Qだけで判定すると、Q=3で補充が働かず期間後0個になり、在庫が多いほど品切れに近づくため使わない。Sは購入直後に持つ量の目標で、Dを満たした後にS個を残す式ではない。
 
 買い物候補はこの必要総量で同じopen項目を更新し、既存の買い物予定を実在庫に足さない。本人が数量を変えていたら差分だけ表示する。Qや必要量が不明・単位不一致なら数値を出さず確認候補。食事需要が未設定ならD=0（需要計画なし）として補充規則だけ使用し、実際の食事が不要と断定しない。段階型はlow/noneで補充候補、量は本人指定。候補取消と購入確定を分離する。
 
@@ -193,7 +199,8 @@ preparation_sourceはhome_cooked/restaurant/prepared_purchase/mixed/unknown、se
 | payment_plans / payment_matches | 予定額、JPY、expense/transfer、open/partial/settled/cancelled。実績額を超えて配賦しない |
 | goals / milestones / goal_plan_links | 到達条件、期間任意、増減・維持・保護の方向、active/paused/achieved/retired。活動量と本人の到達確認を分離 |
 | constraints | 対象・値・期間、hard/soft。意図のみの目標は制約を生成せず、本人が値を確認して紐付けた時に検証 |
-| procedures / steps / events | 案内元・確認日、必要書類、次回確認、draft/preparing/submitted/waiting/action_required/completed/withdrawn |
+| procedures / steps / events | 案内元・確認日、必要書類、次回確認、draft/preparing/submitted/waiting/action_required/completed/withdrawn。相手先の状態（既定unknown）は内部の状態と別に持つ |
+| plan_dependencies | item_id、prerequisite_id。同一所有者、自己参照・循環を拒否 |
 | deadlines | 日時または日付、timezone、根拠、確認日。不明を無期限と同一視しない |
 | subscriptions / terms / cycles / events | 契約状態と管理状態を分離。次回請求・更新・申出期限・終了日、料金・通貨・条件の版 |
 | meal_expense_links | meal_id、transaction_id。自動で全支出を食事原価に割り当てない |
@@ -202,7 +209,9 @@ preparation_sourceはhome_cooked/restaurant/prepared_purchase/mixed/unknown、se
 
 食費は取引内訳の分類（外食・自炊食材・便利食品・未分類等）から集計する。食事の調達方法を支出分類へ無条件に変換しない。食事と支出の一括入力は金額・日付・分類を本人が確認し、両方を同一操作で保存する。既存支出を選べばリンクだけ作り、支出を複製しない。金額不明なら食事だけを保存し、未照合表示から後でつなげる。複数食事へリンクした支出を横断合計で繰り返し加算しない。1食原価の按分はP1。
 
-手続きは全準備の完了でもcompletedにせず、本人の提出・差戻し・結果確認イベントで進める。添付は任意・非公開。完了取り消しも関連状態を確認し、証跡を黙って消さない。
+手続きは全準備の完了でもcompletedにせず、本人の提出・差戻し・結果確認イベントで進める。提出済みでも相手先の状態は本人が確認するまでunknownのままにする。添付は任意・非公開。完了取り消しも関連状態を確認し、証跡を黙って消さない。
+
+前提関係はP0で手続きの準備手順と同時に追加し、一般のタスクにも使う。M0のタスクは前提を持たない。実行可能・待ちは保存する状態にせず、前提の完了状況から表示する。
 
 サブスクの契約状態はtrial/active/cancellation_requested/ending/ended/unknown、管理状態はactive/paused/retired。日付だけで終了確認にしない。cycle_keyは安定した請求回IDとし、再送や料金訂正で同じ回の支払予定を増やさない。P0は本人が確認したJPYの次回1請求を予定化。0円・料金不明・外貨は参照のみで予定化せず、外貨はJPY合計から除外する。
 
@@ -218,4 +227,4 @@ domainの正規値はexercise（運動）、rest（睡眠・休息）、health�
 
 P0の軽減モードは本人のtimezone、開始／終了日、1日あたり任意候補の最大件数を持ち、同時に1設定だけ有効とする。変更は置き換え差分を本人が確認する。終了翌日の00:00で通常の提案数へ戻すが、休止した領域や既存予定を自動で戻さない。通知表示の上限は別設定。多領域・多timezone・労力段階別の重複制約はP1へ延期する。
 
-§8〜11のメモ・設定・履歴・関連も§7の削除・出力・復元に含める。共有する原文を削除する場合は残る参照への影響を示す。現在値を訂正するために必要な履歴でも永久保存の理由にしない。
+§8〜11のメモ・設定・履歴・関連も§7の削除・出力・復元に含める（capture_credentialsは§8のとおり出力・復元しない）。共有する原文を削除する場合は残る参照への影響を示す。現在値を訂正するために必要な履歴でも永久保存の理由にしない。
