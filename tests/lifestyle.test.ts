@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { ApplicationService } from "@/modules/application";
 import { EmbeddedPostgresStore } from "@/platform/database/store";
 import { digest } from "@/modules/application/lifecycle";
+import { runMorningJob } from "@/platform/notifications";
 import { spending } from "@/contracts/lifestyle";
 import type { Command, AppState } from "@/contracts/domain";
 
@@ -52,8 +53,51 @@ describe("everyday records on SQL", () => {
     await expect(f.send("meal.save", { ...mealFields, status: "eaten", consumption: [{ product_id: p1.id, quantity: 1 }, { product_id: p2.id, quantity: 1 }] })).rejects.toMatchObject({ code: "stock_conflict" });
     expect(await f.snapshot()).toEqual(before);
     await f.send("budget.save", { month: "2026-10", total: 10000, food: 3000 });
-    await expect(f.send("expense.save", expenseFields, before.state.revision)).rejects.toMatchObject({ code: "version_conflict" });
-    expect((await f.snapshot()).state.lifestyle.expenses).toHaveLength(0);
+    await expect(f.send("budget.save", { month: "2026-10", total: 1, food: null }, before.state.revision)).rejects.toMatchObject({ code: "version_conflict" });
+    expect((await f.snapshot()).state.lifestyle.budgets).toEqual([{ month: "2026-10", total: 10000, food: 3000 }]);
+  }, 30000);
+
+  it("keeps an open form valid across unrelated captures and tasks, but not across record changes, restore or clear", async () => {
+    const f = fixture();
+    const credential = await service.execute(f.owner, { kind: "credential.create", operation_key: randomUUID(), payload: { label: "iPhone" } }, now);
+    const opened = (await f.snapshot()).state.revision;
+    await service.capture(credential.token!, { kind: "capture.add", operation_key: randomUUID(), payload: { raw_text: "牛乳を買う" } }, now);
+    await service.execute(f.owner, { kind: "task.add", operation_key: randomUUID(), payload: { title: "申請する" } }, now);
+    const saved = await f.send("expense.save", expenseFields, opened);
+    // A second new record from the same screen needs no prior version; an edit of what the screen showed does.
+    await f.send("expense.save", { ...expenseFields, title: "夕食" }, opened);
+    await expect(f.send("expense.save", { ...expenseFields, id: saved.id, amount: 900 }, opened)).rejects.toMatchObject({ code: "version_conflict" });
+    await expect(f.send("expense.save", expenseFields, saved.revision + 10)).rejects.toMatchObject({ code: "version_conflict" });
+    // Consuming or listing an existing product depends on its unit and observations as the screen showed them.
+    const product = await f.send("product.save", productFields, opened);
+    await expect(f.send("meal.save", { ...mealFields, status: "eaten", consumption: [{ product_id: product.id, quantity: 1 }] }, opened)).rejects.toMatchObject({ code: "version_conflict" });
+    await expect(f.send("shopping.add", { product_id: product.id, quantity: 1 }, opened)).rejects.toMatchObject({ code: "version_conflict" });
+    await f.send("meal.save", { ...mealFields, consumption: [{ product_id: product.id, quantity: 1 }] }, opened);
+    expect((await f.snapshot()).state.lifestyle.expenses.map(e => e.amount)).toEqual([800, 800]);
+    const bundle = await service.exportData(f.owner, now), beforeRestore = (await f.snapshot()).state.revision;
+    await service.restore(f.owner, bundle, randomUUID(), beforeRestore, now);
+    await expect(f.send("budget.save", { month: "2026-10", total: 1, food: null }, beforeRestore)).rejects.toMatchObject({ code: "version_conflict" });
+    const beforeClear = (await f.snapshot()).state.revision;
+    await f.send("data.clear", { confirmation: "DELETE" }, beforeClear);
+    await expect(f.send("budget.save", { month: "2026-10", total: 1, food: null }, beforeClear)).rejects.toMatchObject({ code: "version_conflict" });
+    expect((await f.snapshot()).state.lifestyle.budgets).toHaveLength(0);
+  }, 30000);
+
+  it("keeps an open edit valid across routine materialisation and the morning job", async () => {
+    const owner = "lifepilot-owner", later = new Date("2026-10-04T23:30:00Z"); // Monday 08:30 in Tokyo.
+    const send = (kind: string, payload: Record<string, unknown>, at: Date, expected_version?: number) =>
+      service.execute(owner, { kind, payload, operation_key: randomUUID(), ...(expected_version === undefined ? {} : { expected_version }) }, at);
+    const expense = await send("expense.save", expenseFields, now, (await service.snapshot(owner, now)).state.revision);
+    await send("routine.add", { title: "ゴミ出し", kind: "weekly", weekdays: [0, 1, 2, 3, 4, 5, 6], interval_days: 1, anchor_on: "2026-10-03" }, now);
+    await send("settings.update", { timezone: "Asia/Tokyo", notification_settings: { enabled: true, send_time: "08:30", timezone: "Asia/Tokyo", channel: "local_preview", webhook_url: null } }, now, (await service.snapshot(owner, now)).state.revision);
+    const opened = (await service.snapshot(owner, now)).state.revision;
+    await runMorningJob(later, store);
+    const afterJob = await store.read(owner);
+    expect(afterJob.notification_deliveries).toHaveLength(1);
+    expect(afterJob.tasks.some(t => t.routine_id && t.intended_on === "2026-10-05")).toBe(true);
+    expect(afterJob.revision).toBeGreaterThan(opened);
+    await send("expense.save", { ...expenseFields, id: expense.id, amount: 900 }, later, opened);
+    expect((await store.read(owner)).lifestyle.expenses[0].amount).toBe(900);
   }, 30000);
 
   it("keeps unknown stock and nutrition distinct from zero and rejects future actuals", async () => {
@@ -85,8 +129,11 @@ describe("everyday records on SQL", () => {
 
   it("preserves old database and hash-valid M0 exports, roundtrips new records and rejects tampered links", async () => {
     const f = fixture();
-    await store.transact(f.owner, state => { delete (state as Partial<AppState>).lifestyle; });
+    await store.transact(f.owner, state => { delete (state as Partial<AppState>).lifestyle; delete state.lifestyle_revision; state.revision = 5; });
     expect((await f.snapshot()).state.lifestyle.meals).toEqual([]);
+    expect((await store.read(f.owner)).lifestyle_revision).toBe(5);
+    await expect(f.send("budget.save", { month: "2026-10", total: 1, food: null }, 4)).rejects.toMatchObject({ code: "version_conflict" });
+    await f.send("budget.save", { month: "2026-10", total: 1, food: null }, 5);
     const old = await service.exportData(f.owner, now);
     delete (old.state as Partial<typeof old.state>).lifestyle;
     old.manifest.sha256 = digest(old.state);
