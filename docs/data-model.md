@@ -124,6 +124,10 @@ APIの「重複候補未解決で422」は金銭の強い候補、および既�
 
 確定、台帳更新、履歴作成は1トランザクション。HTTP再送やワーカー再起動があっても部分確定を残さない。編集はversionの一致を必須とする。
 
+再送でも先に現在の認証・所有者・操作権限を検証する。その後、同じ操作キーで確定済みの同内容なら元の結果を返し、再度の版更新や実績作成はしない。初回の期待版が更新前の値でも、確定済み再送は版競合にしない。同じキーで異なる内容は409。新しい実行だけ期待版を検証する。サーバー確定後に応答が失われた場合は、クライアントで保存を確認できない状態として入力を保持し、同じキーで結果を確認する。
+
+同内容の比較は、検証済みCommandの操作名・スキーマ版・対象ID・型付き引数・期待版を含む正規化表現のダイジェストで行う。操作キー自体、認証トークン、通信request_id、サーバー受信時刻は含めない。クライアントから受ける日時／timezoneは操作の引数なら含める。キー順は固定し、スキーマ上同義の省略値だけを同一表現へ写す。原文の空白・改行・Unicodeは保存どおり比較し、NFKCやtrimで別の原文を同一視しない。具体的な直列化方式と省略値の一覧はP01-Fの機械可読契約に固定する。再送は元の期待版を含む同じ要求を使うため、ダイジェスト一致の後に現在版を再検証しなければよい。期待版を変えた要求は同内容の再送ではない。
+
 ## 7. 削除・出力・復元
 
 提案する保存方針：通常削除は30日間のごみ箱。即時の完全削除も用意する。完全削除では関連する原本・候補・版履歴・集計を削除する。ただし他のactive記録が参照する同一原本は残し、確認画面で伝える。処理中ジョブを無効化し、削除後に結果が返っても保存しない。
@@ -141,7 +145,7 @@ CSVは閲覧・他ツール利用向け。完全復元は`schema_version`付きJ
 | inbox_items | raw_text, source, captured_at, observed_at?, status, version | sourceは入力経路（アプリ内／アプリ外等）、captured_atはサーバー受信時刻。observed_atは対象を観測した時刻で、不明ならnull。statusはopen/organized/archived。M0はテキスト、添付はM1。分類なしで保存 |
 | inbox_links | inbox_id, target_type/id | 整理先への同一リンクは1件。原文は保持 |
 | plan_items | title, domain, state, intended_on?, planned_start/end?, due_on/at?, timezone, duration_seconds?, overhead_seconds?, priority, version | stateはunscheduled/scheduled/completed/skipped/cancelled/missed。skippedは今回の見送り／不要、cancelledは項目自体の取消。タイトルだけなら時刻未配置 |
-| task_completions | plan_item_id, record_id, completed_at | 完了と計画の更新は同じ操作。実績の共通親recordsへ接続 |
+| task_completions | plan_item_id, record_id, completed_at | 完了と計画の更新は同じ操作。実績の共通親recordsへ接続。同一plan_itemの有効な完了実績は最大1件。訂正済み履歴と有効な実績を区別し、DB制約でも二重作成を拒否 |
 | routines / occurrences | rule, timezone, active, anchor_on / routine_id, occurrence_key, plan_item_id | 曜日固定と完了後N日。定義と今回を分け、同じ回の生成を一意にする。ruleの種類は使用回数・状態・出来事を後から足せる形にし、M0はこの2種だけ |
 | calendar_blocks | start/end, timezone, kind, fixed | 固定予定・保護枠。睡眠等の実績ではない |
 | weekly_templates | timezone, version, weekdays | 曜日ごとのwork_modeと任意の利用可能枠。予備時間は各枠の末尾から差し引く秒数（未指定0）、行動の準備時間とは別 |
@@ -149,7 +153,7 @@ CSVは閲覧・他ツール利用向け。完全復元は`schema_version`付きJ
 | proposals | input_versions, expires_at, operations, reasons, state | 候補は計画・実績を変えない。手動操作に提案生成は必須でない |
 | action_groups | operation_key, affected_refs, versions, reversal_of? | 同一操作の二重適用防止、更新のまとまり |
 | capture_credentials | label, scope, secret_hash, created_at, last_used_at?, revoked_at? | scopeはinbox_appendのみ。読取・整理・削除は不可。値はハッシュで保存し、本人が一覧・失効できる |
-| notification_settings / notification_deliveries | channel, enabled, send_time, timezone, content_level / local_date, channel, state, item_count, count_breakdown, sent_at? | content_levelは既定count_only、titlesは本人が選ぶ。stateはpending/sent/failed/skipped_empty。送信記録はuser＋local_date＋channelで1件。count_breakdownは今日／期限超過／持ち越し／未整理の件数で、item_countはその合計 |
+| notification_settings / notification_deliveries | channel, enabled, send_time, timezone, content_level / notification_day_id, local_date, timezone_snapshot, count_local_date, count_timezone, channel, state, item_count, count_breakdown, sent_at? | content_levelは既定count_only、titlesは本人が選ぶ。stateはpending/sent/failed/skipped_empty。送信枠はuser＋notification_day_idで1件、channelは一意キーに含めない。count_breakdownは今日／期限超過／持ち越し／未整理の件数で、item_countはその合計 |
 
 Captureは空でない原文だけの入力で成立し、sourceとcaptured_atはサーバーで付ける。observed_atは任意で、本文から時刻を自動補完しない。タスク化はinboxの版・操作キーを検証し、タスク・リンク・organizedへの変更を1トランザクションで行う。既存対象へのリンクでも所有者を確認する。誤った整理はリンクを外してopenへ戻せるが、対象の削除・取り消しは影響を確認する別操作。元メモの訂正は整理先を無断更新しない。全文保存はユーザーの保存操作が成功した場合のみで、通信断を保存済みと表示しない。
 
@@ -167,6 +171,12 @@ Captureは空でない原文だけの入力で成立し、sourceとcaptured_at�
 タスクは上から最初に該当した区分だけへ入れ、IDで重複排除する。日付なしの未完了は全未完了一覧で見られるが、朝の通知では数えない。タスク化済みメモはorganizedなので未整理には数えない。リンクを解除してopenへ戻したメモと、別に残したタスクは別の確認対象とする。4区分が全て0ならskipped_emptyとして送らない。未整理だけでも「未整理メモ1件」と通知し、通知からTodayの要確認を経てInboxへ進める。原文は既定の通知に含めない。
 
 sentかskipped_emptyになった日は再送しない。pendingは送信処理中を指し、結果不明で残ったpendingは二重送信を避けて自動では再送しない。送信前の失敗が確認できたfailedだけ、同じ日のうちに再試行する。再試行時も件数を取り直し、0ならskipped_emptyとする。日付が変わったら新しい日の記録を作る。failed／結果不明はアプリ内に表示し、通知の成否で確認済み・完了へ変えない。sentは選定経路で確認できた送信成功であり、端末到達や本人の閲覧を保証しない。M00でその判定根拠を決める。
+
+notification_day_idはサーバーが割り当てる朝の送信枠の識別子で、生成時のtimezoneと現地日の開始・終了時点を固定する。経路・送信時刻・timezoneの設定変更で現在の枠を作り直さない。新しいtimezoneによる枠は現在の枠の終了後から適用し、枠同士を重ねず、過去の送信時刻への追い付き送信はしない。設定画面に反映開始を示す。送信直前に有効設定と送信枠を原子的に確認してpendingを取得した処理だけが外部送信を始める。無効化はこの取得より前なら送信を止め、取得後なら既に開始した送信を撤回したとは表示しない。pendingの処理が落ちた場合も、外部送信がなかったと確認できなければ自動で再取得・再送しない。
+
+timezone_snapshotは送信枠の境界と送信時刻にだけ使い、件数の帰属日には使わない。表示timezoneの変更はTodayへ即時反映し、送信時の4区分もその時点の表示timezoneで共通Queryから取得する。送信枠の切替が翌周期でも、同じ時点・同じ表示timezoneのTodayと通知は同じ件数になる。既に送った通知は過去の送信時点の件数として扱い、再送して更新しない。
+
+切替時には送信枠のlocal_dateと件数のcount_local_dateが異なる場合がある。件数には送信時のcount_timezoneとcount_local_dateを保存し、通知履歴の「今日」がどの日を指すかを表示する。送信枠の日付を件数の対象日と誤表示しない。
 
 capture_credentialsは出力・復元に含めず、復元後は本人が再発行する。notification_deliveriesは復元する。バックアップに当日の記録がなくても、復元した日は朝の一覧を送らない（I11）。
 
@@ -252,17 +262,23 @@ P0の軽減モードは本人のtimezone、開始／終了日、1日あたり任
 
 下表は意味の対応であり、M0に新たな汎用テーブル群を要求しない。
 
+A0はM0の対象だけで観測・候補・本人確認・訂正の境界を使う。新たな汎用State表や全領域のデータ設計を前提にせず、P1の自動適用と他領域への拡張は分ける。
+
 | 概念 | 既存の保存先と拡張段階 | 意味 |
 |---|---|---|
-| Observation（観測） | M0のinbox_items、P0の原本・入力元、P1の保存対象の会話入力 | 原文、source、観測時刻（不明可）、受信時刻を区別。保存だけでは状態を変えない |
-| Interpretation / Claim（解釈候補） | P0のimport_candidates、P1の会話からの型付き候補 | 観測参照と版、解釈器の版、候補値、必要なら確からしさとその尺度。モデルの自信を本人確認へ置き換えない |
+| Observation（観測） | M0のinbox_items、A0の保存対象のタスク会話、P0の原本・入力元、P1の他領域の会話入力 | 原文、source、観測時刻（不明可）、受信時刻を区別。保存だけでは状態を変えない |
+| Interpretation / Claim（解釈候補） | A0のタスク会話からの型付き候補、P0のimport_candidates、P1の他領域の会話候補 | 観測参照と版、解釈器の版、候補値、必要なら確からしさとその尺度。モデルの自信を本人確認へ置き換えない |
 | State（現在採用している状態） | 在庫・勤務形態・契約等の型付き領域モデル | 現在値と版、根拠参照、観測時刻、本人確認時刻を必要な項目に保持。自動適用時刻を本人確認時刻にしない |
 | Intent / Constraint | preferences、goals、constraints等 | 本人の希望と必須条件。観測から勝手に義務を生成しない |
 | Proposal / Plan / Actual | proposals、plan_items、領域別の確定実績 | 候補、採用した予定、実際に起きたこと。相互の参照は同一性を意味しない |
 
 unknownは値が不明、staleは既存値の根拠が現在の判断に古いこと。鮮度は確認時刻・再確認期限・根拠の版から§11に従って判定し、期限なしは鮮度判定なしとする。確からしさは使える場合だけ出所と尺度を添え、数値がない場合はnullとする。原文を後で構造化しても元の観測との対応を残し、訂正前の解釈が現在値に見えないよう採用・置換関係を追えるようにする。
 
-P1の操作候補と実行履歴は既存のaction_groups・版履歴を拡張する。操作名とスキーマ版、型付き引数、観測／候補参照、対象と根拠の期待版、操作キー、実行主体、承認方式とポリシー版、適用結果、訂正元／Undo元を追えるようにする。自動適用は「本人確認済み」と記録しない。同じ候補の再解釈で操作キーを変えて二重適用しない。内容を変えた再解釈は新しい候補として既適用操作との訂正・置換を明示する。
+A0から操作候補と実行履歴は既存のproposals・action_groups・版履歴を拡張する。操作名とスキーマ版、型付き引数、観測／候補参照と候補版、対象と根拠の期待版、操作キー、実行主体、本人が確認した候補版と確認時刻、適用結果、訂正元／Undo元を追えるようにする。P1で承認方式と自動適用ポリシー版を追加し、自動適用は「本人確認済み」と記録しない。同じ候補の再解釈で操作キーを変えて二重適用しない。内容を変えた再解釈は新しい候補として既適用操作との訂正・置換を明示する。
+
+A0の候補は安定したcandidate_idを持ち、適用したaction_groupとの対応をDBで一意にする。適用後の同内容の再解釈はそのcandidate_idへ戻し、新しいIDで同じ適用を迂回しない。変更した内容を別候補にする場合は訂正／置換元を必須にする。異なる操作キーで同じ候補を同時採用しても適用は一度だけとし、一意制約とトランザクションで検証する。
+
+A0の外部送信同意は本人ごとの版付き設定として保存し、提供者、許可する目的・領域・項目、保持／非学習条件の参照、発効時刻、失効時刻を持つ。Context・候補・適用履歴は使用した同意版を参照する。送信前と候補適用直前に現在の有効版を検証し、変更・失効していれば旧候補を適用しない。必要なら現在の条件で候補を作り直して本人確認を得る。手動のM0操作はこの同意に依存させない。同意記録と参照関係も本節の出力・削除・復元対象とし、復元後の外部送信は本人の再有効化まで停止する。
 
 correct / adjust / undo / reconcileは領域の正式な操作とし、関連する現在値・実績・履歴を一括更新する。後続変更があるUndoは§8〜9の拒否と訂正経路を使い、DBの手修正や過去版の無条件復元を通常操作にしない。P1で自動適用を許す操作は、適用直後のUndoが可能であることを検証する。
 
