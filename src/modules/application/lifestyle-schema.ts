@@ -3,6 +3,8 @@ import { dateOnly, instant, title, uuid, version } from "./validation";
 
 export const quantity = z.number().finite().min(0).max(1_000_000).refine(n => Math.abs(n * 1000 - Math.round(n * 1000)) < 0.000001, "Use at most three decimal places");
 const positiveQuantity = quantity.refine(n => n > 0);
+const stockLevel = z.enum(["unknown", "enough", "low", "none"]);
+const consumption = z.array(z.object({ product_id: uuid, quantity: positiveQuantity }).strict()).max(50).refine(a => new Set(a.map(i => i.product_id)).size === a.length);
 export const yen = z.number().int().min(0).max(1_000_000_000);
 export const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).refine(s => s >= "0001-01");
 const nutritionAmount = (max: number) => z.number().finite().min(0).max(max).nullable();
@@ -13,22 +15,26 @@ export const mealFields = {
   date: dateOnly, slot: z.enum(["breakfast", "lunch", "dinner", "snack"]), title,
   source: z.enum(["home", "restaurant", "convenience", "other"]), status: z.enum(["planned", "eaten"]), nutrition,
   tags: z.array(z.enum(["fish", "meat", "soy", "vegetables"])).max(4).refine(a => new Set(a).size === a.length),
-  consumption: z.array(z.object({ product_id: uuid, quantity: positiveQuantity }).strict()).max(50).refine(a => new Set(a.map(i => i.product_id)).size === a.length),
+  consumption,
 };
 export const productFields = { name: title, unit: z.string().trim().min(1).max(20), quantity: quantity.nullable(), expiry: dateOnly.nullable(), threshold: quantity };
 export const expenseFields = { date: dateOnly, title, amount: yen, category: z.enum(["groceries", "dining", "convenience", "household", "transport", "housing", "leisure", "other"]), store: z.string().max(200), status: z.enum(["planned", "paid"]) };
 // Keep these optional while hashing old backups; normalization follows hash verification.
 export const mealSchema = z.object({ id: uuid, version, ...mealFields, expense_id: uuid.nullable().optional() }).strict();
-export const productSchema = z.object({ id: uuid, version, ...productFields, confirmed_at: instant }).strict();
+export const productSchema = z.object({ id: uuid, version, ...productFields, confirmed_at: instant, kind: z.enum(["ingredient", "prepared"]).optional(), quantity_level: stockLevel.optional(), expiry_uncertain: z.boolean().optional() }).strict()
+  .refine(p => p.quantity === null || !p.quantity_level || p.quantity_level === "unknown");
+const cookingFields = { date: dateOnly, title, consumption, quantity: positiveQuantity };
+const cookingSchema = z.object({ id: uuid, version, ...cookingFields, output_id: uuid }).strict();
 export const expenseSchema = z.object({ id: uuid, version, ...expenseFields, shopping_id: uuid.nullable(), meal_id: uuid.nullable().optional() }).strict();
 export const shoppingSchema = z.object({ id: uuid, version, product_id: uuid, quantity: positiveQuantity, status: z.enum(["needed", "purchased"]), expense_id: uuid.nullable() }).strict();
 export const budgetSchema = z.object({ month, total: yen.nullable(), food: yen.nullable() }).strict();
 export const lifestyleSchema = z.object({
   nutrition_targets: nutritionTargetsSchema.optional(),
+  cooking: z.array(cookingSchema).max(100000).optional(),
   meals: z.array(mealSchema).max(100000), products: z.array(productSchema).max(10000), expenses: z.array(expenseSchema).max(100000),
   shopping: z.array(shoppingSchema).max(100000), budgets: z.array(budgetSchema).max(12000),
-  stock_events: z.array(z.object({ id: uuid, product_id: uuid, at: instant, kind: z.enum(["adjust", "purchase", "consume", "reverse", "discard"]),
-    delta: z.number().finite().min(-1_000_000).max(1_000_000).nullable(), balance: quantity.nullable(), ref: uuid.nullable(), quantity: positiveQuantity.optional(), observation_id: uuid.optional() }).strict()).max(1000000),
+  stock_events: z.array(z.object({ id: uuid, product_id: uuid, at: instant, kind: z.enum(["adjust", "purchase", "consume", "produce", "reverse", "discard", "discard_reverse"]),
+    delta: z.number().finite().min(-1_000_000).max(1_000_000).nullable(), balance: quantity.nullable(), ref: uuid.nullable(), quantity: positiveQuantity.optional(), observation_id: uuid.optional(), quantity_level: stockLevel.optional(), unit: productFields.unit.optional(), context: z.enum(["cooking", "meal"]).optional() }).strict()).max(1000000),
 }).strict();
 const cmd = <K extends string, P extends z.ZodType>(kind: K, payload: P) => z.object({ kind: z.literal(kind), operation_key: uuid, expected_version: version, payload }).strict();
 const id = z.object({ id: uuid }).strict();
@@ -40,14 +46,19 @@ const mealExpense = z.discriminatedUnion("mode", [
 ]);
 export const lifestyleCommands = [
   cmd("nutrition.targets.save", nutritionTargetsSchema),
+  cmd("cooking.save", z.object({ id: uuid.optional(), preserve_observed_stock: z.boolean().optional(), ...cookingFields,
+    output: z.object({ name: title, unit: productFields.unit, expiry: dateOnly.nullable() }).strict() }).strict()),
+  cmd("cooking.delete", correction),
   cmd("meal.save", z.object({ id: uuid.optional(), preserve_observed_stock: z.boolean().optional(), expense: mealExpense.optional(), ...mealFields }).strict()),
   cmd("meal.confirm", id), cmd("meal.revert", correction), cmd("meal.delete", correction),
-  cmd("product.save", z.object({ id: uuid.optional(), observe_stock: z.boolean().optional(), ...productFields }).strict()),
+  cmd("product.save", z.object({ id: uuid.optional(), observe_stock: z.boolean().optional(), quantity_level: stockLevel.optional(), expiry_uncertain: z.boolean().optional(), ...productFields }).strict()
+    .refine(p => p.quantity === null || !p.quantity_level || p.quantity_level === "unknown")),
   cmd("product.discard", z.object({ id: uuid, quantity: positiveQuantity }).strict()),
+  cmd("product.discard.revert", correction),
   cmd("expense.save", z.object({ id: uuid.optional(), ...expenseFields }).strict()),
   cmd("expense.pay", id), cmd("expense.delete", id),
   cmd("shopping.add", z.object({ product_id: uuid, quantity: positiveQuantity }).strict()),
   cmd("shopping.delete", id),
-  cmd("shopping.purchase", z.object({ id: uuid, date: dateOnly, amount: yen, category: expenseFields.category, store: expenseFields.store }).strict()),
+  cmd("shopping.purchase", z.object({ id: uuid, date: dateOnly, amount: yen, category: expenseFields.category, store: expenseFields.store, expiry: dateOnly.nullable().optional() }).strict()),
   cmd("shopping.revert", correction), cmd("budget.save", budgetSchema),
 ] as const;
