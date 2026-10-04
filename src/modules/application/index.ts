@@ -163,7 +163,7 @@ export class ApplicationService {
       checkVersion(state.revision, expectedRevision);
       const revision = state.revision + 1, deleted = new Set([...state.deleted_ids, ...bundle.state.deleted_ids,
         ...[...bundle.state.inbox, ...bundle.state.tasks].filter((item) => item.deleted_at).map((item) => item.id)]);
-      const restored: AppState = { ...clone(bundle.state), credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
+      const restored: AppState = { ...clone(bundle.state), credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, data_reset_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
       applyLifestyleTombstones(restored.lifestyle, deleted);
       restored.notification_settings.enabled = false;
       restored.notification_settings.channel = "local_preview";
@@ -226,6 +226,7 @@ export class ApplicationService {
     const result = this.apply(state, owner, command, now, source);
     state.revision++;
     if (isLifestyleCommand(command.kind) || command.kind === "data.clear") state.lifestyle_revision = state.revision;
+    if (command.kind === "data.clear") state.data_reset_revision = state.revision;
     result.revision = state.revision;
     if (command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge") recordJournal(state, before, command.kind, now);
     const { token: _token, ...receipt } = result;

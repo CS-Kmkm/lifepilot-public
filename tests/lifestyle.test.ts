@@ -72,7 +72,8 @@ describe("everyday records on SQL", () => {
     const product = await f.send("product.save", productFields, opened);
     await expect(f.send("meal.save", { ...mealFields, status: "eaten", consumption: [{ product_id: product.id, quantity: 1 }] }, opened)).rejects.toMatchObject({ code: "version_conflict" });
     await expect(f.send("shopping.add", { product_id: product.id, quantity: 1 }, opened)).rejects.toMatchObject({ code: "version_conflict" });
-    await f.send("meal.save", { ...mealFields, consumption: [{ product_id: product.id, quantity: 1 }] }, opened);
+    await expect(f.send("meal.save", { ...mealFields, consumption: [{ product_id: product.id, quantity: 1 }] }, opened)).rejects.toMatchObject({ code: "version_conflict" });
+    await f.send("meal.save", mealFields, opened);
     expect((await f.snapshot()).state.lifestyle.expenses.map(e => e.amount)).toEqual([800, 800]);
     const bundle = await service.exportData(f.owner, now), beforeRestore = (await f.snapshot()).state.revision;
     await service.restore(f.owner, bundle, randomUUID(), beforeRestore, now);
@@ -81,6 +82,51 @@ describe("everyday records on SQL", () => {
     await f.send("data.clear", { confirmation: "DELETE" }, beforeClear);
     await expect(f.send("budget.save", { month: "2026-10", total: 1, food: null }, beforeClear)).rejects.toMatchObject({ code: "version_conflict" });
     expect((await f.snapshot()).state.lifestyle.budgets).toHaveLength(0);
+  }, 30000);
+
+  it.each(["restore", "clear"] as const)("rejects every independent create opened before %s and accepts fresh creates", async boundary => {
+    const f = fixture();
+    const earlier = await service.exportData(f.owner, now);
+    const original: Command = { kind: "expense.save", payload: expenseFields, operation_key: randomUUID(), expected_version: (await f.snapshot()).state.revision };
+    const receipt = await service.execute(f.owner, original, now);
+    const opened = (await f.snapshot()).state.revision;
+    const commands = [
+      { kind: "product.save", payload: productFields },
+      { kind: "expense.save", payload: expenseFields },
+      { kind: "meal.save", payload: mealFields },
+      { kind: "meal.save", payload: { ...mealFields, status: "eaten" } },
+    ];
+    if (boundary === "restore") await service.restore(f.owner, earlier, randomUUID(), opened, now);
+    else await f.send("data.clear", { confirmation: "DELETE" }, opened);
+    const afterReset = await f.snapshot();
+    // Restore retains receipts; clear removes them, so a stale retry must not recreate cleared data.
+    if (boundary === "restore") expect(await service.execute(f.owner, original, now)).toEqual(receipt);
+    else await expect(service.execute(f.owner, original, now)).rejects.toMatchObject({ code: "version_conflict" });
+    expect(await f.snapshot()).toEqual(afterReset);
+    for (const command of commands) {
+      await expect(f.send(command.kind, command.payload, opened)).rejects.toMatchObject({ code: "version_conflict" });
+      expect(await f.snapshot()).toEqual(afterReset);
+    }
+    const fresh = afterReset.state.revision;
+    await service.execute(f.owner, { kind: "task.add", operation_key: randomUUID(), payload: { title: "別の操作" } }, now);
+    for (const command of commands) await f.send(command.kind, command.payload, fresh);
+    const life = (await f.snapshot()).state.lifestyle;
+    expect(life.products).toHaveLength(1);
+    expect(life.expenses).toHaveLength(1);
+    expect(life.meals).toHaveLength(2);
+  }, 30000);
+
+  it("rejects a planned meal using a product whose unit changed after the form opened", async () => {
+    const f = fixture();
+    const product = await f.send("product.save", { ...productFields, name: "小麦粉", unit: "kg", quantity: 1 });
+    const opened = (await f.snapshot()).state.revision;
+    await f.send("product.save", { ...productFields, id: product.id, name: "小麦粉", unit: "g", quantity: 1000 });
+    const before = await f.snapshot();
+    await expect(f.send("meal.save", { ...mealFields, consumption: [{ product_id: product.id, quantity: 0.1 }] }, opened)).rejects.toMatchObject({ code: "version_conflict" });
+    expect(await f.snapshot()).toEqual(before);
+    const meal = await f.send("meal.save", { ...mealFields, consumption: [{ product_id: product.id, quantity: 100 }] });
+    await f.send("meal.confirm", { id: meal.id });
+    expect((await f.snapshot()).state.lifestyle.products[0].quantity).toBe(900);
   }, 30000);
 
   it("keeps an open edit valid across routine materialisation and the morning job", async () => {
@@ -129,9 +175,10 @@ describe("everyday records on SQL", () => {
 
   it("preserves old database and hash-valid M0 exports, roundtrips new records and rejects tampered links", async () => {
     const f = fixture();
-    await store.transact(f.owner, state => { delete (state as Partial<AppState>).lifestyle; delete state.lifestyle_revision; state.revision = 5; });
+    await store.transact(f.owner, state => { delete (state as Partial<AppState>).lifestyle; delete state.lifestyle_revision; delete state.data_reset_revision; state.revision = 5; });
     expect((await f.snapshot()).state.lifestyle.meals).toEqual([]);
     expect((await store.read(f.owner)).lifestyle_revision).toBe(5);
+    await expect(f.send("expense.save", expenseFields, 4)).rejects.toMatchObject({ code: "version_conflict" });
     await expect(f.send("budget.save", { month: "2026-10", total: 1, food: null }, 4)).rejects.toMatchObject({ code: "version_conflict" });
     await f.send("budget.save", { month: "2026-10", total: 1, food: null }, 5);
     const old = await service.exportData(f.owner, now);
@@ -142,8 +189,20 @@ describe("everyday records on SQL", () => {
     await f.send("meal.save", { ...mealFields, status: "eaten", consumption: [{ product_id: p.id, quantity: 1 }] });
     await f.send("expense.save", { ...expenseFields, status: "paid" });
     const bundle = await service.exportData(f.owner, now), target = randomUUID();
-    await service.restore(target, bundle, randomUUID(), 0, now);
-    expect((await service.snapshot(target, now)).state.lifestyle).toEqual(bundle.state.lifestyle);
+    expect(bundle.state).not.toHaveProperty("lifestyle_revision");
+    expect(bundle.state).not.toHaveProperty("data_reset_revision");
+    // A portable marker, even if supplied by a hash-valid backup, cannot override local boundaries.
+    const withMarkers = structuredClone(bundle);
+    withMarkers.state.lifestyle_revision = 900;
+    withMarkers.state.data_reset_revision = 900;
+    withMarkers.manifest.sha256 = digest(withMarkers.state);
+    const imported = await service.restore(target, withMarkers, randomUUID(), 0, now);
+    const local = await service.snapshot(target, now);
+    await expect(service.execute(target, { kind: "expense.save", payload: expenseFields, operation_key: randomUUID(), expected_version: 0 }, now)).rejects.toMatchObject({ code: "version_conflict" });
+    expect(local.state.lifestyle_revision).toBe(imported.revision);
+    expect(local.state.data_reset_revision).toBe(imported.revision);
+    expect(local.state.lifestyle).toEqual(bundle.state.lifestyle);
+    await service.execute(target, { kind: "expense.save", payload: expenseFields, operation_key: randomUUID(), expected_version: local.state.revision }, now);
     const bad = structuredClone(bundle); bad.state.lifestyle.meals[0].consumption[0].product_id = randomUUID(); bad.manifest.sha256 = digest(bad.state);
     await expect(service.restore(randomUUID(), bad, randomUUID(), 0, now)).rejects.toMatchObject({ code: "invalid_backup" });
     const badBalance = structuredClone(bundle); badBalance.state.lifestyle.products[0].quantity = 900; badBalance.manifest.sha256 = digest(badBalance.state);

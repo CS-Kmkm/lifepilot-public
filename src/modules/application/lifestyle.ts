@@ -4,7 +4,12 @@ import { emptyLifestyle, type Lifestyle, type Meal, type Product, type StockEven
 import { localDate } from "../rules";
 import type { ValidatedCommand } from "./commands";
 
-export function ensureLifestyle(state: AppState) { state.lifestyle ??= emptyLifestyle(); state.lifestyle_revision ??= state.revision; return state.lifestyle; }
+export function ensureLifestyle(state: AppState) {
+  state.lifestyle ??= emptyLifestyle();
+  state.lifestyle_revision ??= state.revision;
+  state.data_reset_revision ??= state.revision;
+  return state.lifestyle;
+}
 export const isLifestyleCommand = (kind: string) => /^(meal|product|expense|shopping|budget)\./.test(kind);
 const round = (n: number) => Math.round(n * 1000) / 1000;
 function find<T extends { id: string }>(list: T[], id: string): T {
@@ -53,11 +58,12 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
   const life = ensureLifestyle(state), result: CommandResult = { revision: state.revision };
   // Edits are judged against the records the client saw. Stock balances and links span these records,
   // so any later change to them stales that view; captures, task edits and the morning job do not.
-  // A new record that reads no existing one needs no prior version (architecture §9). Consuming
-  // stock or listing a product depends on that product's unit and observations as the client saw them.
+  // Independent new records tolerate ordinary updates, but never a restore or data clear.
+  // Referencing a product, even in a planned meal, depends on the unit the client saw.
   const creates = (command.kind === "product.save" || command.kind === "expense.save") && !command.payload.id
-    || command.kind === "meal.save" && !command.payload.id && (command.payload.status === "planned" || !command.payload.consumption.length);
-  if (command.expected_version === undefined || command.expected_version > state.revision || (!creates && command.expected_version < state.lifestyle_revision!))
+    || command.kind === "meal.save" && !command.payload.id && !command.payload.consumption.length;
+  if (command.expected_version === undefined || command.expected_version > state.revision
+    || command.expected_version < state.data_reset_revision! || (!creates && command.expected_version < state.lifestyle_revision!))
     throw new DomainError("version_conflict", "最新の記録を取得し、変更を確認してください", 409);
   switch (command.kind) {
     case "meal.save": {
