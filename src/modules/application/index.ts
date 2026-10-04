@@ -354,7 +354,11 @@ export class ApplicationService {
         routine.version++; syncRoutines(state, now); result.id = routine.id; break;
       }
       case "planning.settings": checkVersion(state.revision, command.expected_version); Object.assign(state, command.payload); break;
-      case "settings.update": checkVersion(state.revision, command.expected_version); Object.assign(state, command.payload); break;
+      case "settings.update":
+        checkVersion(state.revision, command.expected_version);
+        // The morning job sends only local previews until an external route is selected (#17).
+        if (command.payload.notification_settings.channel !== "local_preview") throw new DomainError("provider_not_selected", "外部通知の経路は選定・確認後に有効化できます");
+        Object.assign(state, command.payload); break;
       case "planning.propose": {
         const placements = createPlacements(state, command.payload.date, new Date(now.valueOf() + REVIEW_LEAD_MS));
         const proposal = { id: randomUUID(), input_revision: state.revision + 1, expires_at: new Date(now.valueOf() + PROPOSAL_LIFETIME_MS).toISOString(),
