@@ -1,4 +1,4 @@
-import { applyLifestyle, ensureLifestyle, applyLifestyleTombstones } from "./lifestyle";
+import { applyLifestyle, ensureLifestyle, applyLifestyleTombstones, isLifestyleCommand } from "./lifestyle";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { DomainError, emptyState, type AppSnapshot, type AppState, type Command, type CommandResult, type ExportBundle, type InboxItem, type JournalEntry, type Routine, type Task } from "../../contracts/domain";
 import type { StateStore } from "../../contracts/ports";
@@ -163,7 +163,7 @@ export class ApplicationService {
       checkVersion(state.revision, expectedRevision);
       const revision = state.revision + 1, deleted = new Set([...state.deleted_ids, ...bundle.state.deleted_ids,
         ...[...bundle.state.inbox, ...bundle.state.tasks].filter((item) => item.deleted_at).map((item) => item.id)]);
-      const restored: AppState = { ...clone(bundle.state), credentials: [], operations: clone(state.operations), revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
+      const restored: AppState = { ...clone(bundle.state), credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, data_reset_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
       applyLifestyleTombstones(restored.lifestyle, deleted);
       restored.notification_settings.enabled = false;
       restored.notification_settings.channel = "local_preview";
@@ -225,6 +225,8 @@ export class ApplicationService {
     const before = clone(entities(state));
     const result = this.apply(state, owner, command, now, source);
     state.revision++;
+    if (isLifestyleCommand(command.kind) || command.kind === "data.clear") state.lifestyle_revision = state.revision;
+    if (command.kind === "data.clear") state.data_reset_revision = state.revision;
     result.revision = state.revision;
     if (command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge") recordJournal(state, before, command.kind, now);
     const { token: _token, ...receipt } = result;
@@ -354,7 +356,11 @@ export class ApplicationService {
         routine.version++; syncRoutines(state, now); result.id = routine.id; break;
       }
       case "planning.settings": checkVersion(state.revision, command.expected_version); Object.assign(state, command.payload); break;
-      case "settings.update": checkVersion(state.revision, command.expected_version); Object.assign(state, command.payload); break;
+      case "settings.update":
+        checkVersion(state.revision, command.expected_version);
+        // The morning job sends only local previews until an external route is selected (#17).
+        if (command.payload.notification_settings.channel !== "local_preview") throw new DomainError("provider_not_selected", "外部通知の経路は選定・確認後に有効化できます");
+        Object.assign(state, command.payload); break;
       case "planning.propose": {
         const placements = createPlacements(state, command.payload.date, new Date(now.valueOf() + REVIEW_LEAD_MS));
         const proposal = { id: randomUUID(), input_revision: state.revision + 1, expires_at: new Date(now.valueOf() + PROPOSAL_LIFETIME_MS).toISOString(),

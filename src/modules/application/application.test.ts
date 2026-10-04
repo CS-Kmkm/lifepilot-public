@@ -49,6 +49,16 @@ describe("validated command boundaries", () => {
   ])("rejects invalid typed values %#", (command) => expect(() => validateCommand(command)).toThrow());
 });
 
+describe("notification route selection", () => {
+  it("refuses an external route until one is selected, keeping the morning job on local previews", async () => {
+    const { service, store } = fixture();
+    const settings = { enabled: true, send_time: "08:00", timezone: "Asia/Tokyo", channel: "webhook", webhook_url: "https://example.invalid/hook" };
+    await expect(service.execute("owner", request("settings.update", { timezone: "Asia/Tokyo", notification_settings: settings }, 0), NOW))
+      .rejects.toMatchObject({ code: "provider_not_selected" });
+    expect((await store.read("owner")).notification_settings.channel).toBe("local_preview");
+  });
+});
+
 describe("atomic commands and replay", () => {
   it("Capture is raw storage with no parsed task, date or completion", async () => {
     const { service, store } = fixture(), command = request("capture.add", { raw_text: "金曜までに申請" });

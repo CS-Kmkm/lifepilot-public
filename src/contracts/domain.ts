@@ -26,6 +26,10 @@ export interface AppState {
   notification_settings: NotificationSettings; notification_deliveries: NotificationDelivery[];
   journal: JournalEntry[]; operations: Record<string, OperationReceipt>; reflections: Reflection[];
   deleted_ids: string[]; suppress_notifications_on: string | null;
+  /** Owner revision at which meal, stock, shopping, expense or budget data last changed. */
+  lifestyle_revision?: number;
+  /** Local restore/clear boundary; legacy rows start at their first read revision. */
+  data_reset_revision?: number;
 }
 export interface AppSnapshot { state: Omit<AppState, "operations" | "credentials">; credentials: Omit<CaptureCredential, "secret_hash">[]; today: TodayView; }
 export interface ExportBundle { schema_version: 1; exported_at: string; state: Omit<AppState, "credentials" | "operations">; manifest: {sha256: string; inbox_count: number; task_count: number}; }
@@ -37,5 +41,5 @@ export function emptyState(): AppState { return {
   lifestyle: emptyLifestyle(), schema_version: 1, revision: 0, timezone: "Asia/Tokyo", inbox: [], tasks: [], routines: [],
   weekly_template: {weekdays: {}}, day_overrides: [], calendar_blocks: [], proposals: [], credentials: [],
   notification_settings: {enabled: false, send_time: "08:00", timezone: "Asia/Tokyo", channel: "local_preview", webhook_url: null},
-  notification_deliveries: [], journal: [], operations: {}, reflections: [], deleted_ids: [], suppress_notifications_on: null,
+  notification_deliveries: [], journal: [], operations: {}, reflections: [], deleted_ids: [], suppress_notifications_on: null, lifestyle_revision: 0, data_reset_revision: 0,
 }; }

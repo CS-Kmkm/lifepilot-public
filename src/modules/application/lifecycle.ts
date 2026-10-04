@@ -52,7 +52,7 @@ const stateSchema = z.object({ lifestyle: lifestyleSchema.optional(), schema_ver
     count_local_date: dateOnly, count_timezone: timezone, state: z.enum(["pending", "sent", "failed", "skipped_empty"]), counts,
     sent_at: instant.nullable(), detail: z.string().max(10000).nullable() }).strict()).max(100000),
   journal: z.array(journal).max(100), reflections: z.array(z.object({ id: uuid, date: dateOnly, helpful: z.string().refine((value) => [...value].length <= 10000), burden: z.number().int().min(1).max(5).nullable() }).strict()).max(100000),
-  deleted_ids: z.array(uuid).max(100000), suppress_notifications_on: dateOnly.nullable(),
+  deleted_ids: z.array(uuid).max(100000), suppress_notifications_on: dateOnly.nullable(), lifestyle_revision: version.optional(), data_reset_revision: version.optional(),
 }).strict();
 const bundleSchema = z.object({ schema_version: z.literal(1), exported_at: instant, state: stateSchema,
   manifest: z.object({ sha256: z.string().regex(/^[a-f0-9]{64}$/), inbox_count: version, task_count: version }).strict(),
@@ -61,7 +61,8 @@ const bundleSchema = z.object({ schema_version: z.literal(1), exported_at: insta
 /** Export exactly the portable public schema, never credentials, operation receipts, or webhook secrets. */
 export function portableState(state: AppState): ExportBundle["state"] {
   const copy = structuredClone(state); ensureLifestyle(copy);
-  const { credentials: _credentials, operations: _operations, ...portable } = copy;
+  // Concurrency boundaries are local; restore always assigns new ones.
+  const { credentials: _credentials, operations: _operations, lifestyle_revision: _lifestyleRevision, data_reset_revision: _dataResetRevision, ...portable } = copy;
   const deleted = new Set([...portable.deleted_ids, ...[...portable.inbox, ...portable.tasks].filter((item) => item.deleted_at).map((item) => item.id)]);
   portable.inbox = portable.inbox.filter((item) => !item.deleted_at && !deleted.has(item.id));
   portable.tasks = portable.tasks.filter((item) => !item.deleted_at && !deleted.has(item.id));
