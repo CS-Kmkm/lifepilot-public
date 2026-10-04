@@ -5,8 +5,10 @@ export const quantity = z.number().finite().min(0).max(1_000_000).refine(n => Ma
 const positiveQuantity = quantity.refine(n => n > 0);
 export const yen = z.number().int().min(0).max(1_000_000_000);
 export const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).refine(s => s >= "0001-01");
-const nutrition = z.object({ kcal: z.number().min(0).max(100000).nullable(), protein_g: z.number().min(0).max(10000).nullable(), vegetable_g: z.number().min(0).max(100000).nullable(), basis: z.string().max(500) }).strict()
-  .refine(n => [n.kcal, n.protein_g, n.vegetable_g].every(v => v === null) || n.basis.trim().length > 0, "Nutrition requires a basis");
+const nutritionAmount = (max: number) => z.number().finite().min(0).max(max).nullable();
+export const nutritionTargetsSchema = z.object({ kcal: nutritionAmount(100000), protein_g: nutritionAmount(10000), vegetable_g: nutritionAmount(100000), fat_g: nutritionAmount(10000), carbohydrate_g: nutritionAmount(10000) }).strict();
+const nutrition = z.object({ kcal: nutritionAmount(100000), protein_g: nutritionAmount(10000), vegetable_g: nutritionAmount(100000), fat_g: nutritionAmount(10000).optional(), carbohydrate_g: nutritionAmount(10000).optional(), basis: z.string().max(500) }).strict()
+  .refine(n => [n.kcal, n.protein_g, n.vegetable_g, n.fat_g, n.carbohydrate_g].every(v => v == null) || n.basis.trim().length > 0, "Nutrition requires a basis");
 export const mealFields = {
   date: dateOnly, slot: z.enum(["breakfast", "lunch", "dinner", "snack"]), title,
   source: z.enum(["home", "restaurant", "convenience", "other"]), status: z.enum(["planned", "eaten"]), nutrition,
@@ -22,6 +24,7 @@ export const expenseSchema = z.object({ id: uuid, version, ...expenseFields, sho
 export const shoppingSchema = z.object({ id: uuid, version, product_id: uuid, quantity: positiveQuantity, status: z.enum(["needed", "purchased"]), expense_id: uuid.nullable() }).strict();
 export const budgetSchema = z.object({ month, total: yen.nullable(), food: yen.nullable() }).strict();
 export const lifestyleSchema = z.object({
+  nutrition_targets: nutritionTargetsSchema.optional(),
   meals: z.array(mealSchema).max(100000), products: z.array(productSchema).max(10000), expenses: z.array(expenseSchema).max(100000),
   shopping: z.array(shoppingSchema).max(100000), budgets: z.array(budgetSchema).max(12000),
   stock_events: z.array(z.object({ id: uuid, product_id: uuid, at: instant, kind: z.enum(["adjust", "purchase", "consume", "reverse", "discard"]),
@@ -36,6 +39,7 @@ const mealExpense = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("save"), date: expenseFields.date, title: expenseFields.title, amount: yen, category: expenseFields.category, store: expenseFields.store }).strict(),
 ]);
 export const lifestyleCommands = [
+  cmd("nutrition.targets.save", nutritionTargetsSchema),
   cmd("meal.save", z.object({ id: uuid.optional(), preserve_observed_stock: z.boolean().optional(), expense: mealExpense.optional(), ...mealFields }).strict()),
   cmd("meal.confirm", id), cmd("meal.revert", correction), cmd("meal.delete", correction),
   cmd("product.save", z.object({ id: uuid.optional(), observe_stock: z.boolean().optional(), ...productFields }).strict()),

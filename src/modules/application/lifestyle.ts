@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
-import { emptyLifestyle, type Lifestyle, type Meal, type Product, type StockEvent } from "../../contracts/lifestyle";
+import { emptyLifestyle, emptyNutritionTargets, type Lifestyle, type Meal, type Product, type StockEvent } from "../../contracts/lifestyle";
 import { localDate } from "../rules";
 import type { ValidatedCommand } from "./commands";
 
 export function ensureLifestyle(state: AppState) {
   state.lifestyle ??= emptyLifestyle();
   normalizeMealExpenses(state.lifestyle);
+  normalizeNutrition(state.lifestyle);
   state.lifestyle_revision ??= state.revision;
   state.data_reset_revision ??= state.revision;
   return state.lifestyle;
@@ -15,7 +16,11 @@ export function normalizeMealExpenses(life: Lifestyle) {
   for (const meal of life.meals) meal.expense_id ??= null;
   for (const expense of life.expenses) expense.meal_id ??= null;
 }
-export const isLifestyleCommand = (kind: string) => /^(meal|product|expense|shopping|budget)\./.test(kind);
+export function normalizeNutrition(life: Lifestyle) {
+  life.nutrition_targets ??= emptyNutritionTargets();
+  for (const meal of life.meals) { meal.nutrition.fat_g ??= null; meal.nutrition.carbohydrate_g ??= null; }
+}
+export const isLifestyleCommand = (kind: string) => /^(meal|product|expense|shopping|budget|nutrition)\./.test(kind);
 const round = (n: number) => Math.round(n * 1000) / 1000;
 function find<T extends { id: string }>(list: T[], id: string): T {
   const item = list.find(i => i.id === id);
@@ -96,7 +101,12 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
         for (const c of previous.consumption) if (preserve && laterObservation(life, find(life.products, c.product_id), previous.id)) anchored.add(c.product_id);
         consume(life, previous, 1, now, preserve);
       }
-      const meal: Meal = { ...fields, id: id ?? randomUUID(), version: (previous?.version ?? 0) + 1, expense_id: previous?.expense_id ?? null };
+      const meal: Meal = { ...fields, nutrition: { ...fields.nutrition,
+        fat_g: fields.nutrition.fat_g === undefined ? previous?.nutrition.fat_g ?? null : fields.nutrition.fat_g,
+        carbohydrate_g: fields.nutrition.carbohydrate_g === undefined ? previous?.nutrition.carbohydrate_g ?? null : fields.nutrition.carbohydrate_g },
+        id: id ?? randomUUID(), version: (previous?.version ?? 0) + 1, expense_id: previous?.expense_id ?? null };
+      if (Object.entries(meal.nutrition).some(([key, value]) => key !== "basis" && value !== null) && !meal.nutrition.basis.trim())
+        throw new DomainError("invalid_input", "記録した栄養値には出所・根拠が必要です");
       const formerExpense = life.expenses.find(e => e.id === meal.expense_id);
       if (payment?.mode === "save") {
         const { mode: _mode, ...expenseFields } = payment;
@@ -209,6 +219,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
       result.id = item.id; break;
     }
     case "budget.save": life.budgets = [...life.budgets.filter(b => b.month !== command.payload.month), command.payload]; break;
+    case "nutrition.targets.save": life.nutrition_targets = command.payload; break;
   }
   return result;
 }
