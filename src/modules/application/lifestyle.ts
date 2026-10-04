@@ -6,9 +6,14 @@ import type { ValidatedCommand } from "./commands";
 
 export function ensureLifestyle(state: AppState) {
   state.lifestyle ??= emptyLifestyle();
+  normalizeMealExpenses(state.lifestyle);
   state.lifestyle_revision ??= state.revision;
   state.data_reset_revision ??= state.revision;
   return state.lifestyle;
+}
+export function normalizeMealExpenses(life: Lifestyle) {
+  for (const meal of life.meals) meal.expense_id ??= null;
+  for (const expense of life.expenses) expense.meal_id ??= null;
 }
 export const isLifestyleCommand = (kind: string) => /^(meal|product|expense|shopping|budget)\./.test(kind);
 const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -19,6 +24,19 @@ function find<T extends { id: string }>(list: T[], id: string): T {
 }
 function actualDate(date: string, state: AppState, now: Date) {
   if (date > localDate(now, state.timezone)) throw new DomainError("invalid_input", "未来の日付は予定として保存してください");
+}
+function unlinkExpense(life: Lifestyle, expenseId: string) {
+  for (const meal of life.meals) if (meal.expense_id === expenseId) { meal.expense_id = null; meal.version++; }
+}
+function syncMealExpense(state: AppState, meal: Meal, now: Date, remove = false) {
+  const life = state.lifestyle;
+  const expense = life.expenses.find(e => e.id === meal.expense_id && e.meal_id === meal.id);
+  if (!expense) return;
+  if (remove) { life.expenses = life.expenses.filter(e => e.id !== expense.id); state.deleted_ids.push(expense.id); }
+  else {
+    if (meal.status === "eaten") actualDate(expense.date, state, now);
+    expense.status = meal.status === "eaten" ? "paid" : "planned"; expense.version++;
+  }
 }
 function movement(life: Lifestyle, product: Product, delta: number | null, kind: StockEvent["kind"], ref: string | null, now: Date, balance?: number | null, evidence: Pick<StockEvent, "quantity" | "observation_id"> = {}) {
   const next = balance !== undefined ? balance : product.quantity === null || delta === null ? null : round(product.quantity + delta);
@@ -61,13 +79,13 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
   // Independent new records tolerate ordinary updates, but never a restore or data clear.
   // Referencing a product, even in a planned meal, depends on the unit the client saw.
   const creates = (command.kind === "product.save" || command.kind === "expense.save") && !command.payload.id
-    || command.kind === "meal.save" && !command.payload.id && !command.payload.consumption.length;
+    || command.kind === "meal.save" && !command.payload.id && !command.payload.consumption.length && (!command.payload.expense || command.payload.expense.mode === "none");
   if (command.expected_version === undefined || command.expected_version > state.revision
     || command.expected_version < state.data_reset_revision! || (!creates && command.expected_version < state.lifestyle_revision!))
     throw new DomainError("version_conflict", "最新の記録を取得し、変更を確認してください", 409);
   switch (command.kind) {
     case "meal.save": {
-      const { id, preserve_observed_stock: preserve = false, ...fields } = command.payload;
+      const { id, expense: payment, preserve_observed_stock: preserve = false, ...fields } = command.payload;
       const previous = id ? find(life.meals, id) : null;
       if (fields.status === "eaten") actualDate(fields.date, state, now);
       for (const c of fields.consumption) find(life.products, c.product_id);
@@ -78,7 +96,22 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
         for (const c of previous.consumption) if (preserve && laterObservation(life, find(life.products, c.product_id), previous.id)) anchored.add(c.product_id);
         consume(life, previous, 1, now, preserve);
       }
-      const meal: Meal = { ...fields, id: id ?? randomUUID(), version: (previous?.version ?? 0) + 1 };
+      const meal: Meal = { ...fields, id: id ?? randomUUID(), version: (previous?.version ?? 0) + 1, expense_id: previous?.expense_id ?? null };
+      const formerExpense = life.expenses.find(e => e.id === meal.expense_id);
+      if (payment?.mode === "save") {
+        const { mode: _mode, ...expenseFields } = payment;
+        if (meal.status === "eaten") actualDate(expenseFields.date, state, now);
+        // Corrections update the managed expense rather than recording another charge.
+        const managed = formerExpense?.meal_id === meal.id ? formerExpense : null;
+        const expense = { ...expenseFields, id: managed?.id ?? randomUUID(), version: (managed?.version ?? 0) + 1,
+          status: meal.status === "eaten" ? "paid" as const : "planned" as const, shopping_id: null, meal_id: meal.id };
+        if (managed) Object.assign(managed, expense); else life.expenses.push(expense);
+        meal.expense_id = expense.id;
+      } else if (payment) meal.expense_id = payment.mode === "link" ? find(life.expenses, payment.id).id : null;
+      if (meal.expense_id && life.meals.some(m => m.id !== meal.id && m.expense_id === meal.expense_id))
+        throw new DomainError("meal_link", "この支出は別の食事にリンク済みです", 409);
+      if (formerExpense?.meal_id === meal.id && formerExpense.id !== meal.expense_id) { formerExpense.meal_id = null; formerExpense.version++; }
+      if (payment?.mode !== "save") syncMealExpense(state, meal, now);
       if (meal.status === "eaten" && !unchangedConsumption) consume(life, meal, -1, now, preserve, anchored);
       if (previous) Object.assign(previous, meal); else life.meals.push(meal);
       result.id = meal.id; break;
@@ -88,10 +121,12 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
       if (command.kind === "meal.confirm") {
         if (meal.status !== "planned") throw new DomainError("invalid_transition", "この食事は記録済みです", 409);
         actualDate(meal.date, state, now); consume(life, meal, -1, now); meal.status = "eaten";
+        syncMealExpense(state, meal, now);
       } else {
         if (command.kind === "meal.revert" && meal.status !== "eaten") throw new DomainError("invalid_transition", "食事実績だけを予定に戻せます", 409);
         if (meal.status === "eaten") consume(life, meal, 1, now, command.payload.preserve_observed_stock);
         meal.status = "planned";
+        syncMealExpense(state, meal, now, command.kind === "meal.delete");
         if (command.kind === "meal.delete") { life.meals = life.meals.filter(m => m.id !== meal.id); state.deleted_ids.push(meal.id); }
       }
       meal.version++; result.id = meal.id; break;
@@ -124,17 +159,19 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
       if (id) {
         const expense = find(life.expenses, id);
         if (expense.shopping_id && fields.status !== "paid") throw new DomainError("purchase_link", "購入済みの支出は買い物画面から取り消してください", 409);
+        if (expense.meal_id && fields.status !== expense.status) throw new DomainError("meal_link", "食事と同時作成した支出の確定・取消は食事画面で行ってください", 409);
         Object.assign(expense, fields); expense.version++; result.id = id;
-      } else { const expense = { ...fields, id: randomUUID(), version: 1, shopping_id: null }; life.expenses.push(expense); result.id = expense.id; }
+      } else { const expense = { ...fields, id: randomUUID(), version: 1, shopping_id: null, meal_id: null }; life.expenses.push(expense); result.id = expense.id; }
       break;
     }
     case "expense.pay": case "expense.delete": {
       const expense = find(life.expenses, command.payload.id);
       if (expense.shopping_id) throw new DomainError("purchase_link", "購入済みの支出は買い物画面から取り消してください", 409);
+      if (expense.meal_id) throw new DomainError("meal_link", "食事と同時作成した支出です。食事画面で取消・削除するか、先にリンクを外してください", 409);
       if (command.kind === "expense.pay") {
         if (expense.status !== "planned") throw new DomainError("invalid_transition", "支払済みです", 409);
         actualDate(expense.date, state, now); expense.status = "paid"; expense.version++;
-      } else { life.expenses = life.expenses.filter(e => e.id !== expense.id); state.deleted_ids.push(expense.id); }
+      } else { unlinkExpense(life, expense.id); life.expenses = life.expenses.filter(e => e.id !== expense.id); state.deleted_ids.push(expense.id); }
       result.id = expense.id; break;
     }
     case "shopping.add": {
@@ -148,7 +185,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
       if (item.status !== "needed") throw new DomainError("invalid_transition", "購入済みです", 409);
       actualDate(command.payload.date, state, now);
       const product = find(life.products, item.product_id), { date, amount, category, store } = command.payload;
-      const expense = { id: randomUUID(), version: 1, title: product.name, date, amount, category, store, status: "paid" as const, shopping_id: item.id };
+      const expense = { id: randomUUID(), version: 1, title: product.name, date, amount, category, store, status: "paid" as const, shopping_id: item.id, meal_id: null };
       movement(life, product, item.quantity, "purchase", item.id, now);
       life.expenses.push(expense); item.status = "purchased"; item.expense_id = expense.id; item.version++; result.id = item.id; break;
     }
@@ -162,6 +199,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
         if (hasObservation && !command.payload.preserve_observed_stock) throw stockDependency(product);
         const observation_id = hasObservation ? life.stock_events.findLast(e => e.product_id === product.id && e.kind === "adjust")!.id : undefined;
         movement(life, product, hasObservation ? 0 : -item.quantity, "reverse", item.id, now, undefined, observation_id ? { observation_id } : {});
+        unlinkExpense(life, item.expense_id!);
         life.expenses = life.expenses.filter(e => e.id !== item.expense_id); state.deleted_ids.push(item.expense_id!);
         item.expense_id = null; item.status = "needed"; item.version++;
       } else {
@@ -181,6 +219,15 @@ export function validateLifestyle(life: Lifestyle) {
   const ids = [...life.meals, ...life.products, ...life.expenses, ...life.shopping, ...life.stock_events].map(i => i.id);
   if (new Set(ids).size !== ids.length || new Set(life.budgets.map(b => b.month)).size !== life.budgets.length) fail();
   const products = new Map(life.products.map(p => [p.id, p]));
+  const linked = new Set<string>();
+  for (const meal of life.meals) if (meal.expense_id) {
+    if (linked.has(meal.expense_id) || !life.expenses.some(e => e.id === meal.expense_id)) fail();
+    linked.add(meal.expense_id);
+  }
+  for (const expense of life.expenses) if (expense.meal_id) {
+    const meal = life.meals.find(m => m.id === expense.meal_id);
+    if (expense.shopping_id || !meal || meal.expense_id !== expense.id || expense.status !== (meal.status === "eaten" ? "paid" : "planned")) fail();
+  }
   for (const meal of life.meals) if (meal.consumption.some(c => !products.has(c.product_id))) fail();
   const needed = new Set<string>();
   for (const item of life.shopping) {
@@ -243,9 +290,13 @@ export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>) 
   for (const s of life.shopping) if (deleted.has(s.id) || (s.expense_id && deleted.has(s.expense_id))) removedRefs.add(s.id);
   life.meals = life.meals.filter(m => !deleted.has(m.id));
   life.expenses = life.expenses.filter(e => !deleted.has(e.id));
+  // A managed deletion tombstones both IDs. A detached expense has no tombstone
+  // and must survive an older backup that still refers to its now-deleted meal.
+  for (const expense of life.expenses) if (expense.meal_id && deleted.has(expense.meal_id)) { expense.meal_id = null; expense.version++; }
   life.shopping = life.shopping.filter(s => !deleted.has(s.id));
   for (const s of life.shopping) if (s.expense_id && !life.expenses.some(e => e.id === s.expense_id)) { s.expense_id = null; s.status = "needed"; s.version++; }
   life.expenses = life.expenses.filter(e => !e.shopping_id || life.shopping.some(s => s.id === e.shopping_id));
+  for (const meal of life.meals) if (meal.expense_id && !life.expenses.some(e => e.id === meal.expense_id)) { meal.expense_id = null; meal.version++; }
   // A tombstoned actual must not leave its inventory effect behind. Replay the
   // remaining movements, respecting later absolute observations as new anchors.
   life.stock_events = life.stock_events.filter(e => !e.ref || !removedRefs.has(e.ref));
