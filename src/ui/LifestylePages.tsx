@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import type { AppSnapshot, CommandResult } from "../contracts/domain";
-import { foodGroups, nutrients, nutritionRange, summarizeNutrition, type NutritionPeriod, type NutrientKey } from "../contracts/nutrition";
+import { foodGroups, nutrients, nutritionInputs, parseNutritionInputs, nutritionRange, summarizeNutrition, type NutritionPeriod, type NutrientKey } from "../contracts/nutrition";
 import { NutritionReview } from "./NutritionReview";
 import { mealSlots, mealSources, expenseCategories, spending, type Meal, type Product, type Expense, type Lifestyle, type ShoppingItem } from "../contracts/lifestyle";
 
@@ -45,13 +45,18 @@ function MealForm({ meal, life, date, disabled, save, cancel }: { meal?: Meal; l
   const [slot, setSlot] = useState(meal?.slot ?? "dinner");
   const [source, setSource] = useState(meal?.source ?? "home");
   const [status, setStatus] = useState(meal?.status ?? "eaten");
-  const [nutrition, setNutrition] = useState({ kcal: String(meal?.nutrition.kcal ?? ""), protein_g: String(meal?.nutrition.protein_g ?? ""), vegetable_g: String(meal?.nutrition.vegetable_g ?? ""), fat_g: String(meal?.nutrition.fat_g ?? ""), carbohydrate_g: String(meal?.nutrition.carbohydrate_g ?? ""), basis: meal?.nutrition.basis ?? "" });
+  const [nutrition, setNutrition] = useState(() => ({ ...nutritionInputs(meal?.nutrition), basis: meal?.nutrition.basis ?? "" }));
+  const [nutritionError, setNutritionError] = useState("");
   const [selectedTags, setTags] = useState(meal?.tags ?? []);
   const [consumption, setConsumption] = useState(meal?.consumption ?? []);
   const [preserve, setPreserve] = useState(false);
-  return <form className="lp-form" onSubmit={e => { e.preventDefault(); save({ ...(meal ? { id: meal.id } : {}), title, date: day, slot, source, status, tags: selectedTags, consumption, preserve_observed_stock: preserve,
+  return <form className="lp-form" onSubmit={e => { e.preventDefault();
+    const parsed = parseNutritionInputs(nutrition);
+    if (!parsed.ok) { const n = parsed.nutrient; setNutritionError(`${n.label}は0〜${n.max}${n.unit}の数値で入力してください。`); return; }
+    setNutritionError("");
+    save({ ...(meal ? { id: meal.id } : {}), title, date: day, slot, source, status, tags: selectedTags, consumption, preserve_observed_stock: preserve,
     expense: expenseMode === "save" ? { mode: "save", title: expenseTitle || title, date: expenseDay, amount: Number(expenseAmount), category: expenseCategory, store: expenseStore } : expenseMode === "link" ? { mode: "link", id: expenseId } : { mode: "none" },
-    nutrition: { kcal: numberOrNull(nutrition.kcal), protein_g: numberOrNull(nutrition.protein_g), vegetable_g: numberOrNull(nutrition.vegetable_g), fat_g: numberOrNull(nutrition.fat_g), carbohydrate_g: numberOrNull(nutrition.carbohydrate_g), basis: nutrition.basis } }); }}><fieldset disabled={disabled} className="lp-modal-fieldset"><div className="lp-form-grid">
+    nutrition: { ...parsed.values, basis: nutrition.basis } }); }}><fieldset disabled={disabled} className="lp-modal-fieldset"><div className="lp-form-grid">
     <Field label="食事名"><input required maxLength={200} value={title} onChange={e => setTitle(e.target.value)} placeholder="鮭ごはんと味噌汁" /></Field>
     <Field label="食事の日付"><input required type="date" value={day} onChange={e => setDay(e.target.value)} /></Field>
     <Field label="食事の時間帯"><select value={slot} onChange={e => setSlot(e.target.value as Meal["slot"])}><Options values={mealSlots} /></select></Field>
@@ -68,6 +73,7 @@ function MealForm({ meal, life, date, disabled, save, cancel }: { meal?: Meal; l
   </div><p className="lp-muted">{status === "eaten" ? `食事と支払済み支出 ${expenseAmount === "" ? "金額未入力" : money(Number(expenseAmount))}をまとめて保存します。支払済み集計に反映します。` : "食事と支払予定をまとめて保存します。予定は支払済み集計に含みません。"}同時作成した支出の確定・取消・削除は食事と連動します。先払いは既存支出へのリンクを使ってください。</p></>}
   {expenseMode === "link" && <><Field label="リンクする既存支出"><select required value={expenseId} onChange={e => setExpenseId(e.target.value)}><option value="">選択してください</option>{life.expenses.filter(e => !e.meal_id && !life.meals.some(m => m.id !== meal?.id && m.expense_id === e.id)).map(e => <option key={e.id} value={e.id}>{e.date} · {e.title} · {money(e.amount)} · {e.status === "paid" ? "支払済み" : "支払予定"} · {expenseCategories[e.category]} · {e.store || "支払先未設定"}</option>)}</select></Field><p className="lp-muted">新しい支出は作りません。既存支出の金額・支払状態は変えず、食事の取消・削除後も残ります。</p></>}
   {linkedExpense && (expenseMode === "none" || expenseMode === "link" && expenseId !== linkedExpense.id || expenseMode === "save" && !managed) && <p className="lp-life-alert">元の支出「{linkedExpense.title}」{money(linkedExpense.amount)}のリンクを外します。元の支出は独立した記録として残り、集計も維持します。</p>}
+  {nutritionError && <p role="alert">{nutritionError}</p>}
   <details className="lp-planning-details"><summary>食材・栄養を記録（任意）</summary><p className="lp-muted">消費する在庫を指定した場合だけ、「食べた」の保存時に減らします。</p>
     {consumption.map((c, i) => <div className="lp-form-grid" key={i}><Field label={`食材${i + 1}`}><select required value={c.product_id} onChange={e => setConsumption(consumption.map((v, n) => n === i ? { ...v, product_id: e.target.value } : v))}><option value="">選択</option>{life.products.map(p => <option key={p.id} value={p.id}>{p.name}（{p.unit}）</option>)}</select></Field><Field label={`消費量${i + 1}`}><input required type="number" min="0.001" max="1000000" step="0.001" value={c.quantity} onChange={e => setConsumption(consumption.map((v, n) => n === i ? { ...v, quantity: Number(e.target.value) } : v))} /></Field><button type="button" className="lp-text-button" onClick={() => setConsumption(consumption.filter((_, n) => n !== i))}>食材{i + 1}を外す</button></div>)}
     <button type="button" className="lp-button small secondary" disabled={!life.products.length || consumption.length >= 50} onClick={() => setConsumption([...consumption, { product_id: "", quantity: 1 }])}>消費する食材を追加</button>

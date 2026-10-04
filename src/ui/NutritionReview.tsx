@@ -2,20 +2,20 @@
 
 import { useState } from "react";
 import { emptyNutritionTargets, mealSources, type Lifestyle, type NutritionTargets } from "../contracts/lifestyle";
-import { foodGroups, nutrients, validNutritionAnchor, type NutritionPeriod, type summarizeNutrition } from "../contracts/nutrition";
+import { foodGroups, nutrients, nutritionInputs, parseNutritionInputs, validNutritionAnchor, type NutritionPeriod, type summarizeNutrition } from "../contracts/nutrition";
 import type { LifeCommand } from "./LifestylePages";
 
 function TargetForm({ targets, disabled, command, revision, onSaved }: { targets?: NutritionTargets; disabled: boolean; command: LifeCommand; revision: number; onSaved: () => void }) {
-  const [values, setValues] = useState(() => Object.fromEntries(nutrients.map(n => [n.key, String(targets?.[n.key] ?? "")])));
+  const [values, setValues] = useState(() => nutritionInputs(targets));
   const [error, setError] = useState("");
   // Pin the view on opening this editor; any intervening lifestyle update must be reviewed.
   const [expectedRevision] = useState(revision);
   return <form className="lp-form" onSubmit={e => {
     e.preventDefault();
-    const invalid = nutrients.find(n => values[n.key] !== "" && (!values[n.key].trim() || !Number.isFinite(Number(values[n.key])) || Number(values[n.key]) < 0 || Number(values[n.key]) > n.max));
-    if (invalid) { setError(`${invalid.label}の目標は0〜${invalid.max}${invalid.unit}の数値で入力してください。`); return; }
+    const parsed = parseNutritionInputs(values);
+    if (!parsed.ok) { const n = parsed.nutrient; setError(`${n.label}の目標は0〜${n.max}${n.unit}の数値で入力してください。`); return; }
     setError("");
-    command("nutrition.targets.save", Object.fromEntries(nutrients.map(n => [n.key, values[n.key] === "" ? null : Number(values[n.key])])), expectedRevision, onSaved);
+    command("nutrition.targets.save", { ...parsed.values }, expectedRevision, onSaved);
   }}><fieldset className="lp-modal-fieldset" disabled={disabled}>
     <p className="lp-muted">本人が選んだ1日あたりの目標です。空欄で目標を解除できます。</p>
     <div className="lp-form-grid">{nutrients.map(n => <label className="lp-field" key={n.key}><span>{`${n.label}の1日目標（${n.unit}・任意）`}</span><input type="number" min="0" max={n.max} step="any" value={values[n.key]} onChange={e => setValues({ ...values, [n.key]: e.target.value })} /></label>)}</div>

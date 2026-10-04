@@ -75,5 +75,33 @@ test("optional nutrients, targets, day/week/month and breakdowns preserve missin
   await page.getByLabel("脂質（g）", { exact: true }).fill("10");
   await page.getByRole("button", { name: "食事を保存", exact: true }).click();
   await expect(row).toContainText("脂質 10g");
+  await row.getByRole("button", { name: "食事を編集", exact: true }).click();
+  await page.getByText("食材・栄養を記録（任意）", { exact: true }).click();
+  const beforeInvalid = (await (await page.request.get("/api/state")).json()).state;
+  const fatInput = page.getByLabel("脂質（g）", { exact: true });
+  for (const invalid of ["abc", " ", "0x0", "10001"]) {
+    await fatInput.evaluate(input => input.setAttribute("type", "text"));
+    await fatInput.fill(invalid);
+    await page.getByRole("button", { name: "食事を保存", exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "脂質は0〜10000gの数値" })).toBeVisible();
+    const unchanged = (await (await page.request.get("/api/state")).json()).state;
+    expect(unchanged.revision).toBe(beforeInvalid.revision);
+    expect(unchanged.lifestyle.meals.find((m: { title: string }) => m.title === title).nutrition.fat_g).toBe(10);
+  }
+  await page.getByText("食材・栄養を記録（任意）", { exact: true }).click();
+  await page.getByRole("button", { name: "食事を保存", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "脂質は0〜10000gの数値" })).toBeVisible();
+  expect((await (await page.request.get("/api/state")).json()).state.revision).toBe(beforeInvalid.revision);
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await row.getByRole("button", { name: "食事を編集", exact: true }).click();
+  await page.getByText("食材・栄養を記録（任意）", { exact: true }).click();
+  await fatInput.fill("");
+  await page.getByRole("button", { name: "食事を保存", exact: true }).click();
+  await expect(row).toContainText("脂質 不明");
+  await row.getByRole("button", { name: "食事を編集", exact: true }).click();
+  await page.getByText("食材・栄養を記録（任意）", { exact: true }).click();
+  await fatInput.fill("0");
+  await page.getByRole("button", { name: "食事を保存", exact: true }).click();
+  await expect(row).toContainText("脂質 0g");
   expect(faults).toEqual([]);
 });

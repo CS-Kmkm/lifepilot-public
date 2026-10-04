@@ -4,7 +4,7 @@ import { ApplicationService } from "@/modules/application";
 import { EmbeddedPostgresStore } from "@/platform/database/store";
 import { digest } from "@/modules/application/lifecycle";
 import { emptyNutritionTargets, type Meal } from "@/contracts/lifestyle";
-import { nutritionRange, summarizeNutrition, validNutritionAnchor } from "@/contracts/nutrition";
+import { nutritionInputs, parseNutritionInputs, nutritionRange, summarizeNutrition, validNutritionAnchor } from "@/contracts/nutrition";
 
 const store = new EmbeddedPostgresStore();
 const service = new ApplicationService(store, { credentialSecret: "synthetic-nutrition-".repeat(3) });
@@ -19,6 +19,14 @@ function fixture() {
 const nutrient = (summary: ReturnType<typeof summarizeNutrition>, key: string) => summary.values.find(v => v.key === key)!;
 
 describe("nutrition periods and missingness", () => {
+  it("rejects ambiguous nonempty nutrient text before JSON can erase a recorded value or create zero", () => {
+    const values = nutritionInputs({ ...emptyNutritionTargets(), fat_g: 12 });
+    for (const text of ["abc", "1,000", " ", " 5", "5 ", "0x0", "0b0", "0o0", "0x10", "NaN", "Infinity", "-1", "10001", "1e-400", `0.${"0".repeat(330)}1`])
+      expect(parseNutritionInputs({ ...values, fat_g: text })).toMatchObject({ ok: false, nutrient: { key: "fat_g" } });
+    for (const text of [".5", "1.", "1e2", "1e+2", "1e-2", "-0", "0e10", "0e-400", "5e-324"])
+      expect(parseNutritionInputs({ ...values, fat_g: text })).toMatchObject({ ok: true, values: { fat_g: Number(text) } });
+    expect(parseNutritionInputs({ ...values, fat_g: "", protein_g: "0", carbohydrate_g: "2.5" })).toEqual({ ok: true, values: { ...emptyNutritionTargets(), protein_g: 0, carbohydrate_g: 2.5 } });
+  });
   it("uses inclusive local calendar dates for day, Monday week, leap month and supported boundaries", () => {
     expect(nutritionRange("2026-10-04", "day")).toEqual({ start: "2026-10-04", end: "2026-10-04", days: 1 });
     expect(nutritionRange("2026-10-04", "week")).toEqual({ start: "2026-09-28", end: "2026-10-04", days: 7 });

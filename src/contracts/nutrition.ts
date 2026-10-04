@@ -1,4 +1,4 @@
-import type { Meal, NutritionTargets } from "./lifestyle";
+import { emptyNutritionTargets, type Meal, type NutritionTargets } from "./lifestyle";
 import { dateEpoch, weekday } from "../modules/rules/time";
 
 export const nutrients = [
@@ -9,6 +9,22 @@ export const nutrients = [
   { key: "vegetable_g", label: "野菜量", unit: "g", max: 100000 },
 ] as const;
 export type NutrientKey = (typeof nutrients)[number]["key"];
+export function nutritionInputs(values?: Partial<NutritionTargets>): Record<NutrientKey, string> {
+  return Object.fromEntries(nutrients.map(n => [n.key, String(values?.[n.key] ?? "")])) as Record<NutrientKey, string>;
+}
+export function parseNutritionInputs(values: Readonly<Record<NutrientKey, string>>): { ok: true; values: NutritionTargets } | { ok: false; nutrient: (typeof nutrients)[number] } {
+  const parsed = emptyNutritionTargets();
+  for (const n of nutrients) {
+    const text = values[n.key];
+    if (text === "") { parsed[n.key] = null; continue; }
+    if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) return { ok: false, nutrient: n };
+    const amount = Number(text);
+    if (!Number.isFinite(amount) || amount < 0 || amount > n.max) return { ok: false, nutrient: n };
+    if (amount === 0 && /[1-9]/.test(text.split(/[eE]/)[0])) return { ok: false, nutrient: n };
+    parsed[n.key] = amount;
+  }
+  return { ok: true, values: parsed };
+}
 export const foodGroups = { fish: "魚", meat: "肉", soy: "大豆", vegetables: "野菜" } as const;
 export type NutritionPeriod = "day" | "week" | "month";
 export function validNutritionAnchor(value: string): boolean {
