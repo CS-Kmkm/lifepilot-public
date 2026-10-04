@@ -1,0 +1,257 @@
+import { randomUUID } from "node:crypto";
+import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
+import { emptyLifestyle, type Lifestyle, type Meal, type Product, type StockEvent } from "../../contracts/lifestyle";
+import { localDate } from "../rules";
+import type { ValidatedCommand } from "./commands";
+
+export function ensureLifestyle(state: AppState) { state.lifestyle ??= emptyLifestyle(); return state.lifestyle; }
+const round = (n: number) => Math.round(n * 1000) / 1000;
+function find<T extends { id: string }>(list: T[], id: string): T {
+  const item = list.find(i => i.id === id);
+  if (!item) throw new DomainError("not_found", "対象の記録が見つかりません", 404);
+  return item;
+}
+function actualDate(date: string, state: AppState, now: Date) {
+  if (date > localDate(now, state.timezone)) throw new DomainError("invalid_input", "未来の日付は予定として保存してください");
+}
+function movement(life: Lifestyle, product: Product, delta: number | null, kind: StockEvent["kind"], ref: string | null, now: Date, balance?: number | null, evidence: Pick<StockEvent, "quantity" | "observation_id"> = {}) {
+  const next = balance !== undefined ? balance : product.quantity === null || delta === null ? null : round(product.quantity + delta);
+  if (next !== null && (next < 0 || next > 1_000_000)) throw new DomainError("stock_conflict", `「${product.name}」の在庫量を確認してください`, 409);
+  product.quantity = next; product.version++;
+  if (delta !== 0 || balance !== undefined) product.confirmed_at = now.toISOString();
+  life.stock_events.push({ id: randomUUID(), product_id: product.id, at: now.toISOString(), kind, delta, balance: next, ref, ...evidence });
+}
+function consume(life: Lifestyle, meal: Meal, direction: 1 | -1, now: Date, preserve = false, anchored = new Set<string>()) {
+  for (const c of meal.consumption) {
+    const product = find(life.products, c.product_id);
+    let delta = -c.quantity;
+    let observation_id: string | undefined;
+    if (direction === 1) {
+      const prior = life.stock_events.findLast(e => e.product_id === product.id && e.ref === meal.id && e.kind === "consume");
+      if (!prior || prior.delta === null) throw new DomainError("stock_dependency", "食事の消費履歴がありません", 409);
+      const hasObservation = laterObservation(life, product, meal.id);
+      if (hasObservation && !preserve) throw stockDependency(product);
+      delta = hasObservation ? 0 : -prior.delta;
+      // Reversing an already stock-neutral correction is zero without claiming
+      // that its older observation happened after this zero-delta movement.
+      if (hasObservation && prior.delta !== 0) observation_id = life.stock_events.findLast(e => e.product_id === product.id && e.kind === "adjust")!.id;
+    } else if (anchored.has(product.id)) { delta = 0; observation_id = life.stock_events.findLast(e => e.product_id === product.id && e.kind === "adjust")!.id; }
+    else if (product.quantity === null) throw new DomainError("unknown_stock", `「${product.name}」の現在量を確認してから食事を確定してください`);
+    movement(life, product, delta, direction === -1 ? "consume" : "reverse", meal.id, now, undefined, { quantity: c.quantity, ...(observation_id ? { observation_id } : {}) });
+  }
+}
+function stockDependency(product: Product) { return new DomainError("stock_dependency", `「${product.name}」は後から現在量を確認しています。「確認済み在庫を保って訂正」を選ぶと現在量を変えずに訂正できます`, 409); }
+function laterObservation(life: Lifestyle, product: Product, ref: string) {
+  const events = life.stock_events.filter(e => e.product_id === product.id);
+  const last = events.findLastIndex(e => e.ref === ref && (e.kind === "consume" || e.kind === "purchase"));
+  if (last < 0) throw new DomainError("stock_dependency", "入出庫の履歴がありません", 409);
+  return Boolean(events[last].observation_id) || (events[last].delta !== 0 && events.slice(last + 1).some(e => e.kind === "adjust"));
+}
+export function applyLifestyle(state: AppState, command: ValidatedCommand, now: Date): CommandResult | null {
+  if (!/^(meal|product|expense|shopping|budget)\./.test(command.kind)) return null;
+  if (state.revision !== command.expected_version) throw new DomainError("version_conflict", "最新の記録を取得し、変更を確認してください", 409);
+  const life = ensureLifestyle(state), result: CommandResult = { revision: state.revision };
+  switch (command.kind) {
+    case "meal.save": {
+      const { id, preserve_observed_stock: preserve = false, ...fields } = command.payload;
+      const previous = id ? find(life.meals, id) : null;
+      if (fields.status === "eaten") actualDate(fields.date, state, now);
+      for (const c of fields.consumption) find(life.products, c.product_id);
+      const unchangedConsumption = previous?.status === "eaten" && fields.status === "eaten" &&
+        previous.consumption.length === fields.consumption.length && previous.consumption.every(c => fields.consumption.some(n => n.product_id === c.product_id && n.quantity === c.quantity));
+      const anchored = new Set<string>();
+      if (previous?.status === "eaten" && !unchangedConsumption) {
+        for (const c of previous.consumption) if (preserve && laterObservation(life, find(life.products, c.product_id), previous.id)) anchored.add(c.product_id);
+        consume(life, previous, 1, now, preserve);
+      }
+      const meal: Meal = { ...fields, id: id ?? randomUUID(), version: (previous?.version ?? 0) + 1 };
+      if (meal.status === "eaten" && !unchangedConsumption) consume(life, meal, -1, now, preserve, anchored);
+      if (previous) Object.assign(previous, meal); else life.meals.push(meal);
+      result.id = meal.id; break;
+    }
+    case "meal.confirm": case "meal.revert": case "meal.delete": {
+      const meal = find(life.meals, command.payload.id);
+      if (command.kind === "meal.confirm") {
+        if (meal.status !== "planned") throw new DomainError("invalid_transition", "この食事は記録済みです", 409);
+        actualDate(meal.date, state, now); consume(life, meal, -1, now); meal.status = "eaten";
+      } else {
+        if (command.kind === "meal.revert" && meal.status !== "eaten") throw new DomainError("invalid_transition", "食事実績だけを予定に戻せます", 409);
+        if (meal.status === "eaten") consume(life, meal, 1, now, command.payload.preserve_observed_stock);
+        meal.status = "planned";
+        if (command.kind === "meal.delete") { life.meals = life.meals.filter(m => m.id !== meal.id); state.deleted_ids.push(meal.id); }
+      }
+      meal.version++; result.id = meal.id; break;
+    }
+    case "product.save": {
+      const { id, observe_stock, ...fields } = command.payload;
+      if (id) {
+        const product = find(life.products, id);
+        if (product.unit !== fields.unit && (life.meals.some(m => m.consumption.some(c => c.product_id === id)) || life.shopping.some(s => s.product_id === id)))
+          throw new DomainError("unit_conflict", "食事や買い物で使った単位は変更できません。別の商品として追加してください", 409);
+        const delta = product.quantity === null || fields.quantity === null ? null : round(fields.quantity - product.quantity);
+        if (observe_stock || product.quantity !== fields.quantity || product.unit !== fields.unit) movement(life, product, delta, "adjust", null, now, fields.quantity);
+        else product.version++;
+        Object.assign(product, fields);
+        result.id = id;
+      } else {
+        const product: Product = { ...fields, id: randomUUID(), version: 0, confirmed_at: now.toISOString() };
+        life.products.push(product); movement(life, product, null, "adjust", null, now, fields.quantity); result.id = product.id;
+      }
+      break;
+    }
+    case "product.discard": {
+      const product = find(life.products, command.payload.id);
+      if (product.quantity === null) throw new DomainError("unknown_stock", "現在の在庫量を確認してください");
+      movement(life, product, -command.payload.quantity, "discard", null, now); result.id = product.id; break;
+    }
+    case "expense.save": {
+      const { id, ...fields } = command.payload;
+      if (fields.status === "paid") actualDate(fields.date, state, now);
+      if (id) {
+        const expense = find(life.expenses, id);
+        if (expense.shopping_id && fields.status !== "paid") throw new DomainError("purchase_link", "購入済みの支出は買い物画面から取り消してください", 409);
+        Object.assign(expense, fields); expense.version++; result.id = id;
+      } else { const expense = { ...fields, id: randomUUID(), version: 1, shopping_id: null }; life.expenses.push(expense); result.id = expense.id; }
+      break;
+    }
+    case "expense.pay": case "expense.delete": {
+      const expense = find(life.expenses, command.payload.id);
+      if (expense.shopping_id) throw new DomainError("purchase_link", "購入済みの支出は買い物画面から取り消してください", 409);
+      if (command.kind === "expense.pay") {
+        if (expense.status !== "planned") throw new DomainError("invalid_transition", "支払済みです", 409);
+        actualDate(expense.date, state, now); expense.status = "paid"; expense.version++;
+      } else { life.expenses = life.expenses.filter(e => e.id !== expense.id); state.deleted_ids.push(expense.id); }
+      result.id = expense.id; break;
+    }
+    case "shopping.add": {
+      find(life.products, command.payload.product_id);
+      if (life.shopping.some(s => s.product_id === command.payload.product_id && s.status === "needed")) throw new DomainError("duplicate_item", "この商品は買い物リストにあります", 409);
+      const item = { ...command.payload, id: randomUUID(), version: 1, status: "needed" as const, expense_id: null };
+      life.shopping.push(item); result.id = item.id; break;
+    }
+    case "shopping.purchase": {
+      const item = find(life.shopping, command.payload.id);
+      if (item.status !== "needed") throw new DomainError("invalid_transition", "購入済みです", 409);
+      actualDate(command.payload.date, state, now);
+      const product = find(life.products, item.product_id), { date, amount, category, store } = command.payload;
+      const expense = { id: randomUUID(), version: 1, title: product.name, date, amount, category, store, status: "paid" as const, shopping_id: item.id };
+      movement(life, product, item.quantity, "purchase", item.id, now);
+      life.expenses.push(expense); item.status = "purchased"; item.expense_id = expense.id; item.version++; result.id = item.id; break;
+    }
+    case "shopping.revert": case "shopping.delete": {
+      const item = find(life.shopping, command.payload.id);
+      if (command.kind === "shopping.revert") {
+        if (item.status !== "purchased") throw new DomainError("invalid_transition", "購入済みだけを取り消せます", 409);
+        if (life.shopping.some(s => s.product_id === item.product_id && s.status === "needed")) throw new DomainError("purchase_dependency", "同じ商品の新しい買い物予定を先に削除してください", 409);
+        const product = find(life.products, item.product_id);
+        const hasObservation = laterObservation(life, product, item.id);
+        if (hasObservation && !command.payload.preserve_observed_stock) throw stockDependency(product);
+        const observation_id = hasObservation ? life.stock_events.findLast(e => e.product_id === product.id && e.kind === "adjust")!.id : undefined;
+        movement(life, product, hasObservation ? 0 : -item.quantity, "reverse", item.id, now, undefined, observation_id ? { observation_id } : {});
+        life.expenses = life.expenses.filter(e => e.id !== item.expense_id); state.deleted_ids.push(item.expense_id!);
+        item.expense_id = null; item.status = "needed"; item.version++;
+      } else {
+        if (item.status !== "needed") throw new DomainError("purchase_link", "先に購入を取り消してください", 409);
+        life.shopping = life.shopping.filter(s => s.id !== item.id); state.deleted_ids.push(item.id);
+      }
+      result.id = item.id; break;
+    }
+    case "budget.save": life.budgets = [...life.budgets.filter(b => b.month !== command.payload.month), command.payload]; break;
+  }
+  return result;
+}
+
+/** Validate portable cross-domain links, including history-derived stock balances. */
+export function validateLifestyle(life: Lifestyle) {
+  const fail = () => { throw new DomainError("invalid_backup", "食事・在庫・支出の関連または数量が不正です"); };
+  const ids = [...life.meals, ...life.products, ...life.expenses, ...life.shopping, ...life.stock_events].map(i => i.id);
+  if (new Set(ids).size !== ids.length || new Set(life.budgets.map(b => b.month)).size !== life.budgets.length) fail();
+  const products = new Map(life.products.map(p => [p.id, p]));
+  for (const meal of life.meals) if (meal.consumption.some(c => !products.has(c.product_id))) fail();
+  const needed = new Set<string>();
+  for (const item of life.shopping) {
+    if (!products.has(item.product_id)) fail();
+    if (item.status === "needed") { if (item.expense_id || needed.has(item.product_id)) fail(); needed.add(item.product_id); }
+    else if (!life.expenses.some(e => e.id === item.expense_id && e.shopping_id === item.id && e.status === "paid")) fail();
+  }
+  for (const expense of life.expenses) if (expense.shopping_id && !life.shopping.some(s => s.id === expense.shopping_id && s.expense_id === expense.id && s.status === "purchased")) fail();
+  const balances = new Map<string, number | null>();
+  const activeMovements = new Map<string, StockEvent>();
+  const observations = new Map<string, StockEvent>();
+  const eventOrder = new Map(life.stock_events.map((e, i) => [e.id, i]));
+  for (const event of life.stock_events) {
+    if (!products.has(event.product_id)) fail();
+    if (event.observation_id) {
+      const anchor = observations.get(event.observation_id);
+      if (!anchor || anchor.product_id !== event.product_id || event.delta !== 0 || !["consume", "reverse"].includes(event.kind)) fail();
+    }
+    const key = `${event.ref}:${event.product_id}`;
+    if (event.kind === "adjust") {
+      if (event.ref || event.observation_id) fail();
+      observations.set(event.id, event);
+    } else if (event.kind === "discard") {
+      if (event.ref || event.delta === null || event.delta >= 0 || event.observation_id) fail();
+    } else if (event.kind === "consume" || event.kind === "purchase") {
+      if (!event.ref || event.delta === null || activeMovements.has(key)) fail();
+      if (event.kind === "consume" && (event.observation_id ? !event.quantity : event.delta! >= 0 || (event.quantity !== undefined && event.quantity !== -event.delta!))) fail();
+      if (event.kind === "purchase" && (event.delta! <= 0 || event.observation_id)) fail();
+      activeMovements.set(key, event);
+    } else if (event.kind === "reverse") {
+      const original = activeMovements.get(key);
+      if (!event.ref || !original || original.delta === null || (!event.observation_id && event.delta !== -original.delta)) fail();
+      if (event.observation_id && original && eventOrder.get(event.observation_id)! <= eventOrder.get(original.id)!) fail();
+      activeMovements.delete(key);
+    }
+    if (event.kind !== "adjust") {
+      if (!balances.has(event.product_id) || event.delta === null) fail();
+      const previous = balances.get(event.product_id);
+      if ((previous === null ? null : round(previous! + event.delta!)) !== event.balance) fail();
+    }
+    balances.set(event.product_id, event.balance);
+  }
+  for (const product of life.products) if (!balances.has(product.id) || balances.get(product.id) !== product.quantity) fail();
+  for (const meal of life.meals) if (meal.status === "eaten") for (const c of meal.consumption) {
+    const event = activeMovements.get(`${meal.id}:${c.product_id}`);
+    if (!event || event.kind !== "consume" || (event.quantity ?? -event.delta!) !== c.quantity) fail();
+  }
+  for (const item of life.shopping) if (item.status === "purchased") {
+    const event = activeMovements.get(`${item.id}:${item.product_id}`);
+    if (!event || event.kind !== "purchase" || event.delta !== item.quantity) fail();
+  }
+  for (const event of activeMovements.values()) {
+    if (event.kind === "consume" && !life.meals.some(m => m.id === event.ref && m.status === "eaten" && m.consumption.some(c => c.product_id === event.product_id))) fail();
+    if (event.kind === "purchase" && !life.shopping.some(s => s.id === event.ref && s.status === "purchased" && s.product_id === event.product_id)) fail();
+  }
+}
+
+export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>) {
+  const removedRefs = new Set(life.meals.filter(m => deleted.has(m.id)).map(m => m.id));
+  for (const s of life.shopping) if (deleted.has(s.id) || (s.expense_id && deleted.has(s.expense_id))) removedRefs.add(s.id);
+  life.meals = life.meals.filter(m => !deleted.has(m.id));
+  life.expenses = life.expenses.filter(e => !deleted.has(e.id));
+  life.shopping = life.shopping.filter(s => !deleted.has(s.id));
+  for (const s of life.shopping) if (s.expense_id && !life.expenses.some(e => e.id === s.expense_id)) { s.expense_id = null; s.status = "needed"; s.version++; }
+  life.expenses = life.expenses.filter(e => !e.shopping_id || life.shopping.some(s => s.id === e.shopping_id));
+  // A tombstoned actual must not leave its inventory effect behind. Replay the
+  // remaining movements, respecting later absolute observations as new anchors.
+  life.stock_events = life.stock_events.filter(e => !e.ref || !removedRefs.has(e.ref));
+  const balances = new Map<string, number | null>();
+  for (const event of life.stock_events) {
+    const before = balances.get(event.product_id);
+    if (event.kind === "adjust") {
+      event.delta = before == null || event.balance === null ? null : round(event.balance - before);
+    } else {
+      if (before === undefined || event.delta === null) throw new DomainError("invalid_backup", "取消済みの入出庫を整合させられません");
+      event.balance = before === null ? null : round(before + event.delta);
+      if (event.balance !== null && (event.balance < 0 || event.balance > 1_000_000))
+        throw new DomainError("invalid_backup", "取消済みの入出庫に後続の消費があります。新しいバックアップを選んでください");
+    }
+    balances.set(event.product_id, event.balance);
+  }
+  for (const product of life.products) {
+    const balance = balances.get(product.id);
+    if (balance === undefined) throw new DomainError("invalid_backup", "在庫の確認履歴がありません");
+    if (product.quantity !== balance) { product.quantity = balance; product.version++; }
+  }
+  validateLifestyle(life);
+}
