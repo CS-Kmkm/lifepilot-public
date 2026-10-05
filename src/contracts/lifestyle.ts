@@ -1,3 +1,4 @@
+import type { MealTemplate, PlanningPreferences, MealTradeoff, ReplenishmentRule, MealProposal, MealPreparation, TemplateSnapshot } from "./meal-planning";
 export const mealSources = { home: "自炊", restaurant: "外食", convenience: "便利食品", other: "その他" } as const;
 export const mealSlots = { breakfast: "朝食", lunch: "昼食", dinner: "夕食", snack: "間食" } as const;
 export const expenseCategories = { groceries: "自炊食材", dining: "外食", convenience: "便利食品", household: "日用品", transport: "交通", housing: "住居・光熱", leisure: "趣味・娯楽", other: "その他" } as const;
@@ -5,7 +6,7 @@ export interface Nutrition { kcal: number | null; protein_g: number | null; vege
 export interface NutritionTargets { kcal: number | null; protein_g: number | null; vegetable_g: number | null; fat_g: number | null; carbohydrate_g: number | null; }
 export const emptyNutritionTargets = (): NutritionTargets => ({ kcal: null, protein_g: null, vegetable_g: null, fat_g: null, carbohydrate_g: null });
 export interface Consumption { product_id: string; quantity: number; }
-export interface Meal { id: string; version: number; date: string; slot: keyof typeof mealSlots; title: string; source: keyof typeof mealSources; status: "planned" | "eaten"; nutrition: Nutrition; tags: string[]; consumption: Consumption[]; expense_id?: string | null; }
+export interface Meal { template_id?: string | null; template_snapshot?: TemplateSnapshot | null; servings?: number; preparation_id?: string | null; demand_id?: string | null; serving_context?: "unknown" | "packed" | "home" | "out"; id: string; version: number; date: string; slot: keyof typeof mealSlots; title: string; source: keyof typeof mealSources; status: "planned" | "eaten"; nutrition: Nutrition; tags: string[]; consumption: Consumption[]; expense_id?: string | null; }
 export const stockLevels = { unknown: "不明", enough: "十分", low: "少ない", none: "なし（段階）" } as const;
 export type StockLevel = keyof typeof stockLevels;
 export interface Product { id: string; version: number; name: string; unit: string; quantity: number | null; expiry: string | null; threshold: number; confirmed_at: string; kind?: "ingredient" | "prepared"; quantity_level?: StockLevel; expiry_uncertain?: boolean; usage_state?: "active" | "retired"; }
@@ -14,7 +15,7 @@ export interface StockEvent { id: string; product_id: string; at: string; kind: 
 export interface Expense { id: string; version: number; date: string; title: string; amount: number; category: keyof typeof expenseCategories; store: string; status: "planned" | "paid"; shopping_id: string | null; meal_id?: string | null; }
 export interface ShoppingItem { id: string; version: number; product_id: string; quantity: number; status: "needed" | "purchased"; expense_id: string | null; }
 export interface Budget { month: string; total: number | null; food: number | null; }
-export interface Lifestyle { meals: Meal[]; products: Product[]; stock_events: StockEvent[]; expenses: Expense[]; shopping: ShoppingItem[]; budgets: Budget[]; nutrition_targets?: NutritionTargets; cooking?: Cooking[]; }
+export interface Lifestyle { meal_templates?: MealTemplate[]; meal_preferences?: PlanningPreferences | null; meal_tradeoffs?: MealTradeoff[]; replenishment_rules?: ReplenishmentRule[]; meal_proposals?: MealProposal[]; meal_preparations?: MealPreparation[]; meals: Meal[]; products: Product[]; stock_events: StockEvent[]; expenses: Expense[]; shopping: ShoppingItem[]; budgets: Budget[]; nutrition_targets?: NutritionTargets; cooking?: Cooking[]; }
 export function emptyLifestyle(): Lifestyle { return { meals: [], products: [], stock_events: [], expenses: [], shopping: [], budgets: [], nutrition_targets: emptyNutritionTargets(), cooking: [] }; }
 export const stockDescription = (p: Product) => p.quantity === null ? stockLevels[p.quantity_level ?? "unknown"] : `${p.quantity}${p.unit}`;
 export const isActiveProduct = (p: Product) => p.usage_state !== "retired";

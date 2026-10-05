@@ -1,3 +1,4 @@
+import { normalizeMealPlanning, applyMealPlanning, guardMealPlanning, afterManualMealChange, validateMealPlanning, applyMealPlanningTombstones } from "./meal-planning";
 import { randomUUID } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
 import { emptyLifestyle, emptyNutritionTargets, isActiveProduct, productImpacts, type Cooking, type Lifestyle, type Meal, type Product, type StockEvent, type StockLevel } from "../../contracts/lifestyle";
@@ -22,6 +23,7 @@ export function normalizeNutrition(life: Lifestyle) {
   for (const meal of life.meals) { meal.nutrition.fat_g ??= null; meal.nutrition.carbohydrate_g ??= null; }
 }
 export function normalizeInventory(life: Lifestyle) {
+  normalizeMealPlanning(life);
   life.cooking ??= [];
   for (const p of life.products) { p.kind ??= "ingredient"; p.quantity_level ??= "unknown"; p.expiry_uncertain = p.expiry === null || (p.expiry_uncertain ?? false); p.usage_state ??= "active"; }
 }
@@ -116,7 +118,7 @@ function reverseProduction(life: Lifestyle, preparation: Cooking, now: Date, pre
   movement(life, product, observed ? 0 : -prior.delta!, "reverse", preparation.id, now, undefined, observation_id ? { observation_id } : {});
   return observed;
 }
-export function applyLifestyle(state: AppState, command: ValidatedCommand, now: Date): CommandResult | null {
+export function applyLifestyle(state: AppState, command: ValidatedCommand, now: Date, internal = false): CommandResult | null {
   if (!isLifestyleCommand(command.kind)) return null;
   const life = ensureLifestyle(state), result: CommandResult = { revision: state.revision };
   // Edits are judged against the records the client saw. Stock balances and links span these records,
@@ -128,6 +130,9 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
   if (command.expected_version === undefined || command.expected_version > state.revision
     || command.expected_version < state.data_reset_revision! || (!creates && command.expected_version < state.lifestyle_revision!))
     throw new DomainError("version_conflict", "最新の記録を取得し、変更を確認してください", 409);
+  const planning = applyMealPlanning(state, command, now, cmd => applyLifestyle(state, cmd, now, true)!);
+  if (planning) return planning;
+  guardMealPlanning(life, command);
   switch (command.kind) {
     case "cooking.save": {
       const { id, output, preserve_observed_stock: preserve = false, ...fields } = command.payload;
@@ -187,7 +192,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
         for (const c of previous.consumption) if (preserve && laterObservation(life, find(life.products, c.product_id), previous.id)) anchored.add(c.product_id);
         consume(life, previous, 1, now, preserve);
       }
-      const meal: Meal = { ...fields, nutrition: { ...fields.nutrition,
+      const meal: Meal = { ...(previous ? { template_id: previous.template_id, template_snapshot: previous.template_snapshot, servings: previous.servings, preparation_id: previous.preparation_id, demand_id: previous.demand_id } : {}), ...fields, ...(fields.serving_context === undefined && previous?.serving_context !== undefined ? { serving_context: previous.serving_context } : {}), nutrition: { ...fields.nutrition,
         fat_g: fields.nutrition.fat_g === undefined ? previous?.nutrition.fat_g ?? null : fields.nutrition.fat_g,
         carbohydrate_g: fields.nutrition.carbohydrate_g === undefined ? previous?.nutrition.carbohydrate_g ?? null : fields.nutrition.carbohydrate_g },
         id: id ?? randomUUID(), version: (previous?.version ?? 0) + 1, expense_id: previous?.expense_id ?? null };
@@ -340,11 +345,13 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
     case "budget.save": life.budgets = [...life.budgets.filter(b => b.month !== command.payload.month), command.payload]; break;
     case "nutrition.targets.save": life.nutrition_targets = command.payload; break;
   }
+  if (!internal) { afterManualMealChange(life, state.deleted_ids); validateMealPlanning(life); }
   return result;
 }
 
 /** Validate portable cross-domain links, including history-derived stock balances. */
 export function validateLifestyle(life: Lifestyle) {
+  validateMealPlanning(life);
   const fail = () => { throw new DomainError("invalid_backup", "食事・在庫・支出の関連または数量が不正です"); };
   const cooking = life.cooking ?? [];
   const ids = [...life.meals, ...life.products, ...life.expenses, ...life.shopping, ...life.stock_events, ...cooking].map(i => i.id);
@@ -533,5 +540,6 @@ export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>, 
     if (balance === undefined) throw new DomainError("invalid_backup", "在庫の確認履歴がありません");
     if (product.quantity !== balance || product.quantity_level !== level) { product.quantity = balance; product.quantity_level = level; product.version++; }
   }
+  applyMealPlanningTombstones(life, deleted);
   validateLifestyle(life);
 }

@@ -7,6 +7,8 @@ export function resolveWindows(state: AppState, date: string): TimeWindow[] {
   const override = state.day_overrides.find(value => value.date === date);
   return (override ? override.windows : state.weekly_template.weekdays[String(weekday(date))] ?? []).map(window => ({...window}));
 }
+import { resolveWorkday, workdayLabel, workdayMismatch } from "./workdays";
+
 type Interval = {start: number; end: number};
 const overlaps = (a: Interval, b: Interval) => Math.max(a.start, b.start) < Math.min(a.end, b.end);
 function subtract(interval: Interval, occupied: Interval[]): Interval[] {
@@ -16,7 +18,8 @@ function subtract(interval: Interval, occupied: Interval[]): Interval[] {
 }
 export function createPlacements(state: AppState, date: string, now: Date): {placements: Placement[]; reasons: string[]} {
   dateEpoch(date);
-  const reasons: string[] = [];
+  const context = resolveWorkday(state, date);
+  const reasons: string[] = [`勤務・昼食: ${workdayLabel(context)}。利用可能枠は本人の設定を使用します。`];
   const placements: Placement[] = [];
   if (date < localDate(now, state.timezone)) return {placements, reasons: ["過去の日付への配置は手動で確認してください。"]};
   let windows: Interval[];
@@ -45,6 +48,7 @@ export function createPlacements(state: AppState, date: string, now: Date): {pla
   }
   const candidates = state.tasks.filter(task => isEligibleTask(state, task) && !task.planned_start && (!actionDate(task, state.timezone) || actionDate(task, state.timezone)! <= date)).sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
   for (const task of candidates) {
+    if (workdayMismatch(task, context)) { reasons.push(`${task.title}: 勤務・昼食・調達方法の指定条件が一致しないため未配置です。設定または延期先を確認してください。`); continue; }
     if (task.duration_minutes === null || task.preparation_minutes === null) {
       reasons.push(`${task.title}: 所要時間と準備時間を確認してください。`);
       continue;
