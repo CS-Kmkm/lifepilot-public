@@ -6,13 +6,20 @@ export interface NutritionTargets { kcal: number | null; protein_g: number | nul
 export const emptyNutritionTargets = (): NutritionTargets => ({ kcal: null, protein_g: null, vegetable_g: null, fat_g: null, carbohydrate_g: null });
 export interface Consumption { product_id: string; quantity: number; }
 export interface Meal { serving_context?: "unknown" | "packed" | "home" | "out"; id: string; version: number; date: string; slot: keyof typeof mealSlots; title: string; source: keyof typeof mealSources; status: "planned" | "eaten"; nutrition: Nutrition; tags: string[]; consumption: Consumption[]; expense_id?: string | null; }
-export interface Product { id: string; version: number; name: string; unit: string; quantity: number | null; expiry: string | null; threshold: number; confirmed_at: string; }
-export interface StockEvent { id: string; product_id: string; at: string; kind: "adjust" | "purchase" | "consume" | "reverse" | "discard"; delta: number | null; balance: number | null; ref: string | null; quantity?: number; observation_id?: string; }
+export const stockLevels = { unknown: "不明", enough: "十分", low: "少ない", none: "なし（段階）" } as const;
+export type StockLevel = keyof typeof stockLevels;
+export interface Product { id: string; version: number; name: string; unit: string; quantity: number | null; expiry: string | null; threshold: number; confirmed_at: string; kind?: "ingredient" | "prepared"; quantity_level?: StockLevel; expiry_uncertain?: boolean; }
+export interface Cooking { id: string; version: number; date: string; title: string; consumption: Consumption[]; output_id: string; quantity: number; }
+export interface StockEvent { id: string; product_id: string; at: string; kind: "adjust" | "purchase" | "consume" | "produce" | "reverse" | "discard" | "discard_reverse"; delta: number | null; balance: number | null; ref: string | null; quantity?: number; observation_id?: string; quantity_level?: StockLevel; unit?: string; context?: "cooking" | "meal"; correction_origin?: "restore_deleted_cooking"; }
 export interface Expense { id: string; version: number; date: string; title: string; amount: number; category: keyof typeof expenseCategories; store: string; status: "planned" | "paid"; shopping_id: string | null; meal_id?: string | null; }
 export interface ShoppingItem { id: string; version: number; product_id: string; quantity: number; status: "needed" | "purchased"; expense_id: string | null; }
 export interface Budget { month: string; total: number | null; food: number | null; }
-export interface Lifestyle { meals: Meal[]; products: Product[]; stock_events: StockEvent[]; expenses: Expense[]; shopping: ShoppingItem[]; budgets: Budget[]; nutrition_targets?: NutritionTargets; }
-export function emptyLifestyle(): Lifestyle { return { meals: [], products: [], stock_events: [], expenses: [], shopping: [], budgets: [], nutrition_targets: emptyNutritionTargets() }; }
+export interface Lifestyle { meals: Meal[]; products: Product[]; stock_events: StockEvent[]; expenses: Expense[]; shopping: ShoppingItem[]; budgets: Budget[]; nutrition_targets?: NutritionTargets; cooking?: Cooking[]; }
+export function emptyLifestyle(): Lifestyle { return { meals: [], products: [], stock_events: [], expenses: [], shopping: [], budgets: [], nutrition_targets: emptyNutritionTargets(), cooking: [] }; }
+export const stockDescription = (p: Product) => p.quantity === null ? stockLevels[p.quantity_level ?? "unknown"] : `${p.quantity}${p.unit}`;
+export const needsReplenishment = (p: Product) => p.kind !== "prepared" && (p.quantity !== null ? p.quantity <= p.threshold : p.quantity_level === "low" || p.quantity_level === "none");
+export const hasStock = (p: Product) => p.quantity !== 0 && (p.quantity !== null || p.quantity_level !== "none");
+export const needsStockCheck = (p: Product) => p.quantity === null && (p.quantity_level ?? "unknown") === "unknown";
 export const isFood = (category: string) => ["groceries", "dining", "convenience"].includes(category);
 export function spending(life: Lifestyle, month: string) {
   const paid = life.expenses.filter(e => e.status === "paid" && e.date.startsWith(`${month}-`));
