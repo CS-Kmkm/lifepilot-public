@@ -178,7 +178,9 @@ export function guardMealPlanning(l: Lifestyle, command: ValidatedCommand) {
   }
   if (command.kind === "product.save" && command.payload.id) {
     const p = l.products.find(p => p.id === command.payload.id);
-    if (p && p.unit !== command.payload.unit && (l.meal_templates?.some(t => t.ingredients?.some(i => i.product_id === p.id)) || l.replenishment_rules?.some(r => r.product_id === p.id))) fail(`「${p.name}」は定番・補充規則が現在単位を参照しています。先に参照を訂正してください`);
+    if (p && p.unit !== command.payload.unit && (l.meal_templates?.some(t => t.ingredients?.some(i => i.product_id === p.id)) || l.replenishment_rules?.some(r => r.product_id === p.id)
+      || l.meal_preparations?.some(r => r.consumption.some(i => i.product_id === p.id)) || l.meals.some(m => m.template_id && m.template_snapshot?.ingredients?.some(i => i.product_id === p.id))))
+      fail(`「${p.name}」は定番・補充規則・調理予定・食事の定番記録が現在単位を参照しています。先に参照を訂正してください`);
   }
   if (command.kind === "cooking.delete" || command.kind === "cooking.save" && command.payload.id) {
     const p = l.meal_preparations?.find(p => p.cooking_id === command.payload.id);

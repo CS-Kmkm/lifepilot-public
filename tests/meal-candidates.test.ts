@@ -154,6 +154,13 @@ describe("owner-confirmed meal candidates and replenishment on SQL",()=>{
   await f.send("meal.confirm",{ id:m.id });await f.send("meal.template.delete",{ id:t.id });
   const l=await f.life();expect(l.meal_templates).toEqual([]);expect(l.meals[0]).toMatchObject({ id:m.id,status:"eaten",template_id:null,template_snapshot:null,demand_id:null });
  },30000);
+ it("refuses a product unit change while an adopted meal snapshot still records the old unit",async()=>{
+  const f=fixture(),raw=await f.send("product.save",product),t=await f.send("meal.template.save",{ ...template,ingredients:[{ product_id:raw.id,quantity:null,unit:"g" }] }),d=demand();
+  await f.send("meal.preferences.save",{ ...preferences,demands:[d] });const p=await f.send("meal.proposal.create",{ start:date,end:date });
+  await f.send("meal.proposal.adopt",{ id:p.id,template_id:t.id,demand_ids:[d.id],confirm_unknowns:true,batch:null });await f.send("meal.template.save",{ ...template,id:t.id,ingredients:[] });
+  await expect(f.send("product.save",{ ...product,id:raw.id,unit:"kg" })).rejects.toMatchObject({ code:"meal_planning_conflict",message:expect.stringContaining("食事の定番記録") });
+  await f.send("meal.template.unlink",{ id:(await f.life()).meals[0].id });await f.send("product.save",{ ...product,id:raw.id,unit:"kg" });expect((await f.life()).products[0].unit).toBe("kg");
+ },30000);
  it("strict lifecycle verifies old hashes before normalization, restores links, purges deleted template snapshots and clears",async()=>{
   const f=fixture(),t=await f.send("meal.template.save",template),d=demand();await f.send("meal.preferences.save",{ ...preferences,demands:[d] });const p=await f.send("meal.proposal.create",{ start:date,end:date });await f.send("meal.proposal.adopt",{ id:p.id,template_id:t.id,demand_ids:[d.id],confirm_unknowns:false,batch:null });
   const old=await service.exportData(f.owner,now);await expect(f.send("meal.template.delete",{ id:t.id })).rejects.toMatchObject({ code:"meal_planning_conflict" });
