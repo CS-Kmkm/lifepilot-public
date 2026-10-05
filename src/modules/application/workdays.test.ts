@@ -24,7 +24,7 @@ describe("workdays in owner SQL transactions", () => {
     expect((await store.read("owner")).tasks[0].workday_condition).toEqual(condition);
     await service.execute("owner", command("workday.lunch.plan", { date: "2026-10-05", title: "packed lunch" }, 4), now);
     const state = await store.read("owner"), meal = state.lifestyle.meals[0];
-    const { id: _id, version: _version, expense_id: _expenseId, serving_context: _context, ...legacyFields } = meal;
+    const { id: _id, version: _version, expense_id: _expenseId, payment_plan_id: _paymentPlanId, serving_context: _context, ...legacyFields } = meal;
     await service.execute("owner", command("meal.save", { id: meal.id, ...legacyFields, title: "edited from legacy client" }, 5), now);
     expect((await store.read("owner")).lifestyle.meals[0].serving_context).toBe("packed");
     const bundle = await service.exportData("owner", now);
