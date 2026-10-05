@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
-import { emptyLifestyle, emptyNutritionTargets, type Cooking, type Lifestyle, type Meal, type Product, type StockEvent } from "../../contracts/lifestyle";
+import { emptyLifestyle, emptyNutritionTargets, type Cooking, type Lifestyle, type Meal, type Product, type StockEvent, type StockLevel } from "../../contracts/lifestyle";
 import { localDate } from "../rules";
 import type { ValidatedCommand } from "./commands";
 
@@ -23,7 +23,7 @@ export function normalizeNutrition(life: Lifestyle) {
 }
 export function normalizeInventory(life: Lifestyle) {
   life.cooking ??= [];
-  for (const p of life.products) { p.kind ??= "ingredient"; p.quantity_level ??= "unknown"; p.expiry_uncertain ??= p.expiry === null; }
+  for (const p of life.products) { p.kind ??= "ingredient"; p.quantity_level ??= "unknown"; p.expiry_uncertain = p.expiry === null || (p.expiry_uncertain ?? false); }
 }
 export const isLifestyleCommand = (kind: string) => /^(meal|product|expense|shopping|budget|nutrition|cooking)\./.test(kind);
 const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -48,12 +48,15 @@ function syncMealExpense(state: AppState, meal: Meal, now: Date, remove = false)
     expense.status = meal.status === "eaten" ? "paid" : "planned"; expense.version++;
   }
 }
+/** A movement loses coarse information; stock-neutral corrections preserve the current fact. */
+export function stockLevelAfter(previous: StockLevel, event: Pick<StockEvent, "kind" | "delta" | "balance" | "quantity_level">): StockLevel {
+  return event.kind === "adjust" ? event.balance === null ? event.quantity_level ?? "unknown" : "unknown" : event.delta === 0 ? previous : "unknown";
+}
 function movement(life: Lifestyle, product: Product, delta: number | null, kind: StockEvent["kind"], ref: string | null, now: Date, balance?: number | null, evidence: Pick<StockEvent, "quantity" | "observation_id" | "quantity_level" | "context"> = {}) {
   const next = balance !== undefined ? balance : product.quantity === null || delta === null ? null : round(product.quantity + delta);
   if (next !== null && (next < 0 || next > 1_000_000)) throw new DomainError("stock_conflict", `「${product.name}」の在庫量を確認してください`, 409);
   product.quantity = next; product.version++;
-  if (kind === "adjust") product.quantity_level = next === null ? evidence.quantity_level ?? "unknown" : "unknown";
-  else if (delta !== 0) product.quantity_level = "unknown";
+  product.quantity_level = stockLevelAfter(product.quantity_level ?? "unknown", { kind, delta, balance: next, quantity_level: evidence.quantity_level });
   if (delta !== 0 || balance !== undefined) product.confirmed_at = now.toISOString();
   life.stock_events.push({ id: randomUUID(), product_id: product.id, at: now.toISOString(), kind, delta, balance: next, ref, ...evidence, quantity_level: product.quantity_level, unit: product.unit });
 }
@@ -224,10 +227,10 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
         if (fields.quantity !== null && quantity_level !== "unknown") throw new DomainError("invalid_input", "数量と段階量を同時に指定できません");
         if (observe_stock || product.quantity !== fields.quantity || product.unit !== fields.unit || product.quantity_level !== quantity_level) movement(life, product, delta, "adjust", null, now, fields.quantity, { quantity_level });
         else product.version++;
-        Object.assign(product, fields, { quantity_level, expiry_uncertain: fields.expiry_uncertain ?? (fields.expiry === product.expiry ? product.expiry_uncertain : fields.expiry === null) });
+        Object.assign(product, fields, { quantity_level, expiry_uncertain: fields.expiry === null || (fields.expiry_uncertain ?? (fields.expiry === product.expiry ? product.expiry_uncertain : false)) });
         result.id = id;
       } else {
-        const product: Product = { ...fields, id: randomUUID(), version: 0, kind: "ingredient", expiry_uncertain: fields.expiry_uncertain ?? fields.expiry === null, confirmed_at: now.toISOString() };
+        const product: Product = { ...fields, id: randomUUID(), version: 0, kind: "ingredient", expiry_uncertain: fields.expiry === null || (fields.expiry_uncertain ?? false), confirmed_at: now.toISOString() };
         life.products.push(product); movement(life, product, null, "adjust", null, now, fields.quantity, { quantity_level: fields.quantity_level }); result.id = product.id;
       }
       break;
@@ -318,6 +321,11 @@ export function validateLifestyle(life: Lifestyle) {
   const ids = [...life.meals, ...life.products, ...life.expenses, ...life.shopping, ...life.stock_events, ...cooking].map(i => i.id);
   if (new Set(ids).size !== ids.length || new Set(life.budgets.map(b => b.month)).size !== life.budgets.length) fail();
   const products = new Map(life.products.map(p => [p.id, p]));
+  const meals = new Map(life.meals.map(m => [m.id, m]));
+  const expenses = new Map(life.expenses.map(e => [e.id, e]));
+  const shopping = new Map(life.shopping.map(item => [item.id, item]));
+  const preparations = new Map(cooking.map(p => [p.id, p]));
+  const byOutput = new Map(cooking.map(p => [p.output_id, p]));
   const outputs = new Set<string>();
   for (const preparation of cooking) {
     if (outputs.has(preparation.output_id) || products.get(preparation.output_id)?.kind !== "prepared" || preparation.consumption.some(c => !products.has(c.product_id) || products.get(c.product_id)?.kind === "prepared")) fail();
@@ -326,31 +334,36 @@ export function validateLifestyle(life: Lifestyle) {
   for (const p of life.products) if (p.kind === "prepared" && !outputs.has(p.id)) fail();
   const linked = new Set<string>();
   for (const meal of life.meals) if (meal.expense_id) {
-    if (linked.has(meal.expense_id) || !life.expenses.some(e => e.id === meal.expense_id)) fail();
+    if (linked.has(meal.expense_id) || !expenses.has(meal.expense_id)) fail();
     linked.add(meal.expense_id);
   }
   for (const expense of life.expenses) if (expense.meal_id) {
-    const meal = life.meals.find(m => m.id === expense.meal_id);
+    const meal = meals.get(expense.meal_id);
     if (expense.shopping_id || !meal || meal.expense_id !== expense.id || expense.status !== (meal.status === "eaten" ? "paid" : "planned")) fail();
   }
   for (const meal of life.meals) {
     if (meal.consumption.some(c => !products.has(c.product_id))) fail();
-    for (const p of cooking) if (meal.consumption.some(c => c.product_id === p.output_id) && p.consumption.some(c => meal.consumption.some(n => n.product_id === c.product_id))) fail();
+    const consumed = new Set(meal.consumption.map(c => c.product_id));
+    for (const c of meal.consumption) if (byOutput.get(c.product_id)?.consumption.some(input => consumed.has(input.product_id))) fail();
   }
   const needed = new Set<string>();
   for (const item of life.shopping) {
     if (!products.has(item.product_id) || products.get(item.product_id)?.kind === "prepared") fail();
     if (item.status === "needed") { if (item.expense_id || needed.has(item.product_id)) fail(); needed.add(item.product_id); }
-    else if (!life.expenses.some(e => e.id === item.expense_id && e.shopping_id === item.id && e.status === "paid")) fail();
+    else { const expense = item.expense_id ? expenses.get(item.expense_id) : undefined; if (!expense || expense.shopping_id !== item.id || expense.status !== "paid") fail(); }
   }
-  for (const expense of life.expenses) if (expense.shopping_id && !life.shopping.some(s => s.id === expense.shopping_id && s.expense_id === expense.id && s.status === "purchased")) fail();
+  for (const expense of life.expenses) if (expense.shopping_id) { const item = shopping.get(expense.shopping_id); if (!item || item.expense_id !== expense.id || item.status !== "purchased") fail(); }
   const balances = new Map<string, number | null>();
   const levels = new Map<string, Product["quantity_level"]>();
   const activeMovements = new Map<string, StockEvent>();
   const observations = new Map<string, StockEvent>();
   const eventOrder = new Map(life.stock_events.map((e, i) => [e.id, i]));
+  const events = new Map(life.stock_events.map(e => [e.id, e]));
+  const discardReversals = new Map<string, number>();
+  for (const event of life.stock_events) if (event.kind === "discard_reverse" && event.ref) discardReversals.set(event.ref, (discardReversals.get(event.ref) ?? 0) + 1);
   for (const event of life.stock_events) {
     if (!products.has(event.product_id)) fail();
+    if (event.correction_origin && (event.kind !== "reverse" || event.context !== "cooking")) fail();
     if (event.observation_id) {
       const anchor = observations.get(event.observation_id);
       if (!anchor || anchor.product_id !== event.product_id || event.delta !== 0 || !["consume", "produce", "reverse", "discard_reverse"].includes(event.kind)) fail();
@@ -362,9 +375,9 @@ export function validateLifestyle(life: Lifestyle) {
     } else if (event.kind === "discard") {
       if (event.ref || event.delta === null || event.delta >= 0 || event.observation_id) fail();
     } else if (event.kind === "discard_reverse") {
-      const prior = life.stock_events.find(e => e.id === event.ref);
+      const prior = event.ref ? events.get(event.ref) : undefined;
       if (!prior || prior.kind !== "discard" || prior.product_id !== event.product_id || eventOrder.get(prior.id)! >= eventOrder.get(event.id)! ||
-        life.stock_events.filter(e => e.kind === "discard_reverse" && e.ref === event.ref).length !== 1 ||
+        discardReversals.get(event.ref!) !== 1 ||
         (event.observation_id ? eventOrder.get(event.observation_id)! <= eventOrder.get(prior.id)! : event.delta !== -prior.delta!)) fail();
     } else if (event.kind === "consume" || event.kind === "purchase" || event.kind === "produce") {
       if (!event.ref || event.delta === null || activeMovements.has(key)) fail();
@@ -374,6 +387,7 @@ export function validateLifestyle(life: Lifestyle) {
       activeMovements.set(key, event);
     } else if (event.kind === "reverse") {
       const original = activeMovements.get(key);
+      if (event.correction_origin && (original?.kind !== "consume" || original.context !== "cooking" || preparations.has(event.ref!))) fail();
       if (!event.ref || !original || original.delta === null || (!event.observation_id && event.delta !== -original.delta)) fail();
       if (event.observation_id && original && eventOrder.get(event.observation_id)! <= eventOrder.get(original.id)!) fail();
       activeMovements.delete(key);
@@ -385,7 +399,7 @@ export function validateLifestyle(life: Lifestyle) {
     }
     balances.set(event.product_id, event.balance);
     const previousLevel = levels.get(event.product_id) ?? "unknown";
-    const expectedLevel = event.kind === "adjust" ? event.quantity_level ?? "unknown" : event.delta === 0 ? previousLevel : "unknown";
+    const expectedLevel = stockLevelAfter(previousLevel, event);
     if ((event.quantity_level ?? "unknown") !== expectedLevel || event.balance !== null && expectedLevel !== "unknown") fail();
     levels.set(event.product_id, expectedLevel);
   }
@@ -407,49 +421,79 @@ export function validateLifestyle(life: Lifestyle) {
     if (!output || output.kind !== "produce" || output.quantity !== preparation.quantity) fail();
   }
   for (const event of activeMovements.values()) {
-    if (event.kind === "consume" && !life.meals.some(m => m.id === event.ref && m.status === "eaten" && m.consumption.some(c => c.product_id === event.product_id)) && !cooking.some(p => p.id === event.ref && p.consumption.some(c => c.product_id === event.product_id))) fail();
-    if (event.kind === "purchase" && !life.shopping.some(s => s.id === event.ref && s.status === "purchased" && s.product_id === event.product_id)) fail();
-    if (event.kind === "produce" && !cooking.some(p => p.id === event.ref && p.output_id === event.product_id)) fail();
+    const meal = meals.get(event.ref!), preparation = preparations.get(event.ref!), item = shopping.get(event.ref!);
+    // Each consumption list is schema-bounded to 50; no scan over whole record collections.
+    if (event.kind === "consume" && !(meal?.status === "eaten" && meal.consumption.some(c => c.product_id === event.product_id)) && !preparation?.consumption.some(c => c.product_id === event.product_id)) fail();
+    if (event.kind === "purchase" && !(item?.status === "purchased" && item.product_id === event.product_id)) fail();
+    if (event.kind === "produce" && preparation?.output_id !== event.product_id) fail();
   }
 }
 
-export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>) {
+export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>, now: Date) {
   const removedRefs = new Set(life.meals.filter(m => deleted.has(m.id)).map(m => m.id));
-  const removedOutputs = new Set<string>();
-  for (const p of life.cooking ?? []) if (deleted.has(p.id) || deleted.has(p.output_id)) { removedRefs.add(p.id); removedOutputs.add(p.output_id); }
-  life.cooking = (life.cooking ?? []).filter(p => !removedRefs.has(p.id));
+  const removedCooking = new Set<string>(), removedOutputs = new Set<string>();
+  for (const p of life.cooking ?? []) if (deleted.has(p.id) || deleted.has(p.output_id)) { removedRefs.add(p.id); removedCooking.add(p.id); removedOutputs.add(p.output_id); }
+  life.cooking = (life.cooking ?? []).filter(p => !removedCooking.has(p.id));
   life.products = life.products.filter(p => !removedOutputs.has(p.id));
   for (const s of life.shopping) if (deleted.has(s.id) || (s.expense_id && deleted.has(s.expense_id))) removedRefs.add(s.id);
   life.meals = life.meals.filter(m => !deleted.has(m.id));
+  for (const meal of life.meals) {
+    const consumption = meal.consumption.filter(c => !removedOutputs.has(c.product_id));
+    if (consumption.length !== meal.consumption.length) { meal.consumption = consumption; meal.version++; }
+  }
   life.expenses = life.expenses.filter(e => !deleted.has(e.id));
-  // A managed deletion tombstones both IDs. A detached expense has no tombstone
-  // and must survive an older backup that still refers to its now-deleted meal.
+  // Detach facts from deleted provenance; never resurrect a prepared output.
   for (const expense of life.expenses) if (expense.meal_id && deleted.has(expense.meal_id)) { expense.meal_id = null; expense.version++; }
   life.shopping = life.shopping.filter(s => !deleted.has(s.id));
-  for (const s of life.shopping) if (s.expense_id && !life.expenses.some(e => e.id === s.expense_id)) { s.expense_id = null; s.status = "needed"; s.version++; }
-  life.expenses = life.expenses.filter(e => !e.shopping_id || life.shopping.some(s => s.id === e.shopping_id));
-  for (const meal of life.meals) if (meal.expense_id && !life.expenses.some(e => e.id === meal.expense_id)) { meal.expense_id = null; meal.version++; }
-  // A tombstoned actual must not leave its inventory effect behind. Replay the
-  // remaining movements, respecting later absolute observations as new anchors.
-  life.stock_events = life.stock_events.filter(e => !removedOutputs.has(e.product_id) && (!e.ref || !removedRefs.has(e.ref)));
-  const balances = new Map<string, number | null>();
-  for (const event of life.stock_events) {
+  const expenses = new Set(life.expenses.map(e => e.id));
+  for (const item of life.shopping) if (item.expense_id && !expenses.has(item.expense_id)) { item.expense_id = null; item.status = "needed"; item.version++; }
+  const shopping = new Set(life.shopping.map(item => item.id));
+  life.expenses = life.expenses.filter(e => !e.shopping_id || shopping.has(e.shopping_id));
+  const remainingExpenses = new Set(life.expenses.map(e => e.id));
+  for (const meal of life.meals) if (meal.expense_id && !remainingExpenses.has(meal.expense_id)) { meal.expense_id = null; meal.version++; }
+  // Correction-deletion retains ingredient arithmetic evidence. Meal/purchase
+  // tombstones remove their effects; deleted prepared outputs remove all events.
+  life.stock_events = life.stock_events.filter(e => !removedOutputs.has(e.product_id) && (!e.ref || !removedRefs.has(e.ref) || removedCooking.has(e.ref)));
+  const balances = new Map<string, number | null>(), levels = new Map<string, StockLevel>();
+  const activeCookingInputs = new Map<string, { event: StockEvent; index: number }>();
+  const observations = new Map<string, { event: StockEvent; index: number }>();
+  for (const [index, event] of life.stock_events.entries()) {
     const before = balances.get(event.product_id);
     if (event.kind === "adjust") {
       event.delta = before == null || event.balance === null ? null : round(event.balance - before);
+      observations.set(event.product_id, { event, index });
     } else {
       if (before === undefined || event.delta === null) throw new DomainError("invalid_backup", "取消済みの入出庫を整合させられません");
       event.balance = before === null ? null : round(before + event.delta);
       if (event.balance !== null && (event.balance < 0 || event.balance > 1_000_000))
         throw new DomainError("invalid_backup", "取消済みの入出庫に後続の消費があります。新しいバックアップを選んでください");
     }
-    balances.set(event.product_id, event.balance);
+    event.quantity_level = stockLevelAfter(levels.get(event.product_id) ?? "unknown", event);
+    balances.set(event.product_id, event.balance); levels.set(event.product_id, event.quantity_level);
+    if (event.ref && removedCooking.has(event.ref)) {
+      const key = `${event.ref}:${event.product_id}`;
+      if (event.kind === "consume") activeCookingInputs.set(key, { event, index });
+      else if (event.kind === "reverse") activeCookingInputs.delete(key);
+    }
+  }
+  const products = new Map(life.products.map(p => [p.id, p]));
+  for (const { event: original, index } of activeCookingInputs.values()) {
+    const product = products.get(original.product_id)!;
+    const observation = observations.get(product.id);
+    const anchored = !!original.observation_id || !!observation && observation.index > index;
+    const delta = anchored ? 0 : -original.delta!;
+    const before = balances.get(product.id)!;
+    const balance = before === null ? null : round(before + delta);
+    if (balance !== null && (balance < 0 || balance > 1_000_000)) throw new DomainError("invalid_backup", "削除した調理の補償後の在庫を確認してください");
+    const correction: StockEvent = { id: randomUUID(), product_id: product.id, at: now.toISOString(), kind: "reverse", delta, balance, ref: original.ref, context: "cooking", correction_origin: "restore_deleted_cooking", unit: product.unit,
+      ...(anchored && original.delta !== 0 ? { observation_id: observation!.event.id } : {}) };
+    correction.quantity_level = stockLevelAfter(levels.get(product.id) ?? "unknown", correction);
+    life.stock_events.push(correction); balances.set(product.id, balance); levels.set(product.id, correction.quantity_level);
   }
   for (const product of life.products) {
-    const balance = balances.get(product.id);
+    const balance = balances.get(product.id), level = levels.get(product.id) ?? "unknown";
     if (balance === undefined) throw new DomainError("invalid_backup", "在庫の確認履歴がありません");
-    if (product.quantity !== balance) { product.quantity = balance; product.version++; }
-    product.quantity_level = life.stock_events.findLast(e => e.product_id === product.id)?.quantity_level ?? "unknown";
+    if (product.quantity !== balance || product.quantity_level !== level) { product.quantity = balance; product.quantity_level = level; product.version++; }
   }
   validateLifestyle(life);
 }

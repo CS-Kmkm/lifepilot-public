@@ -164,7 +164,7 @@ export class ApplicationService {
       const revision = state.revision + 1, deleted = new Set([...state.deleted_ids, ...bundle.state.deleted_ids,
         ...[...bundle.state.inbox, ...bundle.state.tasks].filter((item) => item.deleted_at).map((item) => item.id)]);
       const restored: AppState = { ...clone(bundle.state), credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, data_reset_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
-      applyLifestyleTombstones(restored.lifestyle, deleted);
+      applyLifestyleTombstones(restored.lifestyle, deleted, now);
       restored.notification_settings.enabled = false;
       restored.notification_settings.channel = "local_preview";
       restored.notification_settings.webhook_url = null;

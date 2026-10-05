@@ -75,5 +75,7 @@ test("prepares stock, consumes portions, corrects disposal and fits mobile", asy
   life = (await snapshot()).state.lifestyle;
   expect(life.products.find((p: { id: string }) => p.id === raw.id).quantity).toBe(500);
   expect(life.products.some((p: { id: string }) => p.id === output.id)).toBe(false);
+  await expect(history).toContainText("削除訂正した調理の原材料消費（履歴）");
+  await expect(history).toContainText("調理訂正の原材料補償");
   expect(faults).toEqual([]);
 });

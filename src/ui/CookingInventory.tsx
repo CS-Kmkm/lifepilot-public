@@ -54,7 +54,7 @@ function DeleteCooking({ preparation, disabled, command, revision }: { preparati
   const [askedAt, setAskedAt] = useState<number | null>(null);
   const [preserve, setPreserve] = useState(false);
   return askedAt === null ? <button className="lp-text-button" disabled={disabled} onClick={() => setAskedAt(revision)}>調理記録を削除</button> :
-    <div className="lp-confirm-inline"><p>記録誤りの訂正として原材料の消費を戻し、調理済み品も削除します。実際に料理を捨てた場合は「廃棄を記録」を使ってください。関連する食事・廃棄は先に訂正してください。</p>
+    <div className="lp-confirm-inline"><p>記録誤りの訂正として原材料の消費を戻し、調理済み品も削除します。原材料の消費・補償の履歴は残します。実際に料理を捨てた場合は「廃棄を記録」を使ってください。関連する食事・廃棄は先に訂正してください。</p>
       <label className="lp-checkbox"><input type="checkbox" disabled={disabled} checked={preserve} onChange={e => setPreserve(e.target.checked)} />確認済み在庫を保って訂正（後から現在量を確認した商品のみ）</label>
       <button className="lp-button small" disabled={disabled} onClick={() => command("cooking.delete", { id: preparation.id, preserve_observed_stock: preserve }, askedAt)}>確認して削除</button>
       <button className="lp-text-button" disabled={disabled} onClick={() => setAskedAt(null)}>戻る</button>
