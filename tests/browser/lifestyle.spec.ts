@@ -59,7 +59,7 @@ test("meal, purchase, spending and task management persist across reload and fit
   await expect(page.getByLabel("支出名", { exact: true })).toHaveCount(0);
   const expenseRow = page.locator(".lp-life-row").filter({ hasText: `外食 ${unique}` });
   await expenseRow.getByRole("button", { name: "支払済みにする", exact: true }).click();
-  await expect(expenseRow.getByText("支払済み", { exact: true })).toBeVisible();
+  await expect(expenseRow.getByText("支払済み · 確認済み", { exact: true })).toBeVisible();
   await expenseRow.getByRole("button", { name: "支出を編集", exact: true }).click();
   await page.getByLabel("金額（円）", { exact: true }).fill("900");
   await page.getByRole("button", { name: "支出を保存", exact: true }).click();

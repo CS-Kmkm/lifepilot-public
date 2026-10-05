@@ -17,14 +17,24 @@ export const mealFields = {
 };
 export const productFields = { name: title, unit: z.string().trim().min(1).max(20), quantity: quantity.nullable(), expiry: dateOnly.nullable(), threshold: quantity };
 export const expenseFields = { date: dateOnly, title, amount: yen, category: z.enum(["groceries", "dining", "convenience", "household", "transport", "housing", "leisure", "other"]), store: z.string().max(200), status: z.enum(["planned", "paid"]) };
+const allocation = z.object({ category: expenseFields.category, amount: yen }).strict();
+export const financeFields = { kind: z.enum(["expense", "income", "refund", "transfer"]), currency: z.literal("JPY"), source: title,
+  confirmation: z.enum(["confirmed", "unconfirmed"]), account_id: uuid.nullable(), destination_account_id: uuid.nullable(), refund_of: uuid.nullable(), allocations: z.array(allocation).max(100) };
+const accountFields = { name: title, kind: z.enum(["cash", "bank", "card", "unknown"]), currency: z.literal("JPY"),
+  opening_balance: z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000).nullable(), source: title };
+export const accountSchema = z.object({ id: uuid, version, ...accountFields }).strict();
 // Keep these optional while hashing old backups; normalization follows hash verification.
 export const mealSchema = z.object({ id: uuid, version, ...mealFields, expense_id: uuid.nullable().optional() }).strict();
 export const productSchema = z.object({ id: uuid, version, ...productFields, confirmed_at: instant }).strict();
-export const expenseSchema = z.object({ id: uuid, version, ...expenseFields, shopping_id: uuid.nullable(), meal_id: uuid.nullable().optional() }).strict();
+export const expenseSchema = z.object({ id: uuid, version, ...expenseFields, status: z.enum(["planned", "paid", "cancelled"]), shopping_id: uuid.nullable(), meal_id: uuid.nullable().optional(),
+  kind: financeFields.kind.optional(), currency: financeFields.currency.optional(), source: financeFields.source.optional(), confirmation: financeFields.confirmation.optional(),
+  account_id: financeFields.account_id.optional(), destination_account_id: financeFields.destination_account_id.optional(), refund_of: financeFields.refund_of.optional(), allocations: financeFields.allocations.optional() }).strict()
+  .refine(e => Object.keys(financeFields).every(k => e[k as keyof typeof e] === undefined) || Object.keys(financeFields).every(k => e[k as keyof typeof e] !== undefined), "Finance metadata must be complete or absent in a legacy record");
 export const shoppingSchema = z.object({ id: uuid, version, product_id: uuid, quantity: positiveQuantity, status: z.enum(["needed", "purchased"]), expense_id: uuid.nullable() }).strict();
 export const budgetSchema = z.object({ month, total: yen.nullable(), food: yen.nullable() }).strict();
 export const lifestyleSchema = z.object({
   nutrition_targets: nutritionTargetsSchema.optional(),
+  accounts: z.array(accountSchema).max(10000).optional(),
   meals: z.array(mealSchema).max(100000), products: z.array(productSchema).max(10000), expenses: z.array(expenseSchema).max(100000),
   shopping: z.array(shoppingSchema).max(100000), budgets: z.array(budgetSchema).max(12000),
   stock_events: z.array(z.object({ id: uuid, product_id: uuid, at: instant, kind: z.enum(["adjust", "purchase", "consume", "reverse", "discard"]),
@@ -39,6 +49,10 @@ const mealExpense = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("save"), date: expenseFields.date, title: expenseFields.title, amount: yen, category: expenseFields.category, store: expenseFields.store }).strict(),
 ]);
 export const lifestyleCommands = [
+  cmd("account.save", z.object({ id: uuid.optional(), ...accountFields }).strict()), cmd("account.delete", id),
+  cmd("transaction.save", z.object({ id: uuid.optional(), ...expenseFields, status: z.enum(["planned", "paid", "cancelled"]), ...financeFields }).strict()
+    .refine(e => e.amount > 0 || (!!e.id && e.kind === "expense"), "New transactions require positive integer yen")),
+  cmd("transaction.confirm", id), cmd("transaction.cancel", id), cmd("transaction.delete", id),
   cmd("nutrition.targets.save", nutritionTargetsSchema),
   cmd("meal.save", z.object({ id: uuid.optional(), preserve_observed_stock: z.boolean().optional(), expense: mealExpense.optional(), ...mealFields }).strict()),
   cmd("meal.confirm", id), cmd("meal.revert", correction), cmd("meal.delete", correction),
