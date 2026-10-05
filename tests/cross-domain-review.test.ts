@@ -62,6 +62,24 @@ describe("bounded cross-domain derivations", () => {
     expect(() => searchRecords(state, { ...filter, start: "2026-02-30" })).toThrow();
     expect(() => searchRecords(state, { ...filter, query: "x".repeat(201) })).toThrow();
   });
+  it("reviews and searches payment plans kept outside the ledger, and names transaction kinds", async () => {
+    const f = fixture(), revision = async () => (await f.snapshot()).state.revision;
+    const plan = { title: "合成家賃予定", due_on: "2026-10-03", amount: 1000, kind: "expense", currency: "JPY", category: "housing", store: "合成先", source: "synthetic invoice" };
+    const actual = { title: "合成一部支払", date: "2026-10-03", amount: 400, kind: "expense", category: "housing", store: "合成先", status: "paid", currency: "JPY", source: "synthetic receipt", confirmation: "confirmed", account_id: null, destination_account_id: null, refund_of: null, allocations: [{ category: "housing", amount: 400 }] };
+    const p = await f.send("payment.plan.save", plan, await revision());
+    await f.send("payment.plan.save", { ...plan, title: "合成期間外予定", due_on: "2026-10-20" }, await revision());
+    await f.send("payment.record", { plan_id: p.id, amount: 400, actual }, await revision());
+    await f.send("transaction.save", { ...actual, title: "合成収入", kind: "income", amount: 5000, allocations: [{ category: "other", amount: 5000 }] }, await revision());
+    const state = (await f.snapshot()).state;
+    expect(reviewPeriod(state, "2026-10-01", "week").expense).toMatchObject({ plannedTotal: 600, knownTotal: 400 });
+    const plans = searchRecords(state, { ...filter, domains: ["expense"], basis: "planned", include_undated: false });
+    expect(plans.entries.map(entry => entry.title)).toEqual(["合成家賃予定"]);
+    expect(plans.entries[0]).toMatchObject({ id: p.id, state: "一部支払", date: "2026-10-03" });
+    expect(plans.entries[0].facts.join(" ")).toContain("残額 600円");
+    expect(plans.entries[0].links.map(link => link.label)).toEqual(["充当 400円"]);
+    const income = searchRecords(state, { ...filter, domains: ["expense"], query: "合成収入" }).entries[0];
+    expect(income.facts[0]).toBe("種別 収入");
+  });
   it("reuses canonical spending for an exact week crossing calendar months and excludes period-external facts", () => {
     const state = emptyState() as AppSnapshot["state"];
     state.lifestyle.expenses = [
