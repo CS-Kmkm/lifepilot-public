@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import type { AppSnapshot } from "../contracts/domain";
 import { accountBalance, accountKinds, allocations, expenseCategories, isActual, transactionKinds, type Account, type Expense, type Lifestyle } from "../contracts/lifestyle";
 import type { LifeCommand } from "./LifestylePages";
+import { paymentImpact } from "../contracts/payments";
 
 const money = (n: number) => `${n.toLocaleString("ja-JP")}円`;
 function Field({ label, children }: { label: string; children: ReactNode }) { return <label className="lp-field"><span>{label}</span>{children}</label>; }
@@ -40,7 +41,7 @@ export function TransactionForm({ expense, life, date, disabled, expenseOnly = f
     <Field label="通貨"><input value="JPY（円）" readOnly /></Field>
     <Field label="店・支払先"><input maxLength={200} value={store} onChange={e => setStore(e.target.value)} /></Field>
     <Field label="出所・根拠"><input required maxLength={200} value={source} onChange={e => setSource(e.target.value)} /></Field>
-    <Field label="支払状態"><select disabled={managed} value={status} onChange={e => setStatus(e.target.value as Expense["status"])}><option value="paid">実績（支払済み・受取済み）</option><option value="planned">予定</option><option value="cancelled">取消済み</option></select></Field>
+    <Field label="支払状態"><select disabled={managed} value={status} onChange={e => setStatus(e.target.value as Expense["status"])}><option value="paid">実績（支払済み・受取済み）</option>{expense?.status === "planned" && (expense.kind === "income" || expense.kind === "refund") && <option value="planned">旧収入・返金の予定（実績に含めない）</option>}<option value="cancelled">取消済み</option></select></Field>
     <Field label="確認状態"><select disabled={managed} value={confirmation} onChange={e => setConfirmation(e.target.value as NonNullable<Expense["confirmation"]>)}><option value="confirmed">本人確認済み</option><option value="unconfirmed">未確認（実績集計に含めない）</option></select></Field>
     <Field label={kind === "transfer" ? "出金元口座" : "口座"}><select required={kind === "transfer"} value={account} onChange={e => setAccount(e.target.value)}><option value="">未指定・不明</option>{(life.accounts ?? []).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
     {kind === "transfer" && <Field label="入金先口座"><select required value={destination} onChange={e => setDestination(e.target.value)}><option value="">選択してください</option>{(life.accounts ?? []).filter(a => a.id !== account).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>}
@@ -54,6 +55,7 @@ export function TransactionForm({ expense, life, date, disabled, expenseOnly = f
     {kind === "transfer" && <p>振替は口座残高だけに反映し、収入・支出・予算へは加えません。</p>}
     {status === "cancelled" && expense && life.meals.some(m => m.expense_id === expense.id) && <p>独立した食事リンクを解除します。食事の記録は残ります。</p>}
     {managed && <p>食事・買い物と同時作成した支出です。確定・取消・削除は元の画面で行います。金額・内訳・口座の訂正は集計にも反映します。</p>}
+    <p>支払予定は「支払予定と実績の照合」で別に登録します。</p>{expense && <p>{paymentImpact(life, expense.id)}</p>}{kind === "refund" && refund && <p>元支出の利用可能額を減らします。{paymentImpact(life, refund)}</p>}
     <p className="lp-muted">本人確認済みの実績だけを集計します。取消済みは記録を残して集計から除きます。</p>
     {error && <p role="alert">{error}</p>}<div className="lp-inline-actions"><button className="lp-button">{label}を保存</button><button type="button" className="lp-text-button" onClick={cancel}>閉じる</button></div>
   </fieldset></form>;
@@ -77,7 +79,7 @@ export function FinanceTransactions({ snapshot, disabled, command }: { snapshot:
   const accounts = life.accounts ?? [];
   return <><section className="lp-panel lp-life-panel"><h2>口座と残高</h2><p>JPY。本人確認済み実績による記録上の残高です。銀行等との残高照合は未実装です。</p><button className="lp-button" disabled={disabled} onClick={() => { setAccount("new"); setRevision(snapshot.state.revision); }}>口座を追加</button>
     {account && <AccountForm key={`${account === "new" ? "new" : account.id}:${revision}`} account={account === "new" ? undefined : account} disabled={disabled} save={p => command("account.save", p, revision, () => setAccount(null))} cancel={() => setAccount(null)} />}
-    {accounts.map(a => { const balance = accountBalance(life, a), used = life.expenses.some(e => e.account_id === a.id || e.destination_account_id === a.id); return <article className="lp-life-row" key={a.id}><div><h3>{a.name} · {accountKinds[a.kind]}</h3><p>初期残高 {a.opening_balance === null ? "不明" : money(a.opening_balance)} · 増減 {money(balance.movement)} · 残高 {balance.balance === null ? "不明" : money(balance.balance)}</p><small>JPY · 出所 {a.source}</small>{used && <p className="lp-muted">取引から参照されているため削除できません。</p>}</div><div className="lp-inline-actions"><button className="lp-text-button" disabled={disabled} onClick={() => { setAccount(a); setRevision(snapshot.state.revision); }}>口座を編集</button><FinanceConfirm label="口座を削除" disabled={disabled || used} effect="口座を削除します。取引から参照される口座は削除できません。" action={() => command("account.delete", { id: a.id }, snapshot.state.revision)} /></div></article>; })}
+    {accounts.map(a => { const balance = accountBalance(life, a), used = life.expenses.some(e => e.account_id === a.id || e.destination_account_id === a.id); return <article className="lp-life-row" key={a.id}><div><h3>{a.name} · {accountKinds[a.kind]}</h3><p>初期残高 {a.opening_balance === null ? "不明" : money(a.opening_balance)} · 増減 {money(balance.movement)} · 残高 {balance.balance === null ? "不明" : money(balance.balance)}</p><small>JPY · 出所 {a.source}</small>{used && <p className="lp-muted">取引から参照されているため削除できません。</p>}</div><div className="lp-inline-actions"><button className="lp-text-button" disabled={disabled} onClick={() => { setAccount(a); setRevision(snapshot.state.revision); }}>口座を編集</button><FinanceConfirm label="口座を削除" disabled={disabled || used} effect="口座を削除します。取引から参照される口座は削除できません。移行元の未確認の予定案からの口座参照は解除します。" action={() => command("account.delete", { id: a.id }, snapshot.state.revision)} /></div></article>; })}
     {!accounts.length && <p>口座未登録。支出・収入・返金は口座未指定でも記録できます。</p>}
   </section><section className="lp-panel lp-life-panel"><h2>収入・返金・口座間振替</h2><button className="lp-button" disabled={disabled} onClick={() => { setEntry("new"); setRevision(snapshot.state.revision); }}>取引を追加</button>
     {entry && <TransactionForm key={`${entry === "new" ? "new" : entry.id}:${revision}`} expense={entry === "new" ? undefined : entry} life={life} date={snapshot.today.date} disabled={disabled} save={p => command("transaction.save", p, revision, () => setEntry(null))} cancel={() => setEntry(null)} />}
@@ -87,8 +89,8 @@ export function FinanceTransactions({ snapshot, disabled, command }: { snapshot:
       return <article className="lp-life-row" key={e.id}><div><span className="lp-tag">{transactionKinds[e.kind ?? "expense"]} · {e.status === "cancelled" ? "取消済み" : e.status === "planned" ? "予定" : "実績"} · {e.confirmation === "confirmed" ? "確認済み" : "未確認"}</span><h3>{e.title} · {money(e.amount)}</h3><p>{e.date} · JPY · 出所 {e.source} · {accounts.find(a => a.id === e.account_id)?.name ?? "口座未指定"}{e.destination_account_id && ` → ${accounts.find(a => a.id === e.destination_account_id)?.name}`}</p>{e.kind === "refund" && <p>元取引 {original ? `${original.date} · ${original.title}` : "未紐付け"}</p>}{e.kind !== "transfer" && <p>{allocations(e).map((l, i) => <span key={i}>{expenseCategories[l.category]} {money(l.amount)} </span>)}</p>}</div><div className="lp-inline-actions">
         {!isActual(e) && e.status !== "cancelled" && <FinanceConfirm label="取引を確定" disabled={disabled || e.date > snapshot.today.date} effect="本人確認済み実績として、収支と口座残高へ反映します。振替は口座残高だけに反映します。" action={() => command("transaction.confirm", { id: e.id }, snapshot.state.revision)} />}
         <button className="lp-text-button" disabled={disabled} onClick={() => { setEntry(e); setRevision(snapshot.state.revision); }}>取引を編集</button>
-        {e.status !== "cancelled" && <FinanceConfirm label="取引を取り消す" disabled={disabled} effect="記録を残して収支・口座残高の集計から除きます。" action={() => command("transaction.cancel", { id: e.id }, snapshot.state.revision)} />}
-        <FinanceConfirm label="取引を削除" disabled={disabled} effect="取引を完全削除し、集計から除きます。古いバックアップでも復活しません。" action={() => command("transaction.delete", { id: e.id }, snapshot.state.revision)} />
+        {e.status !== "cancelled" && <FinanceConfirm label="取引を取り消す" disabled={disabled} effect={`記録を残して収支・口座残高の集計から除きます。${paymentImpact(life, e.id)}`} action={() => command("transaction.cancel", { id: e.id }, snapshot.state.revision)} />}
+        <FinanceConfirm label="取引を削除" disabled={disabled} effect={`取引を完全削除し、集計から除きます。古いバックアップでも復活しません。${paymentImpact(life, e.id)}`} action={() => command("transaction.delete", { id: e.id }, snapshot.state.revision)} />
       </div></article>;
     })}
   </section></>;

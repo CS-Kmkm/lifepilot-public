@@ -50,15 +50,17 @@ test("meal, purchase, spending and task management persist across reload and fit
 
   await nav.getByRole("button", { name: "支出", exact: true }).click();
   await expect(page.getByRole("heading", { name: `${productName} · 238円`, exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "支出を追加", exact: true }).click();
-  await page.getByLabel("支出名", { exact: true }).fill(`外食 ${unique}`);
-  await page.getByLabel("金額（円）", { exact: true }).fill("800");
-  await page.getByRole("combobox", { name: "支出の分類", exact: true }).selectOption("dining");
-  await page.getByRole("combobox", { name: "支払状態", exact: true }).selectOption("planned");
-  await page.getByRole("button", { name: "支出を保存", exact: true }).click();
-  await expect(page.getByLabel("支出名", { exact: true })).toHaveCount(0);
-  const expenseRow = page.locator(".lp-life-row").filter({ hasText: `外食 ${unique}` });
-  await expenseRow.getByRole("button", { name: "支払済みにする", exact: true }).click();
+  await page.getByRole("button", { name: "支払予定を追加", exact: true }).click();
+  await page.getByLabel("支払予定名", { exact: true }).fill(`外食 ${unique}`);
+  await page.getByLabel("予定総額（円）", { exact: true }).fill("800");
+  await page.getByRole("combobox", { name: "予定の分類", exact: true }).selectOption("dining");
+  await page.getByRole("button", { name: "支払予定を保存", exact: true }).click();
+  const planRow = page.locator("article.lp-life-row").filter({ has: page.getByRole("heading", { name: `外食 ${unique}`, exact: true }) });
+  await planRow.getByRole("button", { name: "実績を記録して充当", exact: true }).click();
+  await page.getByRole("checkbox", { name: "この支払実績を本人が確認しました", exact: true }).check();
+  await page.getByRole("button", { name: "実績と充当の内容を確認", exact: true }).click();
+  await page.getByRole("button", { name: "確認して実績と充当を保存", exact: true }).click();
+  const expenseRow = page.locator("article.lp-life-row").filter({ has: page.getByRole("heading", { name: new RegExp(`^外食 ${unique} ·`) }) });
   await expect(expenseRow.getByText("支払済み · 確認済み", { exact: true })).toBeVisible();
   await expenseRow.getByRole("button", { name: "支出を編集", exact: true }).click();
   await page.getByLabel("金額（円）", { exact: true }).fill("900");
