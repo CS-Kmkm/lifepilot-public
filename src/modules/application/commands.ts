@@ -1,4 +1,4 @@
-import { lifestyleCommands } from "./lifestyle-schema";
+import { budgetSchema, lifestyleCommands } from "./lifestyle-schema";
 import { z } from "zod";
 import { DomainError } from "../../contracts/domain";
 
@@ -6,6 +6,15 @@ import { uuid, dateOnly, instant, title, rawText, version, minutes, deadline, we
 export * from "./validation";
 const taskFields = { title, intended_on: dateOnly.nullable(), deadline, duration_minutes: minutes,
   preparation_minutes: minutes, priority: z.number().int().min(0).max(5) };
+const taskCreate = z.object({ title, intended_on: taskFields.intended_on.default(null), deadline: deadline.default({ kind: "unknown" }),
+  duration_minutes: minutes.default(null), preparation_minutes: minutes.default(null), priority: taskFields.priority.default(0) }).strict();
+const reflection = z.object({ helpful: z.string().refine(value => [...value].length <= 10000), burden: z.number().int().min(1).max(5).nullable().default(null) }).strict();
+const reviewChange = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("task.add"), payload: taskCreate }).strict(),
+  z.object({ kind: z.literal("task.edit"), expected_version: version, payload: z.object({ id: uuid, intended_on: taskFields.intended_on.optional(),
+    planned_start: instant.nullable().optional(), planned_end: instant.nullable().optional(), duration_minutes: minutes.optional(), preparation_minutes: minutes.optional() }).strict().refine(p => Object.keys(p).length > 1, "Provide a plan/date change") }).strict(),
+  z.object({ kind: z.literal("budget.save"), payload: budgetSchema }).strict(),
+]);
 const base = { operation_key: uuid };
 const cmd = <K extends string, P extends z.ZodType>(kind: K, payload: P, hasVersion = false) => z.object({
   ...base, kind: z.literal(kind), payload, expected_version: version.optional(),
@@ -15,14 +24,16 @@ const cmd = <K extends string, P extends z.ZodType>(kind: K, payload: P, hasVers
 const entity = z.object({ id: uuid }).strict();
 export const commandSchema = z.discriminatedUnion("kind", [
   ...lifestyleCommands,
+  cmd("review.apply", z.object({ changes: z.array(reviewChange).max(3), reflection: reflection.optional() }).strict()
+    .refine(p => new Set(p.changes.filter(c => c.kind === "task.edit").map(c => c.payload.id)).size === p.changes.filter(c => c.kind === "task.edit").length
+      && new Set(p.changes.filter(c => c.kind === "budget.save").map(c => c.payload.month)).size === p.changes.filter(c => c.kind === "budget.save").length, "Choose each target only once"), true),
   cmd("capture.add", z.object({ raw_text: rawText }).strict()),
   cmd("inbox.edit", z.object({ id: uuid, raw_text: rawText }).strict(), true),
   cmd("inbox.archive", entity, true),
   cmd("inbox.organize", z.object({ id: uuid, title, intended_on: dateOnly.nullable().default(null), deadline: deadline.default({ kind: "unknown" }) }).strict(), true),
   cmd("inbox.unlink", entity, true), cmd("inbox.delete", entity, true),
   cmd("inbox.restore", entity, true), cmd("inbox.purge", entity, true),
-  cmd("task.add", z.object({ title, intended_on: taskFields.intended_on.default(null), deadline: deadline.default({ kind: "unknown" }),
-    duration_minutes: minutes.default(null), preparation_minutes: minutes.default(null), priority: taskFields.priority.default(0) }).strict()),
+  cmd("task.add", taskCreate),
   cmd("task.edit", z.object({ id: uuid, ...Object.fromEntries(Object.entries(taskFields).map(([key, value]) => [key, value.optional()])) as { [K in keyof typeof taskFields]: z.ZodOptional<(typeof taskFields)[K]> },
     planned_start: instant.nullable().optional(), planned_end: instant.nullable().optional() }).strict()
     .refine((value) => Object.keys(value).length > 1, "Provide a task change"), true),
@@ -41,7 +52,7 @@ export const commandSchema = z.discriminatedUnion("kind", [
   cmd("planning.reject", entity),
   cmd("settings.update", z.object({ timezone, notification_settings: notificationSettings }).strict(), true),
   cmd("credential.create", z.object({ label: title }).strict()), cmd("credential.revoke", entity, true),
-  cmd("action.undo", entity, true), cmd("reflection.add", z.object({ helpful: z.string().refine((value) => [...value].length <= 10000), burden: z.number().int().min(1).max(5).nullable().default(null) }).strict()),
+  cmd("action.undo", entity, true), cmd("reflection.add", reflection),
   cmd("data.clear", z.object({ confirmation: z.literal("DELETE") }).strict(), true),
 ]);
 export type ValidatedCommand = z.infer<typeof commandSchema>;
