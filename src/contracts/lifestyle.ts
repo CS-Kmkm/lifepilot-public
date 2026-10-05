@@ -33,6 +33,7 @@ export function productImpacts(life: Lifestyle, productId: string): string[] {
     ...life.expenses.filter(expense => expenseIds.has(expense.id) || expense.shopping_id !== null && shoppingIds.has(expense.shopping_id)).map(expense => `購入支出「${expense.title}」(${expense.date}・${expense.amount}円)`),
     ...(life.cooking ?? []).filter(item => item.output_id === productId || item.consumption.some(input => input.product_id === productId)).map(item => `調理「${item.title}」(${item.date}・${item.output_id === productId ? "調理済み品" : "原材料"})`),
     ...(life.meal_templates ?? []).filter(item => item.ingredients?.some(input => input.product_id === productId)).map(item => `定番「${item.name}」の材料`),
+    ...life.meals.filter(meal => meal.template_snapshot?.ingredients?.some(input => input.product_id === productId)).map(meal => `食事「${meal.title}」(${meal.date})の定番記録`),
     ...(life.meal_preparations ?? []).filter(item => item.output_id === productId || item.consumption.some(input => input.product_id === productId)).map(item => `調理予定「${item.title}」(${item.prepare_on})`),
     ...(life.replenishment_rules ?? []).filter(item => item.product_id === productId).map(item => `補充規則（発注点${item.reorder_point}${item.unit}・目標${item.target_quantity}${item.unit}）`),
     ...(life.meal_preferences?.avoided_products.includes(productId) ? ["献立条件の避ける商品"] : []),
