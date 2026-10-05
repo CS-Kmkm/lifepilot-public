@@ -104,7 +104,7 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
     for (const p of life.payment_plans ?? []) {
       const progress = paymentProgress(life, p, index);
       add({ domain: "expense", id: p.id, title: p.title, date: filter.basis === "domain" || filter.basis === "planned" ? p.due_on : null,
-        date_basis: filter.basis === "deadline" ? "選択した基準の該当日付なし" : filter.basis === "recorded" ? "作成日は未保存" : filter.basis === "actual" ? "支払日（実績のみ）" : "支払予定日（予定のみ）",
+        date_basis: filter.basis === "deadline" ? "選択した基準の該当日付なし" : filter.basis === "recorded" ? "作成日は未保存" : filter.basis === "actual" ? "支払予定は実績日なし（充当先の実績を参照）" : "支払予定日（予定のみ）",
         state: paymentStates[progress.state], source: `支払予定・出所 ${p.source || "未記録"}`,
         facts: [`支払予定日 ${p.due_on}`, `予定 ${money(p.amount)}・充当済み ${money(progress.paid)}・残額 ${money(Math.max(0, progress.remaining))}`, `分類 ${p.category}・支払先 ${p.store || "未設定"}`, `版 ${p.version}`],
         links: (index.matchesByPlan.get(p.id) ?? []).flatMap(m => link("expense", m.transaction_id, `充当 ${money(m.amount)}`)) }, p.version);
