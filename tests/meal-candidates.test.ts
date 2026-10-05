@@ -148,6 +148,12 @@ describe("owner-confirmed meal candidates and replenishment on SQL",()=>{
   const badReasons=structuredClone(b);badReasons.state.lifestyle.meal_proposals![0].candidates[0].reasons.push("偽の理由");rehash(badReasons);await expect(service.restore(randomUUID(),badReasons,randomUUID(),0,now)).rejects.toMatchObject({ code:"invalid_backup" });
   const version=(await f.snapshot()).state.revision;await f.send("data.clear",{ confirmation:"DELETE" });await expect(service.execute(f.owner,{ kind:"meal.template.save",payload:template,operation_key:randomUUID(),expected_version:version },now)).rejects.toMatchObject({ code:"version_conflict" });
  },30000);
+ it("deletes a template after an adopted meal was eaten and keeps the eaten meal without demand provenance",async()=>{
+  const f=fixture(),t=await f.send("meal.template.save",template),d=demand();await f.send("meal.preferences.save",{ ...preferences,demands:[d] });const p=await f.send("meal.proposal.create",{ start:date,end:date });
+  await f.send("meal.proposal.adopt",{ id:p.id,template_id:t.id,demand_ids:[d.id],confirm_unknowns:false,batch:null });const m=(await f.life()).meals[0];
+  await f.send("meal.confirm",{ id:m.id });await f.send("meal.template.delete",{ id:t.id });
+  const l=await f.life();expect(l.meal_templates).toEqual([]);expect(l.meals[0]).toMatchObject({ id:m.id,status:"eaten",template_id:null,template_snapshot:null,demand_id:null });
+ },30000);
  it("strict lifecycle verifies old hashes before normalization, restores links, purges deleted template snapshots and clears",async()=>{
   const f=fixture(),t=await f.send("meal.template.save",template),d=demand();await f.send("meal.preferences.save",{ ...preferences,demands:[d] });const p=await f.send("meal.proposal.create",{ start:date,end:date });await f.send("meal.proposal.adopt",{ id:p.id,template_id:t.id,demand_ids:[d.id],confirm_unknowns:false,batch:null });
   const old=await service.exportData(f.owner,now);await expect(f.send("meal.template.delete",{ id:t.id })).rejects.toMatchObject({ code:"meal_planning_conflict" });

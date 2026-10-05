@@ -59,7 +59,7 @@ export function applyMealPlanning(state: AppState, command: ValidatedCommand, no
       const t = item(l.meal_templates!,command.payload.id);
       const dependencies = l.meals.filter(m => m.template_id === t.id && m.status === "planned");
       if (dependencies.length || l.meal_preparations!.some(p => p.template_id === t.id && p.meal_ids.length)) fail(`「${t.name}」に関連予定があります: ${dependencies.map(m => `${m.date} ${m.title}`).join("、")}。定番リンク解除または調理予定取消を先に確認してください`);
-      for (const m of l.meals) if (m.template_id === t.id) { m.template_id = null; m.template_snapshot = null; m.version++; }
+      for (const m of l.meals) if (m.template_id === t.id) { m.template_id = null; m.template_snapshot = null; m.demand_id = null; m.version++; }
       l.meal_templates = l.meal_templates!.filter(i => i.id !== t.id);
       const removed = l.meal_tradeoffs!.filter(r => r.baseline_id === t.id || r.alternate_id === t.id); l.meal_tradeoffs = l.meal_tradeoffs!.filter(r => !removed.includes(r));
       state.deleted_ids.push(t.id,...removed.map(r => r.id),...l.meal_proposals!.map(p => p.id)); l.meal_proposals = []; result.id = t.id; break;
