@@ -1,6 +1,6 @@
 import { emptyLifestyle } from "../../contracts/lifestyle";
 import { lifestyleSchema } from "./lifestyle-schema";
-import { ensureLifestyle, normalizeMealExpenses, normalizeNutrition, validateLifestyle } from "./lifestyle";
+import { ensureLifestyle, normalizeMealExpenses, normalizeNutrition, normalizeInventory, validateLifestyle } from "./lifestyle";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { DomainError, type AppState, type ExportBundle, type JournalEntry, type Proposal } from "../../contracts/domain";
@@ -91,6 +91,7 @@ export function validateExport(value: unknown): ExportBundle {
   const state = { ...bundle.state, lifestyle: bundle.state.lifestyle ?? emptyLifestyle() };
   normalizeMealExpenses(state.lifestyle);
   normalizeNutrition(state.lifestyle);
+  normalizeInventory(state.lifestyle);
   validateLifestyle(state.lifestyle);
   for (const collection of [state.inbox, state.tasks, state.routines, state.proposals, state.journal, state.reflections, state.calendar_blocks, state.notification_deliveries]) {
     if (new Set(collection.map((item) => item.id)).size !== collection.length) throw new DomainError("invalid_backup", "バックアップのIDが重複しています");
