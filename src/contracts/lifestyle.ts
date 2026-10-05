@@ -5,7 +5,7 @@ export interface Nutrition { kcal: number | null; protein_g: number | null; vege
 export interface NutritionTargets { kcal: number | null; protein_g: number | null; vegetable_g: number | null; fat_g: number | null; carbohydrate_g: number | null; }
 export const emptyNutritionTargets = (): NutritionTargets => ({ kcal: null, protein_g: null, vegetable_g: null, fat_g: null, carbohydrate_g: null });
 export interface Consumption { product_id: string; quantity: number; }
-export interface Meal { id: string; version: number; date: string; slot: keyof typeof mealSlots; title: string; source: keyof typeof mealSources; status: "planned" | "eaten"; nutrition: Nutrition; tags: string[]; consumption: Consumption[]; expense_id?: string | null; }
+export interface Meal { serving_context?: "unknown" | "packed" | "home" | "out"; id: string; version: number; date: string; slot: keyof typeof mealSlots; title: string; source: keyof typeof mealSources; status: "planned" | "eaten"; nutrition: Nutrition; tags: string[]; consumption: Consumption[]; expense_id?: string | null; }
 export const stockLevels = { unknown: "不明", enough: "十分", low: "少ない", none: "なし（段階）" } as const;
 export type StockLevel = keyof typeof stockLevels;
 export interface Product { id: string; version: number; name: string; unit: string; quantity: number | null; expiry: string | null; threshold: number; confirmed_at: string; kind?: "ingredient" | "prepared"; quantity_level?: StockLevel; expiry_uncertain?: boolean; }
