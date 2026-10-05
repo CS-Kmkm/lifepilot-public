@@ -101,7 +101,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
         for (const c of previous.consumption) if (preserve && laterObservation(life, find(life.products, c.product_id), previous.id)) anchored.add(c.product_id);
         consume(life, previous, 1, now, preserve);
       }
-      const meal: Meal = { ...fields, nutrition: { ...fields.nutrition,
+      const meal: Meal = { ...fields, ...(fields.serving_context === undefined && previous?.serving_context !== undefined ? { serving_context: previous.serving_context } : {}), nutrition: { ...fields.nutrition,
         fat_g: fields.nutrition.fat_g === undefined ? previous?.nutrition.fat_g ?? null : fields.nutrition.fat_g,
         carbohydrate_g: fields.nutrition.carbohydrate_g === undefined ? previous?.nutrition.carbohydrate_g ?? null : fields.nutrition.carbohydrate_g },
         id: id ?? randomUUID(), version: (previous?.version ?? 0) + 1, expense_id: previous?.expense_id ?? null };
