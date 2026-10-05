@@ -12,6 +12,7 @@ export const nutritionTargetsSchema = z.object({ kcal: nutritionAmount(100000), 
 const nutrition = z.object({ kcal: nutritionAmount(100000), protein_g: nutritionAmount(10000), vegetable_g: nutritionAmount(100000), fat_g: nutritionAmount(10000).optional(), carbohydrate_g: nutritionAmount(10000).optional(), basis: z.string().max(500) }).strict()
   .refine(n => [n.kcal, n.protein_g, n.vegetable_g, n.fat_g, n.carbohydrate_g].every(v => v == null) || n.basis.trim().length > 0, "Nutrition requires a basis");
 export const mealFields = {
+  serving_context: z.enum(["unknown", "packed", "home", "out"]).optional(),
   date: dateOnly, slot: z.enum(["breakfast", "lunch", "dinner", "snack"]), title,
   source: z.enum(["home", "restaurant", "convenience", "other"]), status: z.enum(["planned", "eaten"]), nutrition,
   tags: z.array(z.enum(["fish", "meat", "soy", "vegetables"])).max(4).refine(a => new Set(a).size === a.length),
