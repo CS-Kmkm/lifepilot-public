@@ -240,7 +240,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
     }
     case "product.purge": {
       const product = find(life.products, command.payload.id), impacts = productImpacts(life, product.id);
-      if (impacts.length) throw new DomainError("product_dependency", `${impacts.join("、")}から参照されています。食事・買い物の関連を外し、調理は訂正経路を確認してください。履歴を残す場合は使用終了を選べます`, 409);
+      if (impacts.length) throw new DomainError("product_dependency", `${impacts.join("、")}から参照されています。食事・買い物・定番・補充規則・献立条件の関連を外し、調理は訂正経路を確認してください。履歴を残す場合は使用終了を選べます`, 409);
       life.products = life.products.filter(item => item.id !== product.id);
       life.stock_events = life.stock_events.filter(event => event.product_id !== product.id);
       state.deleted_ids = [...new Set([...state.deleted_ids, product.id])];

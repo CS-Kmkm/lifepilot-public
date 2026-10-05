@@ -154,6 +154,15 @@ describe("owner-confirmed meal candidates and replenishment on SQL",()=>{
   await f.send("meal.confirm",{ id:m.id });await f.send("meal.template.delete",{ id:t.id });
   const l=await f.life();expect(l.meal_templates).toEqual([]);expect(l.meals[0]).toMatchObject({ id:m.id,status:"eaten",template_id:null,template_snapshot:null,demand_id:null });
  },30000);
+ it("names template, rule and preference references before refusing a product purge, then purges once unlinked",async()=>{
+  const f=fixture(),raw=await f.send("product.save",product),t=await f.send("meal.template.save",{ ...template,ingredients:[{ product_id:raw.id,quantity:200,unit:"g" }] });
+  const r=await f.send("meal.replenishment.save",{ product_id:raw.id,unit:"g",reorder_point:200,target_quantity:600 });await f.send("meal.preferences.save",{ ...preferences,avoided_products:[raw.id] });
+  const before=(await f.snapshot()).state;
+  await expect(f.send("product.purge",{ id:raw.id,confirmation:"PURGE" })).rejects.toMatchObject({ code:"product_dependency",message:expect.stringMatching(/定番「合成定番」の材料.*補充規則.*献立条件の避ける商品/) });
+  expect((await f.snapshot()).state).toEqual(before);
+  await f.send("meal.template.save",{ ...template,id:t.id,ingredients:[] });await f.send("meal.replenishment.delete",{ id:r.id });await f.send("meal.preferences.save",{ ...preferences });
+  await f.send("product.purge",{ id:raw.id,confirmation:"PURGE" });expect((await f.life()).products).toEqual([]);
+ },30000);
  it("refuses a product unit change while an adopted meal snapshot still records the old unit",async()=>{
   const f=fixture(),raw=await f.send("product.save",product),t=await f.send("meal.template.save",{ ...template,ingredients:[{ product_id:raw.id,quantity:null,unit:"g" }] }),d=demand();
   await f.send("meal.preferences.save",{ ...preferences,demands:[d] });const p=await f.send("meal.proposal.create",{ start:date,end:date });
