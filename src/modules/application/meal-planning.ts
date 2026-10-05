@@ -203,7 +203,7 @@ export function afterManualMealChange(l: Lifestyle, deletedIds: string[] = []) {
 export function validateMealPlanning(l: Lifestyle) {
   const invalid = () => fail("献立の版・材料・需要・調理予定・候補の関連が不正です","invalid_backup");
   const templates = new Map((l.meal_templates ?? []).map(t => [t.id,t])), products = new Map(l.products.map(p => [p.id,p])), meals = new Map(l.meals.map(m => [m.id,m]));
-  const collections = [...l.meals,...l.products,...l.expenses,...l.shopping,...l.stock_events,...l.cooking ?? [],...l.meal_templates ?? [],...l.meal_tradeoffs ?? [],...l.replenishment_rules ?? [],...l.meal_proposals ?? [],...l.meal_preparations ?? []];
+  const collections = [...l.meals,...l.products,...l.expenses,...l.shopping,...l.stock_events,...l.cooking ?? [],...l.meal_templates ?? [],...l.meal_tradeoffs ?? [],...l.replenishment_rules ?? [],...l.meal_proposals ?? [],...l.meal_preparations ?? [],...l.accounts ?? [],...l.payment_plans ?? [],...l.payment_matches ?? []];
   if (new Set(collections.map(i => i.id)).size !== collections.length) invalid();
   for (const t of templates.values()) if (t.ingredients?.some(i => !products.has(i.product_id) || products.get(i.product_id)!.unit !== i.unit || (t.mode === "prepared" ? products.get(i.product_id)!.kind !== "prepared" : products.get(i.product_id)!.kind === "prepared"))) invalid();
   for (const r of l.meal_tradeoffs ?? []) if (!templates.has(r.baseline_id) || !templates.has(r.alternate_id) || r.baseline_id === r.alternate_id) invalid();

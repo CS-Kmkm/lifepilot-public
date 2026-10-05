@@ -189,6 +189,12 @@ describe("owner-confirmed meal candidates and replenishment on SQL",()=>{
   await expect(f.send("product.save",{ ...product,id:raw.id,unit:"kg" })).rejects.toMatchObject({ code:"meal_planning_conflict",message:expect.stringContaining("食事の定番記録") });
   await f.send("meal.template.unlink",{ id:(await f.life()).meals[0].id });await f.send("product.save",{ ...product,id:raw.id,unit:"kg" });expect((await f.life()).products[0].unit).toBe("kg");
  },30000);
+ it("rejects a backup whose meal-planning ID collides with a payment plan ID",async()=>{
+  const f=fixture(),t=await f.send("meal.template.save",template);
+  const plan=await f.send("payment.plan.save",{ title:"合成予定",due_on:date,amount:1000,kind:"expense",currency:"JPY",category:"housing",store:"合成先",source:"synthetic invoice" });
+  const bundle=await service.exportData(f.owner,now);bundle.state.lifestyle!.meal_templates!.find(i=>i.id===t.id)!.id=plan.id!;
+  await expect(service.restore(f.owner,rehash(bundle),randomUUID(),(await f.snapshot()).state.revision,now)).rejects.toMatchObject({ code:"invalid_backup" });
+ },30000);
  it("strict lifecycle verifies old hashes before normalization, restores links, purges deleted template snapshots and clears",async()=>{
   const f=fixture(),t=await f.send("meal.template.save",template),d=demand();await f.send("meal.preferences.save",{ ...preferences,demands:[d] });const p=await f.send("meal.proposal.create",{ start:date,end:date });await f.send("meal.proposal.adopt",{ id:p.id,template_id:t.id,demand_ids:[d.id],confirm_unknowns:false,batch:null });
   const old=await service.exportData(f.owner,now);await expect(f.send("meal.template.delete",{ id:t.id })).rejects.toMatchObject({ code:"meal_planning_conflict" });
