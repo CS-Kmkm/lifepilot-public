@@ -6,6 +6,8 @@ import { buildToday, createPlacements, localDate, syncRoutines } from "../rules"
 import { dateOnly, uuid, validateCommand, version, type ValidatedCommand } from "./commands";
 import { canonical, digest, journalReferencesDeleted, makeExport, proposalReferencesDeleted, validateExport } from "./lifecycle";
 
+import { resolveWorkday } from "../rules/workdays";
+
 export { validateCommand, commandSchema } from "./commands";
 export type { ValidatedCommand } from "./commands";
 const active = (task: Task) => !task.deleted_at && (task.state === "unscheduled" || task.state === "scheduled");
@@ -164,7 +166,7 @@ export class ApplicationService {
       const revision = state.revision + 1, deleted = new Set([...state.deleted_ids, ...bundle.state.deleted_ids,
         ...[...bundle.state.inbox, ...bundle.state.tasks].filter((item) => item.deleted_at).map((item) => item.id)]);
       const restored: AppState = { ...clone(bundle.state), credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, data_reset_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
-      applyLifestyleTombstones(restored.lifestyle, deleted);
+      applyLifestyleTombstones(restored.lifestyle, deleted, now);
       restored.notification_settings.enabled = false;
       restored.notification_settings.channel = "local_preview";
       restored.notification_settings.webhook_url = null;
@@ -225,7 +227,7 @@ export class ApplicationService {
     const before = clone(entities(state));
     const result = this.apply(state, owner, command, now, source);
     state.revision++;
-    if (isLifestyleCommand(command.kind) || command.kind === "data.clear") state.lifestyle_revision = state.revision;
+    if (isLifestyleCommand(command.kind) || command.kind === "workday.lunch.plan" || command.kind === "data.clear") state.lifestyle_revision = state.revision;
     if (command.kind === "data.clear") state.data_reset_revision = state.revision;
     result.revision = state.revision;
     if (command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge") recordJournal(state, before, command.kind, now);
@@ -355,6 +357,18 @@ export class ApplicationService {
         }
         routine.version++; syncRoutines(state, now); result.id = routine.id; break;
       }
+      case "workday.lunch.plan": {
+        checkVersion(state.revision, command.expected_version);
+        const context = resolveWorkday(state, command.payload.date);
+        if (context.lunch === "unknown" || context.lunch === "skip" || context.source === "unknown") throw new DomainError("confirmation_required", "昼食の意向と調達方法を確認してください");
+        if (state.lifestyle.meals.some(meal => meal.date === command.payload.date && meal.slot === "lunch")) throw new DomainError("lunch_exists", "保存済みの昼食を確認してください。候補から重複追加できません", 409);
+        const mealCommand = validateCommand({ kind: "meal.save", operation_key: command.operation_key, expected_version: state.revision, payload: {
+          ...command.payload, slot: "lunch", source: context.source, serving_context: context.lunch, status: "planned",
+          nutrition: { kcal: null, protein_g: null, vegetable_g: null, basis: "" }, tags: [], consumption: [], expense: { mode: "none" },
+        } });
+        return applyLifestyle(state, mealCommand, now)!;
+      }
+      case "workday.settings": checkVersion(state.revision, command.expected_version); state.work_schedule = clone(command.payload.work_schedule); break;
       case "planning.settings": checkVersion(state.revision, command.expected_version); Object.assign(state, command.payload); break;
       case "settings.update":
         checkVersion(state.revision, command.expected_version);

@@ -2,9 +2,9 @@ import { lifestyleCommands } from "./lifestyle-schema";
 import { z } from "zod";
 import { DomainError } from "../../contracts/domain";
 
-import { uuid, dateOnly, instant, title, rawText, version, minutes, deadline, weeklyTemplate, dayOverride, calendarBlock, timezone, notificationSettings } from "./validation";
+import { uuid, dateOnly, instant, title, rawText, version, minutes, deadline, weeklyTemplate, dayOverride, workSchedule, workdayCondition, calendarBlock, timezone, notificationSettings } from "./validation";
 export * from "./validation";
-const taskFields = { title, intended_on: dateOnly.nullable(), deadline, duration_minutes: minutes,
+const taskFields = { title, workday_condition: workdayCondition.nullable(), intended_on: dateOnly.nullable(), deadline, duration_minutes: minutes,
   preparation_minutes: minutes, priority: z.number().int().min(0).max(5) };
 const base = { operation_key: uuid };
 const cmd = <K extends string, P extends z.ZodType>(kind: K, payload: P, hasVersion = false) => z.object({
@@ -21,7 +21,7 @@ export const commandSchema = z.discriminatedUnion("kind", [
   cmd("inbox.organize", z.object({ id: uuid, title, intended_on: dateOnly.nullable().default(null), deadline: deadline.default({ kind: "unknown" }) }).strict(), true),
   cmd("inbox.unlink", entity, true), cmd("inbox.delete", entity, true),
   cmd("inbox.restore", entity, true), cmd("inbox.purge", entity, true),
-  cmd("task.add", z.object({ title, intended_on: taskFields.intended_on.default(null), deadline: deadline.default({ kind: "unknown" }),
+  cmd("task.add", z.object({ title, workday_condition: workdayCondition.nullable().optional(), intended_on: taskFields.intended_on.default(null), deadline: deadline.default({ kind: "unknown" }),
     duration_minutes: minutes.default(null), preparation_minutes: minutes.default(null), priority: taskFields.priority.default(0) }).strict()),
   cmd("task.edit", z.object({ id: uuid, ...Object.fromEntries(Object.entries(taskFields).map(([key, value]) => [key, value.optional()])) as { [K in keyof typeof taskFields]: z.ZodOptional<(typeof taskFields)[K]> },
     planned_start: instant.nullable().optional(), planned_end: instant.nullable().optional() }).strict()
@@ -36,6 +36,8 @@ export const commandSchema = z.discriminatedUnion("kind", [
   cmd("routine.toggle", z.object({ id: uuid, active: z.boolean() }).strict(), true),
   cmd("planning.settings", z.object({ weekly_template: weeklyTemplate, day_overrides: z.array(dayOverride).max(3660), calendar_blocks: z.array(calendarBlock).max(10000) }).strict()
     .refine((value) => new Set(value.day_overrides.map((item) => item.date)).size === value.day_overrides.length && new Set(value.calendar_blocks.map((item) => item.id)).size === value.calendar_blocks.length, "Duplicate override date or calendar ID"), true),
+  cmd("workday.lunch.plan", z.object({ date: dateOnly, title }).strict(), true),
+  cmd("workday.settings", z.object({ work_schedule: workSchedule }).strict(), true),
   cmd("planning.propose", z.object({ date: dateOnly }).strict()),
   cmd("planning.apply", z.object({ id: uuid, input_revision: version }).strict()),
   cmd("planning.reject", entity),
