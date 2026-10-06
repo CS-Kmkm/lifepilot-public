@@ -1,10 +1,11 @@
 import { test, expect } from "@playwright/test";
+import { logIn } from "./login";
 import { randomUUID } from "node:crypto";
 
 test("separate payment plan, partial/multiple matching, net refund and explicit confirmed actual remain portable", async ({ page }) => {
   test.setTimeout(180000); page.setDefaultTimeout(15000);
   const faults: string[] = []; page.on("pageerror", e => faults.push(e.message));
-  await page.goto("/"); await page.getByLabel("パスワード", { exact: true }).fill("lifepilot-local"); await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await logIn(page);
   await expect(page.getByRole("heading", { name: "今日を、心地よく。" })).toBeVisible();
   const snapshot = async () => (await page.request.get("/api/state")).json();
   const send = async (kind: string, payload: object) => page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind, payload, operation_key: randomUUID(), expected_version: (await snapshot()).state.revision } });
@@ -41,7 +42,7 @@ test("separate payment plan, partial/multiple matching, net refund and explicit 
 
 test("matched purchase reversal names the payment impact and requires explicit unmatch before atomic revert", async ({ page }) => {
   test.setTimeout(90000);
-  await page.goto("/"); await page.getByLabel("パスワード", { exact: true }).fill("lifepilot-local"); await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await logIn(page);
   await expect(page.getByRole("heading", { name: "今日を、心地よく。" })).toBeVisible();
   const snapshot = async () => (await page.request.get("/api/state")).json();
   const send = async (kind: string, payload: object) => page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind, payload, operation_key: randomUUID(), expected_version: (await snapshot()).state.revision } });
