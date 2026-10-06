@@ -9,7 +9,7 @@ export interface Consumption { product_id: string; quantity: number; }
 export interface Meal { template_id?: string | null; template_snapshot?: TemplateSnapshot | null; servings?: number; preparation_id?: string | null; demand_id?: string | null; serving_context?: "unknown" | "packed" | "home" | "out"; id: string; version: number; date: string; slot: keyof typeof mealSlots; title: string; source: keyof typeof mealSources; status: "planned" | "eaten"; nutrition: Nutrition; tags: string[]; consumption: Consumption[]; expense_id?: string | null; }
 export const stockLevels = { unknown: "不明", enough: "十分", low: "少ない", none: "なし（段階）" } as const;
 export type StockLevel = keyof typeof stockLevels;
-export interface Product { id: string; version: number; name: string; unit: string; quantity: number | null; expiry: string | null; threshold: number; confirmed_at: string; kind?: "ingredient" | "prepared"; quantity_level?: StockLevel; expiry_uncertain?: boolean; }
+export interface Product { id: string; version: number; name: string; unit: string; quantity: number | null; expiry: string | null; threshold: number; confirmed_at: string; kind?: "ingredient" | "prepared"; quantity_level?: StockLevel; expiry_uncertain?: boolean; usage_state?: "active" | "retired"; }
 export interface Cooking { id: string; version: number; date: string; title: string; consumption: Consumption[]; output_id: string; quantity: number; }
 export interface StockEvent { id: string; product_id: string; at: string; kind: "adjust" | "purchase" | "consume" | "produce" | "reverse" | "discard" | "discard_reverse"; delta: number | null; balance: number | null; ref: string | null; quantity?: number; observation_id?: string; quantity_level?: StockLevel; unit?: string; context?: "cooking" | "meal"; correction_origin?: "restore_deleted_cooking"; }
 export interface Expense { id: string; version: number; date: string; title: string; amount: number; category: keyof typeof expenseCategories; store: string; status: "planned" | "paid"; shopping_id: string | null; meal_id?: string | null; }
@@ -18,9 +18,27 @@ export interface Budget { month: string; total: number | null; food: number | nu
 export interface Lifestyle { meal_templates?: MealTemplate[]; meal_preferences?: PlanningPreferences | null; meal_tradeoffs?: MealTradeoff[]; replenishment_rules?: ReplenishmentRule[]; meal_proposals?: MealProposal[]; meal_preparations?: MealPreparation[]; meals: Meal[]; products: Product[]; stock_events: StockEvent[]; expenses: Expense[]; shopping: ShoppingItem[]; budgets: Budget[]; nutrition_targets?: NutritionTargets; cooking?: Cooking[]; }
 export function emptyLifestyle(): Lifestyle { return { meals: [], products: [], stock_events: [], expenses: [], shopping: [], budgets: [], nutrition_targets: emptyNutritionTargets(), cooking: [] }; }
 export const stockDescription = (p: Product) => p.quantity === null ? stockLevels[p.quantity_level ?? "unknown"] : `${p.quantity}${p.unit}`;
-export const needsReplenishment = (p: Product) => p.kind !== "prepared" && (p.quantity !== null ? p.quantity <= p.threshold : p.quantity_level === "low" || p.quantity_level === "none");
+export const isActiveProduct = (p: Product) => p.usage_state !== "retired";
+export const needsReplenishment = (p: Product) => isActiveProduct(p) && p.kind !== "prepared" && (p.quantity !== null ? p.quantity <= p.threshold : p.quantity_level === "low" || p.quantity_level === "none");
 export const hasStock = (p: Product) => p.quantity !== 0 && (p.quantity !== null || p.quantity_level !== "none");
-export const needsStockCheck = (p: Product) => p.quantity === null && (p.quantity_level ?? "unknown") === "unknown";
+export const needsStockCheck = (p: Product) => isActiveProduct(p) && p.quantity === null && (p.quantity_level ?? "unknown") === "unknown";
+/** Typed current references only; unrelated records with similar names are independent facts. */
+export function productImpacts(life: Lifestyle, productId: string): string[] {
+  const shopping = life.shopping.filter(item => item.product_id === productId);
+  const shoppingIds = new Set(shopping.map(item => item.id)), expenseIds = new Set(shopping.flatMap(item => item.expense_id ? [item.expense_id] : []));
+  const unit = life.products.find(product => product.id === productId)?.unit ?? "";
+  return [
+    ...life.meals.filter(meal => meal.consumption.some(item => item.product_id === productId)).map(meal => `食事「${meal.title}」(${meal.date}・${meal.status === "eaten" ? "実績" : "予定"})`),
+    ...shopping.map(item => `買い物（${item.status === "purchased" ? "購入済み" : "予定"}・${item.quantity}${unit}）`),
+    ...life.expenses.filter(expense => expenseIds.has(expense.id) || expense.shopping_id !== null && shoppingIds.has(expense.shopping_id)).map(expense => `購入支出「${expense.title}」(${expense.date}・${expense.amount}円)`),
+    ...(life.cooking ?? []).filter(item => item.output_id === productId || item.consumption.some(input => input.product_id === productId)).map(item => `調理「${item.title}」(${item.date}・${item.output_id === productId ? "調理済み品" : "原材料"})`),
+    ...(life.meal_templates ?? []).filter(item => item.ingredients?.some(input => input.product_id === productId)).map(item => `定番「${item.name}」の材料`),
+    ...life.meals.filter(meal => meal.template_snapshot?.ingredients?.some(input => input.product_id === productId)).map(meal => `食事「${meal.title}」(${meal.date})の定番記録`),
+    ...(life.meal_preparations ?? []).filter(item => item.output_id === productId || item.consumption.some(input => input.product_id === productId)).map(item => `調理予定「${item.title}」(${item.prepare_on})`),
+    ...(life.replenishment_rules ?? []).filter(item => item.product_id === productId).map(item => `補充規則（発注点${item.reorder_point}${item.unit}・目標${item.target_quantity}${item.unit}）`),
+    ...(life.meal_preferences?.avoided_products.includes(productId) ? ["献立条件の避ける商品"] : []),
+  ];
+}
 export const isFood = (category: string) => ["groceries", "dining", "convenience"].includes(category);
 export function spending(life: Lifestyle, month: string) {
   const paid = life.expenses.filter(e => e.status === "paid" && e.date.startsWith(`${month}-`));

@@ -243,7 +243,7 @@ export function applyMealPlanningTombstones(l: Lifestyle, deleted: Set<string>) 
   if (l.meal_preferences) l.meal_preferences.avoided_products = l.meal_preferences.avoided_products.filter(id => products.has(id));
   const removed = new Set(l.meal_preparations!.filter(p => deleted.has(p.id) || !templates.has(p.template_id) || p.cooking_id && !l.cooking!.some(c => c.id === p.cooking_id) || p.consumption.some(i => !products.has(i.product_id))).map(p => p.id));
   for (const m of l.meals) {
-    if (m.template_id && !templates.has(m.template_id)) { m.template_id = null; m.template_snapshot = null; m.demand_id = null; m.version++; }
+    if (m.template_id && (!templates.has(m.template_id) || m.template_snapshot?.ingredients?.some(i => !products.has(i.product_id)))) { m.template_id = null; m.template_snapshot = null; m.demand_id = null; m.version++; }
     if (m.preparation_id && removed.has(m.preparation_id)) { m.preparation_id = null; m.version++; }
   }
   l.meal_preparations = l.meal_preparations!.filter(p => !removed.has(p.id)); afterManualMealChange(l);

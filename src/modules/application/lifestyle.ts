@@ -1,7 +1,7 @@
 import { normalizeMealPlanning, applyMealPlanning, guardMealPlanning, afterManualMealChange, validateMealPlanning, applyMealPlanningTombstones } from "./meal-planning";
 import { randomUUID } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
-import { emptyLifestyle, emptyNutritionTargets, type Cooking, type Lifestyle, type Meal, type Product, type StockEvent, type StockLevel } from "../../contracts/lifestyle";
+import { emptyLifestyle, emptyNutritionTargets, isActiveProduct, productImpacts, type Cooking, type Lifestyle, type Meal, type Product, type StockEvent, type StockLevel } from "../../contracts/lifestyle";
 import { localDate } from "../rules";
 import type { ValidatedCommand } from "./commands";
 
@@ -25,7 +25,7 @@ export function normalizeNutrition(life: Lifestyle) {
 export function normalizeInventory(life: Lifestyle) {
   normalizeMealPlanning(life);
   life.cooking ??= [];
-  for (const p of life.products) { p.kind ??= "ingredient"; p.quantity_level ??= "unknown"; p.expiry_uncertain = p.expiry === null || (p.expiry_uncertain ?? false); }
+  for (const p of life.products) { p.kind ??= "ingredient"; p.quantity_level ??= "unknown"; p.expiry_uncertain = p.expiry === null || (p.expiry_uncertain ?? false); p.usage_state ??= "active"; }
 }
 export const isLifestyleCommand = (kind: string) => /^(meal|product|expense|shopping|budget|nutrition|cooking)\./.test(kind);
 const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -33,6 +33,15 @@ function find<T extends { id: string }>(list: T[], id: string): T {
   const item = list.find(i => i.id === id);
   if (!item) throw new DomainError("not_found", "対象の記録が見つかりません", 404);
   return item;
+}
+function requireActive(product: Product): void {
+  if (!isActiveProduct(product)) throw new DomainError("product_retired", `「${product.name}」は使用終了しています。新しく使う場合は在庫画面で再開してください`, 409);
+}
+function checkRetiredConsumption(life: Lifestyle, consumption: Meal["consumption"], previous: Meal["consumption"] = []) {
+  for (const item of consumption) {
+    const product = find(life.products, item.product_id);
+    if (!previous.some(prior => prior.product_id === item.product_id && prior.quantity === item.quantity)) requireActive(product);
+  }
 }
 function actualDate(date: string, state: AppState, now: Date) {
   if (date > localDate(now, state.timezone)) throw new DomainError("invalid_input", "未来の日付は予定として保存してください");
@@ -131,6 +140,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
       for (const c of fields.consumption) if (find(life.products, c.product_id).kind === "prepared")
         throw new DomainError("cooking_link", "調理の原材料は通常の在庫から選んでください");
       const previous = id ? find(life.cooking!, id) : null;
+      checkRetiredConsumption(life, fields.consumption, previous?.consumption);
       let product = previous ? find(life.products, previous.output_id) : null;
       const changed = previous && (previous.quantity !== fields.quantity || product!.unit !== output.unit ||
         previous.consumption.length !== fields.consumption.length || previous.consumption.some(c => !fields.consumption.some(n => n.product_id === c.product_id && n.quantity === c.quantity)));
@@ -171,6 +181,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
     case "meal.save": {
       const { id, expense: payment, preserve_observed_stock: preserve = false, ...fields } = command.payload;
       const previous = id ? find(life.meals, id) : null;
+      checkRetiredConsumption(life, fields.consumption, previous && !(previous.status === "planned" && fields.status === "eaten") ? previous.consumption : []);
       if (fields.status === "eaten") actualDate(fields.date, state, now);
       for (const c of fields.consumption) find(life.products, c.product_id);
       checkMealIngredients(life, fields.consumption);
@@ -210,6 +221,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
       const meal = find(life.meals, command.payload.id);
       if (command.kind === "meal.confirm") {
         if (meal.status !== "planned") throw new DomainError("invalid_transition", "この食事は記録済みです", 409);
+        for (const item of meal.consumption) requireActive(find(life.products, item.product_id));
         actualDate(meal.date, state, now); consume(life, meal, -1, now); meal.status = "eaten";
         syncMealExpense(state, meal, now);
       } else {
@@ -220,6 +232,21 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
         if (command.kind === "meal.delete") { life.meals = life.meals.filter(m => m.id !== meal.id); state.deleted_ids.push(meal.id); }
       }
       meal.version++; result.id = meal.id; break;
+    }
+    case "product.retire": case "product.resume": {
+      const product = find(life.products, command.payload.id), usage_state = command.kind === "product.retire" ? "retired" : "active";
+      if (product.usage_state === usage_state) throw new DomainError("invalid_transition", "商品の使用状態は既に変更済みです", 409);
+      product.usage_state = usage_state; product.version++; result.id = product.id; break;
+    }
+    case "product.purge": {
+      const product = find(life.products, command.payload.id), impacts = productImpacts(life, product.id);
+      if (impacts.length) throw new DomainError("product_dependency", `${impacts.join("、")}から参照されています。食事・買い物・定番・補充規則・献立条件の関連を外し、調理は訂正経路を確認してください。履歴を残す場合は使用終了を選べます`, 409);
+      life.products = life.products.filter(item => item.id !== product.id);
+      life.stock_events = life.stock_events.filter(event => event.product_id !== product.id);
+      state.deleted_ids = [...new Set([...state.deleted_ids, product.id])];
+      // The core journal has no lifestyle snapshots; remove any typed references nonetheless.
+      state.journal = state.journal.filter(entry => !entry.refs.some(ref => ref.endsWith(`:${product.id}`)) && !Object.values(entry.before).some(item => item?.id === product.id));
+      result.id = product.id; break;
     }
     case "product.save": {
       const { id, observe_stock, ...fields } = command.payload;
@@ -277,6 +304,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
       result.id = expense.id; break;
     }
     case "shopping.add": {
+      requireActive(find(life.products, command.payload.product_id));
       if (find(life.products, command.payload.product_id).kind === "prepared") throw new DomainError("cooking_link", "調理済み品は調理記録から追加してください");
       if (life.shopping.some(s => s.product_id === command.payload.product_id && s.status === "needed")) throw new DomainError("duplicate_item", "この商品は買い物リストにあります", 409);
       const item = { ...command.payload, id: randomUUID(), version: 1, status: "needed" as const, expense_id: null };
@@ -287,6 +315,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
       if (item.status !== "needed") throw new DomainError("invalid_transition", "購入済みです", 409);
       actualDate(command.payload.date, state, now);
       const product = find(life.products, item.product_id), { date, amount, category, store } = command.payload;
+      requireActive(product);
       const expense = { id: randomUUID(), version: 1, title: product.name, date, amount, category, store, status: "paid" as const, shopping_id: item.id, meal_id: null };
       const incomingExpiry = command.payload.expiry ?? null;
       if (product.quantity === 0) { product.expiry = incomingExpiry; product.expiry_uncertain = incomingExpiry === null; }
@@ -439,19 +468,28 @@ export function validateLifestyle(life: Lifestyle) {
 export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>, now: Date) {
   const removedRefs = new Set(life.meals.filter(m => deleted.has(m.id)).map(m => m.id));
   const removedCooking = new Set<string>(), removedOutputs = new Set<string>();
-  for (const p of life.cooking ?? []) if (deleted.has(p.id) || deleted.has(p.output_id)) { removedRefs.add(p.id); removedCooking.add(p.id); removedOutputs.add(p.output_id); }
+  for (const p of life.cooking ?? []) {
+    if (!deleted.has(p.id) && (deleted.has(p.output_id) || p.consumption.some(item => deleted.has(item.product_id))))
+      throw new DomainError("invalid_backup", `調理「${p.title}」に完全削除した商品の参照があります。調理の原材料・調理済み品の関連を訂正した新しいバックアップを選んでください`);
+    if (deleted.has(p.id)) { removedRefs.add(p.id); removedCooking.add(p.id); removedOutputs.add(p.output_id); }
+  }
+  const removedProducts = new Set([...removedOutputs, ...life.products.filter(product => deleted.has(product.id)).map(product => product.id)]);
+  const productShopping = new Set(life.shopping.filter(item => removedProducts.has(item.product_id)).map(item => item.id));
+  for (const id of productShopping) removedRefs.add(id);
   life.cooking = (life.cooking ?? []).filter(p => !removedCooking.has(p.id));
-  life.products = life.products.filter(p => !removedOutputs.has(p.id));
+  life.products = life.products.filter(p => !removedProducts.has(p.id));
   for (const s of life.shopping) if (deleted.has(s.id) || (s.expense_id && deleted.has(s.expense_id))) removedRefs.add(s.id);
   life.meals = life.meals.filter(m => !deleted.has(m.id));
   for (const meal of life.meals) {
-    const consumption = meal.consumption.filter(c => !removedOutputs.has(c.product_id));
+    const consumption = meal.consumption.filter(c => !removedProducts.has(c.product_id));
     if (consumption.length !== meal.consumption.length) { meal.consumption = consumption; meal.version++; }
   }
   life.expenses = life.expenses.filter(e => !deleted.has(e.id));
+  // Purging a product removes stock provenance, never an independent payment fact.
+  for (const expense of life.expenses) if (expense.shopping_id && productShopping.has(expense.shopping_id)) { expense.shopping_id = null; expense.version++; }
   // Detach facts from deleted provenance; never resurrect a prepared output.
   for (const expense of life.expenses) if (expense.meal_id && deleted.has(expense.meal_id)) { expense.meal_id = null; expense.version++; }
-  life.shopping = life.shopping.filter(s => !deleted.has(s.id));
+  life.shopping = life.shopping.filter(s => !deleted.has(s.id) && !productShopping.has(s.id));
   const expenses = new Set(life.expenses.map(e => e.id));
   for (const item of life.shopping) if (item.expense_id && !expenses.has(item.expense_id)) { item.expense_id = null; item.status = "needed"; item.version++; }
   const shopping = new Set(life.shopping.map(item => item.id));
@@ -460,7 +498,7 @@ export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>, 
   for (const meal of life.meals) if (meal.expense_id && !remainingExpenses.has(meal.expense_id)) { meal.expense_id = null; meal.version++; }
   // Correction-deletion retains ingredient arithmetic evidence. Meal/purchase
   // tombstones remove their effects; deleted prepared outputs remove all events.
-  life.stock_events = life.stock_events.filter(e => !removedOutputs.has(e.product_id) && (!e.ref || !removedRefs.has(e.ref) || removedCooking.has(e.ref)));
+  life.stock_events = life.stock_events.filter(e => !removedProducts.has(e.product_id) && (!e.ref || !removedRefs.has(e.ref) || removedCooking.has(e.ref)));
   const balances = new Map<string, number | null>(), levels = new Map<string, StockLevel>();
   const activeCookingInputs = new Map<string, { event: StockEvent; index: number }>();
   const observations = new Map<string, { event: StockEvent; index: number }>();

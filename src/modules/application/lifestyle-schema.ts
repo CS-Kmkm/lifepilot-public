@@ -23,7 +23,7 @@ export const productFields = { name: title, unit: z.string().trim().min(1).max(2
 export const expenseFields = { date: dateOnly, title, amount: yen, category: z.enum(["groceries", "dining", "convenience", "household", "transport", "housing", "leisure", "other"]), store: z.string().max(200), status: z.enum(["planned", "paid"]) };
 // Keep these optional while hashing old backups; normalization follows hash verification.
 export const mealSchema = z.object({ id: uuid, version, ...mealFields, ...mealPlanningFields, expense_id: uuid.nullable().optional() }).strict();
-export const productSchema = z.object({ id: uuid, version, ...productFields, confirmed_at: instant, kind: z.enum(["ingredient", "prepared"]).optional(), quantity_level: stockLevel.optional(), expiry_uncertain: z.boolean().optional() }).strict()
+export const productSchema = z.object({ id: uuid, version, ...productFields, confirmed_at: instant, kind: z.enum(["ingredient", "prepared"]).optional(), quantity_level: stockLevel.optional(), expiry_uncertain: z.boolean().optional(), usage_state: z.enum(["active", "retired"]).optional() }).strict()
   .refine(p => p.quantity === null || !p.quantity_level || p.quantity_level === "unknown");
 const cookingFields = { date: dateOnly, title, consumption, quantity: positiveQuantity };
 const cookingSchema = z.object({ id: uuid, version, ...cookingFields, output_id: uuid }).strict();
@@ -58,6 +58,8 @@ export const lifestyleCommands = [
   cmd("product.save", z.object({ id: uuid.optional(), observe_stock: z.boolean().optional(), quantity_level: stockLevel.optional(), expiry_uncertain: z.boolean().optional(), ...productFields }).strict()
     .refine(p => p.quantity === null || !p.quantity_level || p.quantity_level === "unknown")),
   cmd("product.discard", z.object({ id: uuid, quantity: positiveQuantity }).strict()),
+  cmd("product.retire", id), cmd("product.resume", id),
+  cmd("product.purge", z.object({ id: uuid, confirmation: z.literal("PURGE") }).strict()),
   cmd("product.discard.revert", correction),
   cmd("expense.save", z.object({ id: uuid.optional(), ...expenseFields }).strict()),
   cmd("expense.pay", id), cmd("expense.delete", id),

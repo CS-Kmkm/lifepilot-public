@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import type { AppSnapshot } from "../contracts/domain";
-import { stockDescription, type Cooking, type Lifestyle } from "../contracts/lifestyle";
+import { isActiveProduct, stockDescription, type Cooking, type Lifestyle } from "../contracts/lifestyle";
 import type { LifeCommand } from "./LifestylePages";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -22,7 +22,7 @@ function CookingForm({ preparation, life, today, disabled, save, cancel }: {
   const [expiry, setExpiry] = useState(product?.expiry ?? "");
   const [consumption, setConsumption] = useState(preparation?.consumption ?? []);
   const [preserve, setPreserve] = useState(false);
-  const ingredients = life.products.filter(p => p.kind !== "prepared");
+  const ingredients = life.products.filter(p => p.kind !== "prepared" && (isActiveProduct(p) || preparation?.consumption.some(c => c.product_id === p.id)));
   return <form className="lp-form" onSubmit={e => {
     e.preventDefault(); save({ ...(preparation ? { id: preparation.id } : {}), title, date, quantity: Number(quantity), consumption,
       output: { name: name || title, unit, expiry: expiry || null }, preserve_observed_stock: preserve });
@@ -38,12 +38,12 @@ function CookingForm({ preparation, life, today, disabled, save, cancel }: {
     <p className="lp-muted">原材料は商品の単位で入力してください。単位換算はしません。現在量が不明・段階量なら残量を計算せず、不明のまま調理を記録できます。食事実績は別に記録します。</p>
     {consumption.map((c, i) => <div className="lp-form-grid" key={i}>
       <Field label={`調理の原材料${i + 1}`}><select required value={c.product_id} onChange={e => setConsumption(consumption.map((v, n) => n === i ? { ...v, product_id: e.target.value } : v))}>
-        <option value="">選択してください</option>{ingredients.map(p => <option key={p.id} value={p.id}>{p.name}（単位 {p.unit}・在庫 {stockDescription(p)}）</option>)}
+        <option value="">選択してください</option>{ingredients.filter(p => isActiveProduct(p) || p.id === c.product_id).map(p => <option key={p.id} value={p.id}>{p.name}（{!isActiveProduct(p) ? "使用終了・" : ""}単位 {p.unit}・在庫 {stockDescription(p)}）</option>)}
       </select></Field>
       <Field label={`調理で使った量${i + 1}`}><input required type="number" min="0.001" max="1000000" step="0.001" value={c.quantity} onChange={e => setConsumption(consumption.map((v, n) => n === i ? { ...v, quantity: Number(e.target.value) } : v))} /></Field>
       <button type="button" className="lp-text-button" onClick={() => setConsumption(consumption.filter((_, n) => n !== i))}>原材料{i + 1}を外す</button>
     </div>)}
-    <button type="button" className="lp-button small secondary" disabled={!ingredients.length || consumption.length >= 50} onClick={() => setConsumption([...consumption, { product_id: "", quantity: 1 }])}>調理の原材料を追加</button>
+    <button type="button" className="lp-button small secondary" disabled={!ingredients.some(isActiveProduct) || consumption.length >= 50} onClick={() => setConsumption([...consumption, { product_id: "", quantity: 1 }])}>調理の原材料を追加</button>
     {preparation && <label className="lp-checkbox"><input type="checkbox" checked={preserve} onChange={e => setPreserve(e.target.checked)} />確認済み在庫を保って訂正（後から現在量を確認した商品のみ）</label>}
     <p className="lp-muted">{preparation ? "原材料・出来上がり量の訂正は入出庫履歴に残します。食事の予定・消費や未取消の廃棄がある場合、量と単位は変更できません。" : `原材料の消費と調理済み在庫 ${quantity}${unit}をまとめて保存します。食べた実績・支出は作りません。`}</p>
     <div className="lp-inline-actions"><button className="lp-button">調理を保存</button><button type="button" className="lp-text-button" onClick={cancel}>閉じる</button></div>
@@ -70,7 +70,7 @@ export function CookingInventory({ snapshot, disabled, onCommand }: { snapshot: 
     {editing && <CookingForm key={`${editing === "new" ? "new" : editing.id}:${revision}`} preparation={editing === "new" ? undefined : editing} life={life} today={snapshot.today.date} disabled={disabled}
       cancel={() => setEditing(null)} save={payload => onCommand("cooking.save", payload, revision, () => setEditing(null))} />}
     {[...(life.cooking ?? [])].reverse().map(p => { const product = life.products.find(item => item.id === p.output_id)!; return <article className="lp-life-row" key={p.id}>
-      <h3>{p.title}</h3><p>{p.date} · 出来上がり {p.quantity}{product.unit} · 現在 {stockDescription(product)}</p>
+      <h3>{p.title}</h3>{!isActiveProduct(product) && <span className="lp-tag neutral">調理済み品は使用終了（履歴）</span>}<p>{p.date} · 出来上がり {p.quantity}{product.unit} · 現在 {stockDescription(product)}</p>
       <p>原材料：{p.consumption.length ? p.consumption.map(c => { const input = life.products.find(item => item.id === c.product_id)!; return `${input.name} ${c.quantity}${input.unit}`; }).join("、") : "未指定"}</p>
       <div className="lp-inline-actions"><button className="lp-text-button" disabled={disabled} onClick={() => { setEditing(p); setRevision(snapshot.state.revision); }}>調理を訂正</button>
         <DeleteCooking preparation={p} disabled={disabled} command={onCommand} revision={snapshot.state.revision} /></div>
