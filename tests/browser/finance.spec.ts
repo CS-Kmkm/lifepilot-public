@@ -1,15 +1,18 @@
 import { test, expect } from "@playwright/test";
+import { logIn } from "./login";
 import { randomUUID } from "node:crypto";
+import { spending } from "../../src/contracts/lifestyle";
 
 test("finance UI preserves unknown balances, validates split lines and distinguishes income, refunds and transfers", async ({ page }) => {
   test.setTimeout(180000);
   const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
-  await page.goto("/");
-  await page.getByLabel("パスワード", { exact: true }).fill("lifepilot-local");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await logIn(page);
   await page.getByRole("navigation", { name: "メインメニュー", exact: true }).getByRole("button", { name: "支出", exact: true }).click();
   const unique = randomUUID().slice(0, 8), bank = `合成銀行 ${unique}`, cash = `合成現金 ${unique}`;
   const snapshot = async () => (await page.request.get("/api/state")).json();
+  // Browser specs share one synthetic owner; compare this month's summary with what earlier specs left.
+  const initial = await snapshot(), baseline = spending(initial.state.lifestyle, initial.today.date.slice(0, 7));
+  const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
   const account = async (name: string, opening: string) => {
     await page.getByRole("button", { name: "口座を追加", exact: true }).click();
     await page.getByLabel("口座名", { exact: true }).fill(name);
@@ -68,7 +71,7 @@ test("finance UI preserves unknown balances, validates split lines and distingui
   await expect(accountRow(cash)).toContainText("増減 10,000円 · 残高 不明");
   await expect(accountRow(bank).getByRole("button", { name: "口座を削除", exact: true })).toBeDisabled();
   const summary = page.locator("section.lp-panel").filter({ has: page.getByRole("heading", { name: "月間支出と予算", exact: true }) });
-  await expect(summary).toContainText("総支出 1,200円 · 返金 200円 · 収入 300,000円 · 収支 299,000円");
+  await expect(summary).toContainText(`総支出 ${yen(baseline.gross + 1200)} · 返金 ${yen(baseline.refunds + 200)} · 収入 ${yen(baseline.income + 300000)} · 収支 ${yen(baseline.net + 299000)}`);
   const transferRow = page.locator("article.lp-life-row").filter({ has: page.getByRole("heading", { name: `${transfer} · 10,000円`, exact: true }) });
   await transferRow.getByRole("button", { name: "取引を取り消す", exact: true }).click();
   await expect(transferRow).toContainText("記録を残して収支・口座残高の集計から除きます");
@@ -80,7 +83,7 @@ test("finance UI preserves unknown balances, validates split lines and distingui
   await page.getByLabel("金額（円）", { exact: true }).fill("201");
   await page.getByRole("button", { name: "取引を保存", exact: true }).click();
   await expect(page.getByLabel("取引名", { exact: true })).toHaveCount(0);
-  await expect(summary).toContainText("返金 201円");
+  await expect(summary).toContainText(`返金 ${yen(baseline.refunds + 201)}`);
   const correctedRow = page.locator("article.lp-life-row").filter({ has: page.getByRole("heading", { name: `${refund} · 201円`, exact: true }) });
   await correctedRow.getByRole("button", { name: "取引を削除", exact: true }).click();
   await expect(correctedRow).toContainText("古いバックアップでも復活しません");

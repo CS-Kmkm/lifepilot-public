@@ -1,12 +1,13 @@
 import { emptyLifestyle } from "../../contracts/lifestyle";
+import { emptyWorkSchedule } from "../../contracts/workdays";
 import { lifestyleSchema } from "./lifestyle-schema";
-import { ensureLifestyle, normalizeMealExpenses, normalizeNutrition, validateLifestyle } from "./lifestyle";
+import { ensureLifestyle, normalizeMealExpenses, normalizeNutrition, normalizeInventory, validateLifestyle } from "./lifestyle";
 import { normalizeFinance } from "./finance";
 import { normalizePayments } from "./payments";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { DomainError, type AppState, type ExportBundle, type JournalEntry, type Proposal } from "../../contracts/domain";
-import { calendarBlock, dateOnly, deadline, dayOverride, instant, minutes, notificationSettings, rawText, title, timezone, uuid, version, weeklyTemplate } from "./commands";
+import { calendarBlock, dateOnly, deadline, dayOverride, instant, minutes, notificationSettings, rawText, title, timezone, uuid, version, weeklyTemplate, workSchedule, workdayCondition } from "./commands";
 
 export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -28,7 +29,7 @@ export function journalReferencesDeleted(entry: JournalEntry, deleted: ReadonlyS
 export const inboxSchema = z.object({ id: uuid, raw_text: rawText, source: z.enum(["app", "capture"]),
   captured_at: instant, observed_at: instant.nullable(), status: z.enum(["open", "organized", "archived"]), version,
   task_id: uuid.nullable(), deleted_at: instant.nullable() }).strict();
-export const taskSchema = z.object({ id: uuid, title, state: z.enum(["unscheduled", "scheduled", "completed", "skipped", "cancelled", "missed"]),
+export const taskSchema = z.object({ workday_condition: workdayCondition.nullable().optional(), id: uuid, title, state: z.enum(["unscheduled", "scheduled", "completed", "skipped", "cancelled", "missed"]),
   intended_on: dateOnly.nullable(), deadline, duration_minutes: minutes, preparation_minutes: minutes,
   planned_start: instant.nullable(), planned_end: instant.nullable(), priority: z.number().int().min(0).max(5), version,
   completed_at: instant.nullable(), routine_id: uuid.nullable(), occurrence_key: z.string().max(200).nullable(), inbox_id: uuid.nullable(), deleted_at: instant.nullable(),
@@ -44,7 +45,7 @@ const placement = z.object({ task_id: uuid, start: instant, end: instant, prepar
 const journal = z.object({ id: uuid, kind: z.string().max(100), at: instant, refs: z.array(z.string().max(250)).max(10000),
   before: z.record(z.string(), z.union([inboxSchema, taskSchema, routineSchema, z.null()])),
   after_versions: z.record(z.string(), version), undone: z.boolean() }).strict();
-const stateSchema = z.object({ lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
+const stateSchema = z.object({ work_schedule: workSchedule.optional(), lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
   tasks: z.array(taskSchema).max(100000), routines: z.array(routineSchema).max(10000), weekly_template: weeklyTemplate,
   day_overrides: z.array(dayOverride).max(3660), calendar_blocks: z.array(calendarBlock).max(10000),
   proposals: z.array(z.object({ id: uuid, input_revision: version, expires_at: instant, placements: z.array(placement).max(10000),
@@ -90,9 +91,10 @@ export function validateExport(value: unknown): ExportBundle {
   const bundle = parsed.data;
   if (bundle.manifest.sha256 !== digest(bundle.state) || bundle.manifest.inbox_count !== bundle.state.inbox.length || bundle.manifest.task_count !== bundle.state.tasks.length)
     throw new DomainError("invalid_backup", "バックアップのハッシュまたは件数が一致しません");
-  const state = { ...bundle.state, lifestyle: bundle.state.lifestyle ?? emptyLifestyle() };
+  const state = { ...bundle.state, work_schedule: bundle.state.work_schedule ?? emptyWorkSchedule(), lifestyle: bundle.state.lifestyle ?? emptyLifestyle() };
   normalizeMealExpenses(state.lifestyle);
   normalizeNutrition(state.lifestyle);
+  normalizeInventory(state.lifestyle);
   normalizeFinance(state.lifestyle);
   normalizePayments(state.lifestyle);
   validateLifestyle(state.lifestyle);

@@ -1,11 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { logIn } from "./login";
 
 test("meal, purchase, spending and task management persist across reload and fit mobile", async ({ page }) => {
   test.setTimeout(180000);
   const faults: string[] = []; page.on("pageerror", e => faults.push(e.message));
-  await page.goto("/");
-  await page.getByLabel("パスワード", { exact: true }).fill("lifepilot-local");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await logIn(page);
   await expect(page.getByRole("heading", { name: "今日を、心地よく。" })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "メインメニュー", exact: true });
   const snapshot = async () => (await page.request.get("/api/state")).json();
