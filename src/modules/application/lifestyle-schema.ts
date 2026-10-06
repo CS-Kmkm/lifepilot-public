@@ -41,7 +41,7 @@ export const shoppingSchema = z.object({ id: uuid, version, product_id: uuid, qu
 export const budgetSchema = z.object({ month, total: yen.nullable(), food: yen.nullable() }).strict();
 export const paymentPlanFields = { title, due_on: dateOnly, amount: yen.refine(n => n > 0), kind: z.enum(["expense", "transfer"]), currency: z.literal("JPY"), category: expenseFields.category, store: expenseFields.store, source: title };
 const proposedTransactionSchema = z.object({ status: z.literal("unconfirmed_draft"), kind: z.enum(["expense", "transfer"]), amount: yen, original_confirmation: financeFields.confirmation, account_id: financeFields.account_id, destination_account_id: financeFields.destination_account_id, allocations: financeFields.allocations }).strict();
-export const paymentPlanSchema = z.object({ id: uuid, version, ...paymentPlanFields, amount: yen, cancelled: z.boolean(), legacy_zero: z.literal(true).optional(), proposed_transaction: proposedTransactionSchema.optional() }).strict().refine(p => p.amount === 0 ? p.legacy_zero === true : p.legacy_zero === undefined);
+export const paymentPlanSchema = z.object({ id: uuid, version, ...paymentPlanFields, amount: yen, cancelled: z.boolean(), legacy_zero: z.literal(true).optional(), proposed_transaction: proposedTransactionSchema.optional(), settlement: z.object({ reason: title, at: instant, paid: yen.refine(n => n > 0), shortfall: yen.refine(n => n > 0) }).strict().optional() }).strict().refine(p => p.amount === 0 ? p.legacy_zero === true : p.legacy_zero === undefined);
 export const paymentMatchSchema = z.object({ id: uuid, version, plan_id: uuid, transaction_id: uuid, amount: yen.refine(n => n > 0) }).strict();
 const confirmedActual = z.object({ ...expenseFields, status: z.literal("paid"), ...financeFields, confirmation: z.literal("confirmed") }).strict().refine(e => e.amount > 0);
 export const lifestyleSchema = z.object({
@@ -67,6 +67,7 @@ export const lifestyleCommands = [
   ...mealPlanningCommands,
   cmd("payment.plan.save", z.object({ id: uuid.optional(), ...paymentPlanFields }).strict()),
   cmd("payment.plan.cancel", id), cmd("payment.plan.reopen", id), cmd("payment.plan.delete", id),
+  cmd("payment.plan.settle", z.object({ id: uuid, reason: title, confirmed: z.literal(true) }).strict()),
   cmd("payment.match", z.object({ allocations: z.array(z.object({ plan_id: uuid, transaction_id: uuid, amount: yen.refine(n => n > 0) }).strict()).min(1).max(100) }).strict()),
   cmd("payment.unmatch", id),
   cmd("payment.record", z.object({ plan_id: uuid, amount: yen.refine(n => n > 0), actual: confirmedActual }).strict().refine(p => p.amount === p.actual.amount, { message: "充当額と新しい支払実績の金額を同額にしてください", path: ["amount"] })),

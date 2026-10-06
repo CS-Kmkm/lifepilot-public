@@ -22,6 +22,38 @@ function fixture() {
 }
 
 describe("separate payment obligations and net actual allocations on SQL", () => {
+  it("settles a shortfall explicitly without fabricating money, survives restore, blocks mutation and reopens", async () => {
+    const f = fixture(), p = await f.send("payment.plan.save", plan);
+    const a = await f.send("transaction.save", { ...actual, amount: 980, allocations: [{ category: "housing", amount: 980 }] });
+    await expect(f.send("payment.plan.settle", { id: p.id!, reason: "合成値引き", confirmed: true })).rejects.toMatchObject({ code: "payment_dependency" });
+    await f.match(p.id!, a.id!, 980);
+    const before = await f.snapshot(), payload = { id: p.id!, reason: "合成値引き", confirmed: true }, key = randomUUID();
+    await expect(f.send("payment.plan.settle", { ...payload, confirmed: false })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(f.send("payment.plan.settle", { ...payload, reason: " " })).rejects.toMatchObject({ code: "invalid_input" });
+    const result = await f.send("payment.plan.settle", payload, before.state.revision, key);
+    expect(await f.send("payment.plan.settle", payload, before.state.revision, key)).toEqual(result);
+    const after = await f.snapshot(), life = after.state.lifestyle, settled = life.payment_plans![0];
+    expect(settled.settlement).toEqual({ reason: payload.reason, at: now.toISOString(), paid: 980, shortfall: 20 });
+    expect(paymentProgress(life, settled)).toMatchObject({ state: "manually_settled", paid: 980, remaining: 0, total: 1000 });
+    expect(life.expenses).toEqual(before.state.lifestyle.expenses); expect(life.payment_matches).toEqual(before.state.lifestyle.payment_matches);
+    expect(spending(life, "2026-10")).toMatchObject({ total: 980, planned: 0 });
+    for (const [kind, data] of [["payment.plan.save", { ...plan, id: p.id! }], ["payment.unmatch", { id: life.payment_matches![0].id }],
+      ["payment.match", { allocations: [{ plan_id: p.id!, transaction_id: a.id!, amount: 1 }] }], ["payment.record", { plan_id: p.id!, amount: 1000, actual }],
+      ["payment.plan.cancel", { id: p.id! }], ["payment.plan.settle", payload]] as const) {
+      await expect(f.send(kind, data)).rejects.toMatchObject({ code: "payment_dependency" }); expect(await f.snapshot()).toEqual(after);
+    }
+    const bundle = await service.exportData(f.owner, now), target = randomUUID();
+    await service.restore(target, bundle, randomUUID(), 0, now);
+    expect((await service.snapshot(target, now)).state.lifestyle).toEqual(life);
+    const bad = structuredClone(bundle); bad.state.lifestyle.payment_plans![0].settlement!.shortfall++; bad.manifest.sha256 = digest(bad.state);
+    await expect(service.restore(randomUUID(), bad, randomUUID(), 0, now)).rejects.toMatchObject({ code: "invalid_backup" });
+    await f.send("payment.plan.reopen", { id: p.id! });
+    expect((await f.snapshot()).state.lifestyle.payment_plans![0].settlement).toBeUndefined();
+    expect(spending((await f.snapshot()).state.lifestyle, "2026-10").planned).toBe(20);
+    await f.send("payment.unmatch", { id: life.payment_matches![0].id });
+    await service.restore(f.owner, bundle, randomUUID(), (await f.snapshot()).state.revision, now);
+    expect((await f.snapshot()).state.lifestyle.payment_plans![0].settlement).toBeUndefined();
+  }, 30000);
   it("keeps many-to-many partial allocations separate from actual spending and recomputes unmatch", async () => {
     const f = fixture(), p = await f.send("payment.plan.save", plan), p2 = await f.send("payment.plan.save", { ...plan, amount: 500 });
     const e = await f.send("transaction.save", actual), e2 = await f.send("transaction.save", { ...actual, amount: 500, allocations: [{ category: "housing", amount: 500 }] });
