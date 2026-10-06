@@ -72,6 +72,9 @@ test("synthetic prerequisites and manual procedure confirmation", async ({ page 
   await nav.getByRole("button", { name: "手続き", exact: true }).click();
   await expect(procedure).toContainText(`関連タスクの前提待ち: ${submit}: ${prerequisite}`);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("navigation", { name: "モバイルメニュー", exact: true }).getByRole("button", { name: "今日", exact: true }).click();
+  await page.locator(".lp-mobile-extra").getByRole("button", { name: "手続き", exact: true }).click();
+  await expect(procedure).toContainText(`関連タスクの前提待ち: ${submit}: ${prerequisite}`);
   await page.screenshot({ path: test.info().outputPath("procedures-mobile.png"), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   expect(faults).toEqual([]);
