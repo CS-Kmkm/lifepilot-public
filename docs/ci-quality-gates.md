@@ -10,7 +10,11 @@ Issue #18 の検証は `.github/workflows/quality.yml` で実行する。PRとma
 
 ローカルでは `node --test scripts/ci/require-success.test.mjs` と通常のpnpmチェックを使う。実PostgreSQLテストを実行する場合は、合成データ専用DBのURLを `LIFEPILOT_TEST_DATABASE_URL` に明示する。このテストは自身が生成した `ci-<UUID>` ownerだけを削除する。DB未指定時は実PostgreSQLの3テストをskipするので、ローカル通過を実PostgreSQLの検証済みと扱わない。
 
-このPRにはdeployment jobを含めない。mainの保護ルールで `Quality gate` を必須チェックに指定すること、将来のdeploymentをこのゲートに依存させること、意図的に壊したPRで共有リポジトリ上の拒否を確認することは運用設定として残る。workflowを追加しただけで、それらが設定済みとは扱わない。
+2026-10-06にmainの保護ルールを設定し、APIで読み戻した。必須チェックはGitHub Actions（app ID `15368`）が発行する `Quality gate`。`strict: true` で最新mainへの追従を要求し、`enforce_admins: true` で管理者にも適用する。force pushとブランチ削除は許可しない。確認方法は `gh api repos/CS-Kmkm/lifepilot/branches/main/protection`。
+
+失敗確認用の[PR #39](https://github.com/CS-Kmkm/lifepilot/pull/39)（head `a82495e`）には、意図的に失敗するunit testを1件だけ追加した。[CI実行37419710955](https://github.com/CS-Kmkm/lifepilot/actions/runs/37419710955)でキャッシュあり／なしのChecksがそれぞれ237件通過・その1件だけ失敗し、`Quality gate` も失敗した。ゲート負例ジョブは成功している。必須チェック設定と `mergeStateStatus: BLOCKED` を読み戻した後、未マージでcloseした。マージ操作や保護の迂回は行っていない。失敗テストはmainへ取り込まない。確認方法は `gh pr view 39 --json state,mergedAt,headRefOid` と、上記CI実行のログ・完了ジョブ。close後のマージ状態ではなく、close前のBLOCKED読み戻しを証拠としている。
+
+deployment jobは未導入。ユーザーは2026-10-06にデプロイ先を未定として今回の連携を保留したため、Issue #18はopenを維持する。将来のdeploymentは `Quality gate` の成功に依存させる必要がある。CIの合成データによる検証は、本番配備や実端末の検証を意味しない。
 
 参照: [GitHubのPostgreSQL service手順](https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers)、[setup-node](https://github.com/actions/setup-node)、[pnpm/action-setup](https://github.com/pnpm/action-setup)。公式Actionのrelease tagを実際に照会し、SHAを固定した。
 

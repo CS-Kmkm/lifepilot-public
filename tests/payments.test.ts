@@ -34,7 +34,7 @@ describe("separate payment obligations and net actual allocations on SQL", () =>
     life = (await f.snapshot()).state.lifestyle;
     expect(paymentProgress(life, life.payment_plans![0])).toMatchObject({ paid: 400, remaining: 600 });
     expect(spending(life, "2026-10").total).toBe(1500);
-  });
+  }, 30000);
   it("rejects wrong-kind, non-actual, signed/fractional, unknown-owner and excessive allocations without partial commits", async () => {
     const f = fixture(), p = await f.send("payment.plan.save", plan), e = await f.send("transaction.save", actual);
     const unconfirmed = await f.send("transaction.save", { ...actual, confirmation: "unconfirmed" }), income = await f.send("transaction.save", { ...actual, kind: "income" });

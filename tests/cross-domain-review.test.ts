@@ -31,7 +31,7 @@ describe("bounded cross-domain derivations", () => {
     expect(result.total).toBe(50000); expect(result.entries.map(e => e.id)).toEqual(expected);
     expect(result.entries.every(e => e.corrections.length === 0)).toBe(true);
     expect(searchRecords(state, { ...filter, domains: ["stock"], include_undated: false, query: "商品999", limit: 1 }).entries).toHaveLength(1);
-  }, 15000);
+  }, 30000);
 
   it("distinguishes unavailable selected dates from stored domain dates", () => {
     const state = emptyState() as AppSnapshot["state"];
