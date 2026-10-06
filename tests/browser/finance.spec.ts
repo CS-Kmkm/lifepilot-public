@@ -1,13 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { logIn } from "./login";
 import { randomUUID } from "node:crypto";
 import { spending } from "../../src/contracts/lifestyle";
 
 test("finance UI preserves unknown balances, validates split lines and distinguishes income, refunds and transfers", async ({ page }) => {
   test.setTimeout(180000);
   const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
-  await page.goto("/");
-  await page.getByLabel("パスワード", { exact: true }).fill("lifepilot-local");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await logIn(page);
   await page.getByRole("navigation", { name: "メインメニュー", exact: true }).getByRole("button", { name: "支出", exact: true }).click();
   const unique = randomUUID().slice(0, 8), bank = `合成銀行 ${unique}`, cash = `合成現金 ${unique}`;
   const snapshot = async () => (await page.request.get("/api/state")).json();
