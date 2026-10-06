@@ -107,6 +107,13 @@ describe("bounded cross-domain derivations", () => {
     expect(after.every(entry => !entry.before.includes(a))).toBe(true);
     expect((await service.exportData(f.owner, now)).state.journal.filter(entry => entry.refs.includes(`task:${b}`))).toHaveLength(after.length);
   });
+  it("lets review add a task only with an unknown deadline, default priority and no workday condition", async () => {
+    const f = fixture();
+    for (const extra of [{ deadline: { kind: "date", value: "2026-10-07" } }, { priority: 5 }, { workday_condition: { mode: "office", lunch: null, source: null } }])
+      await expect(f.send("review.apply", { changes: [{ kind: "task.add", payload: { title: "合成レビュー追加", intended_on: "2026-10-06", ...extra } }] })).rejects.toMatchObject({ code: "invalid_input" });
+    await f.send("review.apply", { changes: [{ kind: "task.add", payload: { title: "合成レビュー追加", intended_on: "2026-10-06", deadline: { kind: "unknown" }, duration_minutes: null, preparation_minutes: null, priority: 0 } }] });
+    expect((await f.snapshot()).state.tasks.map(item => [item.title, item.deadline.kind, item.priority])).toEqual([["合成レビュー追加", "unknown", 0]]);
+  });
   it("counts current stock checks with explicit levels and without retired products", () => {
     const state = emptyState() as AppSnapshot["state"], at = "2026-10-05T00:00:00.000Z";
     const product = (name: string, extra: object) => ({ id: randomUUID(), version: 1, name, unit: "個", quantity: null, expiry: null, threshold: 0, confirmed_at: at, kind: "ingredient" as const, expiry_uncertain: true, ...extra });

@@ -9,9 +9,12 @@ const taskFields = { title, workday_condition: workdayCondition.nullable(), inte
   preparation_minutes: minutes, priority: z.number().int().min(0).max(5) };
 const taskCreate = z.object({ title, workday_condition: workdayCondition.nullable().optional(), intended_on: taskFields.intended_on.default(null), deadline: deadline.default({ kind: "unknown" }),
   duration_minutes: minutes.default(null), preparation_minutes: minutes.default(null), priority: taskFields.priority.default(0) }).strict();
+// A review-added task keeps its deadline unknown and default priority, with no workday condition (#14).
+const reviewTaskAdd = z.object({ title, intended_on: taskFields.intended_on.default(null), deadline: z.object({ kind: z.literal("unknown") }).strict().default({ kind: "unknown" }),
+  duration_minutes: minutes.default(null), preparation_minutes: minutes.default(null), priority: z.literal(0).default(0) }).strict();
 const reflection = z.object({ helpful: z.string().refine(value => [...value].length <= 10000), burden: z.number().int().min(1).max(5).nullable().default(null) }).strict();
 const reviewChange = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("task.add"), payload: taskCreate }).strict(),
+  z.object({ kind: z.literal("task.add"), payload: reviewTaskAdd }).strict(),
   z.object({ kind: z.literal("task.edit"), expected_version: version, payload: z.object({ id: uuid, intended_on: taskFields.intended_on.optional(),
     planned_start: instant.nullable().optional(), planned_end: instant.nullable().optional(), duration_minutes: minutes.optional(), preparation_minutes: minutes.optional() }).strict().refine(p => Object.keys(p).length > 1, "Provide a plan/date change") }).strict(),
   z.object({ kind: z.literal("budget.save"), payload: budgetSchema }).strict(),
