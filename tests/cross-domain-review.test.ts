@@ -129,6 +129,14 @@ describe("bounded cross-domain derivations", () => {
     expect(records.find(entry => entry.title === "合成段階量")!.facts).toContain("現在量 十分");
     expect(records.find(entry => entry.title === "合成使用終了")).toMatchObject({ state: "使用終了" });
   });
+  it("rejects a backup whose task ID collides with a lifestyle record ID", async () => {
+    const f = fixture(), added = await f.send("task.add", task);
+    const plan = await f.send("payment.plan.save", { title: "合成予定", due_on: "2026-10-05", amount: 1000, kind: "expense", currency: "JPY", category: "housing", store: "合成先", source: "synthetic invoice" }, (await f.snapshot()).state.revision);
+    const bundle = await service.exportData(f.owner, now);
+    bundle.state.tasks.find(item => item.id === added.id)!.id = plan.id!;
+    bundle.manifest.sha256 = digest(bundle.state);
+    await expect(service.restore(randomUUID(), bundle, randomUUID(), 0, now)).rejects.toMatchObject({ code: "invalid_backup" });
+  });
   it("reuses canonical spending for an exact week crossing calendar months and excludes period-external facts", () => {
     const state = emptyState() as AppSnapshot["state"];
     state.lifestyle.expenses = [

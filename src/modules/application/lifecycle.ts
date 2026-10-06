@@ -111,7 +111,11 @@ export function validateExport(value: unknown): ExportBundle {
   for (const collection of [state.inbox, state.tasks, state.routines, state.procedures, state.proposals, state.journal, state.reflections, state.calendar_blocks, state.notification_deliveries]) {
     if (new Set(collection.map((item) => item.id)).size !== collection.length) throw new DomainError("invalid_backup", "バックアップのIDが重複しています");
   }
-  const entityIds = [...state.inbox, ...state.tasks, ...state.routines, ...state.procedures].map((item) => item.id);
+  // Tombstones are one shared ID set, so IDs must be unique across domain and lifestyle collections too.
+  const life = state.lifestyle;
+  const lifestyleIds = ([life.meals, life.products, life.stock_events, life.expenses, life.shopping, life.cooking, life.accounts, life.meal_templates, life.meal_tradeoffs,
+    life.replenishment_rules, life.meal_proposals, life.meal_preparations, life.payment_plans, life.payment_matches] as ({ id: string }[] | null | undefined)[]).flatMap((items) => (items ?? []).map((item) => item.id));
+  const entityIds = [...state.inbox, ...state.tasks, ...state.routines, ...state.procedures].map((item) => item.id).concat(lifestyleIds);
   if (new Set(entityIds).size !== entityIds.length) throw new DomainError("invalid_backup", "異なる項目でIDが重複しています");
   if (new Set(state.day_overrides.map((item) => item.date)).size !== state.day_overrides.length) throw new DomainError("invalid_backup", "日別設定が重複しています");
   const inboxById = new Map(state.inbox.map((item) => [item.id, item]));
