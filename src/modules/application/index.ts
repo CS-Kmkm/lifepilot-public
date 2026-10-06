@@ -238,11 +238,11 @@ export class ApplicationService {
     const before = clone(entities(state));
     const result = this.apply(state, owner, command, now, source);
     validateDependencies(state);
-    state.revision++;
+    if (!(command.kind === "review.apply" && command.payload.changes.length === 0 && !command.payload.reflection)) state.revision++;
     if (isLifestyleCommand(command.kind) || command.kind === "workday.lunch.plan" || command.kind === "data.clear") state.lifestyle_revision = state.revision;
     if (command.kind === "data.clear") state.data_reset_revision = state.revision;
     result.revision = state.revision;
-    if (command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge" && command.kind !== "procedure.purge") recordJournal(state, before, command.kind, now);
+    if (command.kind !== "review.apply" && command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge" && command.kind !== "procedure.purge") recordJournal(state, before, command.kind, now);
     const { token: _token, ...receipt } = result;
     state.operations[operation] = { digest: requestDigest, result: clone(receipt) };
     return clone(result);
@@ -283,6 +283,22 @@ export class ApplicationService {
           state.deleted_ids = item.deleted_at ? [...new Set([...state.deleted_ids, item.id])] : state.deleted_ids.filter(id => id !== item.id);
         }
         result.id = item.id; break;
+      }
+      case "review.apply": {
+        checkVersion(state.revision, command.expected_version);
+        // Nested actions share this owner transaction and source revision. The outer receipt
+        // handles replay; task journals keep their ordinary scope (budget edits have no task Undo).
+        for (const change of command.payload.changes) {
+          const nested = validateCommand({ kind: change.kind, operation_key: command.operation_key, payload: change.payload,
+            ...(change.kind === "task.edit" ? { expected_version: change.expected_version } : change.kind === "budget.save" ? { expected_version: state.revision } : {}) });
+          const before = clone(entities(state));
+          this.apply(state, owner, nested, now, source);
+          recordJournal(state, before, nested.kind, now);
+        }
+        if (command.payload.changes.some(c => c.kind === "budget.save")) state.lifestyle_revision = state.revision + 1;
+        if (command.payload.reflection) this.apply(state, owner, validateCommand({ kind: "reflection.add", operation_key: command.operation_key, payload: command.payload.reflection }), now, source);
+        result.message = `${command.payload.changes.length}件の変更を反映しました${command.payload.reflection ? "。任意の振り返りも保存しました" : ""}`;
+        break;
       }
       case "capture.add": {
         const item: InboxItem = { id: randomUUID(), raw_text: command.payload.raw_text, source, captured_at: now.toISOString(), observed_at: null,

@@ -12,6 +12,9 @@ test("retirement, historical references, named purge refusal, resume and tombsto
     const response = await page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind, payload, expected_version: (await snapshot()).state.revision, operation_key: randomUUID() } });
     expect(response.ok(), await response.text()).toBeTruthy(); return response.json();
   };
+  // Today shows only the first five attention items; start from an empty synthetic store.
+  await command("data.clear", { confirmation: "DELETE" });
+  await page.reload(); await expect(page.getByRole("heading", { name: "今日を、心地よく。" })).toBeVisible();
   const suffix = randomUUID().slice(0, 8), rawName = `使用終了の合成米 ${suffix}`, spareName = `削除する合成品 ${suffix}`, mealName = `合成の食事予定 ${suffix}`, cookingName = `合成の調理 ${suffix}`;
   const date = (await snapshot()).today.date;
   const raw = await command("product.save", { name: rawName, unit: "g", quantity: 100, threshold: 100, expiry: date });
