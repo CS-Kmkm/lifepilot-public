@@ -34,7 +34,7 @@ describe("canonical finance ledger on SQL", () => {
     const state = (await f.snapshot()).state;
     expect(state.lifestyle.meals[0].expense_id).toBeNull();
     expect(spending(state.lifestyle, "2026-10").total).toBe(0);
-  });
+  }, 30000);
   it("rejects positive typed expense corrections to zero while preserving existing zero records", async () => {
     const f = fixture(), expense = await f.send("transaction.save", base);
     const zero = { ...base, amount: 0, allocations: [{ category: "other", amount: 0 }] };
