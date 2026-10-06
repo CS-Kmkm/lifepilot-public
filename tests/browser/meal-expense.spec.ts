@@ -1,6 +1,85 @@
 import { test, expect } from "@playwright/test";
 import { logIn } from "./login";
 import { randomUUID } from "node:crypto";
+import type { AppSnapshot } from "../../src/contracts/domain";
+
+test("cancelled, partly matched and fully matched meal plans block confirmation on Today and Meals", async ({ page }) => {
+  test.setTimeout(180000);
+  await logIn(page);
+  await expect(page.getByRole("heading", { name: "今日を、心地よく。" })).toBeVisible();
+  const snapshot = async (): Promise<AppSnapshot> => (await page.request.get("/api/state")).json();
+  const send = async (kind: string, payload: object) => page.request.post("/api/commands", {
+    headers: { Origin: new URL(page.url()).origin },
+    data: { kind, payload, operation_key: randomUUID(), expected_version: (await snapshot()).state.revision },
+  });
+  const save = async (kind: string, payload: object) => {
+    const response = await send(kind, payload);
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response.json();
+  };
+  const nav = (name: string) => page.getByRole("navigation", { name: "メインメニュー", exact: true }).getByRole("button", { name, exact: true });
+  const today = (await snapshot()).today.date;
+
+  for (const scenario of ["cancelled", "partial", "settled"] as const) {
+    await test.step(scenario, async () => {
+      const title = `合成確定拒否 ${scenario} ${randomUUID().slice(0, 8)}`;
+      const product = await save("product.save", { name: title, unit: "個", quantity: 3, expiry: null, threshold: 0 });
+      const meal = await save("meal.save", {
+        title, date: today, slot: "lunch", source: "restaurant", status: "planned", tags: [],
+        nutrition: { kcal: null, protein_g: null, vegetable_g: null, basis: "" },
+        consumption: [{ product_id: product.id, quantity: 1 }],
+        expense: { mode: "save", title, date: today, amount: 1000, category: "dining", store: "合成店" },
+      });
+      const planId = (await snapshot()).state.lifestyle.meals.find(m => m.id === meal.id)!.payment_plan_id;
+      expect(planId).toBeTruthy();
+      const todayRow = page.locator(".lp-life-today .lp-life-row").filter({ has: page.getByRole("heading", { name: `昼食 · ${title}`, exact: true }) });
+      const mealRow = page.locator("article.lp-life-row").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+
+      // Establish that the meal's dates and ingredients allow confirmation.
+      await page.reload();
+      await expect(todayRow.getByRole("button", { name: "予定どおり食べた", exact: true })).toBeEnabled();
+      await nav("食事").click();
+      await expect(mealRow.getByRole("button", { name: "予定どおり食べた", exact: true })).toBeEnabled();
+
+      if (scenario === "cancelled") {
+        await save("payment.plan.cancel", { id: planId });
+      } else {
+        const actual = await save("transaction.save", {
+          title, date: today, amount: 1000, kind: "expense", category: "dining", store: "合成店",
+          status: "paid", currency: "JPY", source: "synthetic receipt", confirmation: "confirmed",
+          account_id: null, destination_account_id: null, refund_of: null,
+          allocations: [{ category: "dining", amount: 1000 }],
+        });
+        await save("payment.match", { allocations: [{ plan_id: planId, transaction_id: actual.id, amount: scenario === "partial" ? 400 : 1000 }] });
+      }
+      const before = (await snapshot()).state;
+      const explanation = scenario === "cancelled" ? "は取り消されています。" : "には既に充当があります。";
+      await page.reload();
+      await expect(todayRow).toContainText(explanation);
+      await expect(todayRow.getByRole("button", { name: "予定どおり食べた", exact: true })).toBeDisabled();
+      await nav("食事").click();
+      await expect(mealRow).toContainText(explanation);
+      await expect(mealRow.getByRole("button", { name: "予定どおり食べた", exact: true })).toBeDisabled();
+
+      // A stale client must not bypass the guard or consume stock/create actuals.
+      const refused = await send("meal.confirm", { id: meal.id });
+      expect(refused.status()).toBe(409);
+      expect((await refused.json()).code).toBe("payment_dependency");
+      expect((await snapshot()).state).toEqual(before);
+
+      // Removing the payment blocker restores the normal confirmation path.
+      if (scenario === "cancelled") await save("payment.plan.reopen", { id: planId });
+      else {
+        const match = before.lifestyle.payment_matches!.find(m => m.plan_id === planId)!;
+        await save("payment.unmatch", { id: match.id });
+      }
+      await page.reload();
+      await expect(todayRow.getByRole("button", { name: "予定どおり食べた", exact: true })).toBeEnabled();
+      await nav("食事").click();
+      await expect(mealRow.getByRole("button", { name: "予定どおり食べた", exact: true })).toBeEnabled();
+    });
+  }
+});
 
 test("one meal confirmation records an expense; correction, cancellation, deletion and late linking show their effects", async ({ page }) => {
   test.setTimeout(180000);
