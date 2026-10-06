@@ -99,11 +99,15 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
     links: [...(m.expense_id && expenseById.has(m.expense_id) ? link("expense", m.expense_id, "関連支出") : []), ...link("expense", m.payment_plan_id, "支払予定"), ...m.consumption.flatMap(c => link("stock", c.product_id, `消費 ${c.quantity}`))] }, m.version);
   const matchesByActual = new Map<string, NonNullable<typeof life.payment_matches>>();
   for (const m of life.payment_matches ?? []) { const list = matchesByActual.get(m.transaction_id) ?? []; list.push(m); matchesByActual.set(m.transaction_id, list); }
+  const refundsByOriginal = new Map<string, string[]>(), mealsByPlan = new Map<string, string[]>();
+  for (const e of life.expenses) if (e.refund_of) { const list = refundsByOriginal.get(e.refund_of) ?? []; list.push(e.id); refundsByOriginal.set(e.refund_of, list); }
+  for (const m of mealById.values()) if (m.payment_plan_id) { const list = mealsByPlan.get(m.payment_plan_id) ?? []; list.push(m.id); mealsByPlan.set(m.payment_plan_id, list); }
   if (filter.domains.includes("expense")) for (const e of life.expenses) add({ domain: "expense", id: e.id, title: e.title,
     date: filter.basis === "domain" || filter.basis === "actual" && isActual(e) || filter.basis === "planned" && e.status === "planned" ? e.date : null,
     date_basis: filter.basis === "deadline" ? "選択した基準の該当日付なし" : filter.basis === "recorded" ? "作成日は未保存" : filter.basis === "actual" ? "取引日（確認済み実績のみ）" : filter.basis === "planned" ? "支払予定日（予定のみ）" : "取引日", state: ledgerState(e),
     source: e.shopping_id ? "買い物と同時記録" : e.meal_id ? "食事と同時記録" : "本人入力（保存経路の詳細は未保存）", facts: [`種別 ${transactionKinds[e.kind ?? "expense"]}`, `取引日 ${e.date}`, `${money(e.amount)}・JPY`, `分類 ${e.category}・支払先 ${e.store || "未設定"}`, `確認 ${(e.confirmation ?? "confirmed") === "confirmed" ? "本人確認済み" : "未確認"}`, `版 ${e.version}`],
-    links: [...(matchesByActual.get(e.id) ?? []).flatMap(m => link("expense", m.plan_id, `充当先の支払予定 ${money(m.amount)}`)), ...(mealsByExpense.get(e.id) ?? (e.meal_id && mealById.has(e.meal_id) ? [mealById.get(e.meal_id)!] : [])).flatMap(m => link("meal", m.id, "関連食事")), ...(e.shopping_id && shoppingIds.has(e.shopping_id) ? link("shopping", e.shopping_id, "関連買い物") : [])] }, e.version);
+    links: [...(matchesByActual.get(e.id) ?? []).flatMap(m => link("expense", m.plan_id, `充当先の支払予定 ${money(m.amount)}`)), ...link("expense", e.refund_of, "返金元の取引"),
+      ...(refundsByOriginal.get(e.id) ?? []).flatMap(id => link("expense", id, "この取引への返金")), ...(mealsByExpense.get(e.id) ?? (e.meal_id && mealById.has(e.meal_id) ? [mealById.get(e.meal_id)!] : [])).flatMap(m => link("meal", m.id, "関連食事")), ...(e.shopping_id && shoppingIds.has(e.shopping_id) ? link("shopping", e.shopping_id, "関連買い物") : [])] }, e.version);
   if (filter.domains.includes("expense")) {
     // Payment plans are obligations kept outside the actual ledger; search them by their due date.
     const index = paymentIndex(life);
@@ -113,7 +117,7 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
         date_basis: filter.basis === "deadline" ? "選択した基準の該当日付なし" : filter.basis === "recorded" ? "作成日は未保存" : filter.basis === "actual" ? "支払予定は実績日なし（充当先の実績を参照）" : "支払予定日（予定のみ）",
         state: paymentStates[progress.state], source: `支払予定・出所 ${p.source || "未記録"}`,
         facts: [`支払予定日 ${p.due_on}`, `予定 ${money(p.amount)}・充当済み ${money(progress.paid)}・残額 ${money(Math.max(0, progress.remaining))}`, `分類 ${p.category}・支払先 ${p.store || "未設定"}`, `版 ${p.version}`],
-        links: (index.matchesByPlan.get(p.id) ?? []).flatMap(m => link("expense", m.transaction_id, `充当 ${money(m.amount)}`)) }, p.version);
+        links: [...(index.matchesByPlan.get(p.id) ?? []).flatMap(m => link("expense", m.transaction_id, `充当 ${money(m.amount)}`)), ...(mealsByPlan.get(p.id) ?? []).flatMap(id => link("meal", id, "この予定を持つ食事"))] }, p.version);
     }
   }
   if (filter.domains.includes("stock")) for (const p of life.products.filter(p => !deleted.has(p.id))) {
@@ -133,7 +137,8 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
   if (filter.domains.includes("shopping")) for (const s of life.shopping) {
     const p = productById.get(s.product_id), e = s.expense_id ? expenseById.get(s.expense_id) : undefined;
     add({ domain: "shopping", id: s.id, title: p?.name ?? "商品不明", date: filter.basis === "domain" || filter.basis === "actual" && s.status === "purchased" ? e?.date ?? null : null,
-      date_basis: filter.basis === "domain" || filter.basis === "actual" ? "購入支出の日付（購入予定日は未保存）" : "選択した基準の該当日付なし", state: s.status, source: "本人入力・購入履歴", facts: [`購入量 ${s.quantity}${p?.unit ?? "単位不明"}`, `購入日 ${e?.date ?? "未記録"}`, `版 ${s.version}`], links: [...(p ? link("stock", p.id, "商品・入出庫履歴") : []), ...(e ? link("expense", e.id, "購入支出") : [])] }, s.version);
+      date_basis: filter.basis === "domain" || filter.basis === "actual" ? "購入支出の日付（購入予定日は未保存）" : "選択した基準の該当日付なし", state: p && !isActiveProduct(p) && s.status === "needed" ? "購入予定（使用終了の商品）" : s.status, source: "本人入力・購入履歴",
+      facts: [`購入量 ${s.quantity}${p?.unit ?? "単位不明"}`, `購入日 ${e?.date ?? "未記録"}`, ...(p && !isActiveProduct(p) ? ["商品 使用終了"] : []), `版 ${s.version}`], links: [...(p ? link("stock", p.id, "商品・入出庫履歴") : []), ...(e ? link("expense", e.id, "購入支出") : [])] }, s.version);
   }
   if (filter.domains.includes("availability")) {
     for (const b of state.calendar_blocks) add({ domain: "availability", id: b.id, title: b.title, date: filter.basis === "domain" || filter.basis === "planned" ? date(b.start, zone) : null, date_basis: filter.basis === "domain" || filter.basis === "planned" ? "固定・保護予定の開始日" : "選択した基準の該当日付なし", state: b.kind, source: "本人設定", facts: [`${b.start}〜${b.end}`, "実施・休息実績は未記録"], links: [] });

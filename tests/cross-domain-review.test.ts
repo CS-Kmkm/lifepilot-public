@@ -96,6 +96,22 @@ describe("bounded cross-domain derivations", () => {
     expect(all.find(entry => entry.title === "合成受取")).toMatchObject({ state: "受取済み" });
     expect(recordDetail(state, { domain: "expense", id: paid.id! })?.links).toEqual([{ domain: "expense", id: plan.id, label: "充当先の支払予定 400円" }]);
   });
+  it("links refunds both ways and plans to their meals, and marks needed shopping of retired products", async () => {
+    const f = fixture(), revision = async () => (await f.snapshot()).state.revision;
+    const row = { title: "合成元取引", date: "2026-10-03", amount: 1000, kind: "expense", category: "groceries", store: "合成店", status: "paid", currency: "JPY", source: "synthetic receipt", confirmation: "confirmed", account_id: null, destination_account_id: null, refund_of: null, allocations: [{ category: "groceries", amount: 1000 }] };
+    const original = await f.send("transaction.save", row, await revision());
+    const refund = await f.send("transaction.save", { ...row, title: "合成返金", kind: "refund", date: "2026-10-04", amount: 200, refund_of: original.id, allocations: [{ category: "groceries", amount: 200 }] }, await revision());
+    const planned = await f.send("meal.save", { ...meal, status: "planned", expense: { mode: "save", title: "合成食費", date: meal.date, amount: 900, category: "dining", store: "合成店" } });
+    const product = await f.send("product.save", { name: "合成使用終了品", unit: "個", quantity: 1, threshold: 0, expiry: null });
+    const shopping = await f.send("shopping.add", { product_id: product.id, quantity: 2 });
+    await f.send("product.retire", { id: product.id });
+    const state = (await f.snapshot()).state, planId = state.lifestyle.meals.find(item => item.id === planned.id)!.payment_plan_id!;
+    expect(recordDetail(state, { domain: "expense", id: refund.id! })?.links).toContainEqual({ domain: "expense", id: original.id, label: "返金元の取引" });
+    expect(recordDetail(state, { domain: "expense", id: original.id! })?.links).toContainEqual({ domain: "expense", id: refund.id, label: "この取引への返金" });
+    expect(recordDetail(state, { domain: "expense", id: planId })?.links).toContainEqual({ domain: "meal", id: planned.id, label: "この予定を持つ食事" });
+    expect(recordDetail(state, { domain: "shopping", id: shopping.id! })).toMatchObject({ state: "購入予定（使用終了の商品）" });
+    expect(recordDetail(state, { domain: "shopping", id: shopping.id! })?.facts).toContain("商品 使用終了");
+  });
   it("hides journal entries that reference a deleted prerequisite task, as export does", async () => {
     const f = fixture(), a = (await f.send("task.add", { ...task, title: "合成前提" })).id!, b = (await f.send("task.add", { ...task, title: "合成後続" })).id!;
     await f.send("task.dependencies", { id: b, prerequisite_ids: [a], input_revision: (await f.snapshot()).state.revision }, 1);
