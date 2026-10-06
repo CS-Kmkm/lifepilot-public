@@ -1,10 +1,11 @@
 import { test, expect } from "@playwright/test";
+import { logIn } from "./login";
 import { randomUUID } from "node:crypto";
 import { addDays } from "../../src/modules/rules/time";
 test.use({ actionTimeout:15000 });
 test("explicit templates, explained exclusions, exact batch and manual replenishment survive reload/mobile",async({ page })=>{
  test.setTimeout(180000);
- const faults:string[]=[];page.on("pageerror",e=>faults.push(e.message));await page.goto("/");await page.getByLabel("パスワード",{ exact:true }).fill("lifepilot-local");await page.getByRole("button",{ name:"ログイン",exact:true }).click();await expect(page.getByRole("heading",{ name:"今日を、心地よく。" })).toBeVisible();
+ const faults:string[]=[];page.on("pageerror",e=>faults.push(e.message));await logIn(page);await expect(page.getByRole("heading",{ name:"今日を、心地よく。" })).toBeVisible();
  const snapshot=async()=>(await page.request.get("/api/state")).json();
  const send=async(kind:string,payload:object)=>{const r=await page.request.post("/api/commands",{headers:{Origin:new URL(page.url()).origin},data:{kind,payload,expected_version:(await snapshot()).state.revision,operation_key:randomUUID()}});expect(r.ok(),await r.text()).toBeTruthy();return r.json();};
  await send("data.clear",{confirmation:"DELETE"});const date=(await snapshot()).today.date;

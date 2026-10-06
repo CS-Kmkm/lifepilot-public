@@ -1,11 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { logIn } from "./login";
 
 test("meal, purchase, spending and task management persist across reload and fit mobile", async ({ page }) => {
   test.setTimeout(180000);
   const faults: string[] = []; page.on("pageerror", e => faults.push(e.message));
-  await page.goto("/");
-  await page.getByLabel("パスワード", { exact: true }).fill("lifepilot-local");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await logIn(page);
   await expect(page.getByRole("heading", { name: "今日を、心地よく。" })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "メインメニュー", exact: true });
   const snapshot = async () => (await page.request.get("/api/state")).json();
@@ -59,7 +58,7 @@ test("meal, purchase, spending and task management persist across reload and fit
   await expect(page.getByLabel("支出名", { exact: true })).toHaveCount(0);
   const expenseRow = page.locator(".lp-life-row").filter({ hasText: `外食 ${unique}` });
   await expenseRow.getByRole("button", { name: "支払済みにする", exact: true }).click();
-  await expect(expenseRow.getByText("支払済み", { exact: true })).toBeVisible();
+  await expect(expenseRow.getByText("支払済み · 確認済み", { exact: true })).toBeVisible();
   await expenseRow.getByRole("button", { name: "支出を編集", exact: true }).click();
   await page.getByLabel("金額（円）", { exact: true }).fill("900");
   await page.getByRole("button", { name: "支出を保存", exact: true }).click();
