@@ -14,6 +14,9 @@ test("cross-domain details and optional weekly review apply only the 0–3 expli
     const response = await page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind, payload, operation_key: randomUUID(), ...(version !== undefined ? { expected_version: version } : {}) } });
     expect(response.ok(), await response.text()).toBeTruthy(); return response.json();
   };
+  // Review totals are store-wide; start from an empty synthetic store instead of relying on spec order.
+  await send("data.clear", { confirmation: "DELETE" }, (await snapshot()).state.revision);
+  await page.reload(); await expect(page.getByRole("heading", { name: "今日を、心地よく。" })).toBeVisible();
   const unique = randomUUID().slice(0, 8), original = `合成元メモ ${unique}`, taskTitle = `合成整理タスク ${unique}`, newTitle = `レビュー追加 ${unique}`;
   await page.getByRole("textbox", { name: "すぐメモ（分類不要）", exact: true }).fill(original);
   await page.getByRole("button", { name: "保存", exact: true }).click();
