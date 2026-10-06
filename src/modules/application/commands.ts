@@ -1,4 +1,5 @@
 import { lifestyleCommands } from "./lifestyle-schema";
+import { procedureInput, taskIds } from "./dependency-schema";
 import { z } from "zod";
 import { DomainError } from "../../contracts/domain";
 
@@ -15,6 +16,10 @@ const cmd = <K extends string, P extends z.ZodType>(kind: K, payload: P, hasVers
 const entity = z.object({ id: uuid }).strict();
 export const commandSchema = z.discriminatedUnion("kind", [
   ...lifestyleCommands,
+  cmd("task.dependencies", z.object({ id: uuid, prerequisite_ids: taskIds, input_revision: version }).strict(), true),
+  cmd("procedure.add", procedureInput),
+  cmd("procedure.edit", z.object({ id: uuid, ...procedureInput.shape, event_note: rawText.nullable().default(null) }).strict().refine(value => procedureInput.safeParse(Object.fromEntries(Object.entries(value).filter(([key]) => key !== "id" && key !== "event_note"))).success, "Invalid procedure"), true),
+  cmd("procedure.delete", entity, true), cmd("procedure.restore", entity, true), cmd("procedure.purge", entity, true),
   cmd("capture.add", z.object({ raw_text: rawText }).strict()),
   cmd("inbox.edit", z.object({ id: uuid, raw_text: rawText }).strict(), true),
   cmd("inbox.archive", entity, true),

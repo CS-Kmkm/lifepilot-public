@@ -1,4 +1,5 @@
 import { applyLifestyle, ensureLifestyle, applyLifestyleTombstones, isLifestyleCommand } from "./lifestyle";
+import { dependencyImpact, ensureDependencies, procedureEvent, requireReady, taskDependents, validateDependencies, type Procedure } from "../../contracts/dependencies";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { DomainError, emptyState, type AppSnapshot, type AppState, type Command, type CommandResult, type ExportBundle, type InboxItem, type JournalEntry, type Routine, type Task } from "../../contracts/domain";
 import type { StateStore } from "../../contracts/ports";
@@ -26,8 +27,8 @@ function afterCompletionFloor(state: AppState, routine: Routine): string {
     .map((task) => localDate(new Date(task.completed_at!), state.timezone)).sort().at(-1);
   return completed ? addCalendarDays(completed, routine.interval_days) : routine.anchor_on;
 }
-type Entity = InboxItem | Task | Routine;
-const collections = (state: AppState): Record<string, Entity[]> => ({ inbox: state.inbox, task: state.tasks, routine: state.routines });
+type Entity = InboxItem | Task | Routine | Procedure;
+const collections = (state: AppState): Record<string, Entity[]> => ({ inbox: state.inbox, task: state.tasks, routine: state.routines, procedure: state.procedures });
 function entities(state: AppState): Map<string, Entity> {
   return new Map(Object.entries(collections(state)).flatMap(([kind, list]) => list.map((item) => [`${kind}:${item.id}`, item] as const)));
 }
@@ -60,7 +61,7 @@ function recordJournal(state: AppState, before: Map<string, Entity>, kind: strin
 }
 function freshTask(fields: Pick<Task, "title" | "intended_on" | "deadline" | "duration_minutes" | "preparation_minutes" | "priority">): Task {
   return { ...fields, id: randomUUID(), state: "unscheduled", planned_start: null, planned_end: null, version: 1,
-    completed_at: null, routine_id: null, occurrence_key: null, inbox_id: null, deleted_at: null };
+    completed_at: null, routine_id: null, occurrence_key: null, inbox_id: null, deleted_at: null, prerequisite_ids: [] };
 }
 function validateTaskPlan(task: Task, timezone: string): void {
   if ((task.planned_start === null) !== (task.planned_end === null) || (task.planned_start && task.planned_start >= task.planned_end!)) throw new DomainError("invalid_input", "予定の開始と終了を確認してください");
@@ -79,6 +80,8 @@ function checkPlanOccupancy(state: AppState, task: Task): void {
   }
 }
 function validateUndoAggregate(state: AppState, restoredRefs: readonly string[]): void {
+  try { validateDependencies(state); }
+  catch (error) { if (error instanceof DomainError) throw new DomainError("undo_dependency", `後続の前提・関連変更を確認してください: ${error.message}`, 409); throw error; }
   const inbox = new Map(state.inbox.filter((item) => !item.deleted_at).map((item) => [item.id, item]));
   const tasks = new Map(state.tasks.filter((item) => !item.deleted_at).map((item) => [item.id, item]));
   const routines = new Map(state.routines.map((item) => [item.id, item]));
@@ -104,9 +107,10 @@ function validateUndoAggregate(state: AppState, restoredRefs: readonly string[])
     }
   }
 }
-function purge(state: AppState, kind: "inbox" | "task", id: string): void {
+function purge(state: AppState, kind: "inbox" | "task" | "procedure", id: string): void {
   if (kind === "inbox") state.inbox = state.inbox.filter((item) => item.id !== id);
-  else state.tasks = state.tasks.filter((item) => item.id !== id);
+  else if (kind === "task") state.tasks = state.tasks.filter((item) => item.id !== id);
+  else state.procedures = state.procedures.filter((item) => item.id !== id);
   state.deleted_ids = [...new Set([...state.deleted_ids, id])];
   const deleted = new Set([id]);
   state.journal = state.journal.filter((entry) => !journalReferencesDeleted(entry, deleted));
@@ -123,6 +127,7 @@ function purgeExpiredTrash(state: AppState, now: Date): void {
   const cutoff = now.valueOf() - 30 * 24 * 60 * 60_000;
   for (const item of [...state.inbox]) if (item.deleted_at && Date.parse(item.deleted_at) <= cutoff) purge(state, "inbox", item.id);
   for (const item of [...state.tasks]) if (item.deleted_at && Date.parse(item.deleted_at) <= cutoff) purge(state, "task", item.id);
+  for (const item of [...state.procedures]) if (item.deleted_at && Date.parse(item.deleted_at) <= cutoff) purge(state, "procedure", item.id);
 }
 
 export class ApplicationService {
@@ -134,6 +139,7 @@ export class ApplicationService {
     checkOwner(ownerId); checkNow(now);
     return this.store.transact(ownerId, (state) => {
       ensureLifestyle(state);
+      ensureDependencies(state);
       const before = canonical(state);
       purgeExpiredTrash(state, now);
       syncRoutines(state, now);
@@ -164,7 +170,7 @@ export class ApplicationService {
       if (replay) { if (replay.digest !== requestDigest) throw new DomainError("idempotency_conflict", "同じ操作キーの内容が変わっています", 409); return clone(replay.result); }
       checkVersion(state.revision, expectedRevision);
       const revision = state.revision + 1, deleted = new Set([...state.deleted_ids, ...bundle.state.deleted_ids,
-        ...[...bundle.state.inbox, ...bundle.state.tasks].filter((item) => item.deleted_at).map((item) => item.id)]);
+        ...[...bundle.state.inbox, ...bundle.state.tasks, ...bundle.state.procedures].filter((item) => item.deleted_at).map((item) => item.id)]);
       const restored: AppState = { ...clone(bundle.state), credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, data_reset_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
       applyLifestyleTombstones(restored.lifestyle, deleted, now);
       restored.notification_settings.enabled = false;
@@ -173,6 +179,10 @@ export class ApplicationService {
       restored.proposals.forEach((proposal) => { if (proposal.state === "pending") proposal.state = "rejected"; });
       restored.inbox = restored.inbox.filter((item) => !deleted.has(item.id) && !item.deleted_at);
       restored.tasks = restored.tasks.filter((item) => !deleted.has(item.id) && !item.deleted_at);
+      restored.procedures = restored.procedures.filter((item) => !deleted.has(item.id) && !item.deleted_at);
+      // Tombstones win over an older backup; unlink explicitly and advance versions.
+      for (const task of restored.tasks) if (task.prerequisite_ids?.some(id => deleted.has(id))) { task.prerequisite_ids = task.prerequisite_ids.filter(id => !deleted.has(id)); task.version++; }
+      for (const item of restored.procedures) if (item.task_ids.some(id => deleted.has(id))) { item.task_ids = item.task_ids.filter(id => !deleted.has(id)); item.version++; }
       const inboxIds = new Set(restored.inbox.map((item) => item.id)), taskIds = new Set(restored.tasks.map((item) => item.id));
       for (const item of restored.inbox) if (item.task_id && !taskIds.has(item.task_id)) { item.task_id = null; item.status = "open"; item.version++; }
       for (const task of restored.tasks) if (task.inbox_id && !inboxIds.has(task.inbox_id)) { task.inbox_id = null; task.version++; }
@@ -215,6 +225,7 @@ export class ApplicationService {
 
   private executeInState(state: AppState, owner: string, command: ValidatedCommand, now: Date, source: "app" | "capture"): CommandResult {
     ensureLifestyle(state);
+    ensureDependencies(state);
     const operation = `${command.kind}:${command.operation_key}`;
     const requestDigest = digest({ kind: command.kind, schema_version: 1, payload: command.payload, expected_version: command.expected_version });
     const replay = state.operations[operation];
@@ -226,11 +237,12 @@ export class ApplicationService {
     }
     const before = clone(entities(state));
     const result = this.apply(state, owner, command, now, source);
+    validateDependencies(state);
     state.revision++;
     if (isLifestyleCommand(command.kind) || command.kind === "workday.lunch.plan" || command.kind === "data.clear") state.lifestyle_revision = state.revision;
     if (command.kind === "data.clear") state.data_reset_revision = state.revision;
     result.revision = state.revision;
-    if (command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge") recordJournal(state, before, command.kind, now);
+    if (command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge" && command.kind !== "procedure.purge") recordJournal(state, before, command.kind, now);
     const { token: _token, ...receipt } = result;
     state.operations[operation] = { digest: requestDigest, result: clone(receipt) };
     return clone(result);
@@ -241,6 +253,37 @@ export class ApplicationService {
     if (lifestyleResult) return lifestyleResult;
     const result: CommandResult = { revision: state.revision };
     switch (command.kind) {
+      case "task.dependencies": {
+        const task = entity(state.tasks, command.payload.id); checkVersion(task.version, command.expected_version);
+        checkVersion(state.revision, command.payload.input_revision);
+        task.prerequisite_ids = command.payload.prerequisite_ids; validateDependencies(state);
+        task.version++; result.id = task.id;
+        result.message = "前提を更新しました。採用済みの予定と完了は保持しています。新しい配置・完了時に前提を再確認します"; break;
+      }
+      case "procedure.add": {
+        const item: Procedure = { ...command.payload, id: randomUUID(), version: 1, deleted_at: null,
+          events: [procedureEvent(command.payload, now.toISOString(), null)] };
+        state.procedures.push(item); result.id = item.id; break;
+      }
+      case "procedure.edit": {
+        const item = entity(state.procedures, command.payload.id); checkVersion(item.version, command.expected_version);
+        const { id: _id, event_note, ...fields } = command.payload;
+        if (item.events.length >= 10000) throw new DomainError("history_limit", "手続きの履歴件数の上限です");
+        Object.assign(item, fields); item.version++;
+        item.events.push(procedureEvent(item, now.toISOString(), event_note));
+        result.id = item.id; break;
+      }
+      case "procedure.delete": case "procedure.restore": case "procedure.purge": {
+        const item = entity(state.procedures, command.payload.id, true); checkVersion(item.version, command.expected_version);
+        if ((command.kind !== "procedure.delete") !== Boolean(item.deleted_at)) throw new DomainError("invalid_transition", "手続きの削除状態を確認してください", 409);
+        if (command.kind === "procedure.purge") purge(state, "procedure", item.id);
+        else {
+          item.deleted_at = command.kind === "procedure.delete" ? now.toISOString() : null;
+          item.task_ids = []; item.version++;
+          state.deleted_ids = item.deleted_at ? [...new Set([...state.deleted_ids, item.id])] : state.deleted_ids.filter(id => id !== item.id);
+        }
+        result.id = item.id; break;
+      }
       case "capture.add": {
         const item: InboxItem = { id: randomUUID(), raw_text: command.payload.raw_text, source, captured_at: now.toISOString(), observed_at: null,
           status: "open", version: 1, task_id: null, deleted_at: null };
@@ -267,7 +310,9 @@ export class ApplicationService {
       case "task.reopen": {
         const task = entity(state.tasks, command.payload.id); checkVersion(task.version, command.expected_version);
         if (active(task) || task.routine_id) throw new DomainError("invalid_transition", "通常タスクの完了・見送りだけを戻せます。ルーティンはUndoを確認してください", 409);
-        task.state = "unscheduled"; task.completed_at = null; task.planned_start = null; task.planned_end = null; task.version++; result.id = task.id; break;
+        const impact = dependencyImpact(state, task.id);
+        task.state = "unscheduled"; task.completed_at = null; task.planned_start = null; task.planned_end = null; task.version++; result.id = task.id;
+        if (impact) result.message = `${impact}。関連する採用済み予定・完了・手続き状態は保持しました。前提を再確認してください`; break;
       }
       case "task.add": {
         const task = freshTask(command.payload); state.tasks.push(task); result.id = task.id; break;
@@ -298,10 +343,12 @@ export class ApplicationService {
           if (!correctingCompletion) {
             const nextDate = taskActionDate(task, state.timezone);
             if (nextDate !== priorDate) this.checkPostpone(state, task, nextDate);
-            validateTaskPlan(task, state.timezone); checkPlanOccupancy(state, task); task.state = task.planned_start ? "scheduled" : "unscheduled";
+            validateTaskPlan(task, state.timezone);
+            if (task.planned_start && ("planned_start" in changes || "planned_end" in changes)) requireReady(state, task);
+            checkPlanOccupancy(state, task); task.state = task.planned_start ? "scheduled" : "unscheduled";
           }
         }
-        if (command.kind === "task.complete") { task.state = "completed"; task.completed_at = now.toISOString(); }
+        if (command.kind === "task.complete") { requireReady(state, task); task.state = "completed"; task.completed_at = now.toISOString(); }
         if (command.kind === "task.postpone") {
           this.checkPostpone(state, task, command.payload.intended_on);
           task.intended_on = command.payload.intended_on; task.planned_start = null; task.planned_end = null; task.state = "unscheduled";
@@ -328,6 +375,9 @@ export class ApplicationService {
           task.state = "skipped"; task.completed_at = null;
         }
         if (command.kind === "task.delete") {
+          const impact = dependencyImpact(state, task.id);
+          if (impact) throw new DomainError("dependency_in_use", `${impact}。前提・手続きの関連を明示的に外してから削除してください`, 409);
+          task.prerequisite_ids = [];
           task.deleted_at = now.toISOString(); state.deleted_ids = [...new Set([...state.deleted_ids, task.id])];
           if (task.inbox_id) { const item = entity(state.inbox, task.inbox_id); item.task_id = null; item.status = "open"; item.version++; task.inbox_id = null; }
         }
@@ -420,7 +470,7 @@ export class ApplicationService {
         if (!credential) throw new DomainError("not_found", "資格情報が見つかりません", 404);
         credential.revoked_at ??= now.toISOString(); result.id = credential.id; break;
       }
-      case "action.undo": checkVersion(state.revision, command.expected_version); this.undo(state, command.payload.id); break;
+      case "action.undo": checkVersion(state.revision, command.expected_version); this.undo(state, command.payload.id, now); break;
       case "reflection.add": state.reflections.push({ ...command.payload, id: randomUUID(), date: localDate(now, state.timezone) }); result.id = state.reflections.at(-1)!.id; break;
       case "data.clear": {
         checkVersion(state.revision, command.expected_version);
@@ -449,7 +499,7 @@ export class ApplicationService {
     }
   }
 
-  private undo(state: AppState, id: string): void {
+  private undo(state: AppState, id: string, now: Date): void {
     const entry = state.journal.find((item) => item.id === id);
     if (!entry || entry.undone) throw new DomainError("undo_unavailable", "この操作は取り消せません", 409);
     const current = entities(state), affected = new Set(entry.refs);
@@ -457,6 +507,10 @@ export class ApplicationService {
       const item = current.get(ref);
       if (!item || item.version !== entry.after_versions[ref]) throw new DomainError("undo_dependency", "後続の変更があるため取り消せません", 409);
       const prior = entry.before[ref];
+      if (ref.startsWith("task:") && prior && "completed_at" in prior && "completed_at" in item && prior.state !== "completed" && item.state === "completed") {
+        const subsequent = taskDependents(state, item.id).filter(task => !affected.has(`task:${task.id}`) && (task.state === "completed" || task.planned_start));
+        if (subsequent.length) throw new DomainError("undo_dependency", `採用済み予定・完了がある関連タスク: ${subsequent.map(task => task.title).join("、")}。影響を確認して「未完了に戻す」で訂正してください`, 409);
+      }
       if (prior && "completed_at" in prior && active(prior) && "completed_at" in item && !active(item) && item.routine_id) {
         if (state.tasks.some((task) => !task.deleted_at && task.routine_id === item.routine_id && !affected.has(`task:${task.id}`) && task.occurrence_key && item.occurrence_key && task.occurrence_key > item.occurrence_key))
           throw new DomainError("undo_dependency", "後続のルーティン回があるため取り消せません", 409);
@@ -469,7 +523,7 @@ export class ApplicationService {
       if (prior === null) {
         const linked = state.inbox.some((memo) => memo.task_id === item.id && !affected.has(`inbox:${memo.id}`)) || state.tasks.some((task) =>
           (task.inbox_id === item.id || task.routine_id === item.id) && !affected.has(`task:${task.id}`));
-        if (linked) throw new DomainError("undo_dependency", "関連する項目があるため取り消せません", 409);
+        if (linked || (ref.startsWith("task:") && (taskDependents(state, item.id).some(task => !affected.has(`task:${task.id}`)) || state.procedures.some(procedure => !procedure.deleted_at && procedure.task_ids.includes(item.id) && !affected.has(`procedure:${procedure.id}`))))) throw new DomainError("undo_dependency", "関連する項目があるため取り消せません", 409);
       }
     }
     const prospective = clone(state);
@@ -477,10 +531,17 @@ export class ApplicationService {
       const [kind, itemId] = ref.split(":"), list = collections(prospective)[kind], index = list.findIndex((item) => item.id === itemId), prior = entry.before[ref];
       if (prior === null) {
         list.splice(index, 1);
-        if (kind === "task" || kind === "inbox") prospective.deleted_ids = [...new Set([...prospective.deleted_ids, itemId])];
+        if (kind === "task" || kind === "inbox" || kind === "procedure") prospective.deleted_ids = [...new Set([...prospective.deleted_ids, itemId])];
         if (kind === "task") prospective.proposals = prospective.proposals.filter((proposal) => !proposal.placements.some((placement) => placement.task_id === itemId));
       }
-      else list[index] = { ...clone(prior), version: current.get(ref)!.version + 1 };
+      else {
+        list[index] = { ...clone(prior), version: current.get(ref)!.version + 1 };
+        if (kind === "procedure" && "events" in prior) {
+          const restored = list[index] as Procedure, previous = current.get(ref) as Procedure;
+          if (previous.events.length >= 10000) throw new DomainError("history_limit", "手続きの履歴件数の上限です");
+          restored.events = [...clone(previous.events), procedureEvent(restored, now.toISOString(), "Undoによる本人訂正")];
+        }
+      }
       if (prior && (!("deleted_at" in prior) || !prior.deleted_at)) prospective.deleted_ids = prospective.deleted_ids.filter((deleted) => deleted !== itemId);
       else if (prior && "deleted_at" in prior && prior.deleted_at) prospective.deleted_ids = [...new Set([...prospective.deleted_ids, itemId])];
     }

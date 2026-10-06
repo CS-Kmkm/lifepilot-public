@@ -1,4 +1,5 @@
 import { DomainError, type AppState, type Placement, type TimeWindow } from "../../contracts/domain";
+import { unmetPrerequisites } from "../../contracts/dependencies";
 import { actionDate, isEligibleTask, isOpenTask } from "./today";
 import { dateEpoch, localDate, localInstant, weekday } from "./time";
 
@@ -34,7 +35,10 @@ export function createPlacements(state: AppState, date: string, now: Date): {pla
     if (error instanceof DomainError) return {placements, reasons: [error.message]};
     throw error;
   }
-  if (!windows.length) return {placements, reasons: ["配置に使える利用可能枠がありません。"]};
+  if (!windows.length) return {placements, reasons: ["配置に使える利用可能枠がありません。", ...state.tasks.filter(task => isEligibleTask(state, task)).flatMap(task => {
+    const unmet = unmetPrerequisites(state, task);
+    return unmet.length ? [`${task.title}: 未完了の前提: ${unmet.map(item => item.title).join("、")}。`] : [];
+  })]};
   const occupied: Interval[] = state.calendar_blocks.map(block => ({start: Date.parse(block.start), end: Date.parse(block.end)}));
   for (const task of state.tasks.filter(isOpenTask)) {
     if (!task.planned_start || !task.planned_end) continue;
@@ -49,6 +53,8 @@ export function createPlacements(state: AppState, date: string, now: Date): {pla
   const candidates = state.tasks.filter(task => isEligibleTask(state, task) && !task.planned_start && (!actionDate(task, state.timezone) || actionDate(task, state.timezone)! <= date)).sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
   for (const task of candidates) {
     if (workdayMismatch(task, context)) { reasons.push(`${task.title}: 勤務・昼食・調達方法の指定条件が一致しないため未配置です。設定または延期先を確認してください。`); continue; }
+    const unmet = unmetPrerequisites(state, task);
+    if (unmet.length) { reasons.push(`${task.title}: 未完了の前提: ${unmet.map(item => item.title).join("、")}。前提が完了するまで配置候補を待ちます。`); continue; }
     if (task.duration_minutes === null || task.preparation_minutes === null) {
       reasons.push(`${task.title}: 所要時間と準備時間を確認してください。`);
       continue;
