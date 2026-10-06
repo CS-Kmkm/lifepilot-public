@@ -18,7 +18,8 @@ export async function logIn(page: Page) {
     await expect(home.or(limited)).toBeVisible({ timeout: 30_000 });
     if (await home.isVisible()) return;
     expect(attempt, "login stayed rate limited after waiting out the window").toBeLessThan(3);
-    test.info().setTimeout(test.info().timeout + 65_000);
+    // 0 means "no timeout"; only a finite budget needs room for the wait.
+    if (test.info().timeout > 0) test.info().setTimeout(test.info().timeout + 65_000);
     await page.waitForTimeout(61_000);
   }
 }
