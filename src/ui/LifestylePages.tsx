@@ -39,8 +39,9 @@ function MealConfirm({ snapshot, meal, disabled, command }: { snapshot: AppSnaps
   const expense = snapshot.state.lifestyle.expenses.find(e => e.id === meal.expense_id && e.meal_id === meal.id);
   const retired = meal.consumption.some(c => snapshot.state.lifestyle.products.some(p => p.id === c.product_id && !isActiveProduct(p)));
   const plan = snapshot.state.lifestyle.payment_plans?.find(p => p.id === meal.payment_plan_id);
-  const blocked = disabled || retired || meal.date > snapshot.today.date || !!expense && expense.date > snapshot.today.date || !!plan && plan.due_on > snapshot.today.date;
-  return <>{retired && <p className="lp-muted">使用終了した食材があります。食事の関連を訂正するか、在庫画面で使用再開してから確定してください。</p>}{expense || plan ? <ConfirmButton disabled={blocked} explanation={`食事と在庫消費を確定します。${mealExpenseEffect(snapshot.state.lifestyle, meal, "confirm")}`} onConfirm={() => command("meal.confirm", { id: meal.id }, snapshot.state.revision)}>予定どおり食べた</ConfirmButton> : <button className="lp-button small" disabled={blocked} onClick={() => command("meal.confirm", { id: meal.id }, snapshot.state.revision)}>予定どおり食べた</button>}</>;
+  const cancelledPlan = !expense && !!plan?.cancelled;
+  const blocked = disabled || retired || cancelledPlan || meal.date > snapshot.today.date || !!expense && expense.date > snapshot.today.date || !!plan && plan.due_on > snapshot.today.date;
+  return <>{retired && <p className="lp-muted">使用終了した食材があります。食事の関連を訂正するか、在庫画面で使用再開してから確定してください。</p>}{cancelledPlan && <p className="lp-muted">支払予定「{plan!.title}」は取り消されています。支出画面で予定を再開するか、食事の支出リンクを訂正してから確定してください。</p>}{expense || plan ? <ConfirmButton disabled={blocked} explanation={`食事と在庫消費を確定します。${mealExpenseEffect(snapshot.state.lifestyle, meal, "confirm")}`} onConfirm={() => command("meal.confirm", { id: meal.id }, snapshot.state.revision)}>予定どおり食べた</ConfirmButton> : <button className="lp-button small" disabled={blocked} onClick={() => command("meal.confirm", { id: meal.id }, snapshot.state.revision)}>予定どおり食べた</button>}</>;
 }
 function MealForm({ meal, life, date, disabled, save, cancel }: { meal?: Meal; life: Lifestyle; date: string; disabled: boolean; save: (payload: Record<string, unknown>) => void; cancel: () => void }) {
   const plan = life.payment_plans?.find(p => p.id === meal?.payment_plan_id);
