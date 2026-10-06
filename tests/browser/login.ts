@@ -14,7 +14,8 @@ export async function logIn(page: Page) {
     await page.getByRole("button", { name: "ログイン", exact: true }).click();
     const home = page.getByRole("navigation", { name: "メインメニュー", exact: true });
     const limited = page.getByRole("alert").filter({ hasText: limitedMessage });
-    await expect(home.or(limited)).toBeVisible();
+    // A fresh local PGlite store can take ~15s to open on the first request.
+    await expect(home.or(limited)).toBeVisible({ timeout: 30_000 });
     if (await home.isVisible()) return;
     expect(attempt, "login stayed rate limited after waiting out the window").toBeLessThan(3);
     test.info().setTimeout(test.info().timeout + 65_000);
