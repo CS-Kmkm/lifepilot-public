@@ -36,3 +36,9 @@ export const calendarBlock = z.object({ id: uuid, start: instant, end: instant, 
 export const notificationSettings = z.object({ enabled: z.boolean(), send_time: clockTime, timezone,
   channel: z.enum(["local_preview", "webhook"]), webhook_url: z.url().max(2048).nullable(),
 }).strict().refine((value) => value.channel !== "webhook" || (value.webhook_url !== null && value.webhook_url.startsWith("https://")), "Webhook requires HTTPS URL");
+
+export const workdayContext = z.object({ mode: z.enum(["unknown", "office", "home", "off"]), lunch: z.enum(["unknown", "packed", "home", "out", "skip"]), source: z.enum(["unknown", "home", "restaurant", "convenience", "other"]) }).strict()
+  .refine(value => value.lunch !== "skip" || value.source === "unknown", "Skipped lunch has no procurement source");
+export const workSchedule = z.object({ weekdays: z.record(z.string().regex(/^[0-6]$/), workdayContext), overrides: z.array(z.object({ date: dateOnly, context: workdayContext }).strict()).max(3660) }).strict()
+  .refine(value => new Set(value.overrides.map(item => item.date)).size === value.overrides.length, "Duplicate workday override");
+export const workdayCondition = z.object({ mode: z.enum(["unknown", "office", "home", "off"]).nullable(), lunch: z.enum(["unknown", "packed", "home", "out", "skip"]).nullable(), source: z.enum(["unknown", "home", "restaurant", "convenience", "other"]).nullable() }).strict();

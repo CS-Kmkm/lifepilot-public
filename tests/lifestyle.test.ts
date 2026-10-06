@@ -21,7 +21,7 @@ function fixture() {
 }
 const productFields = { name: "卵", unit: "個", quantity: 2, expiry: "2026-10-05", threshold: 1 };
 const mealFields = { date: "2026-10-03", slot: "lunch", title: "卵ごはん", source: "home", status: "planned", tags: [], consumption: [], nutrition: { kcal: null, protein_g: null, vegetable_g: null, basis: "" } };
-const expenseFields = { date: "2026-10-03", title: "昼食", amount: 800, category: "dining", store: "定食屋", status: "planned" };
+const expenseFields = { date: "2026-10-03", title: "昼食", amount: 800, category: "dining", store: "定食屋", status: "paid" };
 
 describe("everyday records on SQL", () => {
   it("purchases, eats and corrects atomically; same request replay never spends or consumes twice", async () => {
@@ -160,14 +160,16 @@ describe("everyday records on SQL", () => {
   }, 30000);
 
   it("excludes planned expenses from totals and updates budgets, corrections and deletions", async () => {
-    const f = fixture(); const expense = await f.send("expense.save", expenseFields);
+    const f = fixture(); const obligation = await f.send("expense.save", { ...expenseFields, status: "planned" });
     expect(spending((await f.snapshot()).state.lifestyle, "2026-10")).toMatchObject({ total: 0, food: 0, planned: 800 });
-    await f.send("expense.pay", { id: expense.id });
+    const expense = await f.send("payment.record", { plan_id: obligation.id, amount: 800, actual: { ...expenseFields, kind: "expense", currency: "JPY", source: "synthetic", confirmation: "confirmed", account_id: null, destination_account_id: null, refund_of: null, allocations: [{ category: "dining", amount: 800 }] } });
     await f.send("expense.save", { ...expenseFields, id: expense.id, status: "paid", amount: 900 });
     await f.send("expense.save", { ...expenseFields, status: "paid", category: "transport", amount: 300 });
     await f.send("expense.save", { ...expenseFields, status: "paid", date: "2026-09-30", amount: 200 });
     await f.send("budget.save", { month: "2026-10", total: 1000, food: 0 });
     expect(spending((await f.snapshot()).state.lifestyle, "2026-10")).toMatchObject({ total: 1200, food: 900, planned: 0 });
+    await f.send("payment.unmatch", { id: (await f.snapshot()).state.lifestyle.payment_matches![0].id });
+    await f.send("payment.plan.cancel", { id: obligation.id });
     await f.send("expense.delete", { id: expense.id });
     expect(spending((await f.snapshot()).state.lifestyle, "2026-10")).toMatchObject({ total: 300, food: 0 });
     expect((await f.snapshot()).state.lifestyle.budgets[0].food).toBe(0);

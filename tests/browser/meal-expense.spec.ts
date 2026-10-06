@@ -1,13 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { logIn } from "./login";
 import { randomUUID } from "node:crypto";
 
 test("one meal confirmation records an expense; correction, cancellation, deletion and late linking show their effects", async ({ page }) => {
   test.setTimeout(180000);
   const faults: string[] = [];
   page.on("pageerror", e => faults.push(e.message));
-  await page.goto("/");
-  await page.getByLabel("パスワード", { exact: true }).fill("lifepilot-local");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await logIn(page);
   await expect(page.getByRole("heading", { name: "今日を、心地よく。" })).toBeVisible();
   const snapshot = async () => (await page.request.get("/api/state")).json();
   const nav = (name: string) => page.getByRole("navigation", { name: "メインメニュー", exact: true }).getByRole("button", { name, exact: true });
@@ -35,14 +34,19 @@ test("one meal confirmation records an expense; correction, cancellation, deleti
   state = (await snapshot()).state;
   expect(state.lifestyle.expenses.filter((v: { meal_id: string }) => v.meal_id === m.id)).toHaveLength(1);
   await row.getByRole("button", { name: "実績を取り消す", exact: true }).click();
-  await expect(row).toContainText("支払済み集計から除きます");
+  await expect(row).toContainText("実績集計から除きます");
   await row.getByRole("button", { name: "確認して実行", exact: true }).click();
   await expect(row.getByRole("button", { name: "予定どおり食べた", exact: true })).toBeVisible();
-  expect((await snapshot()).state.lifestyle.expenses.find((v: { id: string }) => v.id === e.id).status).toBe("planned");
+  expect((await snapshot()).state.lifestyle.expenses.find((v: { id: string }) => v.id === e.id).status).toBe("cancelled");
   await row.getByRole("button", { name: "予定どおり食べた", exact: true }).click();
-  await expect(row).toContainText("支払済み集計へ加えます");
+  await expect(row).toContainText("確認済み実績と同額の充当を新しく作ります");
   await row.getByRole("button", { name: "確認して実行", exact: true }).click();
   await expect(row.getByRole("button", { name: "実績を取り消す", exact: true })).toBeVisible();
+  const confirmed = (await snapshot()).state;
+  const confirmedId = confirmed.lifestyle.meals.find((v: { id: string }) => v.id === m.id).expense_id;
+  const matched = confirmed.lifestyle.payment_matches.find((v: { transaction_id: string }) => v.transaction_id === confirmedId);
+  const unmatched = await page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind: "payment.unmatch", payload: { id: matched.id }, operation_key: randomUUID(), expected_version: confirmed.revision } });
+  expect(unmatched.ok()).toBeTruthy(); await page.reload(); await nav("食事").click();
   await row.getByRole("button", { name: "食事を削除", exact: true }).click();
   await expect(row).toContainText("削除し、集計から除きます");
   await row.getByRole("button", { name: "確認して実行", exact: true }).click();
@@ -51,7 +55,8 @@ test("one meal confirmation records an expense; correction, cancellation, deleti
   expect(restored.ok(), await restored.text()).toBeTruthy();
   state = (await snapshot()).state;
   expect(state.lifestyle.meals.some((v: { id: string }) => v.id === m.id)).toBe(false);
-  expect(state.lifestyle.expenses.some((v: { id: string }) => v.id === e.id)).toBe(false);
+  expect(state.lifestyle.expenses.find((v: { id: string }) => v.id === e.id).meal_id).toBeNull();
+  expect(state.lifestyle.expenses.some((v: { id: string }) => v.id === confirmedId)).toBe(false);
   await page.reload();
   await nav("食事").click();
   const lateTitle = `${title} 金額不明`;
@@ -86,16 +91,14 @@ test("related expense dates follow new meals until overridden and actionable due
   page.setDefaultTimeout(15000);
   const faults: string[] = [];
   page.on("pageerror", e => faults.push(e.message));
-  await page.goto("/");
-  await page.getByLabel("パスワード", { exact: true }).fill("lifepilot-local");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await logIn(page);
   await expect(page.getByRole("heading", { name: "今日を、心地よく。" })).toBeVisible();
   const snapshot = async () => (await page.request.get("/api/state")).json();
   const initial = await snapshot(), today = initial.today.date;
   const shifted = (offset: number) => { const d = new Date(`${today}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + offset); return d.toISOString().slice(0, 10); };
   const lastMonth = new Date(`${today}T12:00:00Z`); lastMonth.setUTCDate(0);
   const priorLast = lastMonth.toISOString().slice(0, 10), priorFirst = `${priorLast.slice(0, 7)}-01`;
-  const dueCount = initial.state.lifestyle.expenses.filter((e: { status: string; date: string; meal_id: string | null }) => e.status === "planned" && e.date <= today && e.meal_id && initial.state.lifestyle.meals.some((m: { id: string; date: string }) => m.id === e.meal_id && m.date <= today)).length;
+  const dueCount = initial.state.lifestyle.payment_plans.filter((p: { id: string; cancelled: boolean; due_on: string; amount: number }) => !p.cancelled && p.due_on <= today && p.amount > initial.state.lifestyle.payment_matches.filter((v: { plan_id: string }) => v.plan_id === p.id).reduce((s: number, v: { amount: number }) => s + v.amount, 0) && initial.state.lifestyle.meals.some((m: { payment_plan_id: string; date: string }) => m.payment_plan_id === p.id && m.date <= today)).length;
   const nav = (name: string) => page.getByRole("navigation", { name: "メインメニュー", exact: true }).getByRole("button", { name, exact: true });
   const row = (title: string) => page.locator("article.lp-life-row").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
   const mealDate = page.getByLabel("食事の日付", { exact: true }), expenseDate = page.getByLabel("関連支出の日付", { exact: true });

@@ -1,0 +1,110 @@
+name: Quality
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks (${{ matrix.cache }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        cache: [cached, cold]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: synthetic
+          POSTGRES_PASSWORD: synthetic-only
+          POSTGRES_DB: lifepilot_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U synthetic -d lifepilot_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      DATABASE_URL: postgresql://synthetic:synthetic-only@127.0.0.1:5432/lifepilot_ci
+      LIFEPILOT_TEST_DATABASE_URL: postgresql://synthetic:synthetic-only@127.0.0.1:5432/lifepilot_ci
+      LIFEPILOT_LOCAL_ONLY: '1'
+      LIFEPILOT_DATA_DIR: .data/ci/store
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d # v4.1.0
+        with:
+          version: 10.33.0
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.18.0
+          cache: ${{ matrix.cache == 'cached' && 'pnpm' || '' }}
+      - name: Frozen installation
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Unit and SQL tests (including real PostgreSQL)
+        run: |
+          test -n "$LIFEPILOT_TEST_DATABASE_URL"
+          pnpm test
+      - name: Production build
+        run: pnpm build
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Synthetic browser workflows
+        run: pnpm exec playwright test --config playwright.ci.config.ts
+      - name: Synthetic failure evidence
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: synthetic-browser-${{ matrix.cache }}
+          path: .ai/test-results/ci/browser.xml
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 3
+  gate-probes:
+    name: Failure gate probes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.18.0
+      - name: Verify failure, cancellation and missing evidence block the gate
+        run: node --test scripts/ci/require-success.test.mjs
+  quality-gate:
+    name: Quality gate
+    needs: [checks, gate-probes]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Require every check to succeed
+        env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          PROBES_RESULT: ${{ needs.gate-probes.result }}
+        run: node scripts/ci/require-success.mjs "$CHECKS_RESULT" "$PROBES_RESULT"
