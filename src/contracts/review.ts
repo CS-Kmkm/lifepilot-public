@@ -1,7 +1,7 @@
 import type { AppSnapshot, JournalEntry, Task } from "./domain";
 import { nutritionRange, summarizeNutrition, validNutritionAnchor } from "./nutrition";
 import { localDate } from "../modules/rules/time";
-import { paymentIndex, spending, transactionKinds } from "./lifestyle";
+import { isActiveProduct, isActual, needsStockCheck, paymentIndex, spending, stockDescription, transactionKinds, type Expense } from "./lifestyle";
 import { paymentProgress } from "./payments";
 
 type ReviewState = AppSnapshot["state"];
@@ -17,10 +17,14 @@ const currentTask = (t: Task) => t.state === "unscheduled" || t.state === "sched
 const rangeContains = (value: string | null, start: string, end: string) => value !== null && value >= start && value <= end;
 const money = (value: number) => `${value.toLocaleString("ja-JP")}円`;
 const paymentStates = { open: "未払", partial: "一部支払", settled: "充当済み", cancelled: "取消", legacy_zero: "旧0円予定" } as const;
+const settledLabels = { expense: "paid", income: "受取済み", refund: "返金済み", transfer: "振替済み" } as const;
+/** Ledger state as the finance views define it: only paid and confirmed rows are actuals. */
+const ledgerState = (e: Expense) => e.status === "cancelled" ? "cancelled" : e.status === "planned" ? "planned" : isActual(e) ? settledLabels[e.kind ?? "expense"] : "未確認";
 function deletedSet(state: ReviewState) { return new Set([...state.deleted_ids, ...[...state.inbox, ...state.tasks].filter(i => i.deleted_at).map(i => i.id)]); }
 function visibleHistory(entry: JournalEntry, deleted: Set<string>) {
   return !deleted.has(entry.id) && !entry.refs.some(ref => deleted.has(ref.slice(ref.indexOf(":") + 1))) && !Object.values(entry.before).some(item => item &&
-    (deleted.has(item.id) || ("task_id" in item && !!item.task_id && deleted.has(item.task_id)) || ("inbox_id" in item && !!item.inbox_id && deleted.has(item.inbox_id)) || ("routine_id" in item && !!item.routine_id && deleted.has(item.routine_id))));
+    (deleted.has(item.id) || ("task_id" in item && !!item.task_id && deleted.has(item.task_id)) || ("inbox_id" in item && !!item.inbox_id && deleted.has(item.inbox_id)) || ("routine_id" in item && !!item.routine_id && deleted.has(item.routine_id)) ||
+    ("prerequisite_ids" in item && !!item.prerequisite_ids?.some(id => deleted.has(id))) || ("task_ids" in item && item.task_ids.some(id => deleted.has(id)))));
 }
 
 /** Resolve selected records directly from the current public state; never search secrets or deleted payloads. */
@@ -93,11 +97,13 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
     date_basis: filter.basis === "deadline" ? "選択した基準の該当日付なし" : filter.basis === "recorded" ? "作成日は未保存" : filter.basis === "actual" ? "摂取日（実績のみ）" : filter.basis === "planned" ? "食事予定日（予定のみ）" : "食事日",
     state: m.status, source: `本人入力・調達 ${m.source}・栄養根拠 ${m.nutrition.basis || "未記録"}`, facts: [`食事日 ${m.date}・${m.slot}`, `版 ${m.version}`, ...summarizeNutrition([m], nutritionRange(m.date, "day")).values.map(n => `${n.label} ${n.total === null ? "不明" : `${n.total}${n.unit}`}`)],
     links: [...(m.expense_id && expenseById.has(m.expense_id) ? link("expense", m.expense_id, "関連支出") : []), ...link("expense", m.payment_plan_id, "支払予定"), ...m.consumption.flatMap(c => link("stock", c.product_id, `消費 ${c.quantity}`))] }, m.version);
+  const matchesByActual = new Map<string, NonNullable<typeof life.payment_matches>>();
+  for (const m of life.payment_matches ?? []) { const list = matchesByActual.get(m.transaction_id) ?? []; list.push(m); matchesByActual.set(m.transaction_id, list); }
   if (filter.domains.includes("expense")) for (const e of life.expenses) add({ domain: "expense", id: e.id, title: e.title,
-    date: filter.basis === "domain" || filter.basis === "actual" && e.status === "paid" || filter.basis === "planned" && e.status === "planned" ? e.date : null,
-    date_basis: filter.basis === "deadline" ? "選択した基準の該当日付なし" : filter.basis === "recorded" ? "作成日は未保存" : filter.basis === "actual" ? "支払日（実績のみ）" : filter.basis === "planned" ? "支払予定日（予定のみ）" : "取引日", state: e.status,
-    source: e.shopping_id ? "買い物と同時記録" : e.meal_id ? "食事と同時記録" : "本人入力（保存経路の詳細は未保存）", facts: [`種別 ${transactionKinds[e.kind ?? "expense"]}`, `取引日 ${e.date}`, `${money(e.amount)}・JPY`, `分類 ${e.category}・支払先 ${e.store || "未設定"}`, `版 ${e.version}`],
-    links: [...(mealsByExpense.get(e.id) ?? (e.meal_id && mealById.has(e.meal_id) ? [mealById.get(e.meal_id)!] : [])).flatMap(m => link("meal", m.id, "関連食事")), ...(e.shopping_id && shoppingIds.has(e.shopping_id) ? link("shopping", e.shopping_id, "関連買い物") : [])] }, e.version);
+    date: filter.basis === "domain" || filter.basis === "actual" && isActual(e) || filter.basis === "planned" && e.status === "planned" ? e.date : null,
+    date_basis: filter.basis === "deadline" ? "選択した基準の該当日付なし" : filter.basis === "recorded" ? "作成日は未保存" : filter.basis === "actual" ? "取引日（確認済み実績のみ）" : filter.basis === "planned" ? "支払予定日（予定のみ）" : "取引日", state: ledgerState(e),
+    source: e.shopping_id ? "買い物と同時記録" : e.meal_id ? "食事と同時記録" : "本人入力（保存経路の詳細は未保存）", facts: [`種別 ${transactionKinds[e.kind ?? "expense"]}`, `取引日 ${e.date}`, `${money(e.amount)}・JPY`, `分類 ${e.category}・支払先 ${e.store || "未設定"}`, `確認 ${(e.confirmation ?? "confirmed") === "confirmed" ? "本人確認済み" : "未確認"}`, `版 ${e.version}`],
+    links: [...(matchesByActual.get(e.id) ?? []).flatMap(m => link("expense", m.plan_id, `充当先の支払予定 ${money(m.amount)}`)), ...(mealsByExpense.get(e.id) ?? (e.meal_id && mealById.has(e.meal_id) ? [mealById.get(e.meal_id)!] : [])).flatMap(m => link("meal", m.id, "関連食事")), ...(e.shopping_id && shoppingIds.has(e.shopping_id) ? link("shopping", e.shopping_id, "関連買い物") : [])] }, e.version);
   if (filter.domains.includes("expense")) {
     // Payment plans are obligations kept outside the actual ledger; search them by their due date.
     const index = paymentIndex(life);
@@ -114,7 +120,7 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
     const events = eventsByProduct.get(p.id) ?? [];
     const productDate = filter.basis === "domain" || filter.basis === "recorded" ? date(p.confirmed_at, zone) : filter.basis === "deadline" ? p.expiry : null;
     if (selected("stock", p.id, productDate)) add({ domain: "stock", id: p.id, title: p.name, date: productDate,
-      date_basis: filter.basis === "deadline" ? "本人入力の期限" : filter.basis === "domain" || filter.basis === "recorded" ? "現在量の最終確認日（入出庫日は履歴参照）" : "選択した基準の該当日付なし", state: p.quantity === null ? "量不明" : "現在量確認済み", source: "本人入力・在庫履歴", facts: [`現在量 ${p.quantity === null ? "不明" : `${p.quantity}${p.unit}`}`, `確認 ${p.confirmed_at}`, `期限 ${p.expiry ?? "不明"}`, `補充目安 ${p.threshold}${p.unit}`, `版 ${p.version}`,
+      date_basis: filter.basis === "deadline" ? "本人入力の期限" : filter.basis === "domain" || filter.basis === "recorded" ? "現在量の最終確認日（入出庫日は履歴参照）" : "選択した基準の該当日付なし", state: !isActiveProduct(p) ? "使用終了" : needsStockCheck(p) ? "量不明" : p.quantity === null ? "段階量確認済み" : "現在量確認済み", source: "本人入力・在庫履歴", facts: [`現在量 ${stockDescription(p)}`, `確認 ${p.confirmed_at}`, `期限 ${p.expiry ?? "不明"}`, `補充目安 ${p.threshold}${p.unit}`, `版 ${p.version}`,
         ...events.slice(-50).map(e => `${e.at}・${e.kind}・差分 ${e.delta ?? "不明"}・残量 ${e.balance ?? "不明"}${e.observation_id ? "・後の現在量確認を維持" : ""}`)],
       links: events.slice(-50).flatMap(e => e.ref && mealById.has(e.ref) ? link("meal", e.ref, "入出庫に関連する食事") : e.ref && shoppingIds.has(e.ref) ? link("shopping", e.ref, "入出庫に関連する買い物") : []).filter((l, i, a) => a.findIndex(v => v.domain === l.domain && v.id === l.id) === i) }, p.version);
     for (const e of events) {
@@ -162,6 +168,7 @@ export function reviewPeriod(state: ReviewState, anchor: string, period: "week" 
   const index = paymentIndex(life), plans = (life.payment_plans ?? []).filter(p => !deleted.has(p.id) && !p.cancelled && p.kind === "expense" && rangeContains(p.due_on, range.start, range.end))
     .map(plan => ({ plan, remaining: Math.max(0, paymentProgress(life, plan, index).remaining) })).filter(p => p.remaining > 0);
   const meals = life.meals.filter(m => !deleted.has(m.id));
+  const activeProducts = new Set(life.products.filter(p => !deleted.has(p.id) && isActiveProduct(p)).map(p => p.id));
   const nutrition = summarizeNutrition(meals, range, life.nutrition_targets);
   const completed = tasks.filter(t => rangeContains(date(t.completed_at, state.timezone), range.start, range.end));
   const scheduled = tasks.filter(t => rangeContains(t.intended_on ?? date(t.planned_start, state.timezone), range.start, range.end));
@@ -170,8 +177,8 @@ export function reviewPeriod(state: ReviewState, anchor: string, period: "week" 
     inbox: { recorded: inbox.filter(i => rangeContains(date(i.captured_at, state.timezone), range.start, range.end)), currentUnorganized: inbox.filter(i => i.status === "open") },
     expense: { paid, planned, knownTotal: paid.length ? summaries.reduce((s, e) => s + e.total, 0) : null, knownFood: paid.length ? summaries.reduce((s, e) => s + e.food, 0) : null,
       plans, plannedTotal: planned.length || plans.length ? planned.reduce((s, e) => s + e.amount, 0) + plans.reduce((s, p) => s + p.remaining, 0) : null, unrecordedDays: range.days - new Set(paid.map(e => e.date)).size },
-    stock: { unknownQuantity: life.products.filter(p => !deleted.has(p.id) && p.quantity === null), unknownExpiry: life.products.filter(p => !deleted.has(p.id) && p.expiry === null), events: life.stock_events.filter(e => !deleted.has(e.id) && !deleted.has(e.product_id) && (!e.ref || !deleted.has(e.ref)) && rangeContains(date(e.at, state.timezone), range.start, range.end)) },
-    shopping: { currentNeeded: life.shopping.filter(s => !deleted.has(s.id) && s.status === "needed"), purchased: life.shopping.filter(s => !deleted.has(s.id) && s.status === "purchased" && !!s.expense_id && paidIds.has(s.expense_id)) },
+    stock: { unknownQuantity: life.products.filter(p => !deleted.has(p.id) && needsStockCheck(p)), unknownExpiry: life.products.filter(p => !deleted.has(p.id) && isActiveProduct(p) && p.expiry === null), events: life.stock_events.filter(e => !deleted.has(e.id) && !deleted.has(e.product_id) && (!e.ref || !deleted.has(e.ref)) && rangeContains(date(e.at, state.timezone), range.start, range.end)) },
+    shopping: { currentNeeded: life.shopping.filter(s => !deleted.has(s.id) && s.status === "needed" && activeProducts.has(s.product_id)), purchased: life.shopping.filter(s => !deleted.has(s.id) && s.status === "purchased" && !!s.expense_id && paidIds.has(s.expense_id)) },
   };
 }
 

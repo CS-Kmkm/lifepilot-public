@@ -80,6 +80,48 @@ describe("bounded cross-domain derivations", () => {
     const income = searchRecords(state, { ...filter, domains: ["expense"], query: "合成収入" }).entries[0];
     expect(income.facts[0]).toBe("種別 収入");
   });
+  it("searches the ledger with confirmed-actual semantics and links matched actuals back to their plans", async () => {
+    const f = fixture(), revision = async () => (await f.snapshot()).state.revision;
+    const row = { title: "合成未確認", date: "2026-10-03", amount: 700, kind: "expense", category: "groceries", store: "合成店", status: "paid", currency: "JPY", source: "synthetic import", confirmation: "unconfirmed", account_id: null, destination_account_id: null, refund_of: null, allocations: [{ category: "groceries", amount: 700 }] };
+    await f.send("transaction.save", row, await revision());
+    await f.send("transaction.save", { ...row, title: "合成受取", kind: "income", amount: 5000, confirmation: "confirmed", allocations: [{ category: "other", amount: 5000 }] }, await revision());
+    const plan = await f.send("payment.plan.save", { title: "合成予定", due_on: "2026-10-03", amount: 1000, kind: "expense", currency: "JPY", category: "housing", store: "合成先", source: "synthetic invoice" }, await revision());
+    const paid = await f.send("payment.record", { plan_id: plan.id, amount: 400, actual: { ...row, title: "合成一部支払", amount: 400, category: "housing", confirmation: "confirmed", allocations: [{ category: "housing", amount: 400 }] } }, await revision());
+    const state = (await f.snapshot()).state;
+    const actuals = searchRecords(state, { ...filter, domains: ["expense"], basis: "actual", include_undated: false }).entries;
+    expect(actuals.map(entry => entry.title).sort()).toEqual(["合成一部支払", "合成受取"].sort());
+    const all = searchRecords(state, { ...filter, domains: ["expense"] }).entries;
+    expect(all.find(entry => entry.title === "合成未確認")).toMatchObject({ state: "未確認" });
+    expect(all.find(entry => entry.title === "合成未確認")!.facts).toContain("確認 未確認");
+    expect(all.find(entry => entry.title === "合成受取")).toMatchObject({ state: "受取済み" });
+    expect(recordDetail(state, { domain: "expense", id: paid.id! })?.links).toEqual([{ domain: "expense", id: plan.id, label: "充当先の支払予定 400円" }]);
+  });
+  it("hides journal entries that reference a deleted prerequisite task, as export does", async () => {
+    const f = fixture(), a = (await f.send("task.add", { ...task, title: "合成前提" })).id!, b = (await f.send("task.add", { ...task, title: "合成後続" })).id!;
+    await f.send("task.dependencies", { id: b, prerequisite_ids: [a], input_revision: (await f.snapshot()).state.revision }, 1);
+    await f.send("task.dependencies", { id: b, prerequisite_ids: [], input_revision: (await f.snapshot()).state.revision }, 2);
+    const before = recordDetail((await f.snapshot()).state, { domain: "task", id: b })!.corrections;
+    await f.send("task.delete", { id: a }, 1);
+    const after = recordDetail((await f.snapshot()).state, { domain: "task", id: b })!.corrections;
+    expect(after.length).toBeLessThan(before.length);
+    expect(after.every(entry => !entry.before.includes(a))).toBe(true);
+    expect((await service.exportData(f.owner, now)).state.journal.filter(entry => entry.refs.includes(`task:${b}`))).toHaveLength(after.length);
+  });
+  it("counts current stock checks with explicit levels and without retired products", () => {
+    const state = emptyState() as AppSnapshot["state"], at = "2026-10-05T00:00:00.000Z";
+    const product = (name: string, extra: object) => ({ id: randomUUID(), version: 1, name, unit: "個", quantity: null, expiry: null, threshold: 0, confirmed_at: at, kind: "ingredient" as const, expiry_uncertain: true, ...extra });
+    const level = product("合成段階量", { quantity_level: "enough", usage_state: "active" }), unknown = product("合成不明", { quantity_level: "unknown", usage_state: "active" }), retired = product("合成使用終了", { quantity_level: "unknown", usage_state: "retired" });
+    state.lifestyle.products = [level, unknown, retired];
+    state.lifestyle.shopping = [{ id: randomUUID(), version: 1, product_id: retired.id, quantity: 1, status: "needed", expense_id: null }, { id: randomUUID(), version: 1, product_id: unknown.id, quantity: 1, status: "needed", expense_id: null }];
+    const summary = reviewPeriod(state, "2026-10-05", "week");
+    expect(summary.stock.unknownQuantity.map(item => item.name)).toEqual(["合成不明"]);
+    expect(summary.stock.unknownExpiry.map(item => item.name).sort()).toEqual(["合成不明", "合成段階量"].sort());
+    expect(summary.shopping.currentNeeded.map(item => item.product_id)).toEqual([unknown.id]);
+    const records = searchRecords(state, { ...filter, domains: ["stock"] }).entries;
+    expect(records.find(entry => entry.title === "合成段階量")).toMatchObject({ state: "段階量確認済み" });
+    expect(records.find(entry => entry.title === "合成段階量")!.facts).toContain("現在量 十分");
+    expect(records.find(entry => entry.title === "合成使用終了")).toMatchObject({ state: "使用終了" });
+  });
   it("reuses canonical spending for an exact week crossing calendar months and excludes period-external facts", () => {
     const state = emptyState() as AppSnapshot["state"];
     state.lifestyle.expenses = [
