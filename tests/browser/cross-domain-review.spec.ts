@@ -1,13 +1,12 @@
 import { expect, test } from "@playwright/test";
+import { logIn } from "./login";
 import { randomUUID } from "node:crypto";
 
 test("cross-domain details and optional weekly review apply only the 0–3 explicitly confirmed changes", async ({ page }) => {
   test.setTimeout(180000);
   page.setDefaultTimeout(15000);
   const faults: string[] = []; page.on("pageerror", e => faults.push(e.message));
-  await page.goto("/");
-  await page.getByLabel("パスワード", { exact: true }).fill("lifepilot-local");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await logIn(page);
   await expect(page.getByRole("heading", { name: "今日を、心地よく。" })).toBeVisible();
   const snapshot = async () => (await page.request.get("/api/state")).json();
   const nav = (label: string) => page.getByRole("navigation", { name: "メインメニュー", exact: true }).getByRole("button", { name: label, exact: true });
