@@ -1,10 +1,15 @@
 import { emptyLifestyle } from "../../contracts/lifestyle";
+import { emptyWorkSchedule } from "../../contracts/workdays";
+import { ensureDependencies, validateDependencies } from "../../contracts/dependencies";
+import { procedureSchema, taskIds } from "./dependency-schema";
 import { lifestyleSchema } from "./lifestyle-schema";
-import { ensureLifestyle, normalizeMealExpenses, normalizeNutrition, validateLifestyle } from "./lifestyle";
+import { ensureLifestyle, normalizeMealExpenses, normalizeNutrition, normalizeInventory, validateLifestyle } from "./lifestyle";
+import { normalizeFinance } from "./finance";
+import { normalizePayments } from "./payments";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { DomainError, type AppState, type ExportBundle, type JournalEntry, type Proposal } from "../../contracts/domain";
-import { calendarBlock, dateOnly, deadline, dayOverride, instant, minutes, notificationSettings, rawText, title, timezone, uuid, version, weeklyTemplate } from "./commands";
+import { calendarBlock, dateOnly, deadline, dayOverride, instant, minutes, notificationSettings, rawText, title, timezone, uuid, version, weeklyTemplate, workSchedule, workdayCondition } from "./commands";
 
 export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -21,15 +26,17 @@ export function journalReferencesDeleted(entry: JournalEntry, deleted: ReadonlyS
   return entry.refs.some((ref) => deleted.has(ref.slice(ref.indexOf(":") + 1))) || Object.values(entry.before).some((item) =>
     item !== null && (deleted.has(item.id) || ("task_id" in item && item.task_id !== null && deleted.has(item.task_id)) ||
       ("inbox_id" in item && item.inbox_id !== null && deleted.has(item.inbox_id)) ||
+      ("prerequisite_ids" in item && item.prerequisite_ids?.some(id => deleted.has(id))) ||
+      ("task_ids" in item && item.task_ids.some(id => deleted.has(id))) ||
       ("routine_id" in item && item.routine_id !== null && deleted.has(item.routine_id))));
 }
 export const inboxSchema = z.object({ id: uuid, raw_text: rawText, source: z.enum(["app", "capture"]),
   captured_at: instant, observed_at: instant.nullable(), status: z.enum(["open", "organized", "archived"]), version,
   task_id: uuid.nullable(), deleted_at: instant.nullable() }).strict();
-export const taskSchema = z.object({ id: uuid, title, state: z.enum(["unscheduled", "scheduled", "completed", "skipped", "cancelled", "missed"]),
+export const taskSchema = z.object({ workday_condition: workdayCondition.nullable().optional(), id: uuid, title, state: z.enum(["unscheduled", "scheduled", "completed", "skipped", "cancelled", "missed"]),
   intended_on: dateOnly.nullable(), deadline, duration_minutes: minutes, preparation_minutes: minutes,
   planned_start: instant.nullable(), planned_end: instant.nullable(), priority: z.number().int().min(0).max(5), version,
-  completed_at: instant.nullable(), routine_id: uuid.nullable(), occurrence_key: z.string().max(200).nullable(), inbox_id: uuid.nullable(), deleted_at: instant.nullable(),
+  completed_at: instant.nullable(), routine_id: uuid.nullable(), occurrence_key: z.string().max(200).nullable(), inbox_id: uuid.nullable(), deleted_at: instant.nullable(), prerequisite_ids: taskIds.optional(),
 }).strict().refine((value) => (value.planned_start === null) === (value.planned_end === null) && (!value.planned_start || value.planned_start < value.planned_end!), "Invalid plan interval")
   .refine((value) => (value.state === "completed") === (value.completed_at !== null), "Completion state mismatch")
   .refine((value) => (value.routine_id === null) === (value.occurrence_key === null), "Routine occurrence mismatch");
@@ -40,10 +47,10 @@ const counts = z.object({ today: version, overdue: version, carryover: version, 
 const placement = z.object({ task_id: uuid, start: instant, end: instant, preparation_minutes: z.number().int().min(0).max(1440) }).strict()
   .refine((value) => value.start < value.end);
 const journal = z.object({ id: uuid, kind: z.string().max(100), at: instant, refs: z.array(z.string().max(250)).max(10000),
-  before: z.record(z.string(), z.union([inboxSchema, taskSchema, routineSchema, z.null()])),
+  before: z.record(z.string(), z.union([inboxSchema, taskSchema, routineSchema, procedureSchema, z.null()])),
   after_versions: z.record(z.string(), version), undone: z.boolean() }).strict();
-const stateSchema = z.object({ lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
-  tasks: z.array(taskSchema).max(100000), routines: z.array(routineSchema).max(10000), weekly_template: weeklyTemplate,
+const stateSchema = z.object({ work_schedule: workSchedule.optional(), lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
+  tasks: z.array(taskSchema).max(100000), routines: z.array(routineSchema).max(10000), procedures: z.array(procedureSchema).max(100000).optional(), weekly_template: weeklyTemplate,
   day_overrides: z.array(dayOverride).max(3660), calendar_blocks: z.array(calendarBlock).max(10000),
   proposals: z.array(z.object({ id: uuid, input_revision: version, expires_at: instant, placements: z.array(placement).max(10000),
     reasons: z.array(z.string().max(10000)).max(10000), state: z.enum(["pending", "applied", "rejected"]) }).strict()).max(10000),
@@ -60,12 +67,15 @@ const bundleSchema = z.object({ schema_version: z.literal(1), exported_at: insta
 
 /** Export exactly the portable public schema, never credentials, operation receipts, or webhook secrets. */
 export function portableState(state: AppState): ExportBundle["state"] {
-  const copy = structuredClone(state); ensureLifestyle(copy);
+  const copy = structuredClone(state); ensureLifestyle(copy); ensureDependencies(copy);
   // Concurrency boundaries are local; restore always assigns new ones.
   const { credentials: _credentials, operations: _operations, lifestyle_revision: _lifestyleRevision, data_reset_revision: _dataResetRevision, ...portable } = copy;
-  const deleted = new Set([...portable.deleted_ids, ...[...portable.inbox, ...portable.tasks].filter((item) => item.deleted_at).map((item) => item.id)]);
+  const deleted = new Set([...portable.deleted_ids, ...[...portable.inbox, ...portable.tasks, ...portable.procedures].filter((item) => item.deleted_at).map((item) => item.id)]);
   portable.inbox = portable.inbox.filter((item) => !item.deleted_at && !deleted.has(item.id));
   portable.tasks = portable.tasks.filter((item) => !item.deleted_at && !deleted.has(item.id));
+  portable.procedures = portable.procedures.filter((item) => !item.deleted_at && !deleted.has(item.id));
+  for (const task of portable.tasks) task.prerequisite_ids = (task.prerequisite_ids ?? []).filter(id => !deleted.has(id));
+  for (const item of portable.procedures) item.task_ids = item.task_ids.filter(id => !deleted.has(id));
   const inboxIds = new Set(portable.inbox.map((item) => item.id)), taskIds = new Set(portable.tasks.map((item) => item.id));
   for (const item of portable.inbox) if (item.task_id && !taskIds.has(item.task_id)) { item.task_id = null; if (item.status === "organized") item.status = "open"; }
   for (const task of portable.tasks) if (task.inbox_id && !inboxIds.has(task.inbox_id)) task.inbox_id = null;
@@ -88,14 +98,20 @@ export function validateExport(value: unknown): ExportBundle {
   const bundle = parsed.data;
   if (bundle.manifest.sha256 !== digest(bundle.state) || bundle.manifest.inbox_count !== bundle.state.inbox.length || bundle.manifest.task_count !== bundle.state.tasks.length)
     throw new DomainError("invalid_backup", "バックアップのハッシュまたは件数が一致しません");
-  const state = { ...bundle.state, lifestyle: bundle.state.lifestyle ?? emptyLifestyle() };
+  const state = { ...bundle.state, work_schedule: bundle.state.work_schedule ?? emptyWorkSchedule(), lifestyle: bundle.state.lifestyle ?? emptyLifestyle(), procedures: bundle.state.procedures ?? [] };
+  for (const task of state.tasks) task.prerequisite_ids ??= [];
+  try { validateDependencies(state); }
+  catch (error) { if (error instanceof DomainError) throw new DomainError("invalid_backup", `バックアップの前提・手続き参照が不正です: ${error.message}`); throw error; }
   normalizeMealExpenses(state.lifestyle);
   normalizeNutrition(state.lifestyle);
+  normalizeInventory(state.lifestyle);
+  normalizeFinance(state.lifestyle);
+  normalizePayments(state.lifestyle);
   validateLifestyle(state.lifestyle);
-  for (const collection of [state.inbox, state.tasks, state.routines, state.proposals, state.journal, state.reflections, state.calendar_blocks, state.notification_deliveries]) {
+  for (const collection of [state.inbox, state.tasks, state.routines, state.procedures, state.proposals, state.journal, state.reflections, state.calendar_blocks, state.notification_deliveries]) {
     if (new Set(collection.map((item) => item.id)).size !== collection.length) throw new DomainError("invalid_backup", "バックアップのIDが重複しています");
   }
-  const entityIds = [...state.inbox, ...state.tasks, ...state.routines].map((item) => item.id);
+  const entityIds = [...state.inbox, ...state.tasks, ...state.routines, ...state.procedures].map((item) => item.id);
   if (new Set(entityIds).size !== entityIds.length) throw new DomainError("invalid_backup", "異なる項目でIDが重複しています");
   if (new Set(state.day_overrides.map((item) => item.date)).size !== state.day_overrides.length) throw new DomainError("invalid_backup", "日別設定が重複しています");
   const inboxById = new Map(state.inbox.map((item) => [item.id, item]));
@@ -121,7 +137,7 @@ export function validateExport(value: unknown): ExportBundle {
       throw new DomainError("invalid_backup", "操作履歴の参照先が不正です");
     for (const ref of entry.refs) {
       const [kind, id, extra] = ref.split(":"), prior = entry.before[ref];
-      const schema = kind === "inbox" ? inboxSchema : kind === "task" ? taskSchema : kind === "routine" ? routineSchema : null;
+      const schema = kind === "inbox" ? inboxSchema : kind === "task" ? taskSchema : kind === "routine" ? routineSchema : kind === "procedure" ? procedureSchema : null;
       if (extra !== undefined || !schema || !uuid.safeParse(id).success || !(ref in entry.before) || !(ref in entry.after_versions) ||
         (prior !== null && (prior.id !== id || !schema.safeParse(prior).success))) throw new DomainError("invalid_backup", "操作履歴の項目が不正です");
     }

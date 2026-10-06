@@ -1,12 +1,11 @@
 import { test, expect } from "@playwright/test";
+import { logIn } from "./login";
 import { randomUUID } from "node:crypto";
 
 test("optional nutrients, targets, day/week/month and breakdowns preserve missingness and source records", async ({ page }) => {
   test.setTimeout(180000);
   const faults: string[] = []; page.on("pageerror", e => faults.push(e.message));
-  await page.goto("/");
-  await page.getByLabel("パスワード", { exact: true }).fill("lifepilot-local");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await logIn(page);
   await expect(page.getByRole("heading", { name: "今日を、心地よく。" })).toBeVisible();
   await page.getByRole("navigation", { name: "メインメニュー", exact: true }).getByRole("button", { name: "食事", exact: true }).click();
   await page.getByLabel("食事の表示月", { exact: true }).fill("2026-01");
