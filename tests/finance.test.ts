@@ -59,7 +59,7 @@ describe("canonical finance ledger on SQL", () => {
     expect(summary).toMatchObject({ gross: 1200, refunds: 200, total: 1000, food: 700, income: 300000, net: 299000, planned: 777, categories: { groceries: 700, household: 300 } });
     expect(accountBalance(life, life.accounts![0])).toEqual({ movement: 289000, balance: 294000 });
     expect(accountBalance(life, life.accounts![1])).toEqual({ movement: 10000, balance: null });
-    expect(life.expenses).toHaveLength(7);
+    expect(life.expenses).toHaveLength(6); expect(life.payment_plans).toHaveLength(1);
     const january = await f.send("transaction.save", { ...base, date: "2026-09-30", amount: 1, allocations: [{ category: "groceries", amount: 1 }] });
     await f.send("transaction.save", { ...base, kind: "refund", refund_of: january.id, amount: 1, allocations: [{ category: "groceries", amount: 1 }] });
     const after = (await f.snapshot()).state.lifestyle;
@@ -90,7 +90,7 @@ describe("canonical finance ledger on SQL", () => {
     const refund = await f.send("transaction.save", { ...base, kind: "refund", refund_of: e.id });
     for (const kind of ["transaction.cancel", "transaction.delete", "expense.delete"]) await expect(f.send(kind, { id: e.id })).rejects.toMatchObject({ code: "refund_dependency" });
     await expect(f.send("transaction.save", { ...base, id: e.id, kind: "income" })).rejects.toMatchObject({ code: "finance_reference" });
-    await expect(f.send("expense.save", { id: e.id, date: base.date, title: base.title, amount: 1200, category: "other", store: "", status: "planned" })).rejects.toMatchObject({ code: "finance_reference" });
+    await expect(f.send("expense.save", { id: e.id, date: base.date, title: base.title, amount: 1200, category: "other", store: "", status: "planned" })).rejects.toMatchObject({ code: "payment_dependency" });
     const meal = { date: base.date, title: "合成食事", slot: "lunch", source: "restaurant", status: "eaten", tags: [], consumption: [], nutrition: { kcal: null, protein_g: null, vegetable_g: null, basis: "" } };
     await expect(f.send("meal.save", { ...meal, expense: { mode: "link", id: income.id } })).rejects.toMatchObject({ code: "meal_link" });
     const managed = await f.send("meal.save", { ...meal, expense: { mode: "save", title: base.title, date: base.date, amount: 600, category: "dining", store: "" } });
@@ -98,7 +98,7 @@ describe("canonical finance ledger on SQL", () => {
     await f.send("transaction.save", { ...base, kind: "refund", refund_of: managedId });
     const before = await f.snapshot();
     await expect(f.send("meal.delete", { id: managed.id })).rejects.toMatchObject({ code: "refund_dependency" });
-    await expect(f.send("meal.revert", { id: managed.id })).rejects.toMatchObject({ code: "finance_reference" });
+    await expect(f.send("meal.revert", { id: managed.id })).rejects.toMatchObject({ code: "refund_dependency" });
     expect(await f.snapshot()).toEqual(before);
     await f.send("transaction.save", { ...base, id: refund.id, kind: "refund", refund_of: null });
     await f.send("transaction.cancel", { id: e.id });
@@ -141,9 +141,10 @@ describe("canonical finance ledger on SQL", () => {
     expect(accountBalance(life, life.accounts![0]).balance).toBe(-901);
     await f.send("transaction.cancel", { id: e.id });
     expect(accountBalance((await f.snapshot()).state.lifestyle, life.accounts![0]).balance).toBe(0);
-    await f.send("transaction.save", { ...base, id: e.id, status: "planned", account_id: a.id });
+    await expect(f.send("transaction.save", { ...base, id: e.id, status: "planned", account_id: a.id })).rejects.toMatchObject({ code: "payment_dependency" });
+    await f.send("transaction.save", { ...base, status: "planned", account_id: a.id });
     expect(spending((await f.snapshot()).state.lifestyle, "2026-10").planned).toBe(1200);
-    await f.send("transaction.confirm", { id: e.id });
+    await f.send("transaction.save", { ...base, id: e.id, account_id: a.id });
     await f.send("transaction.delete", { id: e.id });
     expect((await f.snapshot()).state.deleted_ids).toContain(e.id);
   });
@@ -173,7 +174,8 @@ describe("canonical finance ledger on SQL", () => {
     await expect(f.send("shopping.revert", { id: s.id })).rejects.toMatchObject({ code: "refund_dependency" });
     expect(await f.snapshot()).toEqual(before);
     await expect(f.send("transaction.save", { ...base, id: purchased, kind: "income" })).rejects.toMatchObject({ code: "purchase_link" });
-    await expect(f.send("transaction.save", { ...base, id, kind: "income" })).rejects.toMatchObject({ code: "meal_link" });
+    const currentId = (await f.snapshot()).state.lifestyle.meals.find(v => v.id === m.id)!.expense_id;
+    await expect(f.send("transaction.save", { ...base, id: currentId, kind: "income" })).rejects.toMatchObject({ code: "meal_link" });
   });
 
   it("migrates legacy DB/JSON after hash verification and roundtrips new data, tombstones and clear", async () => {

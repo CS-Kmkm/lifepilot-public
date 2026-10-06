@@ -38,22 +38,25 @@ describe("meal and expense confirmation on SQL", () => {
     await f.send("meal.revert", { id: first.id });
     life = (await f.snapshot()).state.lifestyle;
     expect(spending(life, "2026-10")).toMatchObject({ total: 0, planned: 900 });
-    await expect(f.send("expense.pay", { id: expenseId })).rejects.toMatchObject({ code: "meal_link" });
+    await expect(f.send("expense.pay", { id: expenseId })).rejects.toMatchObject({ code: "payment_confirmation_required" });
     await f.send("meal.confirm", { id: first.id });
+    const confirmedId = (await f.snapshot()).state.lifestyle.meals[0].expense_id;
+    await expect(f.send("meal.delete", { id: first.id })).rejects.toMatchObject({ code: "payment_dependency" });
+    await f.send("payment.unmatch", { id: (await f.snapshot()).state.lifestyle.payment_matches![0].id });
     await f.send("meal.delete", { id: first.id });
     const state = (await f.snapshot()).state;
-    expect(state.lifestyle.meals).toHaveLength(0); expect(state.lifestyle.expenses).toHaveLength(0);
-    expect(state.deleted_ids).toEqual(expect.arrayContaining([first.id, expenseId]));
+    expect(state.lifestyle.meals).toHaveLength(0); expect(state.lifestyle.expenses[0]).toMatchObject({ id: expenseId, status: "cancelled", meal_id: null });
+    expect(state.deleted_ids).toEqual(expect.arrayContaining([first.id, confirmedId]));
   }, 30000);
 
   it("allows unknown cost, late linking and independent payment; never duplicates an existing charge", async () => {
     const f = fixture();
     const m = await f.send("meal.save", meal);
     expect((await f.snapshot()).state.lifestyle.expenses).toHaveLength(0);
-    const e = await f.send("expense.save", { ...expense, status: "planned" });
+    const p = await f.send("expense.save", { ...expense, status: "planned" });
+    const e = await f.send("payment.record", { plan_id: p.id, amount: expense.amount, actual: { ...expense, status: "paid", kind: "expense", currency: "JPY", source: "synthetic", confirmation: "confirmed", account_id: null, destination_account_id: null, refund_of: null, allocations: [{ category: "dining", amount: expense.amount }] } });
     await f.send("meal.save", { ...meal, id: m.id, expense: { mode: "link", id: e.id } });
     await expect(f.send("meal.save", { ...meal, expense: { mode: "link", id: e.id } })).rejects.toMatchObject({ code: "meal_link" });
-    await f.send("expense.pay", { id: e.id });
     await f.send("meal.revert", { id: m.id });
     let life = (await f.snapshot()).state.lifestyle;
     expect(life.expenses).toHaveLength(1); expect(spending(life, "2026-10").total).toBe(800);
