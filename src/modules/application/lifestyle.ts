@@ -319,6 +319,8 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
           const priorPlan = life.payment_plans!.find(p => p.id === meal.payment_plan_id);
           if (expenseFields.amount <= 0 && !priorPlan?.legacy_zero) throw new DomainError("invalid_input", "新しい食事の支払予定は正の整数で入力してください");
           const plan = { id: priorPlan?.id ?? randomUUID(), version: (priorPlan?.version ?? 0) + 1, title: expenseFields.title, due_on: expenseFields.date, amount: expenseFields.amount, kind: "expense" as const, currency: "JPY" as const, category: expenseFields.category, store: expenseFields.store, source: priorPlan?.source ?? "manual", cancelled: priorPlan?.cancelled ?? false, ...(expenseFields.amount === 0 && priorPlan?.legacy_zero ? { legacy_zero: true as const } : {}) };
+          // The meal form resubmits its plan; only an actual change to a settled plan requires reopening first.
+          if (priorPlan?.settlement && (["title", "due_on", "amount", "category", "store"] as const).some(k => priorPlan[k] !== plan[k])) throw new DomainError("payment_dependency", "手動精算済みの予定は、先に再開してから訂正してください", 409);
           if (priorPlan) { if (plan.amount > 0) delete priorPlan.legacy_zero; Object.assign(priorPlan, plan); } else life.payment_plans!.push(plan);
           meal.payment_plan_id = plan.id; meal.expense_id = null;
         } else {

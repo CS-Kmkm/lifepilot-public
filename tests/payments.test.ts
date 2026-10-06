@@ -54,6 +54,27 @@ describe("separate payment obligations and net actual allocations on SQL", () =>
     await service.restore(f.owner, bundle, randomUUID(), (await f.snapshot()).state.revision, now);
     expect((await f.snapshot()).state.lifestyle.payment_plans![0].settlement).toBeUndefined();
   }, 30000);
+  it("requires reopening before a meal edit changes its settled plan, while unchanged resubmissions still save", async () => {
+    const f = fixture(), payment = { mode: "save", title: "合成食事予定", date: actual.date, amount: 1000, category: "dining", store: "" };
+    const m = await f.send("meal.save", { ...meal, expense: payment });
+    const planId = (await f.snapshot()).state.lifestyle.meals.find(x => x.id === m.id)!.payment_plan_id!;
+    const a = await f.send("transaction.save", { ...actual, amount: 980, allocations: [{ category: "housing", amount: 980 }] });
+    await f.match(planId, a.id!, 980);
+    await f.send("payment.plan.settle", { id: planId, reason: "合成値引き", confirmed: true });
+    const settled = await f.snapshot(), settlement = settled.state.lifestyle.payment_plans!.find(p => p.id === planId)!.settlement;
+    for (const change of [{ title: "食事側で変更" }, { date: "2026-10-03" }, { amount: 990 }, { category: "convenience" }, { store: "合成別店" }]) {
+      await expect(f.send("meal.save", { ...meal, id: m.id, expense: { ...payment, ...change } })).rejects.toMatchObject({ code: "payment_dependency" });
+      expect(await f.snapshot()).toEqual(settled);
+    }
+    await f.send("meal.save", { ...meal, id: m.id, title: "合成食事の訂正", expense: payment });
+    const kept = (await f.snapshot()).state.lifestyle;
+    expect(kept.meals.find(x => x.id === m.id)!.title).toBe("合成食事の訂正");
+    expect(kept.payment_plans!.find(p => p.id === planId)).toMatchObject({ title: payment.title, due_on: payment.date, amount: 1000, settlement });
+    await f.send("payment.plan.reopen", { id: planId });
+    await f.send("meal.save", { ...meal, id: m.id, expense: { ...payment, title: "再開後の訂正" } });
+    const reopened = (await f.snapshot()).state.lifestyle.payment_plans!.find(p => p.id === planId)!;
+    expect(reopened.title).toBe("再開後の訂正"); expect(reopened.settlement).toBeUndefined();
+  }, 30000);
   it("keeps many-to-many partial allocations separate from actual spending and recomputes unmatch", async () => {
     const f = fixture(), p = await f.send("payment.plan.save", plan), p2 = await f.send("payment.plan.save", { ...plan, amount: 500 });
     const e = await f.send("transaction.save", actual), e2 = await f.send("transaction.save", { ...actual, amount: 500, allocations: [{ category: "housing", amount: 500 }] });
