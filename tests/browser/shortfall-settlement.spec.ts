@@ -7,7 +7,7 @@ test("partial plan settlement requires confirmation, preserves actuals and can b
   await logIn(page);
   const snapshot = async () => (await page.request.get("/api/state")).json();
   const send = async (kind: string, payload: object) => {
-    const response = await page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind, payload, operation_key: randomUUID(), ...(kind === "procedure.add" ? {} : { expected_version: (await snapshot()).state.revision }) } });
+    const response = await page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind, payload, operation_key: randomUUID(), expected_version: (await snapshot()).state.revision } });
     expect(response.ok(), await response.text()).toBeTruthy(); return response.json();
   };
   const day = (await snapshot()).today.date, title = `合成不足精算 ${randomUUID()}`;
@@ -31,6 +31,7 @@ test("partial plan settlement requires confirmation, preserves actuals and can b
   await row.scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await row.getByRole("button", { name: "支払予定を再開", exact: true }).click();
+  await expect(row).toContainText("不足額の免除を解除して予定を再開します。");
   await row.getByRole("button", { name: "確認して実行", exact: true }).click();
   await expect(row).toContainText("一部支払"); await expect(row).toContainText("未払残額 20円");
 });
