@@ -83,6 +83,62 @@ describe("typed task DAG and manual procedures", () => {
     expect((await f.task(c)).completed_at).toBe(beforeC.completed_at);
   }, 30000);
 
+  it("Undo that re-creates a removed placement requires completed prerequisites in the prospective state", async () => {
+    const f = fixture(); const a = await f.add("書類取得"), b = await f.add("申請提出"); await f.dependencies(b, [a]); await f.run("task.complete", { id: a }, 1);
+    const slot = { planned_start: "2026-10-05T01:00:00.000Z", planned_end: "2026-10-05T01:20:00.000Z" };
+    await f.run("task.edit", { id: b, ...slot }, (await f.task(b)).version);
+    await f.run("task.edit", { id: b, planned_start: null, planned_end: null }, (await f.task(b)).version);
+    const removal = (await f.read()).journal.at(-1)!;
+    await f.run("task.reopen", { id: a }, (await f.task(a)).version);
+    const before = await f.read();
+    await expect(f.run("action.undo", { id: removal.id }, before.revision)).rejects.toMatchObject({ code: "undo_dependency", status: 409, message: expect.stringContaining("未完了の前提: 書類取得") });
+    let state = await f.read(); expect(state.revision).toBe(before.revision); expect(state.tasks).toEqual(before.tasks); expect(state.journal.at(-1)!.undone).toBe(false);
+    await f.run("task.complete", { id: a }, (await f.task(a)).version);
+    await f.run("action.undo", { id: removal.id }, (await f.read()).revision);
+    state = await f.read(); expect(state.tasks.find(task => task.id === b)).toMatchObject({ ...slot, state: "scheduled" });
+  }, 30000);
+
+  it("Undo of a skip re-activates the kept placement only when prerequisites are completed", async () => {
+    const f = fixture(); const a = await f.add("前提"), b = await f.add("後続"); await f.dependencies(b, [a]); await f.run("task.complete", { id: a }, 1);
+    const slot = { planned_start: "2026-10-05T01:00:00.000Z", planned_end: "2026-10-05T01:20:00.000Z" };
+    await f.run("task.edit", { id: b, ...slot }, (await f.task(b)).version);
+    await f.run("task.skip", { id: b }, (await f.task(b)).version);
+    const skip = (await f.read()).journal.at(-1)!; expect(await f.task(b)).toMatchObject({ ...slot, state: "skipped" });
+    await f.run("task.reopen", { id: a }, (await f.task(a)).version);
+    const before = await f.read();
+    await expect(f.run("action.undo", { id: skip.id }, before.revision)).rejects.toMatchObject({ code: "undo_dependency", status: 409, message: expect.stringContaining("未完了の前提: 前提") });
+    const state = await f.read(); expect(state.revision).toBe(before.revision); expect(state.tasks).toEqual(before.tasks);
+    await f.run("task.complete", { id: a }, (await f.task(a)).version);
+    await f.run("action.undo", { id: skip.id }, (await f.read()).revision);
+    expect(await f.task(b)).toMatchObject({ ...slot, state: "scheduled" });
+  }, 30000);
+
+  it("Undo of a placed dependent's completion follows completion rules even while its prerequisite is unfinished", async () => {
+    const f = fixture(); const a = await f.add("前提"), b = await f.add("後続"); await f.dependencies(b, [a]); await f.run("task.complete", { id: a }, 1);
+    const slot = { planned_start: "2026-10-05T01:00:00.000Z", planned_end: "2026-10-05T01:20:00.000Z" };
+    await f.run("task.edit", { id: b, ...slot }, (await f.task(b)).version);
+    await f.run("task.complete", { id: b }, (await f.task(b)).version);
+    const completion = (await f.read()).journal.at(-1)!;
+    await f.run("task.reopen", { id: a }, (await f.task(a)).version);
+    await f.run("action.undo", { id: completion.id }, (await f.read()).revision);
+    expect(await f.task(b)).toMatchObject({ ...slot, state: "scheduled", completed_at: null }); expect((await f.task(a)).state).toBe("unscheduled");
+  }, 30000);
+
+  it("Undo that keeps or removes a placement is unaffected by an unfinished prerequisite", async () => {
+    const f = fixture(); const a = await f.add("前提"), b = await f.add("後続"), c = await f.add("後続2"); await f.dependencies(b, [a]); await f.dependencies(c, [a]); await f.run("task.complete", { id: a }, 1);
+    const slot = { planned_start: "2026-10-05T01:00:00.000Z", planned_end: "2026-10-05T01:20:00.000Z" };
+    await f.run("task.edit", { id: b, ...slot }, (await f.task(b)).version);
+    await f.run("task.edit", { id: c, planned_start: "2026-10-05T02:00:00Z", planned_end: "2026-10-05T02:20:00Z" }, (await f.task(c)).version);
+    const placement = (await f.read()).journal.at(-1)!;
+    await f.run("task.reopen", { id: a }, (await f.task(a)).version);
+    await f.run("task.edit", { id: b, title: "後続（改名）" }, (await f.task(b)).version);
+    const rename = (await f.read()).journal.at(-1)!;
+    await f.run("action.undo", { id: rename.id }, (await f.read()).revision);
+    expect(await f.task(b)).toMatchObject({ title: "後続", ...slot, state: "scheduled" });
+    await f.run("action.undo", { id: placement.id }, (await f.read()).revision);
+    expect(await f.task(c)).toMatchObject({ planned_start: null, planned_end: null, state: "unscheduled" });
+  }, 30000);
+
   it("requires explicit unlinking before prerequisite deletion and protects Undo across new links", async () => {
     const f = fixture(); const a = await f.add("前提"), b = await f.add("後続");
     const creation = (await f.read()).journal.find(entry => entry.kind === "task.add" && entry.refs.includes(`task:${a}`))!;
