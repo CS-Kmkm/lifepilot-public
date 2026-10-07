@@ -91,11 +91,25 @@ function syncMealExpense(state: AppState, meal: Meal, now: Date, remove = false)
 export function stockLevelAfter(previous: StockLevel, event: Pick<StockEvent, "kind" | "delta" | "balance" | "quantity_level">): StockLevel {
   return event.kind === "adjust" ? event.balance === null ? event.quantity_level ?? "unknown" : "unknown" : event.delta === 0 ? previous : "unknown";
 }
+type PriorMovement = { event: StockEvent; levelBefore: StockLevel };
+/** A reverse that exactly cancels the product's immediately preceding movement of the same record returns to the level that movement replaced; it infers nothing new. */
+function levelAfter(previous: StockLevel, prior: PriorMovement | undefined, event: Pick<StockEvent, "kind" | "delta" | "balance" | "quantity_level" | "ref">): StockLevel {
+  const cancelled = prior?.event;
+  return event.kind === "reverse" && cancelled && event.ref !== null && cancelled.ref === event.ref && ["consume", "purchase", "produce"].includes(cancelled.kind)
+    && cancelled.delta !== null && cancelled.delta !== 0 && event.delta === -cancelled.delta ? prior.levelBefore : stockLevelAfter(previous, event);
+}
+function priorMovement(life: Lifestyle, productId: string): PriorMovement | undefined {
+  const events = life.stock_events, last = events.findLastIndex(e => e.product_id === productId);
+  if (last < 0) return undefined;
+  for (let i = last - 1; i >= 0; i--) if (events[i].product_id === productId) return { event: events[last], levelBefore: events[i].quantity_level ?? "unknown" };
+  return { event: events[last], levelBefore: "unknown" };
+}
 function movement(life: Lifestyle, product: Product, delta: number | null, kind: StockEvent["kind"], ref: string | null, now: Date, balance?: number | null, evidence: Pick<StockEvent, "quantity" | "observation_id" | "quantity_level" | "context" | PurchaseExpiryField> = {}) {
   const next = balance !== undefined ? balance : product.quantity === null || delta === null ? null : round(product.quantity + delta);
   if (next !== null && (next < 0 || next > 1_000_000)) throw new DomainError("stock_conflict", `「${product.name}」の在庫量を確認してください`, 409);
+  const prior = kind === "reverse" ? priorMovement(life, product.id) : undefined;
   product.quantity = next; product.version++;
-  product.quantity_level = stockLevelAfter(product.quantity_level ?? "unknown", { kind, delta, balance: next, quantity_level: evidence.quantity_level });
+  product.quantity_level = levelAfter(product.quantity_level ?? "unknown", prior, { kind, delta, balance: next, quantity_level: evidence.quantity_level, ref });
   if (delta !== 0 || balance !== undefined) product.confirmed_at = now.toISOString();
   life.stock_events.push({ id: randomUUID(), product_id: product.id, at: now.toISOString(), kind, delta, balance: next, ref, ...evidence, quantity_level: product.quantity_level, unit: product.unit });
 }
@@ -121,12 +135,13 @@ function consume(life: Lifestyle, meal: Pick<Meal, "id" | "consumption">, direct
 }
 type PurchaseExpiryField = "expiry_before" | "expiry_uncertain_before" | "expiry_after" | "expiry_uncertain_after";
 /** Undo a purchase's expiry change only while the product still shows exactly what that purchase set and no later purchase remains; later edits, still-purchased later items and legacy events keep the current expiry. One step only: no chaining through earlier reverted purchases. */
-function revertPurchaseExpiry(life: Lifestyle, product: Product, ref: string) {
+function revertPurchaseExpiry(life: Lifestyle, product: Product, ref: string): boolean {
   const events = life.stock_events, at = events.findLastIndex(e => e.product_id === product.id && e.ref === ref && e.kind === "purchase"), purchase = events[at];
-  if (purchase?.expiry_before === undefined || purchase.expiry_uncertain_before === undefined || product.expiry !== purchase.expiry_after || (product.expiry_uncertain ?? product.expiry === null) !== purchase.expiry_uncertain_after) return;
+  if (purchase?.expiry_before === undefined || purchase.expiry_uncertain_before === undefined || product.expiry !== purchase.expiry_after || (product.expiry_uncertain ?? product.expiry === null) !== purchase.expiry_uncertain_after) return false;
   const purchased = new Set(life.shopping.filter(s => s.status === "purchased" && s.product_id === product.id).map(s => s.id));
-  for (let i = at + 1; i < events.length; i++) if (events[i].product_id === product.id && events[i].kind === "purchase" && purchased.has(events[i].ref!)) return;
+  for (let i = at + 1; i < events.length; i++) if (events[i].product_id === product.id && events[i].kind === "purchase" && purchased.has(events[i].ref!)) return false;
   product.expiry = purchase.expiry_before; product.expiry_uncertain = purchase.expiry_uncertain_before;
+  return true;
 }
 function stockDependency(product: Product) { return new DomainError("stock_dependency", `「${product.name}」は後から現在量を確認しています。「確認済み在庫を保って訂正」を選ぶと現在量を変えずに訂正できます`, 409); }
 function laterObservation(life: Lifestyle, product: Product, ref: string) {
@@ -143,8 +158,9 @@ function checkMealIngredients(life: Lifestyle, consumption: Meal["consumption"])
   }
 }
 function outputDependencies(life: Lifestyle, preparation: Cooking) {
-  return life.meals.some(m => m.consumption.some(c => c.product_id === preparation.output_id)) ||
-    life.stock_events.some(e => e.product_id === preparation.output_id && e.kind === "discard" && !life.stock_events.some(r => r.kind === "discard_reverse" && r.ref === e.id));
+  if (life.meals.some(m => m.consumption.some(c => c.product_id === preparation.output_id))) return true;
+  const reversed = new Set(life.stock_events.flatMap(e => e.kind === "discard_reverse" && e.ref ? [e.ref] : []));
+  return life.stock_events.some(e => e.product_id === preparation.output_id && e.kind === "discard" && !reversed.has(e.id));
 }
 function reverseProduction(life: Lifestyle, preparation: Cooking, now: Date, preserve: boolean) {
   const product = find(life.products, preparation.output_id);
@@ -549,7 +565,7 @@ export function validateLifestyle(life: Lifestyle) {
   }
   for (const expense of life.expenses) if (expense.shopping_id) { const item = shopping.get(expense.shopping_id); if (!item || item.expense_id !== expense.id || item.status !== "purchased") fail(); }
   const balances = new Map<string, number | null>();
-  const levels = new Map<string, Product["quantity_level"]>();
+  const levels = new Map<string, Product["quantity_level"]>(), priorMovements = new Map<string, PriorMovement>();
   const activeMovements = new Map<string, StockEvent>();
   const observations = new Map<string, StockEvent>();
   const eventOrder = new Map(life.stock_events.map((e, i) => [e.id, i]));
@@ -593,10 +609,11 @@ export function validateLifestyle(life: Lifestyle) {
       if ((previous === null ? null : round(previous! + event.delta!)) !== event.balance) fail();
     }
     balances.set(event.product_id, event.balance);
-    const previousLevel = levels.get(event.product_id) ?? "unknown";
-    const expectedLevel = stockLevelAfter(previousLevel, event);
-    if ((event.quantity_level ?? "unknown") !== expectedLevel || event.balance !== null && expectedLevel !== "unknown") fail();
-    levels.set(event.product_id, expectedLevel);
+    const previousLevel = levels.get(event.product_id) ?? "unknown", recorded = event.quantity_level ?? "unknown";
+    // Backups written before a cancelling reverse restored the level still record the plain rule.
+    const plainLevel = stockLevelAfter(previousLevel, event), expectedLevel = levelAfter(previousLevel, priorMovements.get(event.product_id), event);
+    if (recorded !== expectedLevel && recorded !== plainLevel || event.balance !== null && recorded !== "unknown") fail();
+    levels.set(event.product_id, recorded); priorMovements.set(event.product_id, { event, levelBefore: previousLevel });
   }
   for (const product of life.products) if (!balances.has(product.id) || balances.get(product.id) !== product.quantity || levels.get(product.id) !== (product.quantity_level ?? "unknown")) fail();
   for (const meal of life.meals) if (meal.status === "eaten") for (const c of meal.consumption) {
@@ -657,10 +674,20 @@ export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>, 
   for (const meal of life.meals) if (meal.expense_id && !remainingExpenses.has(meal.expense_id)) { meal.expense_id = null; meal.version++; }
   financeTombstones(life, deleted);
   paymentTombstones(life, deleted);
+  // Purchases still active in the backup but removed by tombstones undo their expiry change as sequential reverts would,
+  // newest first, before their events go. An item whose newest movement is a reverse already had its expiry handled.
+  // Once a product's rollback stops (a later edit or a still-purchased item), its older purchases keep the current expiry.
+  const settledRefs = new Set<string>(), stoppedProducts = new Set<string>();
+  for (const event of life.stock_events.toReversed()) {
+    if (!event.ref || settledRefs.has(event.ref) || !removedRefs.has(event.ref) || removedProducts.has(event.product_id) || (event.kind !== "purchase" && event.kind !== "reverse")) continue;
+    settledRefs.add(event.ref);
+    const product = life.products.find(p => p.id === event.product_id);
+    if (event.kind === "purchase" && product && !stoppedProducts.has(product.id) && !revertPurchaseExpiry(life, product, event.ref)) stoppedProducts.add(product.id);
+  }
   // Correction-deletion retains ingredient arithmetic evidence. Meal/purchase
   // tombstones remove their effects; deleted prepared outputs remove all events.
   life.stock_events = life.stock_events.filter(e => !removedProducts.has(e.product_id) && (!e.ref || !removedRefs.has(e.ref) || removedCooking.has(e.ref)));
-  const balances = new Map<string, number | null>(), levels = new Map<string, StockLevel>();
+  const balances = new Map<string, number | null>(), levels = new Map<string, StockLevel>(), priorMovements = new Map<string, PriorMovement>();
   const activeCookingInputs = new Map<string, { event: StockEvent; index: number }>();
   const observations = new Map<string, { event: StockEvent; index: number }>();
   for (const [index, event] of life.stock_events.entries()) {
@@ -674,8 +701,9 @@ export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>, 
       if (event.balance !== null && (event.balance < 0 || event.balance > 1_000_000))
         throw new DomainError("invalid_backup", "取消済みの入出庫に後続の消費があります。新しいバックアップを選んでください");
     }
-    event.quantity_level = stockLevelAfter(levels.get(event.product_id) ?? "unknown", event);
-    balances.set(event.product_id, event.balance); levels.set(event.product_id, event.quantity_level);
+    const previousLevel = levels.get(event.product_id) ?? "unknown";
+    event.quantity_level = levelAfter(previousLevel, priorMovements.get(event.product_id), event);
+    balances.set(event.product_id, event.balance); levels.set(event.product_id, event.quantity_level); priorMovements.set(event.product_id, { event, levelBefore: previousLevel });
     if (event.ref && removedCooking.has(event.ref)) {
       const key = `${event.ref}:${event.product_id}`;
       if (event.kind === "consume") activeCookingInputs.set(key, { event, index });
@@ -693,8 +721,9 @@ export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>, 
     if (balance !== null && (balance < 0 || balance > 1_000_000)) throw new DomainError("invalid_backup", "削除した調理の補償後の在庫を確認してください");
     const correction: StockEvent = { id: randomUUID(), product_id: product.id, at: now.toISOString(), kind: "reverse", delta, balance, ref: original.ref, context: "cooking", correction_origin: "restore_deleted_cooking", unit: product.unit,
       ...(anchored && original.delta !== 0 ? { observation_id: observation!.event.id } : {}) };
-    correction.quantity_level = stockLevelAfter(levels.get(product.id) ?? "unknown", correction);
-    life.stock_events.push(correction); balances.set(product.id, balance); levels.set(product.id, correction.quantity_level);
+    const previousLevel = levels.get(product.id) ?? "unknown";
+    correction.quantity_level = levelAfter(previousLevel, priorMovements.get(product.id), correction);
+    life.stock_events.push(correction); balances.set(product.id, balance); levels.set(product.id, correction.quantity_level); priorMovements.set(product.id, { event: correction, levelBefore: previousLevel });
   }
   for (const product of life.products) {
     const balance = balances.get(product.id), level = levels.get(product.id) ?? "unknown";

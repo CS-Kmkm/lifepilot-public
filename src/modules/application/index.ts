@@ -46,12 +46,16 @@ function checkNow(now: Date): void {
 function checkOwner(owner: string): void {
   if (typeof owner !== "string" || !owner || owner.length > 500) throw new DomainError("unauthorized", "認証が必要です", 401);
 }
+/** Undo rebuilds a procedure's history from its current events, so a snapshot keeps only the latest event the schema requires. */
+function journalSnapshot(item: Entity): Entity {
+  return "events" in item ? clone({ ...item, events: item.events.slice(-1) }) : clone(item);
+}
 function recordJournal(state: AppState, before: Map<string, Entity>, kind: string, now: Date): void {
   const after = entities(state), refs: string[] = [], old: JournalEntry["before"] = {}, versions: Record<string, number> = {};
   for (const key of new Set([...before.keys(), ...after.keys()])) {
     const previous = before.get(key), current = after.get(key);
     if (canonical(previous ?? null) === canonical(current ?? null)) continue;
-    refs.push(key); old[key] = previous ? clone(previous) : null;
+    refs.push(key); old[key] = previous ? journalSnapshot(previous) : null;
     if (current) versions[key] = current.version;
   }
   if (refs.length) {

@@ -310,8 +310,17 @@ describe("everyday records on SQL", () => {
     expect(await product()).toMatchObject({ expiry: "2026-10-20", expiry_uncertain: false });
     expect((await f.snapshot()).state.lifestyle.stock_events.at(-1)).toMatchObject({ kind: "purchase", expiry_before: "2026-09-30", expiry_uncertain_before: false, expiry_after: "2026-10-20", expiry_uncertain_after: false });
     await f.send("shopping.revert", { id: s.id });
-    expect(await product()).toMatchObject({ expiry: "2026-09-30", expiry_uncertain: false });
+    // Reverting the immediately preceding purchase returns to the confirmed coarse level instead of "unknown".
+    expect(await product()).toMatchObject({ quantity: null, quantity_level: "none", expiry: "2026-09-30", expiry_uncertain: false });
+    expect((await f.snapshot()).state.lifestyle.stock_events.at(-1)).toMatchObject({ kind: "reverse", quantity_level: "none" });
+    await expect(service.restore(randomUUID(), await service.exportData(f.owner, now), randomUUID(), 0, now)).resolves.toBeDefined();
+    // Backups written before this rule recorded "unknown"; they stay valid and restore to the confirmed level.
+    const legacy = await service.exportData(f.owner, now), legacyOwner = randomUUID();
+    legacy.state.lifestyle.stock_events.at(-1)!.quantity_level = "unknown"; legacy.state.lifestyle.products[0].quantity_level = "unknown"; legacy.manifest.sha256 = digest(legacy.state);
+    await service.restore(legacyOwner, legacy, randomUUID(), 0, now);
+    expect((await service.snapshot(legacyOwner, now)).state.lifestyle.products[0]).toMatchObject({ quantity: null, quantity_level: "none" });
     // A purchase without a date marks uncertainty; revert restores the earlier certainty, also when preserving a later observation.
+    await f.send("product.save", { ...productFields, id: p.id, quantity: null, quantity_level: "unknown", expiry: "2026-09-30" });
     await buy(s.id); expect(await product()).toMatchObject({ expiry: "2026-09-30", expiry_uncertain: true });
     await f.send("product.save", { ...productFields, id: p.id, quantity: 3, expiry: "2026-09-30", expiry_uncertain: true });
     await f.send("shopping.revert", { id: s.id, preserve_observed_stock: true });
@@ -336,6 +345,29 @@ describe("everyday records on SQL", () => {
     // Documented residual: restore is one step, so reverting the later purchase too leaves the earlier purchase's expiry (same or different date) on empty stock.
     await f.send("shopping.delete", { id: first.id }); await f.send("shopping.revert", { id: second.id });
     expect(await tofuNow()).toMatchObject({ quantity: 0, expiry: "2026-10-10", expiry_uncertain: false });
+    // Restoring an older backup whose purchase was reverted since undoes that purchase's expiry with its stock.
+    const rice = await f.send("product.save", { ...productFields, name: "米", quantity: 0, expiry: "2026-09-01" }), riceNow = async () => (await f.snapshot()).state.lifestyle.products.find(x => x.id === rice.id);
+    const bag = await f.send("shopping.add", { product_id: rice.id, quantity: 1 }); await buy(bag.id, "2027-03-01");
+    const purchased = await service.exportData(f.owner, now);
+    await f.send("shopping.revert", { id: bag.id });
+    await service.restore(f.owner, purchased, randomUUID(), (await f.snapshot()).state.revision, now);
+    expect(await riceNow()).toMatchObject({ quantity: 0, expiry: "2026-09-01", expiry_uncertain: false });
+    // A purchase already reverted in the backup keeps a later manual expiry that happens to equal its old expiry.
+    await buy(bag.id, "2026-10-01"); await f.send("shopping.revert", { id: bag.id });
+    await f.send("product.save", { ...productFields, id: rice.id, name: "米", quantity: 0, expiry: "2026-10-01" });
+    const edited = await service.exportData(f.owner, now);
+    await f.send("shopping.delete", { id: bag.id });
+    await service.restore(f.owner, edited, randomUUID(), (await f.snapshot()).state.revision, now);
+    expect(await riceNow()).toMatchObject({ quantity: 0, expiry: "2026-10-01", expiry_uncertain: false });
+    // Two removed purchases: once the newer one stops at a manual edit, the older one does not roll back either.
+    await f.send("product.save", { ...productFields, id: rice.id, name: "米", quantity: 0, expiry: "2026-09-01" });
+    const older = await f.send("shopping.add", { product_id: rice.id, quantity: 1 }); await buy(older.id, "2026-10-10");
+    const newer = await f.send("shopping.add", { product_id: rice.id, quantity: 1 }); await buy(newer.id, "2026-10-05");
+    await f.send("product.save", { ...productFields, id: rice.id, name: "米", quantity: 2, expiry: "2026-10-10" });
+    const twoPurchases = await service.exportData(f.owner, now);
+    await f.send("shopping.revert", { id: newer.id }); await f.send("shopping.delete", { id: newer.id }); await f.send("shopping.revert", { id: older.id });
+    await service.restore(f.owner, twoPurchases, randomUUID(), (await f.snapshot()).state.revision, now);
+    expect(await riceNow()).toMatchObject({ expiry: "2026-10-10", expiry_uncertain: false });
     // Export and restore keep the snapshots; malformed or misplaced snapshots are invalid backups.
     s = await f.send("shopping.add", { product_id: (await f.send("product.save", { ...productFields, name: "牛乳", quantity: 0, expiry: null })).id, quantity: 2 });
     await buy(s.id, "2026-10-12");
