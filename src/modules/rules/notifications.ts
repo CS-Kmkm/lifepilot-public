@@ -8,6 +8,12 @@ export function notificationSlot(now: Date, timezone: string): NotificationSlot 
   const date = localDate(now, timezone);
   return { id: `morning:${timezone}:${date}`, local_date: date, slot_start: localInstant(date, "00:00", timezone).toISOString(), slot_end: localInstant(addDays(date, 1), "00:00", timezone).toISOString() };
 }
+const SEND_WINDOW_MINUTES = 60;
+const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+function withinSendWindow(local: string, sendTime: string): boolean {
+  const start = minutes(sendTime), at = minutes(local);
+  return Number.isFinite(start) && at >= start && at < Math.min(start + SEND_WINDOW_MINUTES, 24 * 60);
+}
 /** Pure preparation. Persist this record before an external sender can start. */
 export function prepareMorningNotification(state: AppState, now: Date): NotificationDelivery | null {
   const settings = state.notification_settings;
@@ -27,8 +33,9 @@ export function prepareMorningNotification(state: AppState, now: Date): Notifica
     // Applying a new zone only from a complete subsequent day avoids overlapping
     // daily rights and duplicate delivery after settings changes.
     if (state.notification_deliveries.some(record => Date.parse(record.slot_start) < Date.parse(slot.slot_end) && Date.parse(slot.slot_start) < Date.parse(record.slot_end))) return null;
-    // A missed morning is not caught up. The scheduler may acquire within its minute.
-    if (localTime(now, timezone) !== settings.send_time) return null;
+    // A new slot is acquired only within [send_time, send_time+60min) of the local date, ending at 23:59 rather than
+    // wrapping past midnight, so an hourly-precision scheduler still lands. A morning missed beyond it is not caught up.
+    if (!withinSendWindow(localTime(now, timezone), settings.send_time)) return null;
     try { localInstant(slot.local_date, settings.send_time, timezone); } catch (error) { if (error instanceof DomainError) return null; throw error; }
   }
   const today = buildToday(state, now);

@@ -1,15 +1,17 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { DomainError } from "@/contracts/domain";
 import { getStore } from "./database/store";
 import type { StateStore } from "@/contracts/ports";
 import { prepareMorningNotification, finishMorningNotification, syncRoutines } from "@/modules/rules";
 
-export function requireJobSecret(request: Request): void {
-  const secret=process.env.LIFEPILOT_JOB_SECRET;
+/** POST callers use LIFEPILOT_JOB_SECRET; Vercel Cron (GET) may also send CRON_SECRET. Every configured name must hold ≥32 chars. */
+export function requireJobSecret(request: Request, names: readonly string[] = ["LIFEPILOT_JOB_SECRET"]): void {
+  const secrets=names.map(name=>process.env[name]).filter((value):value is string=>!!value);
   const supplied=request.headers.get("authorization")?.replace(/^Bearer /,"")??"";
-  if (!secret || secret.length<32) throw new DomainError("JOB_DISABLED","朝の処理用の資格情報が未設定です。",503);
-  const a=Buffer.from(secret),b=Buffer.from(supplied);
-  if (a.length!==b.length||!timingSafeEqual(a,b)) throw new DomainError("UNAUTHENTICATED","認証が必要です。",401);
+  if (!secrets.length || secrets.some(secret=>secret.length<32)) throw new DomainError("JOB_DISABLED","朝の処理用の資格情報が未設定です。",503);
+  // Equal-length digests keep the comparison constant-time; every candidate is checked to avoid revealing which matched.
+  const digest=(value:string)=>createHash("sha256").update(value).digest(),b=digest(supplied);
+  if (!secrets.map(secret=>timingSafeEqual(digest(secret),b)).includes(true)) throw new DomainError("UNAUTHENTICATED","認証が必要です。",401);
 }
 
 /** Only the local preview sink is currently adopted. No external provider is invoked. */
