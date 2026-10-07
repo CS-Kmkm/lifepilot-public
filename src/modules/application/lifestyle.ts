@@ -91,7 +91,7 @@ function syncMealExpense(state: AppState, meal: Meal, now: Date, remove = false)
 export function stockLevelAfter(previous: StockLevel, event: Pick<StockEvent, "kind" | "delta" | "balance" | "quantity_level">): StockLevel {
   return event.kind === "adjust" ? event.balance === null ? event.quantity_level ?? "unknown" : "unknown" : event.delta === 0 ? previous : "unknown";
 }
-function movement(life: Lifestyle, product: Product, delta: number | null, kind: StockEvent["kind"], ref: string | null, now: Date, balance?: number | null, evidence: Pick<StockEvent, "quantity" | "observation_id" | "quantity_level" | "context"> = {}) {
+function movement(life: Lifestyle, product: Product, delta: number | null, kind: StockEvent["kind"], ref: string | null, now: Date, balance?: number | null, evidence: Pick<StockEvent, "quantity" | "observation_id" | "quantity_level" | "context" | PurchaseExpiryField> = {}) {
   const next = balance !== undefined ? balance : product.quantity === null || delta === null ? null : round(product.quantity + delta);
   if (next !== null && (next < 0 || next > 1_000_000)) throw new DomainError("stock_conflict", `「${product.name}」の在庫量を確認してください`, 409);
   product.quantity = next; product.version++;
@@ -118,6 +118,15 @@ function consume(life: Lifestyle, meal: Pick<Meal, "id" | "consumption">, direct
     const context = allowUnknown || life.cooking!.some(p => p.id === meal.id) ? "cooking" : "meal";
     movement(life, product, delta, direction === -1 ? "consume" : "reverse", meal.id, now, undefined, { quantity: c.quantity, context, ...(observation_id ? { observation_id } : {}) });
   }
+}
+type PurchaseExpiryField = "expiry_before" | "expiry_uncertain_before" | "expiry_after" | "expiry_uncertain_after";
+/** Undo a purchase's expiry change only while the product still shows exactly what that purchase set and no later purchase remains; later edits, still-purchased later items and legacy events keep the current expiry. One step only: no chaining through earlier reverted purchases. */
+function revertPurchaseExpiry(life: Lifestyle, product: Product, ref: string) {
+  const events = life.stock_events, at = events.findLastIndex(e => e.product_id === product.id && e.ref === ref && e.kind === "purchase"), purchase = events[at];
+  if (purchase?.expiry_before === undefined || purchase.expiry_uncertain_before === undefined || product.expiry !== purchase.expiry_after || (product.expiry_uncertain ?? product.expiry === null) !== purchase.expiry_uncertain_after) return;
+  const purchased = new Set(life.shopping.filter(s => s.status === "purchased" && s.product_id === product.id).map(s => s.id));
+  for (let i = at + 1; i < events.length; i++) if (events[i].product_id === product.id && events[i].kind === "purchase" && purchased.has(events[i].ref!)) return;
+  product.expiry = purchase.expiry_before; product.expiry_uncertain = purchase.expiry_uncertain_before;
 }
 function stockDependency(product: Product) { return new DomainError("stock_dependency", `「${product.name}」は後から現在量を確認しています。「確認済み在庫を保って訂正」を選ぶと現在量を変えずに訂正できます`, 409); }
 function laterObservation(life: Lifestyle, product: Product, ref: string) {
@@ -462,10 +471,11 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
       const product = find(life.products, item.product_id), { date, amount, category, store } = command.payload;
       requireActive(product);
       const expense = { id: randomUUID(), version: 1, title: product.name, date, amount, category, store, status: "paid" as const, shopping_id: item.id, meal_id: null };
-      const incomingExpiry = command.payload.expiry ?? null;
-      if (product.quantity === 0) { product.expiry = incomingExpiry; product.expiry_uncertain = incomingExpiry === null; }
+      const incomingExpiry = command.payload.expiry ?? null, expiry_before = product.expiry, expiry_uncertain_before = product.expiry_uncertain ?? product.expiry === null;
+      // Confirmed-empty stock, numeric 0 or the coarse "none" level, takes the purchase's expiry instead of keeping a stale earlier date.
+      if (product.quantity === 0 || product.quantity === null && product.quantity_level === "none") { product.expiry = incomingExpiry; product.expiry_uncertain = incomingExpiry === null; }
       else { product.expiry = [product.expiry, incomingExpiry].filter((d): d is string => d !== null).sort()[0] ?? null; product.expiry_uncertain = product.expiry_uncertain || incomingExpiry === null; }
-      movement(life, product, item.quantity, "purchase", item.id, now);
+      movement(life, product, item.quantity, "purchase", item.id, now, undefined, { expiry_before, expiry_uncertain_before, expiry_after: product.expiry, expiry_uncertain_after: product.expiry_uncertain });
       life.expenses.push(expense); item.status = "purchased"; item.expense_id = expense.id; item.version++; result.id = item.id; break;
     }
     case "shopping.revert": case "shopping.delete": {
@@ -477,6 +487,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
         const hasObservation = laterObservation(life, product, item.id);
         if (hasObservation && !command.payload.preserve_observed_stock) throw stockDependency(product);
         const observation_id = hasObservation ? life.stock_events.findLast(e => e.product_id === product.id && e.kind === "adjust")!.id : undefined;
+        revertPurchaseExpiry(life, product, item.id);
         movement(life, product, hasObservation ? 0 : -item.quantity, "reverse", item.id, now, undefined, observation_id ? { observation_id } : {});
         assertNoRefunds(life, item.expense_id!); unlinkExpense(life, item.expense_id!);
         life.expenses = life.expenses.filter(e => e.id !== item.expense_id); state.deleted_ids.push(item.expense_id!);
