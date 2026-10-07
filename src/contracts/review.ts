@@ -87,14 +87,17 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
   const procedureLabels = { preparing: "準備中", submitted: "提出済み", waiting: "返答待ち", returned: "差し戻し", confirmed: "確認済み" };
   if (filter.domains.includes("procedure")) for (const p of state.procedures ?? []) if (!p.deleted_at && !deleted.has(p.id)) {
     const deadline = p.deadline.kind === "date" ? p.deadline.value : p.deadline.kind === "instant" ? date(p.deadline.value, p.deadline_timezone) : null;
-    const recorded = date(p.events.at(-1)?.at, zone), actual = p.state === "confirmed" ? recorded : null;
+    // Actual = when it most recently became confirmed (start of the trailing confirmed run); later notes while confirmed do not move it.
+    let confirmedFrom = p.state === "confirmed" ? p.events.length : -1;
+    while (confirmedFrom > 0 && p.events[confirmedFrom - 1].state === "confirmed") confirmedFrom--;
+    const recorded = date(p.events.at(-1)?.at, zone), actual = date(p.events[confirmedFrom]?.at, zone);
     const day = filter.basis === "deadline" ? deadline : filter.basis === "recorded" ? recorded : filter.basis === "actual" ? actual : filter.basis === "domain" ? deadline ?? recorded : null;
     if (!selected("procedure", p.id, day)) continue;
     const historyFact = (e: typeof p.events[number]) => `${e.at}・${procedureLabels[e.state]}・${e.note ?? "備考なし"}・次の行動 ${e.next_action ?? "未記録"}`;
     // Lists retain a bounded summary; only an explicitly selected detail expands the full history.
     const events = reference ? p.events : p.events.slice(-20);
     const historyMatches = !!query && !reference && p.events.some(e => historyFact(e).toLocaleLowerCase("ja-JP").includes(query));
-    add({ domain: "procedure", id: p.id, title: p.title, date: day, date_basis: filter.basis === "deadline" || filter.basis === "domain" && deadline ? "手続きの期限日" : filter.basis === "recorded" || filter.basis === "domain" ? "最新の状態記録日" : filter.basis === "actual" ? "確認済み状態の記録日" : "行動予定日は未保存",
+    add({ domain: "procedure", id: p.id, title: p.title, date: day, date_basis: filter.basis === "deadline" ? deadline ? "手続きの期限日" : "選択した基準の該当日付なし" : filter.basis === "domain" && deadline ? "手続きの期限日" : filter.basis === "recorded" || filter.basis === "domain" ? "最新の状態記録日" : filter.basis === "actual" ? "確認済み状態の記録日" : "行動予定日は未保存",
       state: procedureLabels[p.state], source: p.guidance_source || "本人入力・案内元未記録", facts: [`期限 ${deadline ?? (p.deadline.kind === "unknown" ? "不明" : "未設定")}`, `期限の根拠 ${p.deadline_evidence ?? "未記録"}`, `必要書類 ${p.required_documents ?? "未記録"}`, `次の行動 ${p.next_action ?? "未記録"}`, `相手側の状況 ${p.counterpart_status === "unknown" ? "不明" : p.counterpart_status === "received" ? "受付済み" : "確認済み"}`, `版 ${p.version}`,
         ...(!reference && p.events.length > 20 ? ["状態履歴は最新20件を表示。全履歴は詳細で確認できます。"] : []), ...events.map(historyFact)], links: p.task_ids.flatMap(id => taskIds.has(id) ? link("task", id, "関連タスク") : []) }, p.version, historyMatches);
   }

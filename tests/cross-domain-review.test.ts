@@ -45,6 +45,13 @@ describe("bounded cross-domain derivations", () => {
     expect(historySearch.entries[0].facts.length).toBeLessThan(30);
     expect(recordDetail(state, { domain: "procedure", id: p.id! })!.facts.some(fact => fact.includes("昔の受付"))).toBe(true);
     expect(searchRecords(state, { ...filter, domains: ["procedure"], start: "2026-09-01", end: "2026-09-02", include_undated: false }).total).toBe(0);
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], basis: "deadline" }).entries[0]).toMatchObject({ date: null, date_basis: "選択した基準の該当日付なし" });
+    procedure.state = "confirmed";
+    procedure.events = [{ ...eventSnapshot, state: "preparing", at: "2026-10-01T03:00:00Z" }, { ...eventSnapshot, state: "confirmed", at: "2026-10-02T03:00:00Z" }, { ...eventSnapshot, state: "confirmed", at: "2026-10-03T03:00:00Z", note: "合成の確認後メモ" }];
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], basis: "actual", include_undated: false }).entries[0]).toMatchObject({ date: "2026-10-02", date_basis: "確認済み状態の記録日" });
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], basis: "recorded", include_undated: false }).entries[0].date).toBe("2026-10-03");
+    procedure.events = [eventSnapshot];
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], basis: "actual" }).entries[0].date).toBeNull();
     await f.send("procedure.delete", { id: p.id! }, 1);
     expect(recordDetail((await f.snapshot()).state, { domain: "procedure", id: p.id! })).toBeNull();
     const deletedState = (await f.snapshot()).state;
