@@ -13,12 +13,12 @@ describe("owner login limiter", () => {
   });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
-  // The browser helper waits out this limit, so pin the limit itself here.
+  // The browser helper waits out this limit, so pin the limit itself here. Twelve deliberately slow password checks can exceed the 5s default under full-suite load.
   it("accepts ten attempts per minute, counting correct ones, then accepts again after the window", async () => {
     const { POST } = await import("@/app/api/auth/login/route");
     for (let i = 0; i < 10; i++) expect((await attempt(POST, i % 2 ? password : "wrong")).status).toBe(i % 2 ? 200 : 401);
     expect((await attempt(POST, password)).status).toBe(429);
     vi.setSystemTime(new Date("2026-10-06T00:01:01Z"));
     expect((await attempt(POST, password)).status).toBe(200);
-  });
+  }, 30000);
 });
