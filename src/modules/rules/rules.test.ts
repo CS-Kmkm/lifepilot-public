@@ -263,12 +263,30 @@ describe("morning notification preparation and finish", () => {
     const inboxOnly = prepareMorningNotification(state, morning)!;
     expect(inboxOnly.counts).toEqual({today: 0, overdue: 0, carryover: 0, inbox: 1});
     expect(JSON.stringify(inboxOnly)).not.toContain("private");
-    expect(prepareMorningNotification(state, new Date("2026-10-02T23:01:00Z"))).toBeNull();
+    expect(prepareMorningNotification(state, new Date("2026-10-03T00:00:00Z"))).toBeNull();
     state.suppress_notifications_on = "2026-10-03";
     expect(prepareMorningNotification(state, morning)).toBeNull();
     state.suppress_notifications_on = null;
     state.notification_settings.enabled = false;
     expect(prepareMorningNotification(state, morning)).toBeNull();
+  });
+  it("acquires a new slot only within the hour after send_time and once per local date", () => {
+    const state = notificationState();
+    expect(prepareMorningNotification(state, new Date("2026-10-02T22:59:00Z"))).toBeNull();
+    expect(prepareMorningNotification(state, new Date("2026-10-03T00:00:00Z"))).toBeNull();
+    expect(prepareMorningNotification(state, new Date("2026-10-02T23:59:59Z"))?.local_date).toBe("2026-10-03");
+    const delivery = prepareMorningNotification(state, morning)!;
+    state.notification_deliveries.push(delivery);
+    state.notification_deliveries[0] = finishMorningNotification(state, delivery.id, {state: "sent", at: morning});
+    expect(prepareMorningNotification(state, new Date("2026-10-02T23:30:00Z"))).toBeNull();
+    expect(prepareMorningNotification(state, new Date("2026-10-03T23:45:00Z"))?.local_date).toBe("2026-10-04");
+  });
+  it("ends a late window at 23:59 instead of wrapping into the next local date", () => {
+    const state = notificationState();
+    state.notification_settings.send_time = "23:30";
+    expect(prepareMorningNotification(state, new Date("2026-10-03T14:59:00Z"))?.local_date).toBe("2026-10-03");
+    expect(prepareMorningNotification(state, new Date("2026-10-03T15:00:00Z"))).toBeNull();
+    expect(prepareMorningNotification(state, new Date("2026-10-03T15:29:00Z"))).toBeNull();
   });
   it("allows DST-short or DST-long daily slots without overlap", () => {
     const spring = notificationSlot(new Date("2026-03-08T12:00:00Z"), "America/New_York");
