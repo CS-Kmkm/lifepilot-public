@@ -16,13 +16,25 @@ export function procedureEvent(item: Omit<Procedure, "id" | "version" | "deleted
     deadline: structuredClone(item.deadline), deadline_timezone: item.deadline_timezone, deadline_evidence: item.deadline_evidence, evidence_confirmed_on: item.evidence_confirmed_on };
 }
 
+/** The single readiness rule: the owner's completion, skip or missed record resolves a live prerequisite without changing its own state; cancelled or deleted ones keep blocking. */
+export function isResolvedPrerequisite<T extends Pick<Task, "state" | "deleted_at">>(task: T | null | undefined): task is T & { state: "completed" | "skipped" | "missed" } {
+  return !!task && !task.deleted_at && (task.state === "completed" || task.state === "skipped" || task.state === "missed");
+}
 /** Readiness is derived; confirmed schedules and completions are never rewritten. */
 export function unmetPrerequisites(state: Pick<AppState, "tasks">, task: Task): { id: string; title: string }[] {
   return (task.prerequisite_ids ?? []).flatMap(id => {
     const prerequisite = state.tasks.find(value => value.id === id);
-    return prerequisite && !prerequisite.deleted_at && prerequisite.state === "completed" ? [] : [{ id, title: prerequisite?.title ?? "参照先不明" }];
+    return isResolvedPrerequisite(prerequisite) ? [] : [{ id, title: prerequisite?.title ?? "参照先不明" }];
   });
 }
+/** Prerequisites resolved by skip or missed rather than completion, shown separately so they are not read as done. */
+export function waivedPrerequisites(state: Pick<AppState, "tasks">, task: Task): { id: string; title: string; state: "skipped" | "missed" }[] {
+  return (task.prerequisite_ids ?? []).flatMap(id => {
+    const prerequisite = state.tasks.find(value => value.id === id);
+    return isResolvedPrerequisite(prerequisite) && prerequisite.state !== "completed" ? [{ id, title: prerequisite.title, state: prerequisite.state }] : [];
+  });
+}
+export const waivedLabel = (item: { title: string; state: "skipped" | "missed" }) => `前提『${item.title}』は${item.state === "skipped" ? "見送り済み" : "未実施"}`;
 export function taskDependents(state: Pick<AppState, "tasks">, id: string): Task[] {
   return state.tasks.filter(task => !task.deleted_at && (task.prerequisite_ids ?? []).includes(id));
 }
