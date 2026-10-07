@@ -4,7 +4,7 @@ import { ApplicationService } from "@/modules/application";
 import { digest, validateExport } from "@/modules/application/lifecycle";
 import { EmbeddedPostgresStore } from "@/platform/database/store";
 import { emptyState, type AppState, type Command, type Task } from "@/contracts/domain";
-import { unmetPrerequisites, validateDependencies } from "@/contracts/dependencies";
+import { isResolvedPrerequisite, unmetPrerequisites, validateDependencies, waivedLabel, waivedPrerequisites } from "@/contracts/dependencies";
 import { createPlacements } from "@/modules/rules";
 
 const now = new Date("2026-10-05T00:00:00Z");
@@ -65,6 +65,59 @@ describe("typed task DAG and manual procedures", () => {
     expect((await f.task(b)).state).toBe("unscheduled");
     await f.run("task.complete", { id: b }, (await f.task(b)).version);
     expect((await f.task(b)).state).toBe("completed");
+  }, 30000);
+
+  it("a skipped prerequisite resolves waiting for placement and completion while keeping its own skipped state", async () => {
+    const f = fixture(); const a = await f.add("書類取得"), b = await f.add("申請提出"), c = await f.add("申請控え"); await f.dependencies(b, [a]); await f.dependencies(c, [a]);
+    await f.run("task.skip", { id: a }, 1);
+    const state = await f.read(); state.weekly_template.weekdays["1"] = [{ start: "10:00", end: "12:00", reserve_minutes: 0 }];
+    expect(unmetPrerequisites(state, await f.task(b))).toEqual([]); expect(waivedPrerequisites(state, await f.task(b))).toEqual([{ id: a, title: "書類取得", state: "skipped" }]);
+    expect(createPlacements({ ...state, credentials: [], operations: {} }, "2026-10-05", now).placements.map(p => p.task_id)).toContain(b);
+    await f.run("task.edit", { id: b, planned_start: "2026-10-05T01:00:00Z", planned_end: "2026-10-05T01:20:00Z" }, (await f.task(b)).version);
+    await f.run("task.complete", { id: c }, (await f.task(c)).version);
+    expect(await f.task(b)).toMatchObject({ state: "scheduled" }); expect(await f.task(c)).toMatchObject({ state: "completed" });
+    expect(await f.task(a)).toMatchObject({ state: "skipped", completed_at: null });
+    const beforeB = await f.task(b), beforeC = await f.task(c);
+    const reopened = await f.run("task.reopen", { id: a }, (await f.task(a)).version);
+    expect(reopened.message).toContain("申請提出"); expect(await f.task(b)).toEqual(beforeB); expect(await f.task(c)).toEqual(beforeC);
+    expect(unmetPrerequisites(await f.read(), beforeB)).toEqual([{ id: a, title: "書類取得" }]);
+  }, 30000);
+
+  it("a missed routine occurrence resolves its dependent and stays missed", async () => {
+    const f = fixture(); await f.run("routine.add", { title: "週次の確認", kind: "weekly", weekdays: [1], interval_days: 1, anchor_on: "2026-10-05" });
+    const occurrence = (await f.read()).tasks.find(task => task.routine_id)!.id, b = await f.add("確認後の連絡"); await f.dependencies(b, [occurrence]);
+    await expect(f.run("task.complete", { id: b }, (await f.task(b)).version)).rejects.toMatchObject({ code: "dependency_waiting" });
+    const later = new Date("2026-10-12T00:00:00Z"), state = (await f.service.snapshot("owner", later)).state;
+    expect(state.tasks.find(task => task.id === occurrence)!.state).toBe("missed");
+    expect(unmetPrerequisites(state, state.tasks.find(task => task.id === b)!)).toEqual([]);
+    expect(waivedPrerequisites(state, state.tasks.find(task => task.id === b)!).map(item => waivedLabel(item))).toEqual(["前提『週次の確認』は未実施"]);
+    await f.service.execute("owner", command("task.complete", { id: b }, state.tasks.find(task => task.id === b)!.version), later);
+    expect((await f.task(b)).state).toBe("completed"); expect((await f.task(occurrence)).state).toBe("missed");
+  }, 30000);
+
+  it("only completed, skipped or missed live prerequisites are resolved; cancelled and deleted keep blocking", () => {
+    const base = { id: "p", title: "前提", deleted_at: null } as Task, dependent = { id: "d", prerequisite_ids: ["p"] } as Task;
+    for (const state of ["completed", "skipped", "missed"] as const) { expect(isResolvedPrerequisite({ ...base, state })).toBe(true); expect(unmetPrerequisites({ tasks: [{ ...base, state }] }, dependent)).toEqual([]); }
+    for (const state of ["unscheduled", "scheduled", "cancelled"] as const) { expect(isResolvedPrerequisite({ ...base, state })).toBe(false); expect(unmetPrerequisites({ tasks: [{ ...base, state }] }, dependent)).toEqual([{ id: "p", title: "前提" }]); }
+    expect(unmetPrerequisites({ tasks: [{ ...base, state: "skipped", deleted_at: now.toISOString() }] }, dependent)).toHaveLength(1);
+    expect(waivedPrerequisites({ tasks: [{ ...base, state: "completed" }] }, dependent)).toEqual([]);
+  });
+
+  it("Undo of a prerequisite's skip is refused while a dependent holds a placement, allowed otherwise; placement Undo follows the resolved rule", async () => {
+    const f = fixture(); const a = await f.add("前提"), b = await f.add("後続"); await f.dependencies(b, [a]);
+    await f.run("task.skip", { id: a }, 1); const skip = (await f.read()).journal.at(-1)!;
+    const slot = { planned_start: "2026-10-05T01:00:00.000Z", planned_end: "2026-10-05T01:20:00.000Z" };
+    await f.run("task.edit", { id: b, ...slot }, (await f.task(b)).version);
+    const before = await f.read();
+    await expect(f.run("action.undo", { id: skip.id }, before.revision)).rejects.toMatchObject({ code: "undo_dependency", status: 409, message: expect.stringContaining("採用済み予定・完了がある関連タスク: 後続") });
+    expect((await f.read()).tasks).toEqual(before.tasks);
+    await f.run("task.edit", { id: b, planned_start: null, planned_end: null }, (await f.task(b)).version);
+    const removal = (await f.read()).journal.at(-1)!;
+    await f.run("action.undo", { id: removal.id }, (await f.read()).revision);
+    expect(await f.task(b)).toMatchObject({ ...slot, state: "scheduled" }); expect((await f.task(a)).state).toBe("skipped");
+    await f.run("task.edit", { id: b, planned_start: null, planned_end: null }, (await f.task(b)).version);
+    await f.run("action.undo", { id: skip.id }, (await f.read()).revision);
+    expect((await f.task(a)).state).toBe("unscheduled"); expect(unmetPrerequisites(await f.read(), await f.task(b))).toHaveLength(1);
   }, 30000);
 
   it("retains confirmed schedules/completions after reopening or changing prerequisites; guarded Undo offers correction", async () => {

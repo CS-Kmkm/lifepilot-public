@@ -54,7 +54,7 @@ export function createPlacements(state: AppState, date: string, now: Date): {pla
   for (const task of candidates) {
     if (workdayMismatch(task, context)) { reasons.push(`${task.title}: 勤務・昼食・調達方法の指定条件が一致しないため未配置です。設定または延期先を確認してください。`); continue; }
     const unmet = unmetPrerequisites(state, task);
-    if (unmet.length) { reasons.push(`${task.title}: 未完了の前提: ${unmet.map(item => item.title).join("、")}。前提が完了するまで配置候補を待ちます。`); continue; }
+    if (unmet.length) { reasons.push(`${task.title}: 未完了の前提: ${unmet.map(item => item.title).join("、")}。前提を完了・見送りするまで配置候補を待ちます。`); continue; }
     if (task.duration_minutes === null || task.preparation_minutes === null) {
       reasons.push(`${task.title}: 所要時間と準備時間を確認してください。`);
       continue;

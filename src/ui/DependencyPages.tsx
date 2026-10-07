@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import type { AppSnapshot, Deadline, Task } from "../contracts/domain";
-import { dependencyImpact, unmetPrerequisites, type Procedure, type ProcedureState } from "../contracts/dependencies";
+import { dependencyImpact, unmetPrerequisites, waivedLabel, waivedPrerequisites, type Procedure, type ProcedureState } from "../contracts/dependencies";
 import type { LifeCommand } from "./LifestylePages";
 
 type Props = { snapshot: AppSnapshot; disabled: boolean; onCommand: LifeCommand };
@@ -10,19 +10,20 @@ const states: Record<ProcedureState, string> = { preparing: "準備", submitted:
 const counterpart = { unknown: "不明・未確認", received: "受領を本人確認", confirmed: "結果を本人確認" };
 function Field({ label, children }: { label: string; children: ReactNode }) { return <label className="lp-field"><span>{label}</span>{children}</label>; }
 function TaskChoices({ tasks, selected, setSelected, exclude }: { tasks: Task[]; selected: string[]; setSelected: (ids: string[]) => void; exclude?: string }) {
-  return <div>{tasks.filter(task => !task.deleted_at && task.id !== exclude).map(task => <label className="lp-checkbox" key={task.id}><input type="checkbox" checked={selected.includes(task.id)} onChange={() => setSelected(selected.includes(task.id) ? selected.filter(id => id !== task.id) : [...selected, task.id])} />{task.title}（{task.state === "completed" ? "完了" : "未完了"}）</label>)}</div>;
+  return <div>{tasks.filter(task => !task.deleted_at && task.id !== exclude).map(task => <label className="lp-checkbox" key={task.id}><input type="checkbox" checked={selected.includes(task.id)} onChange={() => setSelected(selected.includes(task.id) ? selected.filter(id => id !== task.id) : [...selected, task.id])} />{task.title}（{task.state === "completed" ? "完了" : task.state === "skipped" ? "見送り" : task.state === "missed" ? "未実施" : "未完了"}）</label>)}</div>;
 }
 function DependencyEditor({ task, snapshot, disabled, onCommand }: Props & { task: Task }) {
   const [ids, setIds] = useState(task.prerequisite_ids ?? []);
-  const waiting = unmetPrerequisites(snapshot.state, task);
-  return <details className="lp-planning-details"><summary>{task.title} · {waiting.length ? `前提待ち ${waiting.length}件` : "前提完了・登録なし"}{task.state === "completed" ? " · 完了記録あり" : task.planned_start ? " · 採用済み予定あり" : ""}</summary>
+  const waiting = unmetPrerequisites(snapshot.state, task), waived = waivedPrerequisites(snapshot.state, task);
+  return <details className="lp-planning-details"><summary>{task.title} · {waiting.length ? `前提待ち ${waiting.length}件` : "前提待ちなし"}{task.state === "completed" ? " · 完了記録あり" : task.planned_start ? " · 採用済み予定あり" : ""}</summary>
     {waiting.length > 0 && <p className="lp-muted">未完了の前提: {waiting.map(item => item.title).join("、")}。採用済み予定・完了記録は保持し、次の配置・完了時に確認します。</p>}
-    <form className="lp-form" onSubmit={event => { event.preventDefault(); onCommand("task.dependencies", { id: task.id, prerequisite_ids: ids, input_revision: snapshot.state.revision }, task.version); }}><fieldset disabled={disabled} className="lp-modal-fieldset"><legend>完了が必要な前提タスク</legend><TaskChoices tasks={snapshot.state.tasks} selected={ids} setSelected={setIds} exclude={task.id} /><p className="lp-muted">自己参照・循環は保存できません。未完了に戻した前提は再び待ちの理由になります。</p><button className="lp-button small">前提を保存</button></fieldset></form>
+    {waived.length > 0 && <p className="lp-muted">{waived.map(waivedLabel).join("、")}。前提の状態は完了に変えず、待ちだけを解除しています。</p>}
+    <form className="lp-form" onSubmit={event => { event.preventDefault(); onCommand("task.dependencies", { id: task.id, prerequisite_ids: ids, input_revision: snapshot.state.revision }, task.version); }}><fieldset disabled={disabled} className="lp-modal-fieldset"><legend>前提タスク（完了・見送り・未実施で待ちを解除）</legend><TaskChoices tasks={snapshot.state.tasks} selected={ids} setSelected={setIds} exclude={task.id} /><p className="lp-muted">自己参照・循環は保存できません。未完了に戻した前提は再び待ちの理由になります。</p><button className="lp-button small">前提を保存</button></fieldset></form>
     <p className="lp-muted">このタスクの訂正・削除による影響: {dependencyImpact(snapshot.state, task.id) || "関連する前提・手続きなし"}</p>
   </details>;
 }
 export function DependenciesPanel(props: Props) {
-  return <section className="lp-panel"><h2>前提関係と影響</h2><p className="lp-muted">実行可能・待ちは前提の完了から表示します。前提の変更で保存済み予定・完了や手続き状態は自動変更しません。参照されるタスクの削除は、関連を外すまで止めます。</p>{props.snapshot.state.tasks.filter(task => !task.deleted_at).map(task => <DependencyEditor key={`${task.id}:${task.version}`} {...props} task={task} />)}</section>;
+  return <section className="lp-panel"><h2>前提関係と影響</h2><p className="lp-muted">実行可能・待ちは前提の完了・見送り・未実施から表示します（前提自身の状態は変えず、取消は待ちのまま）。前提の変更で保存済み予定・完了や手続き状態は自動変更しません。参照されるタスクの削除は、関連を外すまで止めます。</p>{props.snapshot.state.tasks.filter(task => !task.deleted_at).map(task => <DependencyEditor key={`${task.id}:${task.version}`} {...props} task={task} />)}</section>;
 }
 function ProcedureForm({ item, snapshot, disabled, onCommand, close }: Props & { item?: Procedure; close: () => void }) {
   const [title, setTitle] = useState(item?.title ?? "");

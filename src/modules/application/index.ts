@@ -1,5 +1,5 @@
 import { applyLifestyle, ensureLifestyle, applyLifestyleTombstones, isLifestyleCommand } from "./lifestyle";
-import { dependencyImpact, ensureDependencies, procedureEvent, requireReady, taskDependents, unmetPrerequisites, validateDependencies, type Procedure } from "../../contracts/dependencies";
+import { dependencyImpact, ensureDependencies, isResolvedPrerequisite, procedureEvent, requireReady, taskDependents, unmetPrerequisites, validateDependencies, type Procedure } from "../../contracts/dependencies";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { DomainError, emptyState, type AppSnapshot, type AppState, type Command, type CommandResult, type ExportBundle, type InboxItem, type JournalEntry, type Routine, type Task } from "../../contracts/domain";
 import type { StateStore } from "../../contracts/ports";
@@ -523,7 +523,8 @@ export class ApplicationService {
       const item = current.get(ref);
       if (!item || item.version !== entry.after_versions[ref]) throw new DomainError("undo_dependency", "後続の変更があるため取り消せません", 409);
       const prior = entry.before[ref];
-      if (ref.startsWith("task:") && prior && "completed_at" in prior && "completed_at" in item && prior.state !== "completed" && item.state === "completed") {
+      // Undoing any live transition into a resolved prerequisite (completion, skip, missed) would re-block dependents already placed or completed.
+      if (ref.startsWith("task:") && prior && "completed_at" in prior && "completed_at" in item && !prior.deleted_at && !isResolvedPrerequisite(prior) && isResolvedPrerequisite(item)) {
         const subsequent = taskDependents(state, item.id).filter(task => !affected.has(`task:${task.id}`) && (task.state === "completed" || task.planned_start));
         if (subsequent.length) throw new DomainError("undo_dependency", `採用済み予定・完了がある関連タスク: ${subsequent.map(task => task.title).join("、")}。影響を確認して「未完了に戻す」で訂正してください`, 409);
       }
@@ -562,12 +563,12 @@ export class ApplicationService {
       else if (prior && "deleted_at" in prior && prior.deleted_at) prospective.deleted_ids = [...new Set([...prospective.deleted_ids, itemId])];
     }
     validateUndoAggregate(prospective, entry.refs);
-    // Re-activating a placement (removed, or held by a skipped task) is a new placement: prerequisites are judged in the prospective state; kept active placements and completion Undo (existing completion rules) stay untouched.
+    // Re-activating a placement (removed, or held by a skipped task) is a new placement: prerequisites are judged in the prospective state by the shared resolved rule; kept active placements and completion Undo (existing completion rules) stay untouched.
     for (const ref of entry.refs) {
       const prior = entry.before[ref], previous = current.get(ref);
       if (!ref.startsWith("task:") || !prior || !("completed_at" in prior) || !active(prior) || !prior.planned_start || (previous && "completed_at" in previous && (previous.state === "completed" || (active(previous) && previous.planned_start)))) continue;
       const unmet = unmetPrerequisites(prospective, prospective.tasks.find((task) => task.id === prior.id)!);
-      if (unmet.length) throw new DomainError("undo_dependency", `未完了の前提: ${unmet.map(item => item.title).join("、")}。予定を復元できないため、前提を完了してから取り消すか、後で配置し直してください`, 409);
+      if (unmet.length) throw new DomainError("undo_dependency", `未完了の前提: ${unmet.map(item => item.title).join("、")}。予定を復元できないため、前提を完了・見送りしてから取り消すか、後で配置し直してください`, 409);
     }
     prospective.journal.find((item) => item.id === id)!.undone = true;
     Object.assign(state, prospective);
