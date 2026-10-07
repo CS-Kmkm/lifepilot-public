@@ -16,7 +16,7 @@ const date = (value: string | null | undefined, zone: string) => value ? localDa
 const currentTask = (t: Task) => t.state === "unscheduled" || t.state === "scheduled";
 const rangeContains = (value: string | null, start: string, end: string) => value !== null && value >= start && value <= end;
 const money = (value: number) => `${value.toLocaleString("ja-JP")}円`;
-const paymentStates = { open: "未払", partial: "一部支払", settled: "充当済み", cancelled: "取消", legacy_zero: "旧0円予定" } as const;
+const paymentStates = { open: "未払", partial: "一部支払", settled: "充当済み", manually_settled: "手動精算済み", cancelled: "取消", legacy_zero: "旧0円予定" } as const;
 const settledLabels = { expense: "paid", income: "受取済み", refund: "返金済み", transfer: "振替済み" } as const;
 /** Ledger state as the finance views define it: only paid and confirmed rows are actuals. */
 const ledgerState = (e: Expense) => e.status === "cancelled" ? "cancelled" : e.status === "planned" ? "planned" : isActual(e) ? settledLabels[e.kind ?? "expense"] : "未確認";
@@ -116,7 +116,7 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
       add({ domain: "expense", id: p.id, title: p.title, date: filter.basis === "domain" || filter.basis === "planned" ? p.due_on : null,
         date_basis: filter.basis === "deadline" ? "選択した基準の該当日付なし" : filter.basis === "recorded" ? "作成日は未保存" : filter.basis === "actual" ? "支払予定は実績日なし（充当先の実績を参照）" : "支払予定日（予定のみ）",
         state: paymentStates[progress.state], source: `支払予定・出所 ${p.source || "未記録"}`,
-        facts: [`支払予定日 ${p.due_on}`, `予定 ${money(p.amount)}・充当済み ${money(progress.paid)}・残額 ${money(Math.max(0, progress.remaining))}`, `分類 ${p.category}・支払先 ${p.store || "未設定"}`, `版 ${p.version}`],
+        facts: [`支払予定日 ${p.due_on}`, `予定 ${money(p.amount)}・充当済み ${money(progress.paid)}・残額 ${money(Math.max(0, progress.remaining))}`, ...(p.settlement ? [`免除した不足額 ${money(p.settlement.shortfall)}・理由 ${p.settlement.reason}・精算記録 ${p.settlement.at}`] : []), `分類 ${p.category}・支払先 ${p.store || "未設定"}`, `版 ${p.version}`],
         links: [...(index.matchesByPlan.get(p.id) ?? []).flatMap(m => link("expense", m.transaction_id, `充当 ${money(m.amount)}`)), ...(mealsByPlan.get(p.id) ?? []).flatMap(id => link("meal", id, "この予定を持つ食事"))] }, p.version);
     }
   }
@@ -170,7 +170,7 @@ export function reviewPeriod(state: ReviewState, anchor: string, period: "week" 
   // Reuse the canonical finance aggregate for exact-range weeks, including month boundaries.
   const paid = summaries.flatMap(s => s.paid), planned = expenses.filter(e => e.status === "planned" && (e.kind ?? "expense") === "expense"), paidIds = new Set(paid.map(e => e.id));
   // Payment plans live outside the ledger; count only the unpaid remainder due inside this exact range.
-  const index = paymentIndex(life), plans = (life.payment_plans ?? []).filter(p => !deleted.has(p.id) && !p.cancelled && p.kind === "expense" && rangeContains(p.due_on, range.start, range.end))
+  const index = paymentIndex(life), plans = (life.payment_plans ?? []).filter(p => !deleted.has(p.id) && !p.cancelled && !p.settlement && p.kind === "expense" && rangeContains(p.due_on, range.start, range.end))
     .map(plan => ({ plan, remaining: Math.max(0, paymentProgress(life, plan, index).remaining) })).filter(p => p.remaining > 0);
   const meals = life.meals.filter(m => !deleted.has(m.id));
   const activeProducts = new Set(life.products.filter(p => !deleted.has(p.id) && isActiveProduct(p)).map(p => p.id));
