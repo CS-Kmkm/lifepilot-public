@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import pg from "pg";
 import { PostgresStore } from "@/platform/database/store";
+import { applicationTables } from "@/platform/database/schema";
 import { ApplicationService } from "@/modules/application";
 import type { Command } from "@/contracts/domain";
 
@@ -9,6 +10,7 @@ import type { Command } from "@/contracts/domain";
 const url = process.env.LIFEPILOT_TEST_DATABASE_URL;
 const stores: PostgresStore[] = [];
 const owners: string[] = [];
+const limiterKeys: string[] = [];
 const now = new Date("2026-10-05T01:00:00Z");
 function owner() { const id = `ci-${randomUUID()}`; owners.push(id); return id; }
 function store() { const value = new PostgresStore(url!); stores.push(value); return value; }
@@ -17,10 +19,12 @@ function cmd(kind: string, payload: Record<string, unknown>, expected_version?: 
 }
 afterEach(async () => {
   await Promise.all(stores.splice(0).map(value => value.close()));
-  if (url && owners.length) {
+  if (url && (owners.length || limiterKeys.length)) {
     const cleanup = new pg.Pool({ connectionString: url });
-    try { await cleanup.query("DELETE FROM lifepilot_state WHERE owner_id = ANY($1::text[])", [owners.splice(0)]); }
-    finally { await cleanup.end(); }
+    try {
+      await cleanup.query("DELETE FROM lifepilot_state WHERE owner_id = ANY($1::text[])", [owners.splice(0)]);
+      await cleanup.query("DELETE FROM lifepilot_rate_limits WHERE limiter_key = ANY($1::text[])", [limiterKeys.splice(0)]);
+    } finally { await cleanup.end(); }
   }
 });
 
@@ -56,5 +60,22 @@ describe.skipIf(!url)("real PostgreSQL owner-row transactions", () => {
     expect(snapshot.state.inbox).toHaveLength(1);
     expect(snapshot.credentials).toHaveLength(0);
     expect(snapshot.state.notification_settings.enabled).toBe(false);
+  }, 30_000);
+  it("shares one attempt limit across independent pools without exceeding it", async () => {
+    const first = store(), second = store(), key = `ci-login-${randomUUID()}`, at = now.valueOf();
+    limiterKeys.push(key);
+    const results = await Promise.all(Array.from({ length: 16 }, (_, index) => (index % 2 ? first : second).consumeAttempt(key, at, 10, 60_000)));
+    expect(results.filter(Boolean)).toHaveLength(10);
+    expect(await first.consumeAttempt(key, at + 60_001, 10, 60_000)).toBe(true);
+  }, 30_000);
+  it("enables row level security on every application table while the owner keeps access", async () => {
+    const db = store(), id = owner();
+    await db.transact(id, state => { state.revision = 1; });
+    expect((await db.read(id)).revision).toBe(1);
+    const check = new pg.Pool({ connectionString: url });
+    try {
+      const result = await check.query<{ relname: string; relrowsecurity: boolean }>("SELECT relname, relrowsecurity FROM pg_class WHERE relname = ANY($1::text[])", [[...applicationTables]]);
+      expect(result.rows.filter(row => row.relrowsecurity).map(row => row.relname).sort()).toEqual([...applicationTables].sort());
+    } finally { await check.end(); }
   }, 30_000);
 });
