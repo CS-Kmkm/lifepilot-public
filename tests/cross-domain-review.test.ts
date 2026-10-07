@@ -21,6 +21,45 @@ const task = { title: "合成次のタスク", intended_on: "2026-10-06", deadli
 const meal = { date: "2026-10-05", title: "合成食事", slot: "lunch", source: "restaurant", status: "eaten", tags: [], consumption: [], nutrition: { kcal: 0, protein_g: null, vegetable_g: null, basis: "合成ラベルで0確認" } };
 
 describe("bounded cross-domain derivations", () => {
+  it("resolves cooking stock references and searches procedure dates, progress, task links, deletion and Undo", async () => {
+    const f = fixture(), ingredient = await f.send("product.save", { name: "合成材料", unit: "個", quantity: 5, expiry: null, threshold: 0 });
+    const cooking = await f.send("cooking.save", { title: "合成調理検索", date: "2026-10-04", quantity: 2, consumption: [{ product_id: ingredient.id, quantity: 1 }], output: { name: "合成料理", unit: "食", expiry: null } }, (await f.snapshot()).state.revision);
+    let state = (await f.snapshot()).state;
+    const cooked = state.lifestyle.cooking![0], event = state.lifestyle.stock_events.find(e => e.ref === cooking.id!)!;
+    expect(recordDetail(state, { domain: "stock", id: event.id })?.links).toContainEqual({ domain: "cooking", id: cooking.id!, label: "入出庫に関連する調理" });
+    expect(recordDetail(state, { domain: "cooking", id: cooking.id! })?.links.map(l => l.id)).toEqual([cooked.output_id, ingredient.id]);
+    expect(searchRecords(state, { ...filter, domains: ["cooking"], basis: "actual", query: "調理検索" }).total).toBe(1);
+    const t = await f.send("task.add", task);
+    const p = await f.send("procedure.add", { title: "合成手続き検索", state: "preparing", task_ids: [t.id], deadline: { kind: "unknown" }, deadline_timezone: "Asia/Tokyo", deadline_evidence: null, evidence_confirmed_on: null, guidance_source: "合成案内", required_documents: "合成書類", next_action: "窓口へ確認", counterpart_status: "unknown" });
+    state = (await f.snapshot()).state;
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], query: "合成書類" }).total).toBe(1);
+    const detail = recordDetail(state, { domain: "procedure", id: p.id! })!;
+    expect(detail).toMatchObject({ state: "準備中", date: "2026-10-05", date_basis: "最新の状態記録日" });
+    expect(detail.links).toContainEqual({ domain: "task", id: t.id, label: "関連タスク" });
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], basis: "deadline", include_undated: false }).total).toBe(0);
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], basis: "actual", include_undated: false }).total).toBe(0);
+    const procedure = state.procedures[0], eventSnapshot = procedure.events[0];
+    procedure.events = Array.from({ length: 10000 }, (_, i) => ({ ...eventSnapshot, note: i === 0 ? "合成の昔の受付履歴" : `合成履歴${i}` }));
+    const historySearch = searchRecords(state, { ...filter, domains: ["procedure"], query: "昔の受付" });
+    expect(historySearch.total).toBe(1);
+    expect(historySearch.entries[0].facts.length).toBeLessThan(30);
+    expect(recordDetail(state, { domain: "procedure", id: p.id! })!.facts.some(fact => fact.includes("昔の受付"))).toBe(true);
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], start: "2026-09-01", end: "2026-09-02", include_undated: false }).total).toBe(0);
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], basis: "deadline" }).entries[0]).toMatchObject({ date: null, date_basis: "選択した基準の該当日付なし" });
+    procedure.state = "confirmed";
+    procedure.events = [{ ...eventSnapshot, state: "preparing", at: "2026-10-01T03:00:00Z" }, { ...eventSnapshot, state: "confirmed", at: "2026-10-02T03:00:00Z" }, { ...eventSnapshot, state: "confirmed", at: "2026-10-03T03:00:00Z", note: "合成の確認後メモ" }];
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], basis: "actual", include_undated: false }).entries[0]).toMatchObject({ date: "2026-10-02", date_basis: "確認済み状態の記録日" });
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], basis: "recorded", include_undated: false }).entries[0].date).toBe("2026-10-03");
+    procedure.events = [eventSnapshot];
+    expect(searchRecords(state, { ...filter, domains: ["procedure"], basis: "actual" }).entries[0].date).toBeNull();
+    await f.send("procedure.delete", { id: p.id! }, 1);
+    expect(recordDetail((await f.snapshot()).state, { domain: "procedure", id: p.id! })).toBeNull();
+    const deletedState = (await f.snapshot()).state;
+    await f.send("action.undo", { id: deletedState.journal.at(-1)!.id }, deletedState.revision);
+    expect(recordDetail((await f.snapshot()).state, { domain: "procedure", id: p.id! })).not.toBeNull();
+    state.deleted_ids.push(cooking.id!);
+    expect(recordDetail(state, { domain: "stock", id: event.id })).toBeNull();
+  }, 30000);
   it("keeps large stock searches ordered and paged without rescanning history per product", () => {
     const state = emptyState() as AppSnapshot["state"];
     state.lifestyle.products = Array.from({ length: 1000 }, (_, index) => ({ id: randomUUID(), version: 1, name: `合成商品${index}`, unit: "個", quantity: null, expiry: null, threshold: 0, confirmed_at: "2026-09-01T00:00:00Z" }));

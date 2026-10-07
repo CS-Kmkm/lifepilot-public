@@ -2,7 +2,7 @@ import { isActual, type Expense, type Lifestyle, type PaymentPlan, type PaymentI
 
 export function paymentProgress(life: Lifestyle, plan: PaymentPlan, index?: PaymentIndex) {
   const paid = index ? index.paidByPlan.get(plan.id) ?? 0 : (life.payment_matches ?? []).filter(m => m.plan_id === plan.id).reduce((sum, m) => sum + m.amount, 0);
-  return { total: plan.amount, paid, remaining: plan.amount - paid, state: plan.cancelled ? "cancelled" : plan.legacy_zero ? "legacy_zero" : paid === 0 ? "open" : paid === plan.amount ? "settled" : "partial" } as const;
+  return { total: plan.amount, paid, remaining: plan.settlement ? 0 : plan.amount - paid, state: plan.cancelled ? "cancelled" : plan.settlement ? "manually_settled" : plan.legacy_zero ? "legacy_zero" : paid === 0 ? "open" : paid === plan.amount ? "settled" : "partial" } as const;
 }
 export function matchableAmount(life: Lifestyle, transaction: Expense, index?: PaymentIndex) {
   if (!isActual(transaction) || !["expense", "transfer"].includes(transaction.kind ?? "expense") || transaction.amount <= 0) return 0;

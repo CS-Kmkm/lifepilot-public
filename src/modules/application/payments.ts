@@ -1,5 +1,5 @@
 import { DomainError } from "../../contracts/domain";
-import { allocatedAmount, matchableAmount, paymentProgress } from "../../contracts/payments";
+import { allocatedAmount, matchableAmount } from "../../contracts/payments";
 import { allocations, paymentIndex, type Expense, type Lifestyle, type ProposedPaymentTransaction } from "../../contracts/lifestyle";
 
 export function proposedPayment(e: Expense): ProposedPaymentTransaction { return { status: "unconfirmed_draft", kind: e.kind === "transfer" ? "transfer" : "expense", amount: e.amount, original_confirmation: e.confirmation ?? "confirmed", account_id: e.account_id ?? null, destination_account_id: e.destination_account_id ?? null, allocations: structuredClone(allocations(e)) }; }
@@ -30,6 +30,10 @@ export function validatePayments(life: Lifestyle, backup = false) {
   const fail = (message: string) => { throw new DomainError(backup ? "invalid_backup" : "payment_dependency", message, backup ? 400 : 409); };
   const plans = new Map((life.payment_plans ?? []).map(p => [p.id, p]));
   const index = paymentIndex(life), actuals = index.actuals;
+  for (const p of plans.values()) if (p.settlement) {
+    const paid = index.paidByPlan.get(p.id) ?? 0, s = p.settlement;
+    if (p.cancelled || p.legacy_zero || !s.reason.trim() || !Number.isFinite(Date.parse(s.at)) || paid <= 0 || paid >= p.amount || s.paid !== paid || s.shortfall !== p.amount - paid) fail(`「${p.title}」の手動精算と充当が一致しません。先に予定を再開してください`);
+  }
   const accounts = new Set((life.accounts ?? []).map(a => a.id));
   for (const p of plans.values()) if (p.proposed_transaction) {
     const d = p.proposed_transaction;
@@ -39,7 +43,7 @@ export function validatePayments(life: Lifestyle, backup = false) {
     const p = plans.get(m.plan_id), e = actuals.get(m.transaction_id);
     if (!p || !e || p.cancelled || p.kind !== (e.kind ?? "expense") || p.currency !== e.currency || !Number.isSafeInteger(m.amount) || m.amount <= 0 || matchableAmount(life, e, index) === 0) fail(`充当先の予定・確認済み実績が無効です（${p?.title ?? m.plan_id}）。先に充当を取り消してください`);
   }
-  for (const p of plans.values()) if (paymentProgress(life, p, index).remaining < 0) fail(`「${p.title}」の充当が予定総額${p.amount}円を超えます。先に充当を取り消してください`);
+  for (const p of plans.values()) if ((index.paidByPlan.get(p.id) ?? 0) > p.amount) fail(`「${p.title}」の充当が予定総額${p.amount}円を超えます。先に充当を取り消してください`);
   for (const e of actuals.values()) {
     const used = allocatedAmount(life, e.id, index), available = matchableAmount(life, e, index);
     if (used > available) fail(`「${e.title}」は充当${used}円に対し返金後の利用可能額が${available}円です。先に充当を取り消してください`);
@@ -61,5 +65,7 @@ export function paymentTombstones(life: Lifestyle, deleted: Set<string>) {
   }
   const plans = new Set(life.payment_plans.map(p => p.id)), actuals = new Set(life.expenses.map(e => e.id));
   life.payment_matches = (life.payment_matches ?? []).filter(m => !deleted.has(m.id) && plans.has(m.plan_id) && actuals.has(m.transaction_id));
+  const index = paymentIndex(life);
+  for (const p of life.payment_plans) if (p.settlement && p.settlement.paid !== (index.paidByPlan.get(p.id) ?? 0)) { delete p.settlement; p.version++; }
   for (const m of life.meals) if (m.payment_plan_id && !plans.has(m.payment_plan_id)) { m.payment_plan_id = null; m.version++; }
 }

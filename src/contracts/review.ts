@@ -5,7 +5,7 @@ import { isActiveProduct, isActual, needsStockCheck, paymentIndex, spending, sto
 import { paymentProgress } from "./payments";
 
 type ReviewState = AppSnapshot["state"];
-export const searchDomains = { inbox: "メモ", task: "タスク", availability: "時間・予定", meal: "食事", stock: "在庫", shopping: "買い物", expense: "支出" } as const;
+export const searchDomains = { inbox: "メモ", task: "タスク", availability: "時間・予定", meal: "食事", stock: "在庫", shopping: "買い物", expense: "支出", cooking: "調理", procedure: "手続き" } as const;
 export type SearchDomain = keyof typeof searchDomains;
 export const dateBases = { domain: "領域の基準日", actual: "実績日", planned: "予定日", recorded: "記録・確認日", deadline: "期限日" } as const;
 export type DateBasis = keyof typeof dateBases;
@@ -16,7 +16,7 @@ const date = (value: string | null | undefined, zone: string) => value ? localDa
 const currentTask = (t: Task) => t.state === "unscheduled" || t.state === "scheduled";
 const rangeContains = (value: string | null, start: string, end: string) => value !== null && value >= start && value <= end;
 const money = (value: number) => `${value.toLocaleString("ja-JP")}円`;
-const paymentStates = { open: "未払", partial: "一部支払", settled: "充当済み", cancelled: "取消", legacy_zero: "旧0円予定" } as const;
+const paymentStates = { open: "未払", partial: "一部支払", settled: "充当済み", manually_settled: "手動精算済み", cancelled: "取消", legacy_zero: "旧0円予定" } as const;
 const settledLabels = { expense: "paid", income: "受取済み", refund: "返金済み", transfer: "振替済み" } as const;
 /** Ledger state as the finance views define it: only paid and confirmed rows are actuals. */
 const ledgerState = (e: Expense) => e.status === "cancelled" ? "cancelled" : e.status === "planned" ? "planned" : isActual(e) ? settledLabels[e.kind ?? "expense"] : "未確認";
@@ -47,15 +47,16 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
   const expenseById = new Map(life.expenses.filter(e => !deleted.has(e.id)).map(e => [e.id, e]));
   const shoppingIds = new Set(life.shopping.filter(s => !deleted.has(s.id)).map(s => s.id));
   const mealById = new Map(life.meals.filter(m => !deleted.has(m.id)).map(m => [m.id, m]));
+  const cookingById = new Map((life.cooking ?? []).filter(c => !deleted.has(c.id)).map(c => [c.id, c]));
   const mealsByExpense = new Map<string, typeof life.meals>();
   for (const meal of mealById.values()) if (meal.expense_id) { const list = mealsByExpense.get(meal.expense_id) ?? []; list.push(meal); mealsByExpense.set(meal.expense_id, list); }
   const eventsByProduct = new Map<string, typeof life.stock_events>();
   if (filter.domains.includes("stock")) for (const event of life.stock_events) if (productById.has(event.product_id) && !deleted.has(event.id) && (!event.ref || !deleted.has(event.ref))) {
     const list = eventsByProduct.get(event.product_id) ?? []; list.push(event); eventsByProduct.set(event.product_id, list);
   }
-  const add = (record: Omit<SearchRecord, "corrections">, version: number | null = null) => {
+  const add = (record: Omit<SearchRecord, "corrections">, version: number | null = null, historyMatches = false) => {
     if (!selected(record.domain, record.id, record.date)) return;
-    if (!reference && query && !`${record.title} ${record.source} ${record.facts.join(" ")}`.toLocaleLowerCase("ja-JP").includes(query)) return;
+    if (!reference && query && !historyMatches && !`${record.title} ${record.source} ${record.facts.join(" ")}`.toLocaleLowerCase("ja-JP").includes(query)) return;
     total++;
     // Keep only the requested prefix in a worst-first heap; do not sort/materialize every matching row.
     const candidate = { ...record, version };
@@ -78,6 +79,28 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
     }
   };
   const link = (domain: SearchDomain, id: string | null | undefined, label: string): RecordLink[] => id && !deleted.has(id) ? [{ domain, id, label }] : [];
+  const stockReference = (ref: string | null) => ref && mealById.has(ref) ? link("meal", ref, "入出庫に関連する食事") : ref && shoppingIds.has(ref) ? link("shopping", ref, "入出庫に関連する買い物") : ref && cookingById.has(ref) ? link("cooking", ref, "入出庫に関連する調理") : [];
+  if (filter.domains.includes("cooking")) for (const c of cookingById.values()) add({ domain: "cooking", id: c.id, title: c.title,
+    date: filter.basis === "domain" || filter.basis === "actual" ? c.date : null, date_basis: filter.basis === "domain" || filter.basis === "actual" ? "調理日" : "選択した基準の該当日付なし",
+    state: "調理済み", source: "本人入力・調理在庫", facts: [`調理日 ${c.date}`, `出来上がり ${c.quantity}${productById.get(c.output_id)?.unit ?? "単位不明"}`, `版 ${c.version}`],
+    links: [...(productById.has(c.output_id) ? link("stock", c.output_id, "調理済み品") : []), ...c.consumption.flatMap(i => productById.has(i.product_id) ? link("stock", i.product_id, `材料 ${i.quantity}`) : [])] }, c.version);
+  const procedureLabels = { preparing: "準備中", submitted: "提出済み", waiting: "返答待ち", returned: "差し戻し", confirmed: "確認済み" };
+  if (filter.domains.includes("procedure")) for (const p of state.procedures ?? []) if (!p.deleted_at && !deleted.has(p.id)) {
+    const deadline = p.deadline.kind === "date" ? p.deadline.value : p.deadline.kind === "instant" ? date(p.deadline.value, p.deadline_timezone) : null;
+    // Actual = when it most recently became confirmed (start of the trailing confirmed run); later notes while confirmed do not move it.
+    let confirmedFrom = p.state === "confirmed" ? p.events.length : -1;
+    while (confirmedFrom > 0 && p.events[confirmedFrom - 1].state === "confirmed") confirmedFrom--;
+    const recorded = date(p.events.at(-1)?.at, zone), actual = date(p.events[confirmedFrom]?.at, zone);
+    const day = filter.basis === "deadline" ? deadline : filter.basis === "recorded" ? recorded : filter.basis === "actual" ? actual : filter.basis === "domain" ? deadline ?? recorded : null;
+    if (!selected("procedure", p.id, day)) continue;
+    const historyFact = (e: typeof p.events[number]) => `${e.at}・${procedureLabels[e.state]}・${e.note ?? "備考なし"}・次の行動 ${e.next_action ?? "未記録"}`;
+    // Lists retain a bounded summary; only an explicitly selected detail expands the full history.
+    const events = reference ? p.events : p.events.slice(-20);
+    const historyMatches = !!query && !reference && p.events.some(e => historyFact(e).toLocaleLowerCase("ja-JP").includes(query));
+    add({ domain: "procedure", id: p.id, title: p.title, date: day, date_basis: filter.basis === "deadline" ? deadline ? "手続きの期限日" : "選択した基準の該当日付なし" : filter.basis === "domain" && deadline ? "手続きの期限日" : filter.basis === "recorded" || filter.basis === "domain" ? "最新の状態記録日" : filter.basis === "actual" ? "確認済み状態の記録日" : "行動予定日は未保存",
+      state: procedureLabels[p.state], source: p.guidance_source || "本人入力・案内元未記録", facts: [`期限 ${deadline ?? (p.deadline.kind === "unknown" ? "不明" : "未設定")}`, `期限の根拠 ${p.deadline_evidence ?? "未記録"}`, `必要書類 ${p.required_documents ?? "未記録"}`, `次の行動 ${p.next_action ?? "未記録"}`, `相手側の状況 ${p.counterpart_status === "unknown" ? "不明" : p.counterpart_status === "received" ? "受付済み" : "確認済み"}`, `版 ${p.version}`,
+        ...(!reference && p.events.length > 20 ? ["状態履歴は最新20件を表示。全履歴は詳細で確認できます。"] : []), ...events.map(historyFact)], links: p.task_ids.flatMap(id => taskIds.has(id) ? link("task", id, "関連タスク") : []) }, p.version, historyMatches);
+  }
   if (filter.domains.includes("inbox")) for (const i of inbox) {
     const basis = filter.basis === "actual" ? "観測日" : filter.basis === "domain" || filter.basis === "recorded" ? "保存日" : "該当する日付なし";
     add({ domain: "inbox", id: i.id, title: i.raw_text, date: basis === "観測日" ? date(i.observed_at, zone) : basis === "保存日" ? date(i.captured_at, zone) : null, date_basis: basis, state: i.status, source: i.source,
@@ -116,7 +139,7 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
       add({ domain: "expense", id: p.id, title: p.title, date: filter.basis === "domain" || filter.basis === "planned" ? p.due_on : null,
         date_basis: filter.basis === "deadline" ? "選択した基準の該当日付なし" : filter.basis === "recorded" ? "作成日は未保存" : filter.basis === "actual" ? "支払予定は実績日なし（充当先の実績を参照）" : "支払予定日（予定のみ）",
         state: paymentStates[progress.state], source: `支払予定・出所 ${p.source || "未記録"}`,
-        facts: [`支払予定日 ${p.due_on}`, `予定 ${money(p.amount)}・充当済み ${money(progress.paid)}・残額 ${money(Math.max(0, progress.remaining))}`, `分類 ${p.category}・支払先 ${p.store || "未設定"}`, `版 ${p.version}`],
+        facts: [`支払予定日 ${p.due_on}`, `予定 ${money(p.amount)}・充当済み ${money(progress.paid)}・残額 ${money(Math.max(0, progress.remaining))}`, ...(p.settlement ? [`免除した不足額 ${money(p.settlement.shortfall)}・理由 ${p.settlement.reason}・精算記録 ${p.settlement.at}`] : []), `分類 ${p.category}・支払先 ${p.store || "未設定"}`, `版 ${p.version}`],
         links: [...(index.matchesByPlan.get(p.id) ?? []).flatMap(m => link("expense", m.transaction_id, `充当 ${money(m.amount)}`)), ...(mealsByPlan.get(p.id) ?? []).flatMap(id => link("meal", id, "この予定を持つ食事"))] }, p.version);
     }
   }
@@ -126,12 +149,12 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
     if (selected("stock", p.id, productDate)) add({ domain: "stock", id: p.id, title: p.name, date: productDate,
       date_basis: filter.basis === "deadline" ? "本人入力の期限" : filter.basis === "domain" || filter.basis === "recorded" ? "現在量の最終確認日（入出庫日は履歴参照）" : "選択した基準の該当日付なし", state: !isActiveProduct(p) ? "使用終了" : needsStockCheck(p) ? "量不明" : p.quantity === null ? "段階量確認済み" : "現在量確認済み", source: "本人入力・在庫履歴", facts: [`現在量 ${stockDescription(p)}`, `確認 ${p.confirmed_at}`, `期限 ${p.expiry ?? "不明"}`, `補充目安 ${p.threshold}${p.unit}`, `版 ${p.version}`,
         ...events.slice(-50).map(e => `${e.at}・${e.kind}・差分 ${e.delta ?? "不明"}・残量 ${e.balance ?? "不明"}${e.observation_id ? "・後の現在量確認を維持" : ""}`)],
-      links: events.slice(-50).flatMap(e => e.ref && mealById.has(e.ref) ? link("meal", e.ref, "入出庫に関連する食事") : e.ref && shoppingIds.has(e.ref) ? link("shopping", e.ref, "入出庫に関連する買い物") : []).filter((l, i, a) => a.findIndex(v => v.domain === l.domain && v.id === l.id) === i) }, p.version);
+      links: events.slice(-50).flatMap(e => stockReference(e.ref)).filter((l, i, a) => a.findIndex(v => v.domain === l.domain && v.id === l.id) === i) }, p.version);
     for (const e of events) {
       const eventDate = ["domain", "actual", "recorded"].includes(filter.basis) ? date(e.at, zone) : null;
       if (!selected("stock", e.id, eventDate)) continue;
       add({ domain: "stock", id: e.id, title: `${p.name}・入出庫 ${e.kind}`, date: eventDate, date_basis: ["domain", "actual", "recorded"].includes(filter.basis) ? "入出庫の保存日（過去の発生日は未保存）" : "選択した基準の該当日付なし", state: e.kind, source: "本人操作の在庫履歴",
-      facts: [`保存 ${e.at}`, `差分 ${e.delta ?? "不明"}・残量 ${e.balance ?? "不明"}`, `記録量 ${e.quantity ?? "未保存"}${e.observation_id ? "・後の現在量確認を維持" : ""}`], links: [ ...link("stock", p.id, "商品・現在量"), ...(e.ref && mealById.has(e.ref) ? link("meal", e.ref, "関連食事") : e.ref && shoppingIds.has(e.ref) ? link("shopping", e.ref, "関連買い物") : []) ] });
+      facts: [`保存 ${e.at}`, `差分 ${e.delta ?? "不明"}・残量 ${e.balance ?? "不明"}`, `記録量 ${e.quantity ?? "未保存"}${e.observation_id ? "・後の現在量確認を維持" : ""}`], links: [ ...link("stock", p.id, "商品・現在量"), ...stockReference(e.ref) ] });
     }
   }
   if (filter.domains.includes("shopping")) for (const s of life.shopping) {
@@ -170,7 +193,7 @@ export function reviewPeriod(state: ReviewState, anchor: string, period: "week" 
   // Reuse the canonical finance aggregate for exact-range weeks, including month boundaries.
   const paid = summaries.flatMap(s => s.paid), planned = expenses.filter(e => e.status === "planned" && (e.kind ?? "expense") === "expense"), paidIds = new Set(paid.map(e => e.id));
   // Payment plans live outside the ledger; count only the unpaid remainder due inside this exact range.
-  const index = paymentIndex(life), plans = (life.payment_plans ?? []).filter(p => !deleted.has(p.id) && !p.cancelled && p.kind === "expense" && rangeContains(p.due_on, range.start, range.end))
+  const index = paymentIndex(life), plans = (life.payment_plans ?? []).filter(p => !deleted.has(p.id) && !p.cancelled && !p.settlement && p.kind === "expense" && rangeContains(p.due_on, range.start, range.end))
     .map(plan => ({ plan, remaining: Math.max(0, paymentProgress(life, plan, index).remaining) })).filter(p => p.remaining > 0);
   const meals = life.meals.filter(m => !deleted.has(m.id));
   const activeProducts = new Set(life.products.filter(p => !deleted.has(p.id) && isActiveProduct(p)).map(p => p.id));
