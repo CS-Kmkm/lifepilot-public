@@ -53,7 +53,10 @@ export const lifestyleSchema = z.object({
   meals: z.array(mealSchema).max(100000), products: z.array(productSchema).max(10000), expenses: z.array(expenseSchema).max(100000),
   shopping: z.array(shoppingSchema).max(100000), budgets: z.array(budgetSchema).max(12000),
   stock_events: z.array(z.object({ id: uuid, product_id: uuid, at: instant, kind: z.enum(["adjust", "purchase", "consume", "produce", "reverse", "discard", "discard_reverse"]),
-    delta: z.number().finite().min(-1_000_000).max(1_000_000).nullable(), balance: quantity.nullable(), ref: uuid.nullable(), quantity: positiveQuantity.optional(), observation_id: uuid.optional(), quantity_level: stockLevel.optional(), unit: productFields.unit.optional(), context: z.enum(["cooking", "meal"]).optional(), correction_origin: z.literal("restore_deleted_cooking").optional() }).strict()).max(1000000),
+    delta: z.number().finite().min(-1_000_000).max(1_000_000).nullable(), balance: quantity.nullable(), ref: uuid.nullable(), quantity: positiveQuantity.optional(), observation_id: uuid.optional(), quantity_level: stockLevel.optional(), unit: productFields.unit.optional(), context: z.enum(["cooking", "meal"]).optional(), correction_origin: z.literal("restore_deleted_cooking").optional(),
+    expiry_before: dateOnly.nullable().optional(), expiry_uncertain_before: z.boolean().optional(), expiry_after: dateOnly.nullable().optional(), expiry_uncertain_after: z.boolean().optional() }).strict()
+    // Purchase expiry snapshots are all-or-none, purchase-only, and an unknown date is always uncertain.
+    .refine(e => { const v = [e.expiry_before, e.expiry_uncertain_before, e.expiry_after, e.expiry_uncertain_after]; return v.every(x => x === undefined) || e.kind === "purchase" && v.every(x => x !== undefined) && (e.expiry_before !== null || e.expiry_uncertain_before === true) && (e.expiry_after !== null || e.expiry_uncertain_after === true); })).max(1000000),
 }).strict();
 const cmd = <K extends string, P extends z.ZodType>(kind: K, payload: P) => z.object({ kind: z.literal(kind), operation_key: uuid, expected_version: version, payload }).strict();
 const id = z.object({ id: uuid }).strict();

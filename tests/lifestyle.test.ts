@@ -300,4 +300,57 @@ describe("everyday records on SQL", () => {
       await expect(service.restore(randomUUID(), bad, randomUUID(), 0, now)).rejects.toMatchObject({ code: "invalid_backup" });
     }
   }, 30000);
+
+  it("takes the purchase expiry for coarse empty stock and restores the prior expiry on revert unless edited later", async () => {
+    const f = fixture(); const product = async () => (await f.snapshot()).state.lifestyle.products[0];
+    const buy = (id: string | undefined, expiry?: string) => f.send("shopping.purchase", { id, date: "2026-10-03", amount: 100, category: "groceries", store: "店", ...(expiry ? { expiry } : {}) });
+    const p = await f.send("product.save", { ...productFields, quantity: null, quantity_level: "none", expiry: "2026-09-30" });
+    let s = await f.send("shopping.add", { product_id: p.id, quantity: 1 });
+    await buy(s.id, "2026-10-20");
+    expect(await product()).toMatchObject({ expiry: "2026-10-20", expiry_uncertain: false });
+    expect((await f.snapshot()).state.lifestyle.stock_events.at(-1)).toMatchObject({ kind: "purchase", expiry_before: "2026-09-30", expiry_uncertain_before: false, expiry_after: "2026-10-20", expiry_uncertain_after: false });
+    await f.send("shopping.revert", { id: s.id });
+    expect(await product()).toMatchObject({ expiry: "2026-09-30", expiry_uncertain: false });
+    // A purchase without a date marks uncertainty; revert restores the earlier certainty, also when preserving a later observation.
+    await buy(s.id); expect(await product()).toMatchObject({ expiry: "2026-09-30", expiry_uncertain: true });
+    await f.send("product.save", { ...productFields, id: p.id, quantity: 3, expiry: "2026-09-30", expiry_uncertain: true });
+    await f.send("shopping.revert", { id: s.id, preserve_observed_stock: true });
+    expect(await product()).toMatchObject({ quantity: 3, expiry: "2026-09-30", expiry_uncertain: false });
+    // A later manual expiry edit wins over the purchase snapshot.
+    await buy(s.id, "2026-10-01"); expect(await product()).toMatchObject({ quantity: 4, expiry: "2026-09-30", expiry_uncertain: false });
+    await f.send("product.save", { ...productFields, id: p.id, quantity: 4, expiry: "2026-10-25" });
+    await f.send("shopping.revert", { id: s.id });
+    expect(await product()).toMatchObject({ quantity: 3, expiry: "2026-10-25", expiry_uncertain: false });
+    // Legacy purchase events without snapshots revert stock but leave expiry untouched.
+    await f.send("product.save", { ...productFields, id: p.id, quantity: 0, expiry: "2026-09-30" });
+    await buy(s.id, "2026-10-20");
+    await store.transact(f.owner, state => { const e = state.lifestyle.stock_events.at(-1)!; delete e.expiry_before; delete e.expiry_uncertain_before; delete e.expiry_after; delete e.expiry_uncertain_after; });
+    await f.send("shopping.revert", { id: s.id });
+    expect(await product()).toMatchObject({ quantity: 0, expiry: "2026-10-20", expiry_uncertain: false });
+    // A later item still purchased with the same expiry pair keeps its dated stock when the earlier purchase is reverted.
+    const tofu = await f.send("product.save", { ...productFields, name: "豆腐", quantity: 0, expiry: null }), tofuNow = async () => (await f.snapshot()).state.lifestyle.products.find(x => x.id === tofu.id);
+    const first = await f.send("shopping.add", { product_id: tofu.id, quantity: 1 }); await buy(first.id, "2026-10-10");
+    const second = await f.send("shopping.add", { product_id: tofu.id, quantity: 1 }); await buy(second.id, "2026-10-10");
+    await f.send("shopping.revert", { id: first.id });
+    expect(await tofuNow()).toMatchObject({ quantity: 1, expiry: "2026-10-10", expiry_uncertain: false });
+    // Documented residual: restore is one step, so reverting the later purchase too leaves the earlier purchase's expiry (same or different date) on empty stock.
+    await f.send("shopping.delete", { id: first.id }); await f.send("shopping.revert", { id: second.id });
+    expect(await tofuNow()).toMatchObject({ quantity: 0, expiry: "2026-10-10", expiry_uncertain: false });
+    // Export and restore keep the snapshots; malformed or misplaced snapshots are invalid backups.
+    s = await f.send("shopping.add", { product_id: (await f.send("product.save", { ...productFields, name: "牛乳", quantity: 0, expiry: null })).id, quantity: 2 });
+    await buy(s.id, "2026-10-12");
+    const bundle = await service.exportData(f.owner, now), target = randomUUID();
+    expect(bundle.state.lifestyle.stock_events.at(-1)).toMatchObject({ expiry_before: null, expiry_uncertain_before: true, expiry_after: "2026-10-12", expiry_uncertain_after: false });
+    await service.restore(target, bundle, randomUUID(), 0, now);
+    expect((await service.snapshot(target, now)).state.lifestyle.stock_events).toEqual(bundle.state.lifestyle.stock_events);
+    for (const change of [
+      (state: typeof bundle.state) => { (state.lifestyle.stock_events.at(-1) as unknown as Record<string, unknown>).expiry_after = "2026-13-40"; },
+      (state: typeof bundle.state) => { (state.lifestyle.stock_events.at(-1) as unknown as Record<string, unknown>).expiry_uncertain_before = "yes"; },
+      (state: typeof bundle.state) => { delete state.lifestyle.stock_events.at(-1)!.expiry_after; },
+      (state: typeof bundle.state) => { Object.assign(state.lifestyle.stock_events[0], { expiry_before: null, expiry_uncertain_before: true, expiry_after: null, expiry_uncertain_after: true }); },
+    ]) {
+      const bad = structuredClone(bundle); change(bad.state); bad.manifest.sha256 = digest(bad.state);
+      await expect(service.restore(randomUUID(), bad, randomUUID(), 0, now)).rejects.toMatchObject({ code: "invalid_backup" });
+    }
+  }, 30000);
 });

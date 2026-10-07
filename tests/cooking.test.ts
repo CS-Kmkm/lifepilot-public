@@ -120,9 +120,10 @@ describe("cooking, prepared inventory and nearest expiry on SQL", () => {
     };
     await buy("2026-10-25"); expect((await f.life()).products[0].expiry).toBe("2026-10-20");
     const earlier = await buy("2026-10-10"); expect((await f.life()).products[0].expiry).toBe("2026-10-10");
-    await f.send("shopping.revert", { id: earlier.id }); expect((await f.life()).products[0].expiry).toBe("2026-10-10");
+    // Reverting an unedited purchase restores the expiry recorded just before it.
+    await f.send("shopping.revert", { id: earlier.id }); expect((await f.life()).products[0].expiry).toBe("2026-10-20");
     await f.send("shopping.delete", { id: earlier.id });
-    await buy(); expect((await f.life()).products[0]).toMatchObject({ expiry: "2026-10-10", expiry_uncertain: true });
+    await buy(); expect((await f.life()).products[0]).toMatchObject({ expiry: "2026-10-20", expiry_uncertain: true });
     await f.send("product.save", { ...ingredient, id: raw.id, quantity: 0, expiry: null });
     await buy("2026-10-30"); expect((await f.life()).products[0]).toMatchObject({ expiry: "2026-10-30", expiry_uncertain: false });
   }, 30000);
