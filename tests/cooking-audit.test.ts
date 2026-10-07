@@ -57,7 +57,8 @@ describe("cooking audit regressions on SQL", () => {
     await f.restore(bundle); const restored = (await f.life()).products[0];
     expect(restored).toMatchObject({ quantity: live.quantity, quantity_level: live.quantity_level, unit: live.unit });
     expect(restored.quantity).toBe(coarse ? null : observed ? 350 : 500);
-    expect(restored.quantity_level).toBe(coarse && observed ? "enough" : "unknown");
+    // An unobserved deletion exactly cancels the cooking consumption and returns to the confirmed level.
+    expect(restored.quantity_level).toBe(coarse ? observed ? "enough" : "low" : "unknown");
     const events = (await f.life()).stock_events.filter(event => event.correction_origin === "restore_deleted_cooking");
     expect(events).toHaveLength(1); expect(events[0].delta).toBe(observed ? 0 : 100);
     const corrected = await service.exportData(f.owner, now);

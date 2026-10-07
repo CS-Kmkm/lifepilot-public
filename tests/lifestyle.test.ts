@@ -310,8 +310,17 @@ describe("everyday records on SQL", () => {
     expect(await product()).toMatchObject({ expiry: "2026-10-20", expiry_uncertain: false });
     expect((await f.snapshot()).state.lifestyle.stock_events.at(-1)).toMatchObject({ kind: "purchase", expiry_before: "2026-09-30", expiry_uncertain_before: false, expiry_after: "2026-10-20", expiry_uncertain_after: false });
     await f.send("shopping.revert", { id: s.id });
-    expect(await product()).toMatchObject({ expiry: "2026-09-30", expiry_uncertain: false });
+    // Reverting the immediately preceding purchase returns to the confirmed coarse level instead of "unknown".
+    expect(await product()).toMatchObject({ quantity: null, quantity_level: "none", expiry: "2026-09-30", expiry_uncertain: false });
+    expect((await f.snapshot()).state.lifestyle.stock_events.at(-1)).toMatchObject({ kind: "reverse", quantity_level: "none" });
+    await expect(service.restore(randomUUID(), await service.exportData(f.owner, now), randomUUID(), 0, now)).resolves.toBeDefined();
+    // Backups written before this rule recorded "unknown"; they stay valid and restore to the confirmed level.
+    const legacy = await service.exportData(f.owner, now), legacyOwner = randomUUID();
+    legacy.state.lifestyle.stock_events.at(-1)!.quantity_level = "unknown"; legacy.state.lifestyle.products[0].quantity_level = "unknown"; legacy.manifest.sha256 = digest(legacy.state);
+    await service.restore(legacyOwner, legacy, randomUUID(), 0, now);
+    expect((await service.snapshot(legacyOwner, now)).state.lifestyle.products[0]).toMatchObject({ quantity: null, quantity_level: "none" });
     // A purchase without a date marks uncertainty; revert restores the earlier certainty, also when preserving a later observation.
+    await f.send("product.save", { ...productFields, id: p.id, quantity: null, quantity_level: "unknown", expiry: "2026-09-30" });
     await buy(s.id); expect(await product()).toMatchObject({ expiry: "2026-09-30", expiry_uncertain: true });
     await f.send("product.save", { ...productFields, id: p.id, quantity: 3, expiry: "2026-09-30", expiry_uncertain: true });
     await f.send("shopping.revert", { id: s.id, preserve_observed_stock: true });
