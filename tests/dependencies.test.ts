@@ -227,6 +227,8 @@ describe("typed task DAG and manual procedures", () => {
     }
     let state = await f.read(); expect(state.procedures[0].events.map(event => event.state)).toEqual(["preparing", "submitted", "waiting", "returned", "confirmed"]);
     expect(state.procedures[0].deadline_evidence).toBe("本人が案内の記載を確認");
+    // Undo rebuilds history from the current events, so the journal snapshot keeps only the latest event.
+    expect((state.journal.at(-1)!.before[`procedure:${created.id}`] as { events: unknown[] }).events).toHaveLength(1);
     await f.run("action.undo", { id: state.journal.at(-1)!.id }, state.revision);
     state = await f.read(); expect(state.procedures[0].state).toBe("returned"); expect(state.procedures[0].next_action).toBe("差戻し書類を訂正");
     expect(state.procedures[0].events.at(-2)!.state).toBe("confirmed"); expect(state.procedures[0].events.at(-1)!.note).toContain("Undo");

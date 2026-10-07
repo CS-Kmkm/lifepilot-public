@@ -143,8 +143,9 @@ function checkMealIngredients(life: Lifestyle, consumption: Meal["consumption"])
   }
 }
 function outputDependencies(life: Lifestyle, preparation: Cooking) {
-  return life.meals.some(m => m.consumption.some(c => c.product_id === preparation.output_id)) ||
-    life.stock_events.some(e => e.product_id === preparation.output_id && e.kind === "discard" && !life.stock_events.some(r => r.kind === "discard_reverse" && r.ref === e.id));
+  if (life.meals.some(m => m.consumption.some(c => c.product_id === preparation.output_id))) return true;
+  const reversed = new Set(life.stock_events.flatMap(e => e.kind === "discard_reverse" && e.ref ? [e.ref] : []));
+  return life.stock_events.some(e => e.product_id === preparation.output_id && e.kind === "discard" && !reversed.has(e.id));
 }
 function reverseProduction(life: Lifestyle, preparation: Cooking, now: Date, preserve: boolean) {
   const product = find(life.products, preparation.output_id);
