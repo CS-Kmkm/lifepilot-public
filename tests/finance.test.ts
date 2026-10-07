@@ -20,6 +20,35 @@ function fixture() {
 }
 
 describe("canonical finance ledger on SQL", () => {
+  it("caps linked confirmed refunds atomically across edits, confirmations, concurrent requests and restore", async () => {
+    const f = fixture(), original = await f.send("transaction.save", base);
+    const refund = (amount: number, confirmation = "confirmed", status = "paid") => ({ ...base, kind: "refund", refund_of: original.id, amount, allocations: [{ category: "other", amount }], confirmation, status });
+    const first = await f.send("transaction.save", refund(700));
+    const draft = await f.send("transaction.save", refund(600, "unconfirmed"));
+    await f.send("transaction.save", refund(600, "confirmed", "cancelled"));
+    let before = await f.snapshot();
+    for (const [kind, payload] of [
+      ["transaction.save", refund(501)], ["transaction.confirm", { id: draft.id }],
+      ["transaction.save", { ...base, id: original.id, amount: 699, allocations: [{ category: "other", amount: 699 }] }],
+      ["transaction.save", { ...refund(1201), id: first.id }],
+    ] as const) {
+      await expect(f.send(kind, payload)).rejects.toMatchObject({ code: "finance_reference" });
+      expect(await f.snapshot()).toEqual(before);
+    }
+    const revision = before.state.revision;
+    const outcomes = await Promise.allSettled([f.send("transaction.save", refund(300), revision), f.send("transaction.save", refund(300), revision)]);
+    expect(outcomes.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    await f.send("transaction.save", refund(200));
+    before = await f.snapshot();
+    await expect(f.send("transaction.save", refund(1))).rejects.toMatchObject({ code: "finance_reference" });
+    expect(await f.snapshot()).toEqual(before);
+    const bundle = await service.exportData(f.owner, now), bad = structuredClone(bundle);
+    const confirmed = bad.state.lifestyle.expenses.find(e => e.id === first.id)!;
+    confirmed.amount++; confirmed.allocations = [{ category: "other", amount: confirmed.amount }]; bad.manifest.sha256 = digest(bad.state);
+    await expect(service.restore(randomUUID(), bad, randomUUID(), 0, now)).rejects.toMatchObject({ code: "invalid_backup" });
+    await service.restore(randomUUID(), bundle, randomUUID(), 0, now);
+    await f.send("transaction.save", { ...refund(1300), refund_of: null });
+  }, 30000);
   it("detaches an independent cancelled expense without blocking unrelated meal corrections", async () => {
     const f = fixture();
     const expense = await f.send("transaction.save", base);
@@ -95,7 +124,7 @@ describe("canonical finance ledger on SQL", () => {
     await expect(f.send("meal.save", { ...meal, expense: { mode: "link", id: income.id } })).rejects.toMatchObject({ code: "meal_link" });
     const managed = await f.send("meal.save", { ...meal, expense: { mode: "save", title: base.title, date: base.date, amount: 600, category: "dining", store: "" } });
     const managedId = (await f.snapshot()).state.lifestyle.meals.find(m => m.id === managed.id)!.expense_id;
-    await f.send("transaction.save", { ...base, kind: "refund", refund_of: managedId });
+    await f.send("transaction.save", { ...base, kind: "refund", refund_of: managedId, amount: 600, allocations: [{ category: "dining", amount: 600 }] });
     const before = await f.snapshot();
     await expect(f.send("meal.delete", { id: managed.id })).rejects.toMatchObject({ code: "refund_dependency" });
     await expect(f.send("meal.revert", { id: managed.id })).rejects.toMatchObject({ code: "refund_dependency" });
