@@ -54,7 +54,7 @@ describe("separate payment obligations and net actual allocations on SQL", () =>
     await service.restore(f.owner, bundle, randomUUID(), (await f.snapshot()).state.revision, now);
     expect((await f.snapshot()).state.lifestyle.payment_plans![0].settlement).toBeUndefined();
   }, 30000);
-  it("requires reopening before a meal edit changes its settled plan, while unchanged resubmissions still save", async () => {
+  it("requires reopening before a meal edit or confirmation changes its settled plan, while unchanged resubmissions still save", async () => {
     const f = fixture(), payment = { mode: "save", title: "合成食事予定", date: actual.date, amount: 1000, category: "dining", store: "" };
     const m = await f.send("meal.save", { ...meal, expense: payment });
     const planId = (await f.snapshot()).state.lifestyle.meals.find(x => x.id === m.id)!.payment_plan_id!;
@@ -64,6 +64,10 @@ describe("separate payment obligations and net actual allocations on SQL", () =>
     const settled = await f.snapshot(), settlement = settled.state.lifestyle.payment_plans!.find(p => p.id === planId)!.settlement;
     for (const change of [{ title: "食事側で変更" }, { date: "2026-10-03" }, { amount: 990 }, { category: "convenience" }, { store: "合成別店" }]) {
       await expect(f.send("meal.save", { ...meal, id: m.id, expense: { ...payment, ...change } })).rejects.toMatchObject({ code: "payment_dependency" });
+      expect(await f.snapshot()).toEqual(settled);
+    }
+    for (const [kind, data] of [["meal.confirm", { id: m.id }], ["meal.save", { ...meal, id: m.id, status: "eaten", expense: payment }]] as const) {
+      await expect(f.send(kind, data)).rejects.toMatchObject({ code: "payment_dependency", message: "「合成食事予定」は手動精算済みです。既存実績へリンクするか、支出画面で予定を再開してから確定してください" });
       expect(await f.snapshot()).toEqual(settled);
     }
     await f.send("meal.save", { ...meal, id: m.id, title: "合成食事の訂正", expense: payment });

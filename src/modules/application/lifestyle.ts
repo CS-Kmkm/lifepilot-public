@@ -1,7 +1,7 @@
 import { normalizeMealPlanning, applyMealPlanning, guardMealPlanning, afterManualMealChange, validateMealPlanning, applyMealPlanningTombstones } from "./meal-planning";
 import { randomUUID } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
-import { emptyLifestyle, emptyNutritionTargets, isActiveProduct, productImpacts, type Cooking, type Lifestyle, type Meal, type Product, type StockEvent, type StockLevel } from "../../contracts/lifestyle";
+import { emptyLifestyle, emptyNutritionTargets, isActiveProduct, productImpacts, type Cooking, type Lifestyle, type Meal, type PaymentPlan, type Product, type StockEvent, type StockLevel } from "../../contracts/lifestyle";
 import { localDate } from "../rules";
 import type { ValidatedCommand } from "./commands";
 import { assertNoRefunds, financeTombstones, normalizeFinance, validateFinance } from "./finance";
@@ -54,6 +54,8 @@ function actualDate(date: string, state: AppState, now: Date) {
 function unlinkExpense(life: Lifestyle, expenseId: string) {
   for (const meal of life.meals) if (meal.expense_id === expenseId) { meal.expense_id = null; meal.version++; }
 }
+/** Unmatching is rejected while a plan is settled, so meal confirmation must point to reopening instead. */
+const settledMealPlan = (plan: PaymentPlan) => new DomainError("payment_dependency", `「${plan.title}」は手動精算済みです。既存実績へリンクするか、支出画面で予定を再開してから確定してください`, 409);
 function syncMealExpense(state: AppState, meal: Meal, now: Date, remove = false) {
   const life = state.lifestyle;
   const expense = life.expenses.find(e => e.id === meal.expense_id && e.meal_id === meal.id);
@@ -62,6 +64,7 @@ function syncMealExpense(state: AppState, meal: Meal, now: Date, remove = false)
     if (!remove && meal.status === "eaten" && plan) {
       if (plan.cancelled) throw new DomainError("payment_dependency", `「${plan.title}」は取り消した予定です。予定を再開するか食事の予定リンクを外してください`, 409);
       if (plan.legacy_zero) return;
+      if (plan.settlement) throw settledMealPlan(plan);
       if (paymentProgress(life, plan).paid !== 0) throw new DomainError("payment_dependency", `「${plan.title}」に既存の充当があります。既存実績へリンクするか先に充当を取り消してください`, 409);
       actualDate(plan.due_on, state, now);
       const entry = { id: randomUUID(), version: 1, date: plan.due_on, title: plan.title, amount: plan.amount, category: plan.category, store: plan.store, status: "paid" as const, shopping_id: null, meal_id: meal.id };
@@ -325,6 +328,7 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
           meal.payment_plan_id = plan.id; meal.expense_id = null;
         } else {
           const priorPlan = life.payment_plans!.find(p => p.id === meal.payment_plan_id);
+          if (priorPlan?.settlement && formerExpense?.meal_id !== meal.id) throw settledMealPlan(priorPlan);
           if (priorPlan?.legacy_zero && expenseFields.amount === 0 && !formerExpense) {
             // Preserve the old no-payment-needed fact, never synthesize a zero actual or match.
             syncMealExpense(state, meal, now);
