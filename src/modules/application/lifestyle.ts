@@ -135,12 +135,13 @@ function consume(life: Lifestyle, meal: Pick<Meal, "id" | "consumption">, direct
 }
 type PurchaseExpiryField = "expiry_before" | "expiry_uncertain_before" | "expiry_after" | "expiry_uncertain_after";
 /** Undo a purchase's expiry change only while the product still shows exactly what that purchase set and no later purchase remains; later edits, still-purchased later items and legacy events keep the current expiry. One step only: no chaining through earlier reverted purchases. */
-function revertPurchaseExpiry(life: Lifestyle, product: Product, ref: string) {
+function revertPurchaseExpiry(life: Lifestyle, product: Product, ref: string): boolean {
   const events = life.stock_events, at = events.findLastIndex(e => e.product_id === product.id && e.ref === ref && e.kind === "purchase"), purchase = events[at];
-  if (purchase?.expiry_before === undefined || purchase.expiry_uncertain_before === undefined || product.expiry !== purchase.expiry_after || (product.expiry_uncertain ?? product.expiry === null) !== purchase.expiry_uncertain_after) return;
+  if (purchase?.expiry_before === undefined || purchase.expiry_uncertain_before === undefined || product.expiry !== purchase.expiry_after || (product.expiry_uncertain ?? product.expiry === null) !== purchase.expiry_uncertain_after) return false;
   const purchased = new Set(life.shopping.filter(s => s.status === "purchased" && s.product_id === product.id).map(s => s.id));
-  for (let i = at + 1; i < events.length; i++) if (events[i].product_id === product.id && events[i].kind === "purchase" && purchased.has(events[i].ref!)) return;
+  for (let i = at + 1; i < events.length; i++) if (events[i].product_id === product.id && events[i].kind === "purchase" && purchased.has(events[i].ref!)) return false;
   product.expiry = purchase.expiry_before; product.expiry_uncertain = purchase.expiry_uncertain_before;
+  return true;
 }
 function stockDependency(product: Product) { return new DomainError("stock_dependency", `「${product.name}」は後から現在量を確認しています。「確認済み在庫を保って訂正」を選ぶと現在量を変えずに訂正できます`, 409); }
 function laterObservation(life: Lifestyle, product: Product, ref: string) {
@@ -673,6 +674,16 @@ export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>, 
   for (const meal of life.meals) if (meal.expense_id && !remainingExpenses.has(meal.expense_id)) { meal.expense_id = null; meal.version++; }
   financeTombstones(life, deleted);
   paymentTombstones(life, deleted);
+  // Purchases still active in the backup but removed by tombstones undo their expiry change as sequential reverts would,
+  // newest first, before their events go. An item whose newest movement is a reverse already had its expiry handled.
+  // Once a product's rollback stops (a later edit or a still-purchased item), its older purchases keep the current expiry.
+  const settledRefs = new Set<string>(), stoppedProducts = new Set<string>();
+  for (const event of life.stock_events.toReversed()) {
+    if (!event.ref || settledRefs.has(event.ref) || !removedRefs.has(event.ref) || removedProducts.has(event.product_id) || (event.kind !== "purchase" && event.kind !== "reverse")) continue;
+    settledRefs.add(event.ref);
+    const product = life.products.find(p => p.id === event.product_id);
+    if (event.kind === "purchase" && product && !stoppedProducts.has(product.id) && !revertPurchaseExpiry(life, product, event.ref)) stoppedProducts.add(product.id);
+  }
   // Correction-deletion retains ingredient arithmetic evidence. Meal/purchase
   // tombstones remove their effects; deleted prepared outputs remove all events.
   life.stock_events = life.stock_events.filter(e => !removedProducts.has(e.product_id) && (!e.ref || !removedRefs.has(e.ref) || removedCooking.has(e.ref)));
