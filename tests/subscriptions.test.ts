@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { ApplicationService } from "@/modules/application";
 import { EmbeddedPostgresStore } from "@/platform/database/store";
 import { digest, validateExport } from "@/modules/application/lifecycle";
-import { estimateCheckedReason, estimatedDates, estimateReason, nextCycleSuggestion, referenceAmount, shiftByMonths, subscriptionAttention, subscriptionBill, subscriptionTotals, type Subscription, type SubscriptionTerms } from "@/contracts/subscriptions";
+import { estimateCheckedReason, planCategory, paymentKinds, estimatedDates, estimateReason, nextCycleSuggestion, referenceAmount, shiftByMonths, subscriptionAttention, subscriptionBill, subscriptionTotals, type Subscription, type SubscriptionTerms } from "@/contracts/subscriptions";
 import { spending } from "@/contracts/lifestyle";
 import { searchDomains, searchRecords } from "@/contracts/review";
 
@@ -248,14 +248,18 @@ describe("recurring payments of other kinds", () => {
     state = (await f.snapshot()).state; s = state.lifestyle.subscriptions![0];
     expect(s.terms.amount).toBe(500); expect(state.lifestyle.payment_plans!.find(p => p.id === s.cycle.plan_id)).toMatchObject({ amount: 500, category: "other" });
   });
+  it("keeps the nine kinds of issue #58 and maps housing, utilities and water to the housing category", () => {
+    expect(Object.values(paymentKinds)).toEqual(["サブスク", "住居", "光熱", "水道", "通信", "保険", "税", "公的な支払", "その他"]);
+    expect((Object.keys(paymentKinds) as (keyof typeof paymentKinds)[]).filter(k => planCategory(k) === "housing")).toEqual(["housing", "utilities", "water"]);
+  });
   it("finds recurring payments in cross-domain search under 定期の支払 with their kind", async () => {
     const f = fixture(), id = await f.create({ ...terms, name: "合成家賃", kind: "housing", interval: "monthly", amount: 80000 });
-    await f.create({ ...terms, name: "合成水道", kind: "utilities", variable: true, interval: "bimonthly", amount: null });
+    await f.create({ ...terms, name: "合成水道", kind: "water", variable: true, interval: "bimonthly", amount: null });
     expect(searchDomains.subscription).toBe("定期の支払");
     const result = searchRecords((await f.snapshot()).state, { start: "2026-10-01", end: "2026-10-31", domains: ["subscription"], basis: "domain", include_undated: true, query: "合成" });
     expect(result.entries.map(e => [e.title, e.domain])).toEqual(expect.arrayContaining([["合成家賃", "subscription"], ["合成水道", "subscription"]]));
     expect(result.entries.find(e => e.id === id)!.facts).toEqual(expect.arrayContaining(["種類 住居"]));
-    expect(result.entries.find(e => e.title === "合成水道")!.facts.some(f => f.startsWith("種類 光熱・水道") && f.includes("額が変わる"))).toBe(true);
+    expect(result.entries.find(e => e.title === "合成水道")!.facts.some(f => f.startsWith("種類 水道") && f.includes("額が変わる"))).toBe(true);
   });
   it("normalizes subscriptions saved before kinds and variable amounts after verifying the original hash", async () => {
     const f = fixture(), id = await f.create(); await f.confirm(id);

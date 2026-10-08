@@ -7,7 +7,7 @@ export const subscriptionTermsSchema = z.object({
   amount: z.number().finite().min(0).max(1_000_000_000).nullable(), currency: z.string().regex(/^[A-Z]{3}$/), interval: z.enum(["unknown", "monthly", "bimonthly", "quarterly", "semiannual", "annual", "other"]),
   evidence: z.string().trim().max(1000), confirmed_on: dateOnly.nullable(),
   // Optional for data and backups saved before #58; normalization fills the defaults after hash verification.
-  kind: z.enum(["subscription", "housing", "utilities", "telecom", "insurance", "tax", "other"]).optional(), variable: z.boolean().optional(),
+  kind: z.enum(["subscription", "housing", "utilities", "water", "telecom", "insurance", "tax", "public", "other"]).optional(), variable: z.boolean().optional(),
 }).strict().refine(t => t.currency !== "JPY" || t.amount === null || Number.isInteger(t.amount), "JPY requires integer yen").refine(t => t.contract_state === "unknown" || !!t.confirmed_on && !!t.evidence, "Confirmed contract state requires evidence and date")
   .refine(t => t.confirmed_on === null || !!t.evidence, "Confirmation requires evidence");
 const cycleSchema = z.object({ id: uuid, plan_id: uuid.nullable(), confirmed: z.boolean(), cancelled: z.boolean(), evidence: z.string().trim().max(1000), confirmed_on: dateOnly.nullable() }).strict();

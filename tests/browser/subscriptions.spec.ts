@@ -139,14 +139,14 @@ test("variable utility bill: kind and variable flag, amount entered from the sta
   const expenseIds = new Set<string>(initial.state.lifestyle.expenses.map((e: { id: string }) => e.id));
   await page.getByRole("button", { name: "定期の支払を追加", exact: true }).click();
   await page.getByLabel("名前（サービス・契約先）", { exact: true }).fill(name);
-  await page.getByRole("combobox", { name: "種類", exact: true }).selectOption("utilities");
+  await page.getByRole("combobox", { name: "種類", exact: true }).selectOption("water");
   await page.getByRole("combobox", { name: "請求間隔", exact: true }).selectOption("bimonthly");
   await page.getByRole("checkbox", { name: /金額が毎回変わる/ }).check();
   await page.getByLabel("次回請求日（空欄は不明）").fill(today);
   await page.getByRole("button", { name: "条件と影響を確認", exact: true }).click();
   await page.getByRole("button", { name: "確認して条件を保存", exact: true }).click();
   const row = page.locator("article.lp-subscription").filter({ has: page.getByRole("heading", { name, exact: true }) });
-  await expect(row).toContainText("光熱・水道"); await expect(row).toContainText("額が変わる"); await expect(row).toContainText("隔月");
+  await expect(row).toContainText("水道"); await expect(row).toContainText("額が変わる"); await expect(row).toContainText("隔月");
   await row.getByRole("button", { name: "次回請求を確認", exact: true }).click();
   await page.getByLabel("次回請求の確認根拠", { exact: true }).fill("合成検針票");
   await page.getByLabel("明細の請求額（空欄は不明・予定化しません）", { exact: true }).fill("7420");

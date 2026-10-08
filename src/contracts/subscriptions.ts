@@ -3,7 +3,7 @@ import { paymentProgress } from "./payments";
 
 export const contractStates = { unknown: "不明", trial: "試用中", active: "契約中", cancellation_requested: "解約申出済み", ending: "終了予定を確認済み", ended: "終了を確認済み" } as const;
 export const managementStates = { active: "管理中", paused: "管理休止", retired: "管理終了" } as const;
-export const paymentKinds = { subscription: "サブスク", housing: "住居", utilities: "光熱・水道", telecom: "通信", insurance: "保険", tax: "税・公的", other: "その他" } as const;
+export const paymentKinds = { subscription: "サブスク", housing: "住居", utilities: "光熱", water: "水道", telecom: "通信", insurance: "保険", tax: "税", public: "公的な支払", other: "その他" } as const;
 export const billingIntervals = { unknown: "不明", monthly: "毎月", bimonthly: "隔月", quarterly: "3か月ごと", semiannual: "半年ごと", annual: "毎年", other: "その他" } as const;
 const intervalMonths: Partial<Record<keyof typeof billingIntervals, number>> = { monthly: 1, bimonthly: 2, quarterly: 3, semiannual: 6, annual: 12 };
 export interface SubscriptionTerms {
@@ -17,7 +17,7 @@ export interface SubscriptionTerms {
 /** Omitted fields keep the existing record's values, so an older client cannot silently reset them. */
 export const withTermDefaults = (t: SubscriptionTerms, existing?: SubscriptionTerms): SubscriptionTerms => ({ ...t, kind: t.kind ?? existing?.kind ?? "subscription", variable: t.variable ?? existing?.variable ?? false });
 /** Rent and utilities belong to the housing expense category; other kinds have no matching category. */
-export const planCategory = (kind: SubscriptionTerms["kind"]) => kind === "housing" || kind === "utilities" ? "housing" as const : "other" as const;
+export const planCategory = (kind: SubscriptionTerms["kind"]) => kind === "housing" || kind === "utilities" || kind === "water" ? "housing" as const : "other" as const;
 export interface SubscriptionEvent { id: string; at: string; kind: "save" | "bill_confirm" | "bill_cancel" | "prepare" | "task_unlink"; reason: string; terms: SubscriptionTerms; }
 export interface Subscription {
   id: string; version: number; terms: SubscriptionTerms;
