@@ -43,6 +43,11 @@ export function unresolvedCycles(s: Subscription) {
 }
 /** Whether the current cycle has an unresolved billing decision (this does not block advancing). */
 export const needsBillDecision = (s: Subscription) => unresolvedCycles(s).some(row => row.current);
+/** The existence of a JPY bill was confirmed but its amount has not been determined. */
+export function amountPending(s: Subscription) {
+  return s.cycle.confirmed && !s.cycle.cancelled && !s.cycle.plan_id &&
+    s.terms.currency === "JPY" && s.terms.amount === null && !!s.terms.billing_on;
+}
 /** Shift a date by whole months, clamping to month end without drifting below the anchor day. */
 export function shiftByMonths(date: string, months: number, anchorDay = day(date)) {
   const total = Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1 + months, year = Math.floor(total / 12), month = total % 12 + 1;
