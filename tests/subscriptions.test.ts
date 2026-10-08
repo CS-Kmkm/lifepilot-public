@@ -187,9 +187,10 @@ describe("subscription planning helpers", () => {
       base({ name: "D", interval: "monthly", amount: 500, contract_state: "ended", billing_on: "2026-10-01" }),
       base({ name: "E", interval: "other", amount: 300, billing_on: null, notice_on: "2026-10-09", contract_state: "cancellation_requested" }),
     ] } as Parameters<typeof subscriptionTotals>[0];
-    expect(subscriptionAttention(life, [], "2026-10-07").map(i => [i.name, i.kind])).toEqual([["A", "confirm"], ["B", "confirm"], ["B", "notice"]]);
+    // An ended contract's unconfirmed final bill is still an unresolved obligation.
+    expect(subscriptionAttention(life, [], "2026-10-07").map(i => [i.name, i.kind])).toEqual([["D", "confirm"], ["A", "confirm"], ["B", "confirm"], ["B", "notice"]]);
     life.subscriptions![0].cycle.confirmed = true; life.subscriptions![1].cycle.cancelled = true;
-    expect(subscriptionAttention(life, [], "2026-10-07").map(i => [i.name, i.kind])).toEqual([["A", "advance"], ["B", "notice"]]);
+    expect(subscriptionAttention(life, [], "2026-10-07").map(i => [i.name, i.kind])).toEqual([["D", "confirm"], ["A", "advance"], ["B", "notice"]]);
     // A passed deadline stays listed separately until a request/end is recorded; it never ends the contract by itself.
     life.subscriptions![1].terms.notice_on = "2026-10-05";
     const overdue = subscriptionAttention(life, [], "2026-10-08").find(i => i.name === "B")!;
