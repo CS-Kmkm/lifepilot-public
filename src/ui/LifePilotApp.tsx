@@ -17,7 +17,7 @@ type Pending = { path: string; body: unknown; success: (result: CommandResult) =
 const ModalContext = createContext<{ disabled: boolean; error: ReactNode }>({ disabled: false, error: null });
 const pages: { id: Page; label: string; icon: string }[] = [
   { id: "today", label: "今日", icon: "sun" }, { id: "inbox", label: "Inbox", icon: "inbox" },
-  { id: "subscriptions", label: "サブスク", icon: "repeat" },
+  { id: "subscriptions", label: "定期の支払", icon: "repeat" },
   { id: "procedures", label: "手続き", icon: "list" },
   { id: "tasks", label: "タスク", icon: "list" }, { id: "routines", label: "ルーティン", icon: "repeat" },
   { id: "planning", label: "時間の使い方", icon: "clock" }, { id: "reflection", label: "振り返り", icon: "leaf" },

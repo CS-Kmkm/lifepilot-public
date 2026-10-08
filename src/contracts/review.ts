@@ -1,4 +1,4 @@
-import { contractStates, managementStates, subscriptionBill } from "./subscriptions";
+import { contractStates, managementStates, paymentKinds, subscriptionBill } from "./subscriptions";
 import type { AppSnapshot, JournalEntry, Task } from "./domain";
 import { nutritionRange, summarizeNutrition, validNutritionAnchor } from "./nutrition";
 import { localDate } from "../modules/rules/time";
@@ -6,7 +6,7 @@ import { isActiveProduct, isActual, needsStockCheck, paymentIndex, spending, sto
 import { paymentProgress } from "./payments";
 
 type ReviewState = AppSnapshot["state"];
-export const searchDomains = { subscription: "サブスク", inbox: "メモ", task: "タスク", availability: "時間・予定", meal: "食事", stock: "在庫", shopping: "買い物", expense: "支出", cooking: "調理", procedure: "手続き" } as const;
+export const searchDomains = { subscription: "定期の支払", inbox: "メモ", task: "タスク", availability: "時間・予定", meal: "食事", stock: "在庫", shopping: "買い物", expense: "支出", cooking: "調理", procedure: "手続き" } as const;
 export type SearchDomain = keyof typeof searchDomains;
 export const dateBases = { domain: "領域の基準日", actual: "実績日", planned: "予定日", recorded: "記録・確認日", deadline: "期限日" } as const;
 export type DateBasis = keyof typeof dateBases;
@@ -107,7 +107,7 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
     // Like procedures: list rows keep the latest 20 events, but a keyword still matches the whole history.
     const historyMatches = !!query && !reference && s.events.some(e => historyFact(e).toLocaleLowerCase("ja-JP").includes(query));
     const day = filter.basis === "deadline" ? t.notice_on : filter.basis === "recorded" ? t.confirmed_on : filter.basis === "domain" || filter.basis === "planned" ? t.billing_on : null;
-    add({ domain: "subscription", id: s.id, title: t.name, date: day, date_basis: filter.basis === "deadline" ? "解約申出期限" : filter.basis === "recorded" ? "条件の本人確認日" : filter.basis === "actual" ? "支払実績は支出の記録で確認" : "次回請求日", state: `${contractStates[t.contract_state]}・${managementStates[t.management_state]}`, source: t.evidence || "未確認", facts: [`料金 ${t.amount ?? "不明"} ${t.currency}`, `請求 ${bill.state}`, `更新 ${t.renewal_on ?? "不明"}`, `終了 ${t.ends_on ?? "不明"}`, ...(!reference && s.events.length > 20 ? ["条件履歴は最新20件を表示。全履歴は詳細で確認できます。"] : []), ...(reference ? s.events : s.events.slice(-20)).map(historyFact)], links: [...link("expense", s.cycle.plan_id, "次回支払予定"), ...link("task", s.preparation_task_id, "解約準備")] }, s.version, historyMatches);
+    add({ domain: "subscription", id: s.id, title: t.name, date: day, date_basis: filter.basis === "deadline" ? "解約申出期限" : filter.basis === "recorded" ? "条件の本人確認日" : filter.basis === "actual" ? "支払実績は支出の記録で確認" : "次回請求日", state: `${contractStates[t.contract_state]}・${managementStates[t.management_state]}`, source: t.evidence || "未確認", facts: [`種類 ${paymentKinds[t.kind ?? "subscription"]}${t.variable ? "（額が変わる）" : ""}`, `料金 ${t.amount ?? "不明"} ${t.currency}`, `請求 ${bill.state}`, `更新 ${t.renewal_on ?? "不明"}`, `終了 ${t.ends_on ?? "不明"}`, ...(!reference && s.events.length > 20 ? ["条件履歴は最新20件を表示。全履歴は詳細で確認できます。"] : []), ...(reference ? s.events : s.events.slice(-20)).map(historyFact)], links: [...link("expense", s.cycle.plan_id, "次回支払予定"), ...link("task", s.preparation_task_id, "解約準備")] }, s.version, historyMatches);
   }
   if (filter.domains.includes("inbox")) for (const i of inbox) {
     const basis = filter.basis === "actual" ? "観測日" : filter.basis === "domain" || filter.basis === "recorded" ? "保存日" : "該当する日付なし";
