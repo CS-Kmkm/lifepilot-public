@@ -9,7 +9,9 @@ test("Japanese subscription creation, confirmation, preparation, corrections and
   const nav = page.getByRole("navigation", { name: "メインメニュー", exact: true });
   await nav.getByRole("button", { name: "サブスク", exact: true }).click();
   const snapshot = async () => (await page.request.get("/api/state")).json();
-  const today = (await snapshot()).today.date, name = `合成サブスク ${randomUUID().slice(0, 8)}`;
+  const initial = await snapshot(), today = initial.today.date, name = `合成サブスク ${randomUUID().slice(0, 8)}`;
+  // Specs share one owner's storage; check that these subscription steps add no actual, not that none exist.
+  const expenseIds = new Set<string>(initial.state.lifestyle.expenses.map((e: { id: string }) => e.id));
   await page.getByRole("button", { name: "サブスクを追加", exact: true }).click();
   await page.getByLabel("サービス名", { exact: true }).fill(name);
   await page.getByRole("combobox", { name: "契約状態", exact: true }).selectOption("trial");
@@ -32,7 +34,7 @@ test("Japanese subscription creation, confirmation, preparation, corrections and
   await row.getByRole("button", { name: "解約準備タスクを作る", exact: true }).click();
   await expect(row).toContainText("準備中・タスク画面で管理");
   let state = (await snapshot()).state, s = state.lifestyle.subscriptions.find((s: { terms: { name: string } }) => s.terms.name === name);
-  expect(state.lifestyle.expenses).toHaveLength(0);
+  expect(state.lifestyle.expenses.filter((e: { id: string }) => !expenseIds.has(e.id))).toEqual([]);
   const task = state.tasks.find((t: { id: string }) => t.id === s.preparation_task_id);
   const send = async (kind: string, payload: object, expected_version?: number) => page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind, payload, expected_version: expected_version ?? (await snapshot()).state.revision, operation_key: randomUUID() } });
   expect((await send("task.complete", { id: task.id }, task.version)).ok()).toBeTruthy();
@@ -49,6 +51,7 @@ test("Japanese subscription creation, confirmation, preparation, corrections and
   await row.getByRole("button", { name: "請求を取消", exact: true }).click(); await page.getByLabel("請求取消の理由", { exact: true }).fill("合成誤請求"); await page.getByRole("button", { name: "確認して請求を取消", exact: true }).click(); await expect(row).toContainText("請求予定取消");
   await row.getByRole("button", { name: "条件を訂正", exact: true }).click(); await page.getByLabel("通貨", { exact: true }).fill("USD"); await page.getByLabel("次回1請求の料金（空欄は不明）").fill(""); await page.getByLabel("保存・訂正理由", { exact: true }).fill("合成参照訂正"); await page.getByRole("button", { name: "条件と影響を確認", exact: true }).click(); await page.getByRole("button", { name: "確認して条件を保存", exact: true }).click();
   await expect(row).toContainText("料金不明（USD）"); state = (await snapshot()).state; expect(state.lifestyle.subscriptions.find((v: { id: string }) => v.id === s.id).cycle.id).toBe(cycle);
+  expect(state.lifestyle.expenses.filter((e: { id: string }) => !expenseIds.has(e.id))).toEqual([]);
   await row.getByRole("button", { name: "条件を訂正", exact: true }).click();
   await page.getByLabel("サービス名", { exact: true }).fill("保存しない古い入力");
   await page.getByLabel("すぐメモ（分類不要）", { exact: true }).fill("合成版更新");
