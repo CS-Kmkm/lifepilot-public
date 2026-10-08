@@ -1,3 +1,4 @@
+import { applySubscription, syncHistoricalSubscriptionPlan, guardSubscriptionPlan, normalizeSubscriptions, subscriptionTombstones, validateSubscriptions } from "./subscriptions";
 import { normalizeMealPlanning, applyMealPlanning, guardMealPlanning, afterManualMealChange, validateMealPlanning, applyMealPlanningTombstones } from "./meal-planning";
 import { randomUUID } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
@@ -15,6 +16,7 @@ export function ensureLifestyle(state: AppState) {
   normalizeInventory(state.lifestyle);
   normalizeFinance(state.lifestyle);
   normalizePayments(state.lifestyle);
+  normalizeSubscriptions(state.lifestyle);
   state.lifestyle_revision ??= state.revision;
   state.data_reset_revision ??= state.revision;
   return state.lifestyle;
@@ -32,7 +34,7 @@ export function normalizeInventory(life: Lifestyle) {
   life.cooking ??= [];
   for (const p of life.products) { p.kind ??= "ingredient"; p.quantity_level ??= "unknown"; p.expiry_uncertain = p.expiry === null || (p.expiry_uncertain ?? false); p.usage_state ??= "active"; }
 }
-export const isLifestyleCommand = (kind: string) => /^(meal|product|expense|shopping|budget|nutrition|account|transaction|payment|cooking)\./.test(kind);
+export const isLifestyleCommand = (kind: string) => /^(meal|product|expense|shopping|budget|nutrition|account|transaction|payment|cooking|subscription)\./.test(kind);
 const round = (n: number) => Math.round(n * 1000) / 1000;
 function find<T extends { id: string }>(list: T[], id: string): T {
   const item = list.find(i => i.id === id);
@@ -184,6 +186,9 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
   if (command.expected_version === undefined || command.expected_version > state.revision
     || command.expected_version < state.data_reset_revision! || (!creates && command.expected_version < state.lifestyle_revision!))
     throw new DomainError("version_conflict", "最新の記録を取得し、変更を確認してください", 409);
+  const subscription = applySubscription(state, command, now);
+  if (subscription) return subscription;
+  guardSubscriptionPlan(life, command);
   const planning = applyMealPlanning(state, command, now, cmd => applyLifestyle(state, cmd, now, true)!);
   if (planning) return planning;
   guardMealPlanning(life, command);
@@ -518,7 +523,8 @@ export function applyLifestyle(state: AppState, command: ValidatedCommand, now: 
     case "nutrition.targets.save": life.nutrition_targets = command.payload; break;
   }
   if (!internal) { afterManualMealChange(life, state.deleted_ids); validateMealPlanning(life); }
-  normalizeFinance(life); validatePayments(life); validateFinance(life);
+  syncHistoricalSubscriptionPlan(life, command, now);
+  normalizeFinance(life); validateSubscriptions(life); validatePayments(life); validateFinance(life);
   return result;
 }
 
@@ -527,6 +533,7 @@ export function validateLifestyle(life: Lifestyle) {
   validateMealPlanning(life);
   validateFinance(life, true);
   validatePayments(life, true);
+  validateSubscriptions(life, true);
   const fail = () => { throw new DomainError("invalid_backup", "食事・在庫・支出の関連または数量が不正です"); };
   const cooking = life.cooking ?? [];
   const ids = [...life.meals, ...life.products, ...life.expenses, ...life.shopping, ...life.stock_events, ...(life.accounts ?? []), ...(life.payment_plans ?? []), ...(life.payment_matches ?? []), ...cooking].map(i => i.id);
@@ -674,6 +681,7 @@ export function applyLifestyleTombstones(life: Lifestyle, deleted: Set<string>, 
   for (const meal of life.meals) if (meal.expense_id && !remainingExpenses.has(meal.expense_id)) { meal.expense_id = null; meal.version++; }
   financeTombstones(life, deleted);
   paymentTombstones(life, deleted);
+  subscriptionTombstones(life, deleted, now);
   // Purchases still active in the backup but removed by tombstones undo their expiry change as sequential reverts would,
   // newest first, before their events go. An item whose newest movement is a reverse already had its expiry handled.
   // Once a product's rollback stops (a later edit or a still-purchased item), its older purchases keep the current expiry.
