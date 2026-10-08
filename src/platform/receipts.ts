@@ -1,0 +1,77 @@
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { DomainError, type AppState } from "../contracts/domain";
+import type { StateStore } from "../contracts/ports";
+import { emptyReceiptDraft, receiptOriginalSchema, receiptDraftSchema, receiptHistory, receiptSummary } from "../contracts/receipts";
+import { receiptImageBytes, validateReceipts, validateReceiptStorage } from "../modules/application/receipts";
+import { ensureLifestyle } from "../modules/application/lifestyle";
+import { uuid, version } from "../modules/application/validation";
+import { createReceiptAnalyzer, type ReceiptAnalyzer } from "./receipt-providers";
+
+const uploadSchema = z.object({ operation_key: uuid, expected_revision: version, original: receiptOriginalSchema.omit({ sha256: true }) }).strict();
+const analyzeSchema = z.object({ id: uuid, receipt_version: version, provider: z.enum(["ollama", "codex"]), external_consent: z.boolean() }).strict();
+function parsed<T>(schema: z.ZodType<T>, value: unknown): T { const result = schema.safeParse(value); if (!result.success) throw new DomainError("invalid_input", "レシートの入力を確認してください。"); return result.data; }
+export class ReceiptService {
+  constructor(private readonly store: StateStore, private readonly analyzer = createReceiptAnalyzer) {}
+  async upload(owner: string, value: unknown, now: Date) {
+    const input = parsed(uploadSchema, value);
+    const original = { ...input.original, sha256: createHash("sha256").update(Buffer.from(input.original.base64, "base64")).digest("hex") };
+    receiptImageBytes(original);
+    return this.store.transact(owner, state => {
+      ensureLifestyle(state); state.receipts ??= [];
+      if (input.expected_revision < state.data_reset_revision! || input.expected_revision > state.revision || state.deleted_ids.includes(input.operation_key))
+        throw new DomainError("version_conflict", "復元・削除後の最新の内容を取得してください。", 409);
+      const sameKey = state.receipts.find(r => r.id === input.operation_key);
+      if (sameKey && sameKey.original.sha256 !== original.sha256) throw new DomainError("idempotency_conflict", "同じ操作キーで違う画像は保存できません。", 409);
+      const existing = state.receipts.find(r => r.original.sha256 === original.sha256);
+      if (existing) return { receipt: receiptSummary(existing), duplicate: true, revision: state.revision };
+      const domainCollections = [state.inbox, state.tasks, state.routines, state.procedures ?? [], state.calendar_blocks, state.proposals, state.reflections];
+      const lifestyleCollections = Object.values(state.lifestyle).filter(Array.isArray) as { id?: string }[][];
+      if ([...domainCollections, ...lifestyleCollections].some(items => items.some(e => e.id === input.operation_key))) throw new DomainError("idempotency_conflict", "操作キーを再作成してください。", 409);
+      const receipt = { id: input.operation_key, version: 1, original, created_at: now.toISOString(), status: "draft" as const, draft: emptyReceiptDraft(), extracted: null, attempts: 0, error: null, job: null, expense_ids: [], history: [] };
+      state.receipts.push(receipt); validateReceipts(state); state.revision++;
+      return { receipt: receiptSummary(receipt), duplicate: false, revision: state.revision };
+    });
+  }
+  async analyze(owner: string, value: unknown, now: Date) {
+    const input = parsed(analyzeSchema, value);
+    if (input.provider === "codex" && !input.external_consent) throw new DomainError("receipt_consent", "画像をOpenAIへ送信することを確認してください。");
+    const analyzer: ReceiptAnalyzer = this.analyzer(input.provider);
+    const jobId = randomUUID();
+    const claim = await this.store.transact(owner, state => {
+      ensureLifestyle(state);
+      const receipt = state.receipts?.find(r => r.id === input.id);
+      if (!receipt) throw new DomainError("not_found", "レシートが見つかりません。", 404);
+      if (receipt.version !== input.receipt_version) throw new DomainError("version_conflict", "最新のレシートを取得してください。", 409);
+      if (receipt.status === "recorded") throw new DomainError("receipt_recorded", "登録済みです。", 409);
+      if (receipt.job && now.valueOf() - Date.parse(receipt.job.started_at) < 150_000) throw new DomainError("receipt_processing", "解析中です。最新の状態を取得するか、手入力で下書きを保存してください。", 409);
+      if (receipt.attempts >= 3) throw new DomainError("receipt_attempts", "この画像の解析は3回までです。手入力で記録できます。", 429);
+      receipt.job = { id: jobId, started_at: now.toISOString(), provider: analyzer.provider, model: analyzer.model };
+      receipt.status = "processing"; receipt.error = null; receipt.attempts++; receipt.version++; state.revision++;
+      return { original: structuredClone(receipt.original), reset: state.data_reset_revision };
+    });
+    let draft = null, error: string | null = null;
+    try { draft = receiptDraftSchema.parse(await analyzer.extract(claim.original)); }
+    catch (cause) { error = cause instanceof DomainError ? cause.message : "解析できませんでした。接続・利用枠を確認して再試行するか、手入力で記録できます。"; }
+    return this.store.transact(owner, state => {
+      const receipt = state.receipts?.find(r => r.id === input.id);
+      if (!receipt || receipt.job?.id !== jobId || state.data_reset_revision !== claim.reset)
+        return { discarded: true, message: "編集・削除・復元後のため、古い解析結果は反映していません。" };
+      if (draft) {
+        const next = { ...receipt };
+        receiptHistory(next, "analyzed", new Date());
+        next.extracted = structuredClone(draft); next.draft = draft;
+        try { validateReceiptStorage(state.receipts!.map(r => r.id === next.id ? next : r)); Object.assign(receipt, next); }
+        catch (cause) { if (!(cause instanceof DomainError)) throw cause; error = cause.message; }
+      }
+      receipt.job = null; receipt.error = error; receipt.status = error ? "failed" : "draft"; receipt.version++; state.revision++;
+      return { discarded: false, receipt: receiptSummary(receipt), revision: state.revision };
+    });
+  }
+  async original(owner: string, id: string) {
+    if (!uuid.safeParse(id).success) throw new DomainError("not_found", "画像が見つかりません。", 404);
+    const state: AppState = await this.store.read(owner), receipt = state.receipts?.find(r => r.id === id);
+    if (!receipt) throw new DomainError("not_found", "画像が見つかりません。", 404);
+    return { bytes: receiptImageBytes(receipt.original), mime: receipt.original.mime };
+  }
+}

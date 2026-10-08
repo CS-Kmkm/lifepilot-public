@@ -1,5 +1,7 @@
 import { normalizeSubscriptions, subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
 import { emptyLifestyle } from "../../contracts/lifestyle";
+import { receiptSchema } from "../../contracts/receipts";
+import { validateReceipts } from "./receipts";
 import { emptyWorkSchedule } from "../../contracts/workdays";
 import { ensureDependencies, validateDependencies } from "../../contracts/dependencies";
 import { procedureSchema, taskIds } from "./dependency-schema";
@@ -50,7 +52,7 @@ const placement = z.object({ task_id: uuid, start: instant, end: instant, prepar
 const journal = z.object({ id: uuid, kind: z.string().max(100), at: instant, refs: z.array(z.string().max(250)).max(10000),
   before: z.record(z.string(), z.union([inboxSchema, taskSchema, routineSchema, procedureSchema, z.null()])),
   after_versions: z.record(z.string(), version), undone: z.boolean() }).strict();
-const stateSchema = z.object({ work_schedule: workSchedule.optional(), lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
+const stateSchema = z.object({ receipts: z.array(receiptSchema).max(200).optional(), work_schedule: workSchedule.optional(), lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
   tasks: z.array(taskSchema).max(100000), routines: z.array(routineSchema).max(10000), procedures: z.array(procedureSchema).max(100000).optional(), weekly_template: weeklyTemplate,
   day_overrides: z.array(dayOverride).max(3660), calendar_blocks: z.array(calendarBlock).max(10000),
   proposals: z.array(z.object({ id: uuid, input_revision: version, expires_at: instant, placements: z.array(placement).max(10000),
@@ -87,6 +89,7 @@ export function portableState(state: AppState): ExportBundle["state"] {
   // An export is disabled for external sends and requires explicit reconfiguration after import.
   portable.notification_settings.enabled = false;
   portable.notification_settings.channel = "local_preview";
+  portable.receipts = (portable.receipts ?? []).filter(r => !deleted.has(r.id)).map(r => ({ ...r, job: null, status: r.status === "processing" ? "failed" : r.status, error: r.status === "processing" ? "解析中に出力しました。再試行または手入力を選んでください。" : r.error }));
   return portable;
 }
 export function makeExport(state: AppState, now: Date): ExportBundle {
@@ -112,6 +115,7 @@ export function validateExport(value: unknown): ExportBundle {
   normalizeSubscriptions(state.lifestyle);
   validateSubscriptionTasks(state, true);
   validateLifestyle(state.lifestyle);
+  validateReceipts(state);
   for (const collection of [state.inbox, state.tasks, state.routines, state.procedures, state.proposals, state.journal, state.reflections, state.calendar_blocks, state.notification_deliveries]) {
     if (new Set(collection.map((item) => item.id)).size !== collection.length) throw new DomainError("invalid_backup", "バックアップのIDが重複しています");
   }
@@ -119,7 +123,7 @@ export function validateExport(value: unknown): ExportBundle {
   const life = state.lifestyle;
   const lifestyleIds = ([life.meals, life.products, life.stock_events, life.expenses, life.shopping, life.cooking, life.accounts, life.meal_templates, life.meal_tradeoffs,
     life.replenishment_rules, life.meal_proposals, life.meal_preparations, life.payment_plans, life.payment_matches, life.subscriptions, (life.subscriptions ?? []).flatMap(s => [{ id: s.cycle.id }, ...s.events, ...s.previous_cycles.map(c => ({ id: c.cycle.id }))])] as ({ id: string }[] | null | undefined)[]).flatMap((items) => (items ?? []).map((item) => item.id));
-  const entityIds = [...state.inbox, ...state.tasks, ...state.routines, ...state.procedures].map((item) => item.id).concat(lifestyleIds);
+  const entityIds = [...state.inbox, ...state.tasks, ...state.routines, ...state.procedures, ...(state.receipts ?? [])].map((item) => item.id).concat(lifestyleIds);
   if (new Set(entityIds).size !== entityIds.length) throw new DomainError("invalid_backup", "異なる項目でIDが重複しています");
   if (new Set(state.day_overrides.map((item) => item.date)).size !== state.day_overrides.length) throw new DomainError("invalid_backup", "日別設定が重複しています");
   const inboxById = new Map(state.inbox.map((item) => [item.id, item]));

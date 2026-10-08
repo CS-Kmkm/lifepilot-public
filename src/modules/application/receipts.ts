@@ -1,0 +1,109 @@
+import { createHash } from "node:crypto";
+import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
+import { MAX_RECEIPT_BYTES, MAX_RECEIPT_STORAGE, MAX_RECEIPT_JSON_BYTES, duplicateExpenses, receiptAllocations, receiptAmounts, receiptHistory, type Receipt } from "../../contracts/receipts";
+import { validateCommand, type ValidatedCommand } from "./commands";
+import { applyLifestyle, ensureLifestyle } from "./lifestyle";
+import { localDate } from "../rules";
+
+export function receiptImageBytes(original: Receipt["original"]): Buffer {
+  const bytes = Buffer.from(original.base64, "base64");
+  const mime = bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? "image/jpeg"
+    : bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? "image/png"
+    : bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP" ? "image/webp" : null;
+  if (!bytes.length || bytes.length > MAX_RECEIPT_BYTES || bytes.toString("base64") !== original.base64 || mime !== original.mime || createHash("sha256").update(bytes).digest("hex") !== original.sha256)
+    throw new DomainError("invalid_image", "JPEG・PNG・WebPの画像（3MiB以内）を選んでください。画像の形式またはハッシュが不正です。");
+  return bytes;
+}
+export function validateReceipts(state: Pick<AppState, "receipts" | "lifestyle">) {
+  const receipts = state.receipts ?? [];
+  if (receipts.length > 200) throw new DomainError("receipt_storage", "レシートの保管上限200件を超えています。出力済みの不要な原本を削除してください。");
+  if (new Set(receipts.map(r => r.id)).size !== receipts.length || new Set(receipts.map(r => r.original.sha256)).size !== receipts.length)
+    throw new DomainError("invalid_backup", "レシートが重複しています。");
+  let bytes = 0;
+  for (const r of receipts) {
+    bytes += receiptImageBytes(r.original).length;
+    if ((r.status === "processing") !== (r.job !== null) || r.status !== "recorded" && r.expense_ids.length || new Set(r.expense_ids).size !== r.expense_ids.length)
+      throw new DomainError("invalid_backup", "レシートの状態が不正です。");
+    // IDs of subsequently deleted transactions are historical references, never recreated facts.
+  }
+  if (bytes > MAX_RECEIPT_STORAGE) throw new DomainError("receipt_storage", "レシート画像の保管上限32MiBを超えています。出力済みの不要な原本を削除してください。");
+  validateReceiptStorage(receipts);
+}
+export function validateReceiptStorage(receipts: Receipt[]) {
+  if (Buffer.byteLength(JSON.stringify(receipts), "utf8") > MAX_RECEIPT_JSON_BYTES)
+    throw new DomainError("receipt_storage", "レシートの画像・明細・履歴の保管上限を超えています。出力済みの不要な原本を削除してください。");
+}
+export function restoreReceipts(state: AppState, deleted: Set<string>, now: Date) {
+  state.receipts = (state.receipts ?? []).filter(r => !deleted.has(r.id));
+  for (const r of state.receipts) {
+    r.job = null;
+    if (r.status === "processing") { r.status = "failed"; r.error = "復元により解析を停止しました。"; }
+    r.version++; receiptHistory(r, "restored", now);
+  }
+}
+export function applyReceipt(state: AppState, command: ValidatedCommand, now: Date): CommandResult | null {
+  if (command.kind !== "receipt.edit" && command.kind !== "receipt.delete" && command.kind !== "receipt.confirm") return null;
+  const life = ensureLifestyle(state), p = command.payload;
+  if (command.expected_version < state.data_reset_revision! || command.expected_version > state.revision)
+    throw new DomainError("version_conflict", "復元後の最新の内容を取得してください。", 409);
+  const receipt = state.receipts?.find(r => r.id === p.id);
+  if (!receipt) throw new DomainError("not_found", "レシートが見つかりません。", 404);
+  if (receipt.version !== p.receipt_version) throw new DomainError("version_conflict", "レシートが更新されています。最新の内容を確認してください。", 409);
+  if (command.kind === "receipt.delete") {
+    state.receipts = state.receipts!.filter(r => r.id !== receipt.id);
+    state.deleted_ids.push(receipt.id);
+    return { id: receipt.id, revision: state.revision, message: "原本と解析候補・履歴を削除しました。登録済みの支出・購入は残っています。" };
+  }
+  if (receipt.status === "recorded") throw new DomainError("receipt_recorded", "登録済みです。金額の訂正は支出、購入の取消は在庫・買い物で行ってください。", 409);
+  if (command.kind === "receipt.edit") {
+    receiptHistory(receipt, "edited", now); receipt.draft = structuredClone(command.payload.draft);
+    receipt.job = null; receipt.status = "draft"; receipt.error = null; receipt.version++;
+    validateReceiptStorage(state.receipts!);
+    return { id: receipt.id, revision: state.revision, message: "下書きを保存しました。解析中の場合は結果の反映を停止しました。" };
+  }
+  const confirm = command.payload, draft = confirm.draft;
+  if (command.expected_version < state.lifestyle_revision!) throw new DomainError("version_conflict", "支出・在庫が更新されています。最新の内容を確認してください。", 409);
+  if (!draft.date || draft.date > localDate(now, state.timezone) || !draft.total || !draft.store.trim())
+    throw new DomainError("receipt_required", "購入日（今日以前）・店名・総額（1円以上）を確認してください。");
+  if (confirm.use_details && !receiptAmounts(draft)) throw new DomainError("receipt_amounts", "内訳と総額が一致しません。訂正するか「総額だけ記録」を選んでください。");
+  if (confirm.stocks.length && (!confirm.use_details || confirm.link_id))
+    throw new DomainError("receipt_stock", "在庫への反映は、内訳が総額と一致する新規支出で選べます。");
+  if (new Set(confirm.stocks.map(s => s.index)).size !== confirm.stocks.length || new Set(confirm.stocks.map(s => s.product_id)).size !== confirm.stocks.length)
+    throw new DomainError("receipt_stock", "同じ品目・商品を重複して選ばないでください。");
+  if (confirm.account_id && !life.accounts?.some(a => a.id === confirm.account_id)) throw new DomainError("not_found", "選択した口座がありません。", 409);
+  const run = (kind: string, payload: Record<string, unknown>) => applyLifestyle(state, validateCommand({ kind, payload, operation_key: command.operation_key, expected_version: command.expected_version }), now)!;
+  const ids: string[] = [];
+  if (confirm.link_id) {
+    const e = life.expenses.find(e => e.id === confirm.link_id);
+    if (!e || (e.kind ?? "expense") !== "expense" || e.status !== "paid" || e.confirmation !== "confirmed" || e.date !== draft.date || e.amount !== draft.total)
+      throw new DomainError("receipt_link", "同じ日付・総額の確認済み支出を選んでください。既存の支出内容は変更しません。", 409);
+    ids.push(e.id);
+  } else {
+    if (duplicateExpenses(life.expenses, draft).length && !confirm.duplicate_acknowledged)
+      throw new DomainError("receipt_duplicate", "同じ日付・金額の支出があります。既存へ紐付けるか、別の購入であることを確認してください。", 409);
+    const amounts = receiptAmounts(draft);
+    const allocations = receiptAllocations(draft, confirm.category, confirm.use_details);
+    for (const stock of confirm.stocks) {
+      const line = draft.items[stock.index], product = life.products.find(product => product.id === stock.product_id);
+      if (!line || !product || product.unit !== stock.unit || !amounts || amounts[stock.index] <= 0)
+        throw new DomainError("receipt_stock", "商品・単位・品目の金額を確認してください。");
+      let shopping = life.shopping.find(s => s.product_id === product.id && s.status === "needed");
+      if (shopping && shopping.quantity !== stock.quantity) throw new DomainError("receipt_stock", `「${product.name}」の買い物予定は${shopping.quantity}${product.unit}です。先に数量を確認してください。`, 409);
+      if (!shopping) {
+        const result = run("shopping.add", { product_id: product.id, quantity: stock.quantity });
+        shopping = life.shopping.find(s => s.id === result.id)!;
+      }
+      run("shopping.purchase", { id: shopping.id, date: draft.date, amount: amounts[stock.index], category: line.category, store: draft.store, expiry: stock.expiry });
+      const expense = life.expenses.find(e => e.id === shopping!.expense_id)!;
+      expense.source = "receipt"; expense.account_id = confirm.account_id;
+      ids.push(expense.id);
+      allocations.find(a => a.category === line.category)!.amount -= amounts[stock.index];
+    }
+    const remaining = allocations.filter(a => a.amount > 0), amount = remaining.reduce((sum, a) => sum + a.amount, 0);
+    if (amount > 0) ids.push(run("transaction.save", { kind: "expense", date: draft.date, title: `${draft.store}の買い物`.slice(0, 200), amount, category: remaining[0].category, store: draft.store, status: "paid", currency: "JPY", source: "receipt", confirmation: "confirmed", account_id: confirm.account_id, destination_account_id: null, refund_of: null, allocations: remaining }).id!);
+  }
+  receiptHistory(receipt, confirm.link_id ? "linked" : "recorded", now);
+  receipt.draft = structuredClone(draft); receipt.expense_ids = ids; receipt.status = "recorded"; receipt.job = null; receipt.error = null; receipt.version++;
+  validateReceiptStorage(state.receipts!);
+  return { id: receipt.id, revision: state.revision, message: confirm.link_id ? "既存の支出へ紐付けました。支出は増えていません。" : `合計${draft.total.toLocaleString("ja-JP")}円を登録しました${confirm.stocks.length ? `。${confirm.stocks.length}品目を入庫しました` : ""}。` };
+}

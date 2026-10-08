@@ -1,5 +1,7 @@
 import { subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
 import { applyLifestyle, ensureLifestyle, applyLifestyleTombstones, isLifestyleCommand } from "./lifestyle";
+import { applyReceipt, restoreReceipts } from "./receipts";
+import { receiptSummary } from "../../contracts/receipts";
 import { dependencyImpact, ensureDependencies, isResolvedPrerequisite, procedureEvent, requireReady, taskDependents, unmetPrerequisites, validateDependencies, type Procedure } from "../../contracts/dependencies";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { DomainError, emptyState, type AppSnapshot, type AppState, type Command, type CommandResult, type ExportBundle, type InboxItem, type JournalEntry, type Routine, type Task } from "../../contracts/domain";
@@ -153,8 +155,8 @@ export class ApplicationService {
       purgeExpiredTrash(state, now);
       syncRoutines(state, now);
       if (before !== canonical(state)) state.revision++;
-      const copied = clone(state), { operations: _operations, credentials, ...publicState } = copied;
-      return { state: publicState, credentials: credentials.map(({ secret_hash: _hash, ...credential }) => credential), today: buildToday(state, now) };
+      const copied = clone(state), { operations: _operations, credentials, receipts, ...publicState } = copied;
+      return { state: { ...publicState, receipts: (receipts ?? []).map(receiptSummary) }, credentials: credentials.map(({ secret_hash: _hash, ...credential }) => credential), today: buildToday(state, now) };
     });
   }
 
@@ -182,6 +184,7 @@ export class ApplicationService {
         ...[...bundle.state.inbox, ...bundle.state.tasks, ...bundle.state.procedures].filter((item) => item.deleted_at).map((item) => item.id)]);
       const restored: AppState = { ...clone(bundle.state), credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, data_reset_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
       applyLifestyleTombstones(restored.lifestyle, deleted, now);
+      restoreReceipts(restored, deleted, now);
       restored.notification_settings.enabled = false;
       restored.notification_settings.channel = "local_preview";
       restored.notification_settings.webhook_url = null;
@@ -249,7 +252,7 @@ export class ApplicationService {
     const result = this.apply(state, owner, command, now, source);
     validateDependencies(state);
     if (!(command.kind === "review.apply" && command.payload.changes.length === 0 && !command.payload.reflection)) state.revision++;
-    if (isLifestyleCommand(command.kind) || command.kind === "workday.lunch.plan" || command.kind === "data.clear") state.lifestyle_revision = state.revision;
+    if (isLifestyleCommand(command.kind) || command.kind === "receipt.confirm" || command.kind === "workday.lunch.plan" || command.kind === "data.clear") state.lifestyle_revision = state.revision;
     if (command.kind === "data.clear") state.data_reset_revision = state.revision;
     result.revision = state.revision;
     if (command.kind !== "review.apply" && command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge" && command.kind !== "procedure.purge") recordJournal(state, before, command.kind, now);
@@ -259,6 +262,8 @@ export class ApplicationService {
   }
 
   private apply(state: AppState, owner: string, command: ValidatedCommand, now: Date, source: "app" | "capture"): CommandResult {
+    const receiptResult = applyReceipt(state, command, now);
+    if (receiptResult) return receiptResult;
     const lifestyleResult = applyLifestyle(state, command, now);
     if (lifestyleResult) return lifestyleResult;
     const result: CommandResult = { revision: state.revision };
