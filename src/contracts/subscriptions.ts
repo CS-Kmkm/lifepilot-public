@@ -102,7 +102,7 @@ export function subscriptionAttention(life: Lifestyle, tasks: { id: string; dele
     if (due.length) {
       const oldest = due[0], date = oldest.terms.billing_on!, pending = oldest.cycle.confirmed && oldest.terms.amount === null;
       items.push({ id: s.id, name: t.name, cycle_id: oldest.cycle.id, kind: "confirm", on: date,
-        message: `未処理の請求 ${due.length}件（最古 ${date}・${pending ? "金額未確定" : "未確認"}）。過去の請求を保持したまま次の回を作成できます。明細が分かった回から確認してください` });
+        message: `未処理の請求 ${due.length}件（最古 ${date}・${pending ? "金額未確定" : "未確認"}）。${open ? "過去の請求を保持したまま次の回を作成できます。" : "契約は終了していても最終請求として残ります。"}明細が分かった回から確認してください` });
     }
     if (!open) continue;
     if (t.notice_on && !noticeHandled(t)) {

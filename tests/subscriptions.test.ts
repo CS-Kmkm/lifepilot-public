@@ -296,6 +296,8 @@ describe("recurring payments of other kinds", () => {
     await f.send("subscription.save", { id: gas, terms: { ...utility, billing_on: "2026-12-07", contract_state: "ended", management_state: "retired", evidence: "解約完了の通知", confirmed_on: "2026-10-07" }, reason: "終了確認" });
     state = (await f.snapshot()).state;
     expect(amountPending(state.lifestyle.subscriptions!.find(s => s.id === gas)!)).toBe(true); expect(listed("2026-12-08")).toContain("金額未確定");
+    // An ended contract has no next cycle, so its listing does not suggest creating one.
+    expect(listed("2026-12-08")).toContain("最終請求として残ります"); expect(listed("2026-12-08")).not.toContain("次の回を作成");
     expect(subscriptionAttention(state.lifestyle, state.tasks, "2026-12-08").filter(i => i.id === gas)).toHaveLength(1);
     // An amount entered through a terms correction is a new bill amount, so it needs its own confirmation again.
     await f.send("subscription.save", { id: gas, terms: { ...utility, billing_on: "2026-12-07", amount: 3900, contract_state: "ended", management_state: "retired", evidence: "解約完了の通知", confirmed_on: "2026-10-07" }, reason: "最終請求の額" });
