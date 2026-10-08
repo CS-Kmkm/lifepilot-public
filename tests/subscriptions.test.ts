@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { ApplicationService } from "@/modules/application";
 import { EmbeddedPostgresStore } from "@/platform/database/store";
 import { digest, validateExport } from "@/modules/application/lifecycle";
-import { nextCycleSuggestion, shiftByInterval, subscriptionAttention, subscriptionBill, subscriptionTotals, type Subscription, type SubscriptionTerms } from "@/contracts/subscriptions";
+import { estimateCheckedReason, estimatedDates, estimateReason, nextCycleSuggestion, shiftByInterval, subscriptionAttention, subscriptionBill, subscriptionTotals, type Subscription, type SubscriptionTerms } from "@/contracts/subscriptions";
 import { spending } from "@/contracts/lifestyle";
 
 const store = new EmbeddedPostgresStore(), service = new ApplicationService(store, { credentialSecret: "synthetic-subscription-tests-".repeat(3) });
@@ -152,9 +152,24 @@ describe("subscription planning helpers", () => {
   it("suggests the next date by interval without drifting after month-end clamping", () => {
     expect(shiftByInterval("2026-01-31", "monthly")).toBe("2026-02-28"); expect(shiftByInterval("2028-02-29", "annual")).toBe("2029-02-28");
     expect(nextCycleSuggestion(base({ interval: "monthly", billing_on: "2026-02-28" }, ["2026-01-31"])).billing_on).toBe("2026-03-31");
-    expect(nextCycleSuggestion(base({ interval: "monthly", billing_on: "2026-12-15", notice_on: "2026-12-14", renewal_on: "2027-03-01" }))).toEqual({ billing_on: "2027-01-15", notice_on: "2027-01-14", renewal_on: "2027-03-01" });
+    // Monthly bills with a later annual renewal: only past dates get an estimate, and nothing shifts on its own.
+    expect(nextCycleSuggestion(base({ interval: "monthly", billing_on: "2026-12-15", notice_on: "2026-12-14", renewal_on: "2027-03-01" }))).toEqual({ billing_on: "2027-01-15", estimates: { notice_on: "2027-01-14", renewal_on: null } });
     expect(nextCycleSuggestion(base({ interval: "monthly", billing_on: "2026-04-28" }, ["2026-03-31"])).billing_on).toBe("2026-05-28");
-    expect(nextCycleSuggestion(base({ interval: "unknown", billing_on: "2026-12-15" })).billing_on).toBeNull();
+    expect(nextCycleSuggestion(base({ interval: "unknown", billing_on: "2026-12-15", notice_on: "2026-12-01" }))).toEqual({ billing_on: null, estimates: { renewal_on: null, notice_on: null } });
+  });
+  it("keeps an opted-in estimate marked until the date changes or the owner records checking it", () => {
+    const s = base({ notice_on: "2026-10-01", renewal_on: "2027-10-07" }), at = "2026-10-07T00:00:00.000Z";
+    const push = (reason: string, t: Partial<SubscriptionTerms>) => s.events.push({ id: randomUUID(), at, kind: "save", reason, terms: { ...(s.events.at(-1)?.terms ?? s.terms), ...t } });
+    push("合成入力", {}); expect(estimatedDates(s)).toEqual({ renewal_on: false, notice_on: false });
+    push(`次の請求回へ進める（2026-11-07）${estimateReason(["notice_on"])}`, { notice_on: "2026-11-01", billing_on: "2026-11-07" });
+    expect(estimatedDates(s)).toEqual({ renewal_on: false, notice_on: true });
+    push("次回1請求の根拠を確認", {}); expect(estimatedDates(s).notice_on).toBe(true);
+    push(`合成確認${estimateCheckedReason(["notice_on"])}`, {}); expect(estimatedDates(s).notice_on).toBe(false);
+    push(`次の請求回へ進める（2026-12-07）${estimateReason(["renewal_on", "notice_on"])}`, { notice_on: "2026-12-01", renewal_on: "2027-11-07" });
+    expect(estimatedDates(s)).toEqual({ renewal_on: true, notice_on: true });
+    s.terms = s.events.at(-1)!.terms; const life = { subscriptions: [s] } as Parameters<typeof subscriptionTotals>[0];
+    expect(subscriptionAttention(life, [], "2026-12-03").find(i => i.kind === "notice_overdue")!.message).toContain("2026-12-01（請求間隔からの推定） を2日過ぎ");
+    push("合成訂正", { notice_on: "2026-12-05" }); expect(estimatedDates(s)).toEqual({ renewal_on: true, notice_on: false });
   });
   it("lists due notices and bills, and totals JPY monthly equivalents without converting foreign currency", () => {
     const life = { subscriptions: [

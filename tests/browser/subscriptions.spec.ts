@@ -98,6 +98,12 @@ test("Today notice leads to advancing a past-due monthly bill with confirmation 
   const suggested = await page.getByLabel("次回請求日", { exact: true }).inputValue();
   expect(suggested > yesterday).toBe(true);
   await expect(page.getByLabel("次回の料金（JPY・空欄は不明）")).toHaveValue("980");
+  // A past notice deadline is not shifted silently; the billing-interval estimate is opt-in and labelled.
+  await expect(page.getByLabel("解約申出期限（空欄は不明）")).toHaveValue(yesterday);
+  await expect(page.getByText(`解約申出期限 ${yesterday} は現在の請求日以前のままです`)).toBeVisible();
+  await page.getByRole("button", { name: /^請求間隔で進めた推定値（.+）を入れる$/ }).click();
+  const estimatedNotice = await page.getByLabel("解約申出期限（空欄は不明）").inputValue();
+  expect(estimatedNotice > yesterday).toBe(true); await expect(page.getByText(`解約申出期限 ${estimatedNotice} は、${yesterday} を請求間隔（1か月）で進めた推定値です`)).toBeVisible();
   await page.getByLabel("次回の料金（JPY・空欄は不明）").fill("1080");
   await page.getByRole("checkbox", { name: "この請求内容を確認した（支払予定を1件作ります）" }).check();
   await page.getByRole("button", { name: "前回と同じ確認方法を入れる", exact: true }).click();
@@ -107,7 +113,15 @@ test("Today notice leads to advancing a past-due monthly bill with confirmation 
   await expect(row).toContainText("1,080 JPY"); await expect(row).toContainText("未払");
   const s = (await snapshot()).state.lifestyle.subscriptions.find((v: { terms: { name: string } }) => v.terms.name === name);
   expect(s.previous_cycles).toHaveLength(1); expect(s.previous_cycles[0].cycle).toMatchObject({ cancelled: false, confirmed: true }); expect(s.previous_cycles[0].cycle.plan_id).toBeTruthy(); expect(s.terms.billing_on).toBe(suggested);
+  expect(s.terms.notice_on).toBe(estimatedNotice); expect(s.events.some((e: { kind: string; reason: string }) => e.kind === "save" && e.reason.includes("申出期限は請求間隔からの推定"))).toBe(true);
   await expect(card).toContainText(`前回以前の未照合の請求 1件（${yesterday}）`);
+  // The saved estimate stays marked on the card until the owner records checking it against the contract.
+  await expect(card).toContainText(`${estimatedNotice}（請求間隔からの推定・契約内容で未確認）`);
+  await card.getByRole("button", { name: "条件を訂正", exact: true }).click();
+  await page.getByRole("checkbox", { name: "申出期限は請求間隔からの推定値です。契約内容で確認した" }).check();
+  await page.getByLabel("保存・訂正理由", { exact: true }).fill("合成契約画面で確認");
+  await page.getByRole("button", { name: "条件と影響を確認", exact: true }).click(); await page.getByRole("button", { name: "確認して条件を保存", exact: true }).click();
+  await expect(card).not.toContainText("契約内容で未確認");
   await page.setViewportSize({ width: 360, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   expect(faults).toEqual([]);
