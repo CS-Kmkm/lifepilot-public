@@ -84,13 +84,13 @@ test("Today notice leads to advancing a past-due monthly bill with confirmation 
   expect(created.ok()).toBeTruthy();
   await page.reload();
   const notice = page.locator("section.lp-panel").filter({ has: page.getByRole("heading", { name: "定期の支払の確認", exact: true }) });
-  await expect(notice).toContainText(`${name} 請求日 ${yesterday} を過ぎ、請求内容が未確認です`);
+  await expect(notice).toContainText(`${name} 未処理の請求 1件`);
   await expect(notice).toContainText(`${name} 解約申出期限 ${yesterday} を1日過ぎ、申出の記録がありません`);
   await notice.getByRole("button", { name: "定期の支払を開く", exact: true }).click();
   await expect(page.locator(".lp-subscription-summary")).toContainText("月あたりの目安");
   // An unconfirmed positive JPY bill is decided first; advancing must not silently drop it.
   const card = page.locator("article.lp-subscription").filter({ has: page.getByRole("heading", { name, exact: true }) });
-  await expect(card.getByRole("button", { name: "次の回へ進める", exact: true })).toBeDisabled();
+  await expect(card.getByRole("button", { name: "次の回へ進める", exact: true })).toBeEnabled();
   await page.locator(".lp-subscription-attention li").filter({ hasText: name }).filter({ hasNotText: "解約申出期限" }).getByRole("button", { name: "次回請求を確認", exact: true }).click();
   await page.getByLabel("次回請求の確認根拠", { exact: true }).fill("合成カード明細");
   await page.getByRole("button", { name: "確認して次回請求を保存", exact: true }).click();
@@ -180,7 +180,7 @@ test("variable utility bill: kind and variable flag, amount entered from the sta
   state = (await snapshot()).state; s = state.lifestyle.subscriptions.find((v: { id: string }) => v.id === s.id);
   expect(s.terms.amount).toBeNull(); expect(s.cycle).toMatchObject({ confirmed: true, plan_id: null }); expect(state.lifestyle.payment_plans).toHaveLength(plans);
   // An amount-pending bill stays unresolved: the next cycle is blocked until the statement amount is entered.
-  await expect(row.getByRole("button", { name: "次の回へ進める", exact: true })).toBeDisabled();
+  await expect(row.getByRole("button", { name: "次の回へ進める", exact: true })).toBeEnabled(); await expect(row).toContainText("未処理の請求 1件");
   await row.getByRole("button", { name: "次回請求を確認", exact: true }).click();
   await page.getByLabel("明細の請求額（請求がなければ0・空欄は未確定）", { exact: true }).fill("6100");
   await page.getByLabel("次回請求の確認根拠", { exact: true }).fill("合成検針票");

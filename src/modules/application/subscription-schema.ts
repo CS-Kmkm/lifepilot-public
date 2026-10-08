@@ -19,8 +19,8 @@ export const subscriptionSchema = z.object({ id: uuid, version, terms: subscript
 const cmd = <K extends string, P extends z.ZodType>(kind: K, payload: P) => z.object({ kind: z.literal(kind), operation_key: uuid, expected_version: version, payload }).strict();
 export const subscriptionCommands = [
   cmd("subscription.save", z.object({ id: uuid.optional(), terms: subscriptionTermsSchema, reason: title }).strict()),
-  cmd("subscription.bill.confirm", z.object({ id: uuid, evidence: title, confirmed_on: dateOnly, amount: z.number().finite().min(0).max(1_000_000_000).nullable().optional() }).strict()),
-  cmd("subscription.bill.cancel", z.object({ id: uuid, reason: title }).strict()),
+  cmd("subscription.bill.confirm", z.object({ id: uuid, cycle_id: uuid.optional(), evidence: title, confirmed_on: dateOnly, amount: z.number().finite().min(0).max(1_000_000_000).nullable().optional() }).strict()),
+  cmd("subscription.bill.cancel", z.object({ id: uuid, cycle_id: uuid.optional(), reason: title }).strict()),
   cmd("subscription.prepare", z.object({ id: uuid }).strict()),
   cmd("subscription.bill.next", z.object({ id: uuid, terms: subscriptionTermsSchema, reason: title, confirmation: z.object({ evidence: title, confirmed_on: dateOnly }).strict().nullable().optional() }).strict()),
   cmd("subscription.delete", z.object({ id: uuid, confirmation: z.literal("DELETE") }).strict()),

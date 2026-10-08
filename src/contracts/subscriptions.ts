@@ -33,12 +33,16 @@ export function subscriptionBill(life: Lifestyle, subscription: Subscription) {
 
 const day = (date: string) => Number(date.slice(8));
 const monthEnd = (date: string) => day(date) === new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0)).getUTCDate();
-/** A JPY bill with a date that nobody confirmed or cancelled must be decided before advancing, or it would never become a plan.
- * Variable bills count even with an unknown amount: their amount is known only from the statement. */
-export const needsBillDecision = (s: Subscription) => amountPending(s) || !s.cycle.confirmed && !s.cycle.cancelled && s.terms.currency === "JPY" && ((s.terms.amount ?? 0) > 0 || !!s.terms.variable) && !!s.terms.billing_on;
-/** The owner confirmed that a JPY bill exists but not its amount. It stays unresolved until an amount (0 means no charge)
- * is entered or the bill is cancelled, so a bill learned later is not lost behind an advanced cycle. */
-export function amountPending(s: Subscription) { return s.cycle.confirmed && !s.cycle.cancelled && !s.cycle.plan_id && s.terms.currency === "JPY" && s.terms.amount === null && !!s.terms.billing_on; }
+/** Find all unresolved billing cycles, including past cycles preserved when advancing.
+ * An unknown amount is deliberately treated as needing review for fixed and variable JPY bills alike. */
+export function unresolvedCycles(s: Subscription) {
+  return [...s.previous_cycles.map(row => ({ ...row, current: false })), { cycle: s.cycle, terms: s.terms, current: true }]
+    .filter(({ cycle: c, terms: t }) => t.currency === "JPY" && !!t.billing_on && !c.cancelled &&
+      (c.confirmed ? !c.plan_id && t.amount === null : (t.amount ?? 0) > 0 || t.amount === null || !!t.variable))
+    .sort((a, b) => a.terms.billing_on!.localeCompare(b.terms.billing_on!));
+}
+/** Whether the current cycle has an unresolved billing decision (this does not block advancing). */
+export const needsBillDecision = (s: Subscription) => unresolvedCycles(s).some(row => row.current);
 /** Shift a date by whole months, clamping to month end without drifting below the anchor day. */
 export function shiftByMonths(date: string, months: number, anchorDay = day(date)) {
   const total = Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1 + months, year = Math.floor(total / 12), month = total % 12 + 1;
@@ -82,25 +86,30 @@ export function estimatedDates(s: Subscription): Record<EstimatedDate, boolean> 
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 /** Requested, ending or ended contracts no longer need the notice deadline. */
 export const noticeHandled = (t: SubscriptionTerms) => ["cancellation_requested", "ending", "ended"].includes(t.contract_state);
-export interface SubscriptionAttention { id: string; name: string; kind: "notice" | "notice_overdue" | "advance" | "confirm"; on: string; message: string }
+export interface SubscriptionAttention { id: string; name: string; kind: "notice" | "notice_overdue" | "advance" | "confirm"; on: string; message: string; cycle_id?: string }
 /** Items needing the owner's look; paused management keeps contract deadlines and bills visible. */
 export function subscriptionAttention(life: Lifestyle, tasks: { id: string; deleted_at: string | null }[], today: string, noticeDays = 14): SubscriptionAttention[] {
   const items: SubscriptionAttention[] = [];
   for (const s of life.subscriptions ?? []) {
     const t = s.terms, open = t.contract_state !== "ended" && t.management_state !== "retired";
-    const pending = amountPending(s), pendingMessage = `請求日 ${t.billing_on} の請求額が未確定です。明細の額（請求がなければ0円）を入力するか、請求を取消してから次の回へ進めます`;
-    // An amount-pending final bill is an obligation, so it stays listed even after the contract ended or management retired.
-    if (!open) { if (pending && t.billing_on && (t.billing_on < today || daysBetween(today, t.billing_on) <= 7)) items.push({ id: s.id, name: t.name, kind: "confirm", on: t.billing_on, message: `請求日 ${t.billing_on} の最終請求の額が未確定です。明細の額（請求がなければ0円）を入力するか、請求を取消してください` }); continue; }
-    // A passed deadline stays visible until the owner records a request/end or corrects the date; it never implies cancellation.
+    // At most one billing reminder per contract in Today; older unresolved cycles remain independently actionable.
+    const due = unresolvedCycles(s).filter(row => daysBetween(today, row.terms.billing_on!) <= 7);
+    if (due.length) {
+      const oldest = due[0], date = oldest.terms.billing_on!, pending = oldest.cycle.confirmed && oldest.terms.amount === null;
+      items.push({ id: s.id, name: t.name, cycle_id: oldest.cycle.id, kind: "confirm", on: date,
+        message: `未処理の請求 ${due.length}件（最古 ${date}・${pending ? "金額未確定" : "未確認"}）。過去の請求を保持したまま次の回を作成できます。明細が分かった回から確認してください` });
+    }
+    if (!open) continue;
     if (t.notice_on && !noticeHandled(t)) {
       const task = tasks.find(task => task.id === s.preparation_task_id && !task.deleted_at), left = daysBetween(today, t.notice_on), estimate = estimatedDates(s).notice_on ? "（請求間隔からの推定）" : "";
       if (left < 0) items.push({ id: s.id, name: t.name, kind: "notice_overdue", on: t.notice_on, message: `解約申出期限 ${t.notice_on}${estimate} を${-left}日過ぎ、申出の記録がありません。申し出たなら契約状態を更新し、続けるなら次の申出期限を確認して訂正してください（期限超過だけでは解約済みにしません）` });
       else if (left <= noticeDays) items.push({ id: s.id, name: t.name, kind: "notice", on: t.notice_on, message: `解約申出期限 ${t.notice_on}${estimate}（あと${left}日）・${task ? "準備タスクあり" : "続けるか判断してください"}` });
     }
-    const ending = t.contract_state === "cancellation_requested" || t.contract_state === "ending";
-    if (t.billing_on && t.billing_on < today && needsBillDecision(s)) items.push({ id: s.id, name: t.name, kind: "confirm", on: t.billing_on, message: pending ? pendingMessage : `請求日 ${t.billing_on} を過ぎ、請求内容が未確認です。確認するか取消してから次の回へ進めます` });
-    else if (t.billing_on && t.billing_on < today) items.push({ id: s.id, name: t.name, kind: "advance", on: t.billing_on, message: ending ? `請求日 ${t.billing_on} を過ぎました。終了までに次の請求がある場合だけ進めてください` : `請求日 ${t.billing_on} を過ぎました。次の回へ進めてください` });
-    else if (t.billing_on && daysBetween(today, t.billing_on) <= 7 && (pending || !s.cycle.confirmed && !s.cycle.cancelled)) items.push({ id: s.id, name: t.name, kind: "confirm", on: t.billing_on, message: pending ? pendingMessage : `次回請求 ${t.billing_on} が近く、請求内容が未確認です` });
+    // The current billing cycle can progress even when the current or a past bill is unresolved.
+    if (t.billing_on && t.billing_on < today && !due.some(row => row.current)) {
+      const ending = t.contract_state === "cancellation_requested" || t.contract_state === "ending";
+      items.push({ id: s.id, name: t.name, kind: "advance", on: t.billing_on, message: ending ? `請求日 ${t.billing_on} を過ぎました。終了までに次の請求がある場合だけ進めてください` : `請求日 ${t.billing_on} を過ぎました。次の回へ進めてください` });
+    }
   }
   return items.sort((a, b) => a.on.localeCompare(b.on) || a.name.localeCompare(b.name));
 }
