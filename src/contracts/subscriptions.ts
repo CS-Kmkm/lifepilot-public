@@ -40,16 +40,20 @@ export function nextCycleSuggestion(s: Subscription) {
   return { billing_on: shiftByInterval(t.billing_on, interval, anchor), renewal_on: roll(t.renewal_on), notice_on: roll(t.notice_on) };
 }
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
-export interface SubscriptionAttention { id: string; name: string; kind: "notice" | "advance" | "confirm"; on: string; message: string }
+/** Requested, ending or ended contracts no longer need the notice deadline. */
+export const noticeHandled = (t: SubscriptionTerms) => ["cancellation_requested", "ending", "ended"].includes(t.contract_state);
+export interface SubscriptionAttention { id: string; name: string; kind: "notice" | "notice_overdue" | "advance" | "confirm"; on: string; message: string }
 /** Items needing the owner's look; paused management keeps contract deadlines and bills visible. */
 export function subscriptionAttention(life: Lifestyle, tasks: { id: string; deleted_at: string | null }[], today: string, noticeDays = 14): SubscriptionAttention[] {
   const items: SubscriptionAttention[] = [];
   for (const s of life.subscriptions ?? []) {
     const t = s.terms, open = t.contract_state !== "ended" && t.management_state !== "retired";
     if (!open) continue;
-    if (t.notice_on && t.notice_on >= today && daysBetween(today, t.notice_on) <= noticeDays && !["cancellation_requested", "ending"].includes(t.contract_state)) {
-      const task = tasks.find(task => task.id === s.preparation_task_id && !task.deleted_at);
-      items.push({ id: s.id, name: t.name, kind: "notice", on: t.notice_on, message: `解約申出期限 ${t.notice_on}（あと${daysBetween(today, t.notice_on)}日）・${task ? "準備タスクあり" : "続けるか判断してください"}` });
+    // A passed deadline stays visible until the owner records a request/end or corrects the date; it never implies cancellation.
+    if (t.notice_on && !noticeHandled(t)) {
+      const task = tasks.find(task => task.id === s.preparation_task_id && !task.deleted_at), left = daysBetween(today, t.notice_on);
+      if (left < 0) items.push({ id: s.id, name: t.name, kind: "notice_overdue", on: t.notice_on, message: `解約申出期限 ${t.notice_on} を${-left}日過ぎ、申出の記録がありません。申し出たなら契約状態を更新し、続けるなら次の申出期限を確認して訂正してください（期限超過だけでは解約済みにしません）` });
+      else if (left <= noticeDays) items.push({ id: s.id, name: t.name, kind: "notice", on: t.notice_on, message: `解約申出期限 ${t.notice_on}（あと${left}日）・${task ? "準備タスクあり" : "続けるか判断してください"}` });
     }
     const ending = t.contract_state === "cancellation_requested" || t.contract_state === "ending";
     if (t.billing_on && t.billing_on < today && needsBillDecision(s)) items.push({ id: s.id, name: t.name, kind: "confirm", on: t.billing_on, message: `請求日 ${t.billing_on} を過ぎ、請求内容が未確認です。確認するか取消してから次の回へ進めます` });

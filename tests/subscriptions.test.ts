@@ -167,6 +167,15 @@ describe("subscription planning helpers", () => {
     expect(subscriptionAttention(life, [], "2026-10-07").map(i => [i.name, i.kind])).toEqual([["A", "confirm"], ["B", "confirm"], ["B", "notice"]]);
     life.subscriptions![0].cycle.confirmed = true; life.subscriptions![1].cycle.cancelled = true;
     expect(subscriptionAttention(life, [], "2026-10-07").map(i => [i.name, i.kind])).toEqual([["A", "advance"], ["B", "notice"]]);
+    // A passed deadline stays listed separately until a request/end is recorded; it never ends the contract by itself.
+    life.subscriptions![1].terms.notice_on = "2026-10-05";
+    const overdue = subscriptionAttention(life, [], "2026-10-08").find(i => i.name === "B")!;
+    expect(overdue).toMatchObject({ kind: "notice_overdue", on: "2026-10-05" }); expect(overdue.message).toContain("3日過ぎ");
+    expect(life.subscriptions![1].terms.contract_state).toBe("active");
+    for (const contract_state of ["cancellation_requested", "ending", "ended"] as const) { life.subscriptions![1].terms.contract_state = contract_state; expect(subscriptionAttention(life, [], "2026-10-08").some(i => i.name === "B" && i.kind.startsWith("notice"))).toBe(false); }
+    life.subscriptions![1].terms = { ...life.subscriptions![1].terms, contract_state: "active", management_state: "paused" };
+    expect(subscriptionAttention(life, [], "2026-10-08").some(i => i.name === "B" && i.kind === "notice_overdue")).toBe(true);
+    life.subscriptions![1].terms.management_state = "active";
     expect(subscriptionTotals(life)).toMatchObject({ monthly: 1000, annual: 12000, annual_monthly: 1000, excluded: ["E"], foreign: ["C 9.99 USD/月"] });
   });
 });

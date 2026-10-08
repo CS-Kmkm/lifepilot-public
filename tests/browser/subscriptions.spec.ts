@@ -78,22 +78,23 @@ test("Today notice leads to advancing a past-due monthly bill with confirmation 
   const snapshot = async () => (await page.request.get("/api/state")).json();
   const today: string = (await snapshot()).today.date, name = `合成月額 ${randomUUID().slice(0, 8)}`;
   const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
-  const terms = { name, contract_state: "unknown", management_state: "active", billing_on: yesterday, renewal_on: null, notice_on: null, ends_on: null, amount: 980, currency: "JPY", interval: "monthly", evidence: "", confirmed_on: null };
+  const terms = { name, contract_state: "unknown", management_state: "active", billing_on: yesterday, renewal_on: null, notice_on: yesterday, ends_on: null, amount: 980, currency: "JPY", interval: "monthly", evidence: "", confirmed_on: null };
   const created = await page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind: "subscription.save", payload: { terms, reason: "合成入力" }, expected_version: (await snapshot()).state.revision, operation_key: randomUUID() } });
   expect(created.ok()).toBeTruthy();
   await page.reload();
   const notice = page.locator("section.lp-panel").filter({ has: page.getByRole("heading", { name: "サブスクの確認", exact: true }) });
   await expect(notice).toContainText(`${name} 請求日 ${yesterday} を過ぎ、請求内容が未確認です`);
+  await expect(notice).toContainText(`${name} 解約申出期限 ${yesterday} を1日過ぎ、申出の記録がありません`);
   await notice.getByRole("button", { name: "サブスクを開く", exact: true }).click();
   await expect(page.locator(".lp-subscription-summary")).toContainText("月あたりの目安");
   // An unconfirmed positive JPY bill is decided first; advancing must not silently drop it.
   const card = page.locator("article.lp-subscription").filter({ has: page.getByRole("heading", { name, exact: true }) });
   await expect(card.getByRole("button", { name: "次の回へ進める", exact: true })).toBeDisabled();
-  await page.locator(".lp-subscription-attention li").filter({ hasText: name }).getByRole("button", { name: "次回請求を確認", exact: true }).click();
+  await page.locator(".lp-subscription-attention li").filter({ hasText: name }).filter({ hasNotText: "解約申出期限" }).getByRole("button", { name: "次回請求を確認", exact: true }).click();
   await page.getByLabel("次回請求の確認根拠", { exact: true }).fill("合成カード明細");
   await page.getByRole("button", { name: "確認して次回請求を保存", exact: true }).click();
-  await expect(page.locator(".lp-subscription-attention li").filter({ hasText: name })).toContainText("次の回へ進めてください");
-  await page.locator(".lp-subscription-attention li").filter({ hasText: name }).getByRole("button", { name: "次の回へ進める", exact: true }).click();
+  await expect(page.locator(".lp-subscription-attention li").filter({ hasText: name }).filter({ hasNotText: "解約申出期限" })).toContainText("次の回へ進めてください");
+  await page.locator(".lp-subscription-attention li").filter({ hasText: name }).filter({ hasNotText: "解約申出期限" }).getByRole("button", { name: "次の回へ進める", exact: true }).click();
   const suggested = await page.getByLabel("次回請求日", { exact: true }).inputValue();
   expect(suggested > yesterday).toBe(true);
   await expect(page.getByLabel("次回の料金（JPY・空欄は不明）")).toHaveValue("980");
