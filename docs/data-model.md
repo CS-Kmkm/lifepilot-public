@@ -244,13 +244,13 @@ preparation_sourceはhome_cooked/restaurant/prepared_purchase/mixed/unknown、se
 
 前提関係はP0で手続きの準備手順と同時に追加し、一般のタスクにも使う。M0のタスクは前提を持たない。実行可能・待ちは保存する状態にせず、前提の完了状況から表示する。
 
-サブスクの契約状態はtrial/active/cancellation_requested/ending/ended/unknown、管理状態はactive/paused/retired。日付だけで終了確認にしない。cycle_keyは安定した請求回IDとし、再送や料金訂正で同じ回の支払予定を増やさない。P0は本人が確認したJPYの次回1請求を予定化。0円・料金不明・外貨は参照のみで予定化せず、外貨はJPY合計から除外する。
+定期の支払（サブスクを含む）の契約状態はtrial/active/cancellation_requested/ending/ended/unknown、管理状態はactive/paused/retired。日付だけで終了確認にしない。cycle_keyは安定した請求回IDとし、再送や料金訂正で同じ回の支払予定を増やさない。P0は本人が確認したJPYの次回1請求を予定化。0円・料金不明・外貨は参照のみで予定化せず、外貨はJPY合計から除外する。サブスクに限らず家賃・光熱費・通信・保険・税等の定期の支払を同じ構造で扱い、種類（kind）と額が毎回変わるか（variable）を持つ。領域キーsubscriptionsと保存形式は変えない。額が変わる支払は明細を本人が確認するまで不明とし、直近に確認した額は参考表示に限り、予定・実績・見込みに混ぜない。
 
 cycleの支払状態はリンクした支払予定を正とし、partialも未完了として扱う。予定のない回は未確認／取消のみ。申出や管理休止で請求を消さず、終了確認時も最終請求を残せる。年額÷12は比較値で実績にしない。支払予定がある回の取消は共通取消処理、ない回はcycleのみ。照合済みなら先に照合を訂正する。
 
 ## 11. 共通の管理・鮮度・軽減
 
-domainの正規値はexercise（運動）、rest（睡眠・休息）、health（体重・歩数・体調等）、finance、tasks、household、supplies、meals、calendar、goals、procedures、subscriptionsの12個。InboxとTodayは横断の入口で独立領域に数えない。plan_itemの所属は1つで、サブスク請求はsubscriptions、手続き準備はprocedures等とする。M0で全領域設定を要求しない。healthを無効にしても運動・休息の予定は維持する。
+domainの正規値はexercise（運動）、rest（睡眠・休息）、health（体重・歩数・体調等）、finance、tasks、household、supplies、meals、calendar、goals、procedures、subscriptionsの12個。InboxとTodayは横断の入口で独立領域に数えない。plan_itemの所属は1つで、定期の支払（サブスク・家賃・光熱費等）の請求はsubscriptions、手続き準備はprocedures等とする。M0で全領域設定を要求しない。healthを無効にしても運動・休息の予定は維持する。
 
 管理設定は有効／休止とその期間を持つ。無効化しても過去の閲覧・訂正・削除や既存義務の確認は可能。再開を本人が選び、過去の任意行動を一括生成しない。外部接続解除と契約解約は別操作。
 

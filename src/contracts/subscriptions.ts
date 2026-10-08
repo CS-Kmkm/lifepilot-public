@@ -3,12 +3,21 @@ import { paymentProgress } from "./payments";
 
 export const contractStates = { unknown: "不明", trial: "試用中", active: "契約中", cancellation_requested: "解約申出済み", ending: "終了予定を確認済み", ended: "終了を確認済み" } as const;
 export const managementStates = { active: "管理中", paused: "管理休止", retired: "管理終了" } as const;
+export const paymentKinds = { subscription: "サブスク", housing: "住居", utilities: "光熱・水道", telecom: "通信", insurance: "保険", tax: "税・公的", other: "その他" } as const;
+export const billingIntervals = { unknown: "不明", monthly: "毎月", bimonthly: "隔月", quarterly: "3か月ごと", semiannual: "半年ごと", annual: "毎年", other: "その他" } as const;
+const intervalMonths: Partial<Record<keyof typeof billingIntervals, number>> = { monthly: 1, bimonthly: 2, quarterly: 3, semiannual: 6, annual: 12 };
 export interface SubscriptionTerms {
   name: string; contract_state: keyof typeof contractStates; management_state: keyof typeof managementStates;
   billing_on: string | null; renewal_on: string | null; notice_on: string | null; ends_on: string | null;
-  amount: number | null; currency: string; interval: "unknown" | "monthly" | "annual" | "other";
+  amount: number | null; currency: string; interval: keyof typeof billingIntervals;
   evidence: string; confirmed_on: string | null;
+  /** Added by #58 and filled by normalization; data saved before it is a subscription with a fixed amount. */
+  kind?: keyof typeof paymentKinds; variable?: boolean;
 }
+/** Omitted fields keep the existing record's values, so an older client cannot silently reset them. */
+export const withTermDefaults = (t: SubscriptionTerms, existing?: SubscriptionTerms): SubscriptionTerms => ({ ...t, kind: t.kind ?? existing?.kind ?? "subscription", variable: t.variable ?? existing?.variable ?? false });
+/** Rent and utilities belong to the housing expense category; other kinds have no matching category. */
+export const planCategory = (kind: SubscriptionTerms["kind"]) => kind === "housing" || kind === "utilities" ? "housing" as const : "other" as const;
 export interface SubscriptionEvent { id: string; at: string; kind: "save" | "bill_confirm" | "bill_cancel" | "prepare" | "task_unlink"; reason: string; terms: SubscriptionTerms; }
 export interface Subscription {
   id: string; version: number; terms: SubscriptionTerms;
@@ -24,11 +33,12 @@ export function subscriptionBill(life: Lifestyle, subscription: Subscription) {
 
 const day = (date: string) => Number(date.slice(8));
 const monthEnd = (date: string) => day(date) === new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0)).getUTCDate();
-/** A past-due positive JPY bill nobody confirmed or cancelled must be decided before advancing, or it would never become a plan. */
-export const needsBillDecision = (s: Subscription) => !s.cycle.confirmed && !s.cycle.cancelled && s.terms.currency === "JPY" && (s.terms.amount ?? 0) > 0 && !!s.terms.billing_on;
-/** Shift a date by one billing interval, clamping to month end without drifting below the anchor day. */
-export function shiftByInterval(date: string, interval: "monthly" | "annual", anchorDay = day(date)) {
-  const total = Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1 + (interval === "monthly" ? 1 : 12), year = Math.floor(total / 12), month = total % 12 + 1;
+/** A JPY bill with a date that nobody confirmed or cancelled must be decided before advancing, or it would never become a plan.
+ * Variable bills count even with an unknown amount: their amount is known only from the statement. */
+export const needsBillDecision = (s: Subscription) => !s.cycle.confirmed && !s.cycle.cancelled && s.terms.currency === "JPY" && ((s.terms.amount ?? 0) > 0 || !!s.terms.variable) && !!s.terms.billing_on;
+/** Shift a date by whole months, clamping to month end without drifting below the anchor day. */
+export function shiftByMonths(date: string, months: number, anchorDay = day(date)) {
+  const total = Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1 + months, year = Math.floor(total / 12), month = total % 12 + 1;
   return `${year}-${String(month).padStart(2, "0")}-${String(Math.min(anchorDay, new Date(Date.UTC(year, month, 0)).getUTCDate())).padStart(2, "0")}`;
 }
 /**
@@ -37,11 +47,16 @@ export function shiftByInterval(date: string, interval: "monthly" | "annual", an
  * cycle is recorded, so they are never shifted automatically: past ones only get an opt-in estimate by the billing interval.
  */
 export function nextCycleSuggestion(s: Subscription) {
-  const t = s.terms, interval = t.interval === "monthly" || t.interval === "annual" ? t.interval : null;
-  if (!interval || !t.billing_on) return { billing_on: null, estimates: { renewal_on: null, notice_on: null } };
-  const previous = s.previous_cycles.at(-1)?.terms.billing_on, anchor = monthEnd(t.billing_on) && previous ? Math.max(day(t.billing_on), day(previous)) : day(t.billing_on);
-  const estimate = (date: string | null) => date && date <= t.billing_on! ? shiftByInterval(date, interval) : null;
-  return { billing_on: shiftByInterval(t.billing_on, interval, anchor), estimates: { renewal_on: estimate(t.renewal_on), notice_on: estimate(t.notice_on) } };
+  const t = s.terms, months = intervalMonths[t.interval];
+  if (!months || !t.billing_on) return { billing_on: null, estimates: { renewal_on: null, notice_on: null } };
+  // A month-end date may have been clamped; recover the day from earlier cycles across consecutive month-end clamps.
+  let anchor = day(t.billing_on);
+  if (monthEnd(t.billing_on)) for (const row of [...s.previous_cycles].reverse()) {
+    const previous = row.terms.billing_on; if (!previous) break;
+    anchor = Math.max(anchor, day(previous)); if (!monthEnd(previous)) break;
+  }
+  const estimate = (date: string | null) => date && date <= t.billing_on! ? shiftByMonths(date, months) : null;
+  return { billing_on: shiftByMonths(t.billing_on, months, anchor), estimates: { renewal_on: estimate(t.renewal_on), notice_on: estimate(t.notice_on) } };
 }
 export const estimateLabels = { renewal_on: "更新日", notice_on: "申出期限" } as const;
 type EstimatedDate = keyof typeof estimateLabels;
@@ -84,15 +99,23 @@ export function subscriptionAttention(life: Lifestyle, tasks: { id: string; dele
   }
   return items.sort((a, b) => a.on.localeCompare(b.on) || a.name.localeCompare(b.name));
 }
-/** Comparison only: annual ÷ 12 is never an actual; foreign currency and unknown amounts stay outside the JPY figure. */
+/** Latest owner-confirmed amount of a variable payment, shown only as a reference, never as a plan or forecast. */
+export function referenceAmount(s: Subscription, life?: Lifestyle): { amount: number; billing_on: string | null } | null {
+  const rows = [{ cycle: s.cycle, terms: s.terms }, ...[...s.previous_cycles].reverse()];
+  const cancelled = (c: Subscription["cycle"]) => c.cancelled || !!c.plan_id && !!life?.payment_plans?.find(p => p.id === c.plan_id)?.cancelled;
+  const row = rows.find(r => r.cycle.confirmed && !cancelled(r.cycle) && r.terms.amount !== null && r.terms.currency === s.terms.currency);
+  return row ? { amount: row.terms.amount!, billing_on: row.terms.billing_on } : null;
+}
+/** Comparison only: amounts per interval ÷ months are never actuals; variable payments use their latest confirmed amount
+ * as a separate reference; foreign currency and unknown amounts stay outside the JPY figures. */
 export function subscriptionTotals(life: Lifestyle) {
-  let monthly = 0, annual = 0; const excluded: string[] = [], foreign: string[] = [];
+  let fixed = 0, variable = 0; const excluded: string[] = [], foreign: string[] = [];
   for (const s of life.subscriptions ?? []) {
-    const t = s.terms;
+    const t = s.terms, months = intervalMonths[t.interval], amount = t.variable ? referenceAmount(s, life)?.amount ?? null : t.amount;
     if (t.contract_state === "ended" || t.management_state === "retired") continue;
-    if (t.amount === null || (t.interval !== "monthly" && t.interval !== "annual")) excluded.push(t.name);
-    else if (t.currency !== "JPY") foreign.push(`${t.name} ${t.amount} ${t.currency}/${t.interval === "monthly" ? "月" : "年"}`);
-    else if (t.interval === "monthly") monthly += t.amount; else annual += t.amount;
+    if (amount === null || !months) excluded.push(t.name);
+    else if (t.currency !== "JPY") foreign.push(`${t.name} ${amount} ${t.currency}（${billingIntervals[t.interval]}${t.variable ? "・直近確認額" : ""}）`);
+    else if (t.variable) variable += amount / months; else fixed += amount / months;
   }
-  return { monthly, annual_monthly: Math.round(annual / 12), annual, excluded, foreign };
+  return { fixed: Math.round(fixed), variable_reference: Math.round(variable), excluded, foreign };
 }

@@ -1,19 +1,20 @@
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { logIn } from "./login";
+import { subscriptionTotals } from "../../src/contracts/subscriptions";
 
 test("Japanese subscription creation, confirmation, preparation, corrections and 360px layout", async ({ page }) => {
   test.setTimeout(180000); page.setDefaultTimeout(15000);
   const faults: string[] = []; page.on("pageerror", e => faults.push(e.message));
   await logIn(page);
   const nav = page.getByRole("navigation", { name: "メインメニュー", exact: true });
-  await nav.getByRole("button", { name: "サブスク", exact: true }).click();
+  await nav.getByRole("button", { name: "定期の支払", exact: true }).click();
   const snapshot = async () => (await page.request.get("/api/state")).json();
   const initial = await snapshot(), today = initial.today.date, name = `合成サブスク ${randomUUID().slice(0, 8)}`;
   // Specs share one owner's storage; check that these subscription steps add no actual, not that none exist.
   const expenseIds = new Set<string>(initial.state.lifestyle.expenses.map((e: { id: string }) => e.id));
-  await page.getByRole("button", { name: "サブスクを追加", exact: true }).click();
-  await page.getByLabel("サービス名", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "定期の支払を追加", exact: true }).click();
+  await page.getByLabel("名前（サービス・契約先）", { exact: true }).fill(name);
   await page.getByRole("combobox", { name: "契約状態", exact: true }).selectOption("trial");
   await page.getByLabel("次回請求日（空欄は不明）").fill(today);
   await page.getByLabel("契約更新日（空欄は不明）").fill("2027-10-07");
@@ -38,7 +39,7 @@ test("Japanese subscription creation, confirmation, preparation, corrections and
   const task = state.tasks.find((t: { id: string }) => t.id === s.preparation_task_id);
   const send = async (kind: string, payload: object, expected_version?: number) => page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind, payload, expected_version: expected_version ?? (await snapshot()).state.revision, operation_key: randomUUID() } });
   expect((await send("task.complete", { id: task.id }, task.version)).ok()).toBeTruthy();
-  await page.reload(); await nav.getByRole("button", { name: "サブスク", exact: true }).click(); await expect(row).toContainText("準備完了（契約の終了確認は別）");
+  await page.reload(); await nav.getByRole("button", { name: "定期の支払", exact: true }).click(); await expect(row).toContainText("準備完了（契約の終了確認は別）");
   await row.getByRole("button", { name: "条件を訂正", exact: true }).click();
   await page.getByRole("combobox", { name: "管理状態", exact: true }).selectOption("paused");
   await page.getByLabel("解約申出期限（空欄は不明）").fill("2026-10-25");
@@ -53,14 +54,14 @@ test("Japanese subscription creation, confirmation, preparation, corrections and
   await expect(row).toContainText("料金不明（USD）"); state = (await snapshot()).state; expect(state.lifestyle.subscriptions.find((v: { id: string }) => v.id === s.id).cycle.id).toBe(cycle);
   expect(state.lifestyle.expenses.filter((e: { id: string }) => !expenseIds.has(e.id))).toEqual([]);
   await row.getByRole("button", { name: "条件を訂正", exact: true }).click();
-  await page.getByLabel("サービス名", { exact: true }).fill("保存しない古い入力");
+  await page.getByLabel("名前（サービス・契約先）", { exact: true }).fill("保存しない古い入力");
   await page.getByLabel("すぐメモ（分類不要）", { exact: true }).fill("合成版更新");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "記録が更新されました" })).toBeVisible();
   await expect(page.getByRole("button", { name: "条件と影響を確認", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "閉じる", exact: true })).toBeEnabled();
   await row.getByRole("button", { name: "条件を訂正", exact: true }).click();
-  await expect(page.getByLabel("サービス名", { exact: true })).toHaveValue(name);
+  await expect(page.getByLabel("名前（サービス・契約先）", { exact: true })).toHaveValue(name);
   await page.setViewportSize({ width: 360, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await page.screenshot({ path: ".ai/test-results/subscription-management/mobile-form.png", fullPage: true });
@@ -82,10 +83,10 @@ test("Today notice leads to advancing a past-due monthly bill with confirmation 
   const created = await page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind: "subscription.save", payload: { terms, reason: "合成入力" }, expected_version: (await snapshot()).state.revision, operation_key: randomUUID() } });
   expect(created.ok()).toBeTruthy();
   await page.reload();
-  const notice = page.locator("section.lp-panel").filter({ has: page.getByRole("heading", { name: "サブスクの確認", exact: true }) });
+  const notice = page.locator("section.lp-panel").filter({ has: page.getByRole("heading", { name: "定期の支払の確認", exact: true }) });
   await expect(notice).toContainText(`${name} 請求日 ${yesterday} を過ぎ、請求内容が未確認です`);
   await expect(notice).toContainText(`${name} 解約申出期限 ${yesterday} を1日過ぎ、申出の記録がありません`);
-  await notice.getByRole("button", { name: "サブスクを開く", exact: true }).click();
+  await notice.getByRole("button", { name: "定期の支払を開く", exact: true }).click();
   await expect(page.locator(".lp-subscription-summary")).toContainText("月あたりの目安");
   // An unconfirmed positive JPY bill is decided first; advancing must not silently drop it.
   const card = page.locator("article.lp-subscription").filter({ has: page.getByRole("heading", { name, exact: true }) });
@@ -103,7 +104,7 @@ test("Today notice leads to advancing a past-due monthly bill with confirmation 
   await expect(page.getByText(`解約申出期限 ${yesterday} は現在の請求日以前のままです`)).toBeVisible();
   await page.getByRole("button", { name: /^請求間隔で進めた推定値（.+）を入れる$/ }).click();
   const estimatedNotice = await page.getByLabel("解約申出期限（空欄は不明）").inputValue();
-  expect(estimatedNotice > yesterday).toBe(true); await expect(page.getByText(`解約申出期限 ${estimatedNotice} は、${yesterday} を請求間隔（1か月）で進めた推定値です`)).toBeVisible();
+  expect(estimatedNotice > yesterday).toBe(true); await expect(page.getByText(`解約申出期限 ${estimatedNotice} は、${yesterday} を請求間隔（毎月）で進めた推定値です`)).toBeVisible();
   await page.getByLabel("次回の料金（JPY・空欄は不明）").fill("1080");
   await page.getByRole("checkbox", { name: "この請求内容を確認した（支払予定を1件作ります）" }).check();
   await page.getByRole("button", { name: "前回と同じ確認方法を入れる", exact: true }).click();
@@ -122,6 +123,62 @@ test("Today notice leads to advancing a past-due monthly bill with confirmation 
   await page.getByLabel("保存・訂正理由", { exact: true }).fill("合成契約画面で確認");
   await page.getByRole("button", { name: "条件と影響を確認", exact: true }).click(); await page.getByRole("button", { name: "確認して条件を保存", exact: true }).click();
   await expect(card).not.toContainText("契約内容で未確認");
+  await page.setViewportSize({ width: 360, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  expect(faults).toEqual([]);
+});
+
+test("variable utility bill: kind and variable flag, amount entered from the statement on confirmation", async ({ page }) => {
+  test.setTimeout(120000); page.setDefaultTimeout(15000);
+  const faults: string[] = []; page.on("pageerror", e => faults.push(e.message));
+  await logIn(page);
+  await page.getByRole("navigation", { name: "メインメニュー", exact: true }).getByRole("button", { name: "定期の支払", exact: true }).click();
+  const snapshot = async () => (await page.request.get("/api/state")).json();
+  const initial = await snapshot(), today: string = initial.today.date, name = `合成電気 ${randomUUID().slice(0, 8)}`;
+  // Specs share one owner's storage: compare against the state before this flow instead of assuming it is empty.
+  const expenseIds = new Set<string>(initial.state.lifestyle.expenses.map((e: { id: string }) => e.id));
+  await page.getByRole("button", { name: "定期の支払を追加", exact: true }).click();
+  await page.getByLabel("名前（サービス・契約先）", { exact: true }).fill(name);
+  await page.getByRole("combobox", { name: "種類", exact: true }).selectOption("utilities");
+  await page.getByRole("combobox", { name: "請求間隔", exact: true }).selectOption("bimonthly");
+  await page.getByRole("checkbox", { name: /金額が毎回変わる/ }).check();
+  await page.getByLabel("次回請求日（空欄は不明）").fill(today);
+  await page.getByRole("button", { name: "条件と影響を確認", exact: true }).click();
+  await page.getByRole("button", { name: "確認して条件を保存", exact: true }).click();
+  const row = page.locator("article.lp-subscription").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await expect(row).toContainText("光熱・水道"); await expect(row).toContainText("額が変わる"); await expect(row).toContainText("隔月");
+  await row.getByRole("button", { name: "次回請求を確認", exact: true }).click();
+  await page.getByLabel("次回請求の確認根拠", { exact: true }).fill("合成検針票");
+  await page.getByLabel("明細の請求額（空欄は不明・予定化しません）", { exact: true }).fill("7420");
+  await page.getByRole("button", { name: "確認して次回請求を保存", exact: true }).click();
+  await expect(row).toContainText("7,420 JPY"); await expect(row).toContainText("未払"); await expect(row).toContainText("直近に確認した額 7,420 JPY");
+  let state = (await snapshot()).state, s = state.lifestyle.subscriptions.find((v: { terms: { name: string } }) => v.terms.name === name);
+  expect(state.lifestyle.payment_plans.find((p: { id: string }) => p.id === s.cycle.plan_id)).toMatchObject({ amount: 7420, category: "housing" });
+  // The bimonthly 7,420 counts as a 3,710 monthly reference, apart from fixed amounts; check the figure this state yields.
+  const totals = subscriptionTotals(state.lifestyle), without = subscriptionTotals({ ...state.lifestyle, subscriptions: state.lifestyle.subscriptions.filter((v: { id: string }) => v.id !== s.id) });
+  expect(totals.variable_reference - without.variable_reference).toBe(3710); expect(totals.fixed).toBe(without.fixed);
+  await expect(page.locator(".lp-subscription-summary")).toContainText(`額が変わる支払の参考 ${totals.variable_reference.toLocaleString("ja-JP")}円`);
+  // The next cycle starts unknown; the confirmed 7,420 is shown only as a reference.
+  await row.getByRole("button", { name: "次の回へ進める", exact: true }).click();
+  await expect(page.getByLabel("次回の料金（JPY・空欄は不明）")).toHaveValue("");
+  await expect(page.locator("form").filter({ has: page.getByRole("heading", { name: `${name}：次の回へ進める`, exact: true }) })).toContainText("直近に確認した額 7,420 JPY");
+  await page.locator("form").filter({ has: page.getByRole("heading", { name: `${name}：次の回へ進める`, exact: true }) }).getByRole("button", { name: "次の回へ進める", exact: true }).click();
+  await expect(row).toContainText("料金不明（JPY）");
+  // A provisional amount typed without the statement is not planned when the owner clears it on confirmation.
+  await row.getByRole("button", { name: "条件を訂正", exact: true }).click();
+  await page.getByLabel("次回1請求の料金（空欄は不明）").fill("5000"); await page.getByLabel("保存・訂正理由", { exact: true }).fill("合成見込み");
+  await page.getByRole("button", { name: "条件と影響を確認", exact: true }).click(); await page.getByRole("button", { name: "確認して条件を保存", exact: true }).click();
+  await expect(row).toContainText("5,000 JPY");
+  const plans = (await snapshot()).state.lifestyle.payment_plans.length;
+  await row.getByRole("button", { name: "次回請求を確認", exact: true }).click();
+  await expect(page.getByLabel("明細の請求額（空欄は不明・予定化しません）", { exact: true })).toHaveValue("5000");
+  await page.getByLabel("明細の請求額（空欄は不明・予定化しません）", { exact: true }).fill("");
+  await page.getByLabel("次回請求の確認根拠", { exact: true }).fill("合成検針票未着");
+  await page.getByRole("button", { name: "確認して次回請求を保存", exact: true }).click();
+  await expect(row).toContainText("料金不明（JPY）");
+  state = (await snapshot()).state; s = state.lifestyle.subscriptions.find((v: { id: string }) => v.id === s.id);
+  expect(s.terms.amount).toBeNull(); expect(s.cycle).toMatchObject({ confirmed: true, plan_id: null }); expect(state.lifestyle.payment_plans).toHaveLength(plans);
+  expect(state.lifestyle.expenses.filter((e: { id: string }) => !expenseIds.has(e.id))).toEqual([]);
   await page.setViewportSize({ width: 360, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   expect(faults).toEqual([]);

@@ -3,8 +3,9 @@ import { afterAll, describe, expect, it } from "vitest";
 import { ApplicationService } from "@/modules/application";
 import { EmbeddedPostgresStore } from "@/platform/database/store";
 import { digest, validateExport } from "@/modules/application/lifecycle";
-import { estimateCheckedReason, estimatedDates, estimateReason, nextCycleSuggestion, shiftByInterval, subscriptionAttention, subscriptionBill, subscriptionTotals, type Subscription, type SubscriptionTerms } from "@/contracts/subscriptions";
+import { estimateCheckedReason, estimatedDates, estimateReason, nextCycleSuggestion, referenceAmount, shiftByMonths, subscriptionAttention, subscriptionBill, subscriptionTotals, type Subscription, type SubscriptionTerms } from "@/contracts/subscriptions";
 import { spending } from "@/contracts/lifestyle";
+import { searchDomains, searchRecords } from "@/contracts/review";
 
 const store = new EmbeddedPostgresStore(), service = new ApplicationService(store, { credentialSecret: "synthetic-subscription-tests-".repeat(3) });
 const now = new Date("2026-10-06T23:30:00Z"); // Already October 7 in JST.
@@ -150,7 +151,11 @@ describe("subscription planning helpers", () => {
   const base = (t: Partial<SubscriptionTerms>, previous: string[] = []): Subscription => ({ id: randomUUID(), version: 1, terms: { ...terms, ...t }, cycle: { id: randomUUID(), plan_id: null, confirmed: false, cancelled: false, evidence: "", confirmed_on: null }, preparation_task_id: null, events: [], detached_plans: [],
     previous_cycles: previous.map(billing_on => ({ cycle: { id: randomUUID(), plan_id: null, confirmed: false, cancelled: false, evidence: "", confirmed_on: null }, terms: { ...terms, ...t, billing_on } })) });
   it("suggests the next date by interval without drifting after month-end clamping", () => {
-    expect(shiftByInterval("2026-01-31", "monthly")).toBe("2026-02-28"); expect(shiftByInterval("2028-02-29", "annual")).toBe("2029-02-28");
+    expect(shiftByMonths("2026-01-31", 1)).toBe("2026-02-28"); expect(shiftByMonths("2028-02-29", 12)).toBe("2029-02-28"); expect(shiftByMonths("2026-11-30", 3)).toBe("2027-02-28");
+    expect(nextCycleSuggestion(base({ interval: "bimonthly", billing_on: "2026-10-10" })).billing_on).toBe("2026-12-10");
+    expect(nextCycleSuggestion(base({ interval: "semiannual", billing_on: "2026-10-10" })).billing_on).toBe("2027-04-10");
+    expect(nextCycleSuggestion(base({ interval: "quarterly", billing_on: "2027-02-28" }, ["2026-08-31", "2026-11-30"])).billing_on).toBe("2027-05-31");
+    expect(nextCycleSuggestion(base({ interval: "monthly", billing_on: "2026-02-28" }, ["2026-01-30"])).billing_on).toBe("2026-03-30");
     expect(nextCycleSuggestion(base({ interval: "monthly", billing_on: "2026-02-28" }, ["2026-01-31"])).billing_on).toBe("2026-03-31");
     // Monthly bills with a later annual renewal: only past dates get an estimate, and nothing shifts on its own.
     expect(nextCycleSuggestion(base({ interval: "monthly", billing_on: "2026-12-15", notice_on: "2026-12-14", renewal_on: "2027-03-01" }))).toEqual({ billing_on: "2027-01-15", estimates: { notice_on: "2027-01-14", renewal_on: null } });
@@ -191,6 +196,83 @@ describe("subscription planning helpers", () => {
     life.subscriptions![1].terms = { ...life.subscriptions![1].terms, contract_state: "active", management_state: "paused" };
     expect(subscriptionAttention(life, [], "2026-10-08").some(i => i.name === "B" && i.kind === "notice_overdue")).toBe(true);
     life.subscriptions![1].terms.management_state = "active";
-    expect(subscriptionTotals(life)).toMatchObject({ monthly: 1000, annual: 12000, annual_monthly: 1000, excluded: ["E"], foreign: ["C 9.99 USD/月"] });
+    expect(subscriptionTotals(life)).toEqual({ fixed: 2000, variable_reference: 0, excluded: ["E"], foreign: ["C 9.99 USD（毎月）"] });
+  });
+  it("keeps variable payments as references: latest confirmed amount only, separate from fixed estimates", () => {
+    const water = base({ name: "水道", kind: "utilities", variable: true, interval: "bimonthly", amount: null, billing_on: "2026-12-10" }, ["2026-10-10"]);
+    expect(referenceAmount(water)).toBeNull();
+    water.previous_cycles[0].cycle.confirmed = true; water.previous_cycles[0].terms.amount = 8000;
+    expect(referenceAmount(water)).toEqual({ amount: 8000, billing_on: "2026-10-10" });
+    const rent = base({ name: "家賃", kind: "housing", interval: "monthly", amount: 80000 });
+    const unconfirmed = base({ name: "電気", kind: "utilities", variable: true, interval: "monthly", amount: 5000 });
+    expect(subscriptionTotals({ subscriptions: [water, rent, unconfirmed] } as Parameters<typeof subscriptionTotals>[0])).toEqual({ fixed: 80000, variable_reference: 4000, excluded: ["電気"], foreign: [] });
+    // A cycle whose linked plan was cancelled in the expense screen is not a reference either.
+    const plan = { id: randomUUID(), version: 1, title: "水道・次回請求", due_on: "2026-10-10", amount: 8000, kind: "expense", currency: "JPY", category: "housing", store: "水道", source: "検針票", cancelled: true };
+    water.previous_cycles[0].cycle.plan_id = plan.id;
+    expect(referenceAmount(water, { payment_plans: [plan] } as unknown as Parameters<typeof subscriptionTotals>[0])).toBeNull();
+    expect(referenceAmount(water, { payment_plans: [{ ...plan, cancelled: false }] } as unknown as Parameters<typeof subscriptionTotals>[0])).toEqual({ amount: 8000, billing_on: "2026-10-10" });
+    water.previous_cycles[0].cycle.plan_id = null;
+    water.previous_cycles[0].cycle.cancelled = true; expect(referenceAmount(water)).toBeNull();
+    const past = base({ name: "ガス", kind: "utilities", variable: true, interval: "monthly", amount: null, billing_on: "2026-10-01", notice_on: null });
+    expect(subscriptionAttention({ subscriptions: [past] } as Parameters<typeof subscriptionTotals>[0], [], "2026-10-07").map(i => i.kind)).toEqual(["confirm"]);
+  });
+});
+describe("recurring payments of other kinds", () => {
+  it("confirms a variable utility bill with its statement amount and maps housing kinds to the housing category", async () => {
+    const f = fixture(), utility = { ...terms, name: "合成電気", kind: "utilities" as const, variable: true, interval: "monthly" as const, amount: null };
+    const id = await f.create(utility);
+    await expect(f.send("subscription.bill.confirm", { id, evidence: "検針票", confirmed_on: "2026-10-07", amount: 8123.5 })).rejects.toMatchObject({ code: "subscription_dependency" });
+    await f.send("subscription.bill.confirm", { id, evidence: "検針票", confirmed_on: "2026-10-07", amount: 8123 });
+    let state = (await f.snapshot()).state, s = state.lifestyle.subscriptions![0];
+    expect(s.terms.amount).toBe(8123); expect(s.events.at(-1)!.terms.amount).toBe(8123);
+    expect(state.lifestyle.payment_plans![0]).toMatchObject({ amount: 8123, category: "housing" });
+    await expect(f.send("subscription.bill.confirm", { id, evidence: "再確認", confirmed_on: "2026-10-07", amount: 9000 })).rejects.toMatchObject({ code: "subscription_dependency" });
+    await f.send("subscription.save", { id, terms: { ...utility, amount: 8123, kind: "telecom" }, reason: "種類の訂正" });
+    state = (await f.snapshot()).state; expect(state.lifestyle.payment_plans![0].category).toBe("other");
+    await f.send("subscription.bill.next", { id, terms: { ...utility, kind: "telecom", billing_on: "2026-11-07" }, reason: "翌月" });
+    s = (await f.snapshot()).state.lifestyle.subscriptions![0]; expect(s.terms.amount).toBeNull(); expect(s.cycle.plan_id).toBeNull();
+    // An unconfirmed variable JPY bill blocks advancing even with an unknown amount.
+    await expect(f.send("subscription.bill.next", { id, terms: { ...utility, kind: "telecom", billing_on: "2026-12-07" }, reason: "未確認" })).rejects.toMatchObject({ code: "subscription_dependency" });
+    // Omitted kind/variable keep the saved values; an explicit blank amount on a variable bill means unknown, so the
+    // unchecked saved amount is cleared and nothing is planned.
+    const { kind: _kind, variable: _variable, ...older } = { ...utility, billing_on: "2026-11-07", amount: 500 };
+    await f.send("subscription.save", { id, terms: older, reason: "旧クライアント" });
+    const plans = (await f.snapshot()).state.lifestyle.payment_plans!.length;
+    await f.send("subscription.bill.confirm", { id, evidence: "検針票未着", confirmed_on: "2026-10-07", amount: null });
+    state = (await f.snapshot()).state; s = state.lifestyle.subscriptions![0];
+    expect(s.terms).toMatchObject({ kind: "telecom", variable: true, amount: null }); expect(s.cycle).toMatchObject({ confirmed: true, plan_id: null });
+    expect(state.lifestyle.payment_plans).toHaveLength(plans); expect(s.events.at(-1)!.terms.amount).toBeNull();
+    // An omitted amount (older client) keeps a saved amount and plans it.
+    await f.send("subscription.bill.next", { id, terms: { ...older, kind: "telecom", variable: true, billing_on: "2026-12-07" }, reason: "翌月" });
+    await f.send("subscription.bill.confirm", { id, evidence: "検針票", confirmed_on: "2026-10-07" });
+    state = (await f.snapshot()).state; s = state.lifestyle.subscriptions![0];
+    expect(s.terms.amount).toBe(500); expect(state.lifestyle.payment_plans!.find(p => p.id === s.cycle.plan_id)).toMatchObject({ amount: 500, category: "other" });
+  });
+  it("finds recurring payments in cross-domain search under 定期の支払 with their kind", async () => {
+    const f = fixture(), id = await f.create({ ...terms, name: "合成家賃", kind: "housing", interval: "monthly", amount: 80000 });
+    await f.create({ ...terms, name: "合成水道", kind: "utilities", variable: true, interval: "bimonthly", amount: null });
+    expect(searchDomains.subscription).toBe("定期の支払");
+    const result = searchRecords((await f.snapshot()).state, { start: "2026-10-01", end: "2026-10-31", domains: ["subscription"], basis: "domain", include_undated: true, query: "合成" });
+    expect(result.entries.map(e => [e.title, e.domain])).toEqual(expect.arrayContaining([["合成家賃", "subscription"], ["合成水道", "subscription"]]));
+    expect(result.entries.find(e => e.id === id)!.facts).toEqual(expect.arrayContaining(["種類 住居"]));
+    expect(result.entries.find(e => e.title === "合成水道")!.facts.some(f => f.startsWith("種類 光熱・水道") && f.includes("額が変わる"))).toBe(true);
+  });
+  it("normalizes subscriptions saved before kinds and variable amounts after verifying the original hash", async () => {
+    const f = fixture(), id = await f.create(); await f.confirm(id);
+    await f.send("subscription.save", { id, terms: { ...terms, amount: 12000 }, reason: "旧形式" });
+    const legacy = await service.exportData(f.owner, now), sub = legacy.state.lifestyle.subscriptions![0];
+    for (const t of [sub.terms, ...sub.events.map(e => e.terms)]) { delete t.kind; delete t.variable; }
+    legacy.manifest.sha256 = digest(legacy.state);
+    const normalized = validateExport(structuredClone(legacy)).state.lifestyle.subscriptions![0];
+    expect(normalized.terms).toMatchObject({ kind: "subscription", variable: false }); expect(normalized.events.every(e => e.terms.kind === "subscription")).toBe(true);
+    await service.restore(f.owner, legacy, randomUUID(), (await f.snapshot()).state.revision, now);
+    // Read the stored row directly: snapshots and exports normalize on read, so they cannot show what restore persisted.
+    const restored = await store.transact(f.owner, state => structuredClone(state.lifestyle.subscriptions![0]));
+    expect(restored.terms).toMatchObject({ kind: "subscription", variable: false }); expect(restored.events.every(e => e.terms.kind === "subscription" && e.terms.variable === false)).toBe(true);
+    const reexported = await service.exportData(f.owner, now), row = reexported.state.lifestyle.subscriptions![0];
+    expect(row.terms).toMatchObject({ kind: "subscription", variable: false }); expect(validateExport(structuredClone(reexported)).state.lifestyle.subscriptions![0].id).toBe(id);
+    expect(reexported.state.lifestyle.payment_plans![0].category).toBe("other");
+    await f.send("subscription.save", { id, terms: { ...terms, amount: 12000 }, reason: "旧データの再保存" });
+    expect((await f.snapshot()).state.lifestyle.subscriptions![0].terms).toMatchObject({ kind: "subscription", variable: false });
   });
 });

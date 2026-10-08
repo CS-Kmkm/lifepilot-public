@@ -85,7 +85,7 @@ function checkPlanOccupancy(state: AppState, task: Task): void {
   }
 }
 function validateUndoAggregate(state: AppState, restoredRefs: readonly string[]): void {
-  try { validateSubscriptionTasks(state); } catch { throw new DomainError("undo_dependency", "解約準備にリンクしたタスクは先にサブスクの参照を解除してください", 409); }
+  try { validateSubscriptionTasks(state); } catch { throw new DomainError("undo_dependency", "解約準備にリンクしたタスクは先に定期の支払の参照を解除してください", 409); }
   try { validateDependencies(state); }
   catch (error) { if (error instanceof DomainError) throw new DomainError("undo_dependency", `後続の前提・関連変更を確認してください: ${error.message}`, 409); throw error; }
   const inbox = new Map(state.inbox.filter((item) => !item.deleted_at).map((item) => [item.id, item]));
