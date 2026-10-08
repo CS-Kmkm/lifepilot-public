@@ -1,3 +1,4 @@
+import { subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
 import { applyLifestyle, ensureLifestyle, applyLifestyleTombstones, isLifestyleCommand } from "./lifestyle";
 import { dependencyImpact, ensureDependencies, isResolvedPrerequisite, procedureEvent, requireReady, taskDependents, unmetPrerequisites, validateDependencies, type Procedure } from "../../contracts/dependencies";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
@@ -84,6 +85,7 @@ function checkPlanOccupancy(state: AppState, task: Task): void {
   }
 }
 function validateUndoAggregate(state: AppState, restoredRefs: readonly string[]): void {
+  try { validateSubscriptionTasks(state); } catch { throw new DomainError("undo_dependency", "解約準備にリンクしたタスクは先にサブスクの参照を解除してください", 409); }
   try { validateDependencies(state); }
   catch (error) { if (error instanceof DomainError) throw new DomainError("undo_dependency", `後続の前提・関連変更を確認してください: ${error.message}`, 409); throw error; }
   const inbox = new Map(state.inbox.filter((item) => !item.deleted_at).map((item) => [item.id, item]));
@@ -111,12 +113,15 @@ function validateUndoAggregate(state: AppState, restoredRefs: readonly string[])
     }
   }
 }
-function purge(state: AppState, kind: "inbox" | "task" | "procedure", id: string): void {
+function purge(state: AppState, kind: "inbox" | "task" | "procedure", id: string, now: Date): void {
   if (kind === "inbox") state.inbox = state.inbox.filter((item) => item.id !== id);
   else if (kind === "task") state.tasks = state.tasks.filter((item) => item.id !== id);
   else state.procedures = state.procedures.filter((item) => item.id !== id);
   state.deleted_ids = [...new Set([...state.deleted_ids, id])];
   const deleted = new Set([id]);
+  const subscriptionVersions = (state.lifestyle.subscriptions ?? []).map(s => s.version).join(",");
+  subscriptionTombstones(state.lifestyle, deleted, now);
+  if (subscriptionVersions !== (state.lifestyle.subscriptions ?? []).map(s => s.version).join(",")) state.lifestyle_revision = state.revision + 1;
   state.journal = state.journal.filter((entry) => !journalReferencesDeleted(entry, deleted));
   state.proposals = state.proposals.filter((proposal) => !proposalReferencesDeleted(proposal, deleted));
   for (const receipt of Object.values(state.operations)) {
@@ -129,9 +134,9 @@ function purge(state: AppState, kind: "inbox" | "task" | "procedure", id: string
 }
 function purgeExpiredTrash(state: AppState, now: Date): void {
   const cutoff = now.valueOf() - 30 * 24 * 60 * 60_000;
-  for (const item of [...state.inbox]) if (item.deleted_at && Date.parse(item.deleted_at) <= cutoff) purge(state, "inbox", item.id);
-  for (const item of [...state.tasks]) if (item.deleted_at && Date.parse(item.deleted_at) <= cutoff) purge(state, "task", item.id);
-  for (const item of [...state.procedures]) if (item.deleted_at && Date.parse(item.deleted_at) <= cutoff) purge(state, "procedure", item.id);
+  for (const item of [...state.inbox]) if (item.deleted_at && Date.parse(item.deleted_at) <= cutoff) purge(state, "inbox", item.id, now);
+  for (const item of [...state.tasks]) if (item.deleted_at && Date.parse(item.deleted_at) <= cutoff) purge(state, "task", item.id, now);
+  for (const item of [...state.procedures]) if (item.deleted_at && Date.parse(item.deleted_at) <= cutoff) purge(state, "procedure", item.id, now);
 }
 
 export class ApplicationService {
@@ -183,6 +188,7 @@ export class ApplicationService {
       restored.proposals.forEach((proposal) => { if (proposal.state === "pending") proposal.state = "rejected"; });
       restored.inbox = restored.inbox.filter((item) => !deleted.has(item.id) && !item.deleted_at);
       restored.tasks = restored.tasks.filter((item) => !deleted.has(item.id) && !item.deleted_at);
+      validateSubscriptionTasks(restored, true);
       restored.procedures = restored.procedures.filter((item) => !deleted.has(item.id) && !item.deleted_at);
       // Tombstones win over an older backup; unlink explicitly and advance versions.
       for (const task of restored.tasks) if (task.prerequisite_ids?.some(id => deleted.has(id))) { task.prerequisite_ids = task.prerequisite_ids.filter(id => !deleted.has(id)); task.version++; }
@@ -280,7 +286,7 @@ export class ApplicationService {
       case "procedure.delete": case "procedure.restore": case "procedure.purge": {
         const item = entity(state.procedures, command.payload.id, true); checkVersion(item.version, command.expected_version);
         if ((command.kind !== "procedure.delete") !== Boolean(item.deleted_at)) throw new DomainError("invalid_transition", "手続きの削除状態を確認してください", 409);
-        if (command.kind === "procedure.purge") purge(state, "procedure", item.id);
+        if (command.kind === "procedure.purge") purge(state, "procedure", item.id, now);
         else {
           item.deleted_at = command.kind === "procedure.delete" ? now.toISOString() : null;
           item.task_ids = []; item.version++;
@@ -340,14 +346,14 @@ export class ApplicationService {
       case "inbox.restore": case "inbox.purge": {
         const item = entity(state.inbox, command.payload.id, true); checkVersion(item.version, command.expected_version);
         if (!item.deleted_at) throw new DomainError("invalid_transition", "ごみ箱の項目だけに使える操作です", 409);
-        if (command.kind === "inbox.purge") purge(state, "inbox", item.id);
+        if (command.kind === "inbox.purge") purge(state, "inbox", item.id, now);
         else { item.deleted_at = null; item.task_id = null; item.status = "open"; item.version++; state.deleted_ids = state.deleted_ids.filter((id) => id !== item.id); }
         result.id = item.id; break;
       }
       case "task.restore": case "task.purge": {
         const task = entity(state.tasks, command.payload.id, true); checkVersion(task.version, command.expected_version);
         if (!task.deleted_at) throw new DomainError("invalid_transition", "ごみ箱の項目だけに使える操作です", 409);
-        if (command.kind === "task.purge") purge(state, "task", task.id);
+        if (command.kind === "task.purge") purge(state, "task", task.id, now);
         else { task.deleted_at = null; task.inbox_id = null; task.version++; state.deleted_ids = state.deleted_ids.filter((id) => id !== task.id); }
         result.id = task.id; break;
       }

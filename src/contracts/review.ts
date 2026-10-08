@@ -1,3 +1,4 @@
+import { contractStates, managementStates, subscriptionBill } from "./subscriptions";
 import type { AppSnapshot, JournalEntry, Task } from "./domain";
 import { nutritionRange, summarizeNutrition, validNutritionAnchor } from "./nutrition";
 import { localDate } from "../modules/rules/time";
@@ -5,7 +6,7 @@ import { isActiveProduct, isActual, needsStockCheck, paymentIndex, spending, sto
 import { paymentProgress } from "./payments";
 
 type ReviewState = AppSnapshot["state"];
-export const searchDomains = { inbox: "メモ", task: "タスク", availability: "時間・予定", meal: "食事", stock: "在庫", shopping: "買い物", expense: "支出", cooking: "調理", procedure: "手続き" } as const;
+export const searchDomains = { subscription: "サブスク", inbox: "メモ", task: "タスク", availability: "時間・予定", meal: "食事", stock: "在庫", shopping: "買い物", expense: "支出", cooking: "調理", procedure: "手続き" } as const;
 export type SearchDomain = keyof typeof searchDomains;
 export const dateBases = { domain: "領域の基準日", actual: "実績日", planned: "予定日", recorded: "記録・確認日", deadline: "期限日" } as const;
 export type DateBasis = keyof typeof dateBases;
@@ -100,6 +101,13 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
     add({ domain: "procedure", id: p.id, title: p.title, date: day, date_basis: filter.basis === "deadline" ? deadline ? "手続きの期限日" : "選択した基準の該当日付なし" : filter.basis === "domain" && deadline ? "手続きの期限日" : filter.basis === "recorded" || filter.basis === "domain" ? "最新の状態記録日" : filter.basis === "actual" ? "確認済み状態の記録日" : "行動予定日は未保存",
       state: procedureLabels[p.state], source: p.guidance_source || "本人入力・案内元未記録", facts: [`期限 ${deadline ?? (p.deadline.kind === "unknown" ? "不明" : "未設定")}`, `期限の根拠 ${p.deadline_evidence ?? "未記録"}`, `必要書類 ${p.required_documents ?? "未記録"}`, `次の行動 ${p.next_action ?? "未記録"}`, `相手側の状況 ${p.counterpart_status === "unknown" ? "不明" : p.counterpart_status === "received" ? "受付済み" : "確認済み"}`, `版 ${p.version}`,
         ...(!reference && p.events.length > 20 ? ["状態履歴は最新20件を表示。全履歴は詳細で確認できます。"] : []), ...events.map(historyFact)], links: p.task_ids.flatMap(id => taskIds.has(id) ? link("task", id, "関連タスク") : []) }, p.version, historyMatches);
+  }
+  if (filter.domains.includes("subscription")) for (const s of life.subscriptions ?? []) {
+    const t = s.terms, bill = subscriptionBill(life, s), historyFact = (e: typeof s.events[number]) => `${date(e.at, zone)} ${e.reason}`;
+    // Like procedures: list rows keep the latest 20 events, but a keyword still matches the whole history.
+    const historyMatches = !!query && !reference && s.events.some(e => historyFact(e).toLocaleLowerCase("ja-JP").includes(query));
+    const day = filter.basis === "deadline" ? t.notice_on : filter.basis === "recorded" ? t.confirmed_on : filter.basis === "domain" || filter.basis === "planned" ? t.billing_on : null;
+    add({ domain: "subscription", id: s.id, title: t.name, date: day, date_basis: filter.basis === "deadline" ? "解約申出期限" : filter.basis === "recorded" ? "条件の本人確認日" : filter.basis === "actual" ? "支払実績は支出の記録で確認" : "次回請求日", state: `${contractStates[t.contract_state]}・${managementStates[t.management_state]}`, source: t.evidence || "未確認", facts: [`料金 ${t.amount ?? "不明"} ${t.currency}`, `請求 ${bill.state}`, `更新 ${t.renewal_on ?? "不明"}`, `終了 ${t.ends_on ?? "不明"}`, ...(!reference && s.events.length > 20 ? ["条件履歴は最新20件を表示。全履歴は詳細で確認できます。"] : []), ...(reference ? s.events : s.events.slice(-20)).map(historyFact)], links: [...link("expense", s.cycle.plan_id, "次回支払予定"), ...link("task", s.preparation_task_id, "解約準備")] }, s.version, historyMatches);
   }
   if (filter.domains.includes("inbox")) for (const i of inbox) {
     const basis = filter.basis === "actual" ? "観測日" : filter.basis === "domain" || filter.basis === "recorded" ? "保存日" : "該当する日付なし";

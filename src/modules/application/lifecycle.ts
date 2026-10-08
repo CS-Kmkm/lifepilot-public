@@ -1,3 +1,4 @@
+import { normalizeSubscriptions, subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
 import { emptyLifestyle } from "../../contracts/lifestyle";
 import { emptyWorkSchedule } from "../../contracts/workdays";
 import { ensureDependencies, validateDependencies } from "../../contracts/dependencies";
@@ -79,6 +80,7 @@ export function portableState(state: AppState): ExportBundle["state"] {
   const inboxIds = new Set(portable.inbox.map((item) => item.id)), taskIds = new Set(portable.tasks.map((item) => item.id));
   for (const item of portable.inbox) if (item.task_id && !taskIds.has(item.task_id)) { item.task_id = null; if (item.status === "organized") item.status = "open"; }
   for (const task of portable.tasks) if (task.inbox_id && !inboxIds.has(task.inbox_id)) task.inbox_id = null;
+  subscriptionTombstones(portable.lifestyle, deleted);
   portable.journal = portable.journal.filter((entry) => !journalReferencesDeleted(entry, deleted));
   portable.proposals = portable.proposals.filter((proposal) => !proposalReferencesDeleted(proposal, deleted) && proposal.placements.every((item) => taskIds.has(item.task_id)));
   portable.notification_settings.webhook_url = null;
@@ -107,6 +109,8 @@ export function validateExport(value: unknown): ExportBundle {
   normalizeInventory(state.lifestyle);
   normalizeFinance(state.lifestyle);
   normalizePayments(state.lifestyle);
+  normalizeSubscriptions(state.lifestyle);
+  validateSubscriptionTasks(state, true);
   validateLifestyle(state.lifestyle);
   for (const collection of [state.inbox, state.tasks, state.routines, state.procedures, state.proposals, state.journal, state.reflections, state.calendar_blocks, state.notification_deliveries]) {
     if (new Set(collection.map((item) => item.id)).size !== collection.length) throw new DomainError("invalid_backup", "バックアップのIDが重複しています");
@@ -114,7 +118,7 @@ export function validateExport(value: unknown): ExportBundle {
   // Tombstones are one shared ID set, so IDs must be unique across domain and lifestyle collections too.
   const life = state.lifestyle;
   const lifestyleIds = ([life.meals, life.products, life.stock_events, life.expenses, life.shopping, life.cooking, life.accounts, life.meal_templates, life.meal_tradeoffs,
-    life.replenishment_rules, life.meal_proposals, life.meal_preparations, life.payment_plans, life.payment_matches] as ({ id: string }[] | null | undefined)[]).flatMap((items) => (items ?? []).map((item) => item.id));
+    life.replenishment_rules, life.meal_proposals, life.meal_preparations, life.payment_plans, life.payment_matches, life.subscriptions, (life.subscriptions ?? []).flatMap(s => [{ id: s.cycle.id }, ...s.events, ...s.previous_cycles.map(c => ({ id: c.cycle.id }))])] as ({ id: string }[] | null | undefined)[]).flatMap((items) => (items ?? []).map((item) => item.id));
   const entityIds = [...state.inbox, ...state.tasks, ...state.routines, ...state.procedures].map((item) => item.id).concat(lifestyleIds);
   if (new Set(entityIds).size !== entityIds.length) throw new DomainError("invalid_backup", "異なる項目でIDが重複しています");
   if (new Set(state.day_overrides.map((item) => item.date)).size !== state.day_overrides.length) throw new DomainError("invalid_backup", "日別設定が重複しています");

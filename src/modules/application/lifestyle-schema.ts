@@ -1,3 +1,4 @@
+import { subscriptionCommands, subscriptionSchema } from "./subscription-schema";
 import { mealPlanningFields, mealPlanningCommands, planningCollections } from "./meal-planning-schema";
 import { z } from "zod";
 import { dateOnly, instant, title, uuid, version } from "./validation";
@@ -45,6 +46,7 @@ export const paymentPlanSchema = z.object({ id: uuid, version, ...paymentPlanFie
 export const paymentMatchSchema = z.object({ id: uuid, version, plan_id: uuid, transaction_id: uuid, amount: yen.refine(n => n > 0) }).strict();
 const confirmedActual = z.object({ ...expenseFields, status: z.literal("paid"), ...financeFields, confirmation: z.literal("confirmed") }).strict().refine(e => e.amount > 0);
 export const lifestyleSchema = z.object({
+  subscriptions: z.array(subscriptionSchema).max(100000).optional(),
   ...planningCollections({ meal: mealSchema, product: productSchema, expense: expenseSchema, shopping: shoppingSchema, cooking: cookingSchema }),
   nutrition_targets: nutritionTargetsSchema.optional(),
   cooking: z.array(cookingSchema).max(100000).optional(),
@@ -68,6 +70,7 @@ const mealExpense = z.discriminatedUnion("mode", [
 ]);
 export const lifestyleCommands = [
   ...mealPlanningCommands,
+  ...subscriptionCommands,
   cmd("payment.plan.save", z.object({ id: uuid.optional(), ...paymentPlanFields }).strict()),
   cmd("payment.plan.cancel", id), cmd("payment.plan.reopen", id), cmd("payment.plan.delete", id),
   cmd("payment.plan.settle", z.object({ id: uuid, reason: title, confirmed: z.literal(true) }).strict()),
