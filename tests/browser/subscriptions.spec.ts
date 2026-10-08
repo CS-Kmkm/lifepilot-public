@@ -149,7 +149,7 @@ test("variable utility bill: kind and variable flag, amount entered from the sta
   await expect(row).toContainText("水道"); await expect(row).toContainText("額が変わる"); await expect(row).toContainText("隔月");
   await row.getByRole("button", { name: "次回請求を確認", exact: true }).click();
   await page.getByLabel("次回請求の確認根拠", { exact: true }).fill("合成検針票");
-  await page.getByLabel("明細の請求額（空欄は不明・予定化しません）", { exact: true }).fill("7420");
+  await page.getByLabel("明細の請求額（請求がなければ0・空欄は未確定）", { exact: true }).fill("7420");
   await page.getByRole("button", { name: "確認して次回請求を保存", exact: true }).click();
   await expect(row).toContainText("7,420 JPY"); await expect(row).toContainText("未払"); await expect(row).toContainText("直近に確認した額 7,420 JPY");
   let state = (await snapshot()).state, s = state.lifestyle.subscriptions.find((v: { terms: { name: string } }) => v.terms.name === name);
@@ -168,16 +168,27 @@ test("variable utility bill: kind and variable flag, amount entered from the sta
   await row.getByRole("button", { name: "条件を訂正", exact: true }).click();
   await page.getByLabel("次回1請求の料金（空欄は不明）").fill("5000"); await page.getByLabel("保存・訂正理由", { exact: true }).fill("合成見込み");
   await page.getByRole("button", { name: "条件と影響を確認", exact: true }).click(); await page.getByRole("button", { name: "確認して条件を保存", exact: true }).click();
-  await expect(row).toContainText("5,000 JPY");
+  await expect(row).toContainText("5,000 JPY（未確認の入力額）");
   const plans = (await snapshot()).state.lifestyle.payment_plans.length;
   await row.getByRole("button", { name: "次回請求を確認", exact: true }).click();
-  await expect(page.getByLabel("明細の請求額（空欄は不明・予定化しません）", { exact: true })).toHaveValue("5000");
-  await page.getByLabel("明細の請求額（空欄は不明・予定化しません）", { exact: true }).fill("");
+  // The confirmation starts blank: the provisional input is shown apart from the statement amount, never prefilled.
+  await expect(page.getByLabel("明細の請求額（請求がなければ0・空欄は未確定）", { exact: true })).toHaveValue("");
+  await expect(page.getByText("未確認の入力額 5,000 JPY は明細の額として扱いません")).toBeVisible();
   await page.getByLabel("次回請求の確認根拠", { exact: true }).fill("合成検針票未着");
   await page.getByRole("button", { name: "確認して次回請求を保存", exact: true }).click();
-  await expect(row).toContainText("料金不明（JPY）");
+  await expect(row).toContainText("料金不明（JPY）"); await expect(row).toContainText("請求額未確定（額の入力待ち）");
   state = (await snapshot()).state; s = state.lifestyle.subscriptions.find((v: { id: string }) => v.id === s.id);
   expect(s.terms.amount).toBeNull(); expect(s.cycle).toMatchObject({ confirmed: true, plan_id: null }); expect(state.lifestyle.payment_plans).toHaveLength(plans);
+  // An amount-pending bill stays unresolved: the next cycle is blocked until the statement amount is entered.
+  await expect(row.getByRole("button", { name: "次の回へ進める", exact: true })).toBeDisabled();
+  await row.getByRole("button", { name: "次回請求を確認", exact: true }).click();
+  await page.getByLabel("明細の請求額（請求がなければ0・空欄は未確定）", { exact: true }).fill("6100");
+  await page.getByLabel("次回請求の確認根拠", { exact: true }).fill("合成検針票");
+  await page.getByRole("button", { name: "確認して次回請求を保存", exact: true }).click();
+  await expect(row).toContainText("6,100 JPY"); await expect(row).toContainText("未払");
+  await expect(row.getByRole("button", { name: "次の回へ進める", exact: true })).toBeEnabled();
+  state = (await snapshot()).state; s = state.lifestyle.subscriptions.find((v: { id: string }) => v.id === s.id);
+  expect(state.lifestyle.payment_plans.find((p: { id: string }) => p.id === s.cycle.plan_id)).toMatchObject({ amount: 6100, category: "housing" }); expect(state.lifestyle.payment_plans).toHaveLength(plans + 1);
   expect(state.lifestyle.expenses.filter((e: { id: string }) => !expenseIds.has(e.id))).toEqual([]);
   await page.setViewportSize({ width: 360, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);

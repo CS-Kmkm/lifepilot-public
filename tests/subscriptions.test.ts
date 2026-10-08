@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { ApplicationService } from "@/modules/application";
 import { EmbeddedPostgresStore } from "@/platform/database/store";
 import { digest, validateExport } from "@/modules/application/lifecycle";
-import { estimateCheckedReason, planCategory, paymentKinds, estimatedDates, estimateReason, nextCycleSuggestion, referenceAmount, shiftByMonths, subscriptionAttention, subscriptionBill, subscriptionTotals, type Subscription, type SubscriptionTerms } from "@/contracts/subscriptions";
+import { amountPending, needsBillDecision, estimateCheckedReason, planCategory, paymentKinds, estimatedDates, estimateReason, nextCycleSuggestion, referenceAmount, shiftByMonths, subscriptionAttention, subscriptionBill, subscriptionTotals, type Subscription, type SubscriptionTerms } from "@/contracts/subscriptions";
 import { spending } from "@/contracts/lifestyle";
 import { searchDomains, searchRecords } from "@/contracts/review";
 
@@ -19,12 +19,14 @@ function fixture() {
   return { owner, snapshot, send, create, confirm };
 }
 describe("subscription contracts integrated with SQL payment/task/lifecycle aggregates", () => {
-  it("keeps unknown, zero and foreign bills reference-only, validates evidence and local confirmation dates", async () => {
+  it("plans nothing for unknown, zero and foreign bills, keeps a confirmed unknown JPY bill amount-pending, and validates evidence and local dates", async () => {
     const f = fixture();
     for (const t of [{ ...terms, amount: null }, { ...terms, amount: 0 }, { ...terms, currency: "USD", amount: 9.99 }, { ...terms, billing_on: null }]) { const id = await f.create(t); await f.confirm(id); }
     const state = (await f.snapshot()).state;
     expect(state.lifestyle.payment_plans).toEqual([]); expect(state.lifestyle.expenses).toEqual([]);
     expect(state.lifestyle.subscriptions?.map(s => s.terms.amount)).toEqual([null, 0, 9.99, 12000]);
+    // Only the dated JPY bill whose amount is unknown stays unresolved; 0, foreign and undated bills are references.
+    expect(state.lifestyle.subscriptions?.map(s => amountPending(s))).toEqual([true, false, false, false]);
     await expect(f.create({ ...terms, evidence: "" })).rejects.toMatchObject({ code: "invalid_input" });
     await expect(f.create({ ...terms, confirmed_on: "2026-10-08" })).rejects.toMatchObject({ code: "subscription_dependency" });
     const a = await f.create({ ...terms, contract_state: "unknown", confirmed_on: null, evidence: "" }); expect(a).toBeTruthy();
@@ -233,20 +235,71 @@ describe("recurring payments of other kinds", () => {
     s = (await f.snapshot()).state.lifestyle.subscriptions![0]; expect(s.terms.amount).toBeNull(); expect(s.cycle.plan_id).toBeNull();
     // An unconfirmed variable JPY bill blocks advancing even with an unknown amount.
     await expect(f.send("subscription.bill.next", { id, terms: { ...utility, kind: "telecom", billing_on: "2026-12-07" }, reason: "未確認" })).rejects.toMatchObject({ code: "subscription_dependency" });
-    // Omitted kind/variable keep the saved values; an explicit blank amount on a variable bill means unknown, so the
-    // unchecked saved amount is cleared and nothing is planned.
+    // Omitted kind/variable keep the saved values. A provisional amount typed before the statement is never planned:
+    // confirming without an amount records that the bill exists and leaves its amount pending.
     const { kind: _kind, variable: _variable, ...older } = { ...utility, billing_on: "2026-11-07", amount: 500 };
     await f.send("subscription.save", { id, terms: older, reason: "旧クライアント" });
     const plans = (await f.snapshot()).state.lifestyle.payment_plans!.length;
-    await f.send("subscription.bill.confirm", { id, evidence: "検針票未着", confirmed_on: "2026-10-07", amount: null });
+    await f.send("subscription.bill.confirm", { id, evidence: "検針票未着", confirmed_on: "2026-10-07" });
     state = (await f.snapshot()).state; s = state.lifestyle.subscriptions![0];
     expect(s.terms).toMatchObject({ kind: "telecom", variable: true, amount: null }); expect(s.cycle).toMatchObject({ confirmed: true, plan_id: null });
     expect(state.lifestyle.payment_plans).toHaveLength(plans); expect(s.events.at(-1)!.terms.amount).toBeNull();
-    // An omitted amount (older client) keeps a saved amount and plans it.
-    await f.send("subscription.bill.next", { id, terms: { ...older, kind: "telecom", variable: true, billing_on: "2026-12-07" }, reason: "翌月" });
-    await f.send("subscription.bill.confirm", { id, evidence: "検針票", confirmed_on: "2026-10-07" });
+    // Amount pending stays unresolved: listed for the owner and blocking the next cycle.
+    expect(amountPending(s)).toBe(true); expect(subscriptionBill(state.lifestyle, s).state).toBe("amount_pending");
+    expect(subscriptionAttention(state.lifestyle, state.tasks, "2026-11-08").find(i => i.id === id && i.kind === "confirm")).toMatchObject({ message: expect.stringContaining("請求額が未確定") });
+    await expect(f.send("subscription.bill.next", { id, terms: { ...older, kind: "telecom", variable: true, billing_on: "2026-12-07" }, reason: "翌月" })).rejects.toMatchObject({ code: "subscription_dependency", message: expect.stringContaining("請求額が未確定") });
+    // The statement amount entered later resolves it with one plan for the same cycle.
+    const cycle = s.cycle.id;
+    await f.send("subscription.bill.confirm", { id, evidence: "検針票", confirmed_on: "2026-10-07", amount: 6100 });
     state = (await f.snapshot()).state; s = state.lifestyle.subscriptions![0];
-    expect(s.terms.amount).toBe(500); expect(state.lifestyle.payment_plans!.find(p => p.id === s.cycle.plan_id)).toMatchObject({ amount: 500, category: "other" });
+    expect(s.cycle.id).toBe(cycle); expect(amountPending(s)).toBe(false); expect(state.lifestyle.payment_plans).toHaveLength(plans + 1);
+    expect(state.lifestyle.payment_plans!.find(p => p.id === s.cycle.plan_id)).toMatchObject({ amount: 6100, due_on: "2026-11-07", category: "other" });
+    // An explicit 0 records that nothing was charged and lets the cycle advance without a plan.
+    await f.send("subscription.bill.next", { id, terms: { ...older, kind: "telecom", variable: true, amount: null, billing_on: "2026-12-07" }, reason: "翌月" });
+    await f.send("subscription.bill.confirm", { id, evidence: "請求なしの通知", confirmed_on: "2026-10-07", amount: 0 });
+    s = (await f.snapshot()).state.lifestyle.subscriptions![0]; expect(s.terms.amount).toBe(0); expect(amountPending(s)).toBe(false); expect(s.cycle.plan_id).toBeNull();
+    await f.send("subscription.bill.next", { id, terms: { ...older, kind: "telecom", variable: true, amount: null, billing_on: "2027-01-07" }, reason: "翌月" });
+    expect((await f.snapshot()).state.lifestyle.subscriptions![0].previous_cycles).toHaveLength(3);
+  });
+  it("keeps amount-pending bills unresolved until an amount, 0 or a cancellation, including date corrections, advance confirmations and ended contracts", async () => {
+    const f = fixture(), fixedUnknown = { ...terms, name: "合成固定不明", interval: "monthly" as const, amount: null };
+    const id = await f.create(fixedUnknown);
+    await f.send("subscription.bill.confirm", { id, evidence: "請求予告", confirmed_on: "2026-10-07" });
+    const pendingOf = async () => (await f.snapshot()).state.lifestyle.subscriptions!.find(s => s.id === id)!;
+    expect(amountPending(await pendingOf())).toBe(true);
+    // Correcting only the date keeps "the bill exists"; the bill does not silently become advanceable.
+    await f.send("subscription.save", { id, terms: { ...fixedUnknown, billing_on: "2026-10-06" }, reason: "請求日の訂正" });
+    expect(amountPending(await pendingOf())).toBe(true);
+    // Making it foreign or undated would resolve it silently, so those corrections wait for an amount, 0 or a cancellation.
+    for (const change of [{ currency: "USD" }, { billing_on: null }]) await expect(f.send("subscription.save", { id, terms: { ...fixedUnknown, billing_on: "2026-10-06", ...change }, reason: "不正な解消" })).rejects.toMatchObject({ code: "subscription_dependency" });
+    expect(amountPending(await pendingOf())).toBe(true);
+    await expect(f.send("subscription.bill.next", { id, terms: { ...fixedUnknown, billing_on: "2026-11-06" }, reason: "翌月" })).rejects.toMatchObject({ code: "subscription_dependency" });
+    // Cancelling the bill resolves it without a plan, and the cycle may then advance.
+    await f.send("subscription.bill.cancel", { id, reason: "請求なしと判明" });
+    let state = (await f.snapshot()).state, s = state.lifestyle.subscriptions!.find(s => s.id === id)!;
+    expect(amountPending(s)).toBe(false); expect(subscriptionBill(state.lifestyle, s).state).toBe("cancelled"); expect(state.lifestyle.payment_plans).toEqual([]);
+    await f.send("subscription.bill.next", { id, terms: { ...fixedUnknown, billing_on: "2026-11-06" }, reason: "翌月" });
+    // Advancing a variable bill with its confirmation plans the amount typed in the same form; a blank leaves it pending.
+    const utility = { ...terms, name: "合成ガス", kind: "utilities" as const, variable: true, interval: "monthly" as const, amount: null, notice_on: null };
+    const gas = await f.create(utility);
+    await f.send("subscription.bill.confirm", { id: gas, evidence: "検針票", confirmed_on: "2026-10-07", amount: 4200 });
+    await f.send("subscription.bill.next", { id: gas, terms: { ...utility, billing_on: "2026-11-07", amount: 4300 }, reason: "翌月", confirmation: { evidence: "検針票", confirmed_on: "2026-10-07" } });
+    state = (await f.snapshot()).state; s = state.lifestyle.subscriptions!.find(s => s.id === gas)!;
+    expect(state.lifestyle.payment_plans!.find(p => p.id === s.cycle.plan_id)).toMatchObject({ amount: 4300, due_on: "2026-11-07", category: "housing" });
+    await f.send("subscription.bill.next", { id: gas, terms: { ...utility, billing_on: "2026-12-07" }, reason: "翌月", confirmation: { evidence: "請求予告", confirmed_on: "2026-10-07" } });
+    state = (await f.snapshot()).state; s = state.lifestyle.subscriptions!.find(s => s.id === gas)!;
+    expect(s.terms.amount).toBeNull(); expect(subscriptionBill(state.lifestyle, s).state).toBe("amount_pending");
+    // Listed from 7 days before the billing date, and still listed after the contract ends (a final bill is an obligation).
+    const listed = (today: string) => subscriptionAttention(state.lifestyle, state.tasks, today).find(i => i.id === gas && i.kind === "confirm")?.message;
+    expect(listed("2026-11-29")).toBeUndefined(); expect(listed("2026-11-30")).toContain("請求額が未確定");
+    await f.send("subscription.save", { id: gas, terms: { ...utility, billing_on: "2026-12-07", contract_state: "ended", management_state: "retired", evidence: "解約完了の通知", confirmed_on: "2026-10-07" }, reason: "終了確認" });
+    state = (await f.snapshot()).state;
+    expect(amountPending(state.lifestyle.subscriptions!.find(s => s.id === gas)!)).toBe(true); expect(listed("2026-12-08")).toContain("最終請求の額が未確定");
+    expect(subscriptionAttention(state.lifestyle, state.tasks, "2026-12-08").filter(i => i.id === gas)).toHaveLength(1);
+    // An amount entered through a terms correction is a new bill amount, so it needs its own confirmation again.
+    await f.send("subscription.save", { id: gas, terms: { ...utility, billing_on: "2026-12-07", amount: 3900, contract_state: "ended", management_state: "retired", evidence: "解約完了の通知", confirmed_on: "2026-10-07" }, reason: "最終請求の額" });
+    s = (await f.snapshot()).state.lifestyle.subscriptions!.find(s => s.id === gas)!;
+    expect(s.cycle.confirmed).toBe(false); expect(amountPending(s)).toBe(false); expect(needsBillDecision(s)).toBe(true);
   });
   it("keeps the nine kinds of issue #58 and maps housing, utilities and water to the housing category", () => {
     expect(Object.values(paymentKinds)).toEqual(["サブスク", "住居", "光熱", "水道", "通信", "保険", "税", "公的な支払", "その他"]);

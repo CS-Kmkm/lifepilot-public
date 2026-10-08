@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
 import type { Lifestyle, PaymentPlan } from "../../contracts/lifestyle";
-import { needsBillDecision, planCategory, withTermDefaults, type Subscription, type SubscriptionEvent, type SubscriptionTerms } from "../../contracts/subscriptions";
+import { amountPending, needsBillDecision, planCategory, withTermDefaults, type Subscription, type SubscriptionEvent, type SubscriptionTerms } from "../../contracts/subscriptions";
 import type { ValidatedCommand } from "./commands";
 import { validatePayments } from "./payments";
 import { localDate } from "../rules/time";
@@ -75,10 +75,9 @@ export function subscriptionTombstones(life: Lifestyle, deleted: ReadonlySet<str
 function confirmCycle(state: AppState, s: Subscription, evidence: string, confirmedOn: string, now: Date, amount?: number | null) {
   const life = state.lifestyle, c = s.cycle;
   if (confirmedOn > localDate(now, state.timezone)) fail("請求の確認日は未来にできません");
-  // A variable bill's amount is known only from the statement; enter it with the confirmation while no plan is linked.
-  // An omitted amount (older clients) keeps the saved one. An explicit blank on a variable bill means the statement
-  // amount is unknown, so an unchecked saved amount is cleared rather than planned.
-  if (amount === null && s.terms.variable && s.terms.amount !== null && !c.plan_id) s.terms = { ...s.terms, amount: null };
+  // A variable bill's amount is known only from the statement, so only an amount entered with this confirmation is planned.
+  // A saved amount nobody checked against the statement is cleared, leaving the bill amount-pending rather than planned.
+  if ((amount === undefined || amount === null) && s.terms.variable && s.terms.amount !== null && !c.plan_id) s.terms = { ...s.terms, amount: null };
   if (amount !== undefined && amount !== null && amount !== s.terms.amount) {
     if (c.plan_id) fail("予定化済みの請求額は条件訂正で直してください");
     if (s.terms.currency === "JPY" && amount !== null && !Number.isInteger(amount)) fail("円の請求額は整数で入力してください");
@@ -111,6 +110,7 @@ export function applySubscription(state: AppState, command: ValidatedCommand, no
         // The current cycle keeps its own status (an unpaid plan stays an obligation); only the date must move forward.
         if (!terms.billing_on) fail("次の回の請求日を入力してください");
         else if (s.terms.billing_on && terms.billing_on <= s.terms.billing_on) fail("次の請求日は現在の請求日より後の日付で入力してください");
+        if (amountPending(s)) fail("今回の請求額が未確定です。明細の額（請求がなければ0円）を入力するか、請求を取消してから次の回へ進めてください");
         if (needsBillDecision(s)) fail("今回の請求が未確認です。確認して予定化するか、請求を取消してから次の回へ進めてください");
         s.previous_cycles.push({ cycle: structuredClone(s.cycle), terms: structuredClone(s.terms) });
         s.cycle = { id: randomUUID(), plan_id: null, confirmed: false, cancelled: false, evidence: "", confirmed_on: null };
@@ -129,10 +129,16 @@ export function applySubscription(state: AppState, command: ValidatedCommand, no
         if (billChanged) { s.cycle.evidence = plan.source = `条件訂正で確認: ${reason}`; s.cycle.confirmed_on = localDate(now, state.timezone); }
         }
       }
-      if (!s.cycle.plan_id && (terms.amount !== s.terms.amount || terms.currency !== s.terms.currency || terms.billing_on !== s.terms.billing_on)) { s.cycle.confirmed = false; s.cycle.evidence = ""; s.cycle.confirmed_on = null; }
+      // A changed plan-less bill needs a new confirmation, except that correcting the date of an amount-pending bill keeps
+      // "the bill exists": dropping it would let the unresolved bill advance silently.
+      // An amount-pending bill is resolved only by an amount, 0 or a cancellation, never by making it foreign or undated.
+      if (command.kind === "subscription.save" && amountPending(s) && (terms.currency !== "JPY" || !terms.billing_on)) fail("請求額未確定の請求は、通貨の変更や請求日の削除の前に、明細の額か0円を入力するか請求を取消してください");
+      const keepPending = amountPending(s) && terms.currency === "JPY" && terms.amount === null && !!terms.billing_on;
+      if (!s.cycle.plan_id && !keepPending && (terms.amount !== s.terms.amount || terms.currency !== s.terms.currency || terms.billing_on !== s.terms.billing_on)) { s.cycle.confirmed = false; s.cycle.evidence = ""; s.cycle.confirmed_on = null; }
       s.terms = terms; s.version++; event(s, "save", reason, now); if (!id) life.subscriptions!.push(s); result.id = s.id;
       const confirmation = command.kind === "subscription.bill.next" ? command.payload.confirmation : null;
-      if (confirmation) result.id = confirmCycle(state, s, confirmation.evidence, confirmation.confirmed_on, now) ?? s.id;
+      // The advance form enters the next amount and its confirmation together, so that amount is the confirmed one.
+      if (confirmation) result.id = confirmCycle(state, s, confirmation.evidence, confirmation.confirmed_on, now, s.terms.amount) ?? s.id;
       break;
     }
     case "subscription.bill.confirm": {
