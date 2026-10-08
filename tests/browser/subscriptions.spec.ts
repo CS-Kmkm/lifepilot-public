@@ -67,3 +67,44 @@ test("Japanese subscription creation, confirmation, preparation, corrections and
   await page.setViewportSize({ width: 360, height: 900 }); await row.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true); await page.screenshot({ path: ".ai/test-results/subscription-management/mobile.png", fullPage: true });
   expect(faults).toEqual([]);
 });
+
+test("Today notice leads to advancing a past-due monthly bill with confirmation in one form", async ({ page }) => {
+  test.setTimeout(120000); page.setDefaultTimeout(15000);
+  const faults: string[] = []; page.on("pageerror", e => faults.push(e.message));
+  await logIn(page);
+  const snapshot = async () => (await page.request.get("/api/state")).json();
+  const today: string = (await snapshot()).today.date, name = `合成月額 ${randomUUID().slice(0, 8)}`;
+  const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  const terms = { name, contract_state: "unknown", management_state: "active", billing_on: yesterday, renewal_on: null, notice_on: null, ends_on: null, amount: 980, currency: "JPY", interval: "monthly", evidence: "", confirmed_on: null };
+  const created = await page.request.post("/api/commands", { headers: { Origin: new URL(page.url()).origin }, data: { kind: "subscription.save", payload: { terms, reason: "合成入力" }, expected_version: (await snapshot()).state.revision, operation_key: randomUUID() } });
+  expect(created.ok()).toBeTruthy();
+  await page.reload();
+  const notice = page.locator("section.lp-panel").filter({ has: page.getByRole("heading", { name: "サブスクの確認", exact: true }) });
+  await expect(notice).toContainText(`${name} 請求日 ${yesterday} を過ぎ、請求内容が未確認です`);
+  await notice.getByRole("button", { name: "サブスクを開く", exact: true }).click();
+  await expect(page.locator(".lp-subscription-summary")).toContainText("月あたりの目安");
+  // An unconfirmed positive JPY bill is decided first; advancing must not silently drop it.
+  const card = page.locator("article.lp-subscription").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await expect(card.getByRole("button", { name: "次の回へ進める", exact: true })).toBeDisabled();
+  await page.locator(".lp-subscription-attention li").filter({ hasText: name }).getByRole("button", { name: "次回請求を確認", exact: true }).click();
+  await page.getByLabel("次回請求の確認根拠", { exact: true }).fill("合成カード明細");
+  await page.getByRole("button", { name: "確認して次回請求を保存", exact: true }).click();
+  await expect(page.locator(".lp-subscription-attention li").filter({ hasText: name })).toContainText("次の回へ進めてください");
+  await page.locator(".lp-subscription-attention li").filter({ hasText: name }).getByRole("button", { name: "次の回へ進める", exact: true }).click();
+  const suggested = await page.getByLabel("次回請求日", { exact: true }).inputValue();
+  expect(suggested > yesterday).toBe(true);
+  await expect(page.getByLabel("次回の料金（JPY・空欄は不明）")).toHaveValue("980");
+  await page.getByLabel("次回の料金（JPY・空欄は不明）").fill("1080");
+  await page.getByRole("checkbox", { name: "この請求内容を確認した（支払予定を1件作ります）" }).check();
+  await page.getByRole("button", { name: "前回と同じ確認方法を入れる", exact: true }).click();
+  await expect(page.getByLabel("請求の確認根拠", { exact: true })).toHaveValue("合成カード明細");
+  await page.locator("form").filter({ has: page.getByRole("heading", { name: `${name}：次の回へ進める`, exact: true }) }).getByRole("button", { name: "次の回へ進める", exact: true }).click();
+  const row = page.locator("article.lp-subscription").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await expect(row).toContainText("1,080 JPY"); await expect(row).toContainText("未払");
+  const s = (await snapshot()).state.lifestyle.subscriptions.find((v: { terms: { name: string } }) => v.terms.name === name);
+  expect(s.previous_cycles).toHaveLength(1); expect(s.previous_cycles[0].cycle).toMatchObject({ cancelled: false, confirmed: true }); expect(s.previous_cycles[0].cycle.plan_id).toBeTruthy(); expect(s.terms.billing_on).toBe(suggested);
+  await expect(card).toContainText(`前回以前の未照合の請求 1件（${yesterday}）`);
+  await page.setViewportSize({ width: 360, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  expect(faults).toEqual([]);
+});

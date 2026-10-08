@@ -33,3 +33,8 @@
 .lp-subscription { padding: 1.25rem 0; border-bottom: 1px solid var(--border, #e3e7de); overflow-wrap: anywhere; }
 .lp-subscription dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .35rem 1rem; }
 .lp-subscription dd { margin: 0; }
+.lp-subscription-summary { padding: 1rem; margin: 1rem 0; background: #edf2e7; border-radius: 12px; overflow-wrap: anywhere; }
+.lp-subscription-summary p { margin: 0 0 .25rem; }
+.lp-subscription-attention { margin: .5rem 0 1rem; padding-left: 1.25rem; overflow-wrap: anywhere; }
+.lp-subscription-attention li { margin: .35rem 0; }
+.lp-subscription-attention .lp-text-button { margin-left: .5rem; }

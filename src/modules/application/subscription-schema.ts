@@ -20,6 +20,6 @@ export const subscriptionCommands = [
   cmd("subscription.bill.confirm", z.object({ id: uuid, evidence: title, confirmed_on: dateOnly }).strict()),
   cmd("subscription.bill.cancel", z.object({ id: uuid, reason: title }).strict()),
   cmd("subscription.prepare", z.object({ id: uuid }).strict()),
-  cmd("subscription.bill.next", z.object({ id: uuid, terms: subscriptionTermsSchema, reason: title }).strict()),
+  cmd("subscription.bill.next", z.object({ id: uuid, terms: subscriptionTermsSchema, reason: title, confirmation: z.object({ evidence: title, confirmed_on: dateOnly }).strict().nullable().optional() }).strict()),
   cmd("subscription.delete", z.object({ id: uuid, confirmation: z.literal("DELETE") }).strict()),
 ] as const;

@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { ApplicationService } from "@/modules/application";
 import { EmbeddedPostgresStore } from "@/platform/database/store";
 import { digest, validateExport } from "@/modules/application/lifecycle";
-import { subscriptionBill, type SubscriptionTerms } from "@/contracts/subscriptions";
+import { nextCycleSuggestion, shiftByInterval, subscriptionAttention, subscriptionBill, subscriptionTotals, type Subscription, type SubscriptionTerms } from "@/contracts/subscriptions";
 import { spending } from "@/contracts/lifestyle";
 
 const store = new EmbeddedPostgresStore(), service = new ApplicationService(store, { credentialSecret: "synthetic-subscription-tests-".repeat(3) });
@@ -44,6 +44,7 @@ describe("subscription contracts integrated with SQL payment/task/lifecycle aggr
     await expect(f.send("subscription.save", { id, terms: { ...terms, amount: 5000 }, reason: "無効減額" })).rejects.toMatchObject({ code: "payment_dependency" });
     expect((await f.snapshot()).state).toEqual(matched);
     await expect(f.send("subscription.bill.cancel", { id, reason: "取消" })).rejects.toMatchObject({ code: "subscription_dependency" });
+    // The next cycle must move the billing date forward (2026-10-07 is before the corrected 2026-10-08).
     await expect(f.send("subscription.bill.next", { id, terms, reason: "次回" })).rejects.toMatchObject({ code: "subscription_dependency" });
     await expect(f.send("payment.plan.save", { id: plan.id, title: "直接編集", due_on: terms.billing_on, amount: 13000, kind: "expense", currency: "JPY", category: "other", store: "", source: "synthetic" })).rejects.toMatchObject({ code: "subscription_dependency" });
     await f.send("subscription.save", { id, terms: { ...terms, amount: 13000, billing_on: "2026-10-08", contract_state: "ended", management_state: "retired" }, reason: "終了確認" });
@@ -109,5 +110,63 @@ describe("subscription contracts integrated with SQL payment/task/lifecycle aggr
     const legacy = await service.exportData(f.owner, now); delete legacy.state.lifestyle.subscriptions; legacy.manifest.sha256 = digest(legacy.state);
     expect(validateExport(legacy).state.lifestyle.subscriptions).toEqual([]);
     await f.send("data.clear", { confirmation: "DELETE" }); expect((await f.snapshot()).state.lifestyle.subscriptions).toEqual([]);
+  });
+  it("advances to the next cycle in one command without marking paid or reference-only bills cancelled", async () => {
+    const f = fixture(), usd = await f.create({ ...terms, currency: "USD", amount: 9.99, interval: "monthly" }); await f.confirm(usd);
+    await f.send("subscription.bill.next", { id: usd, terms: { ...terms, currency: "USD", amount: 10.49, interval: "monthly", billing_on: "2026-11-07" }, reason: "翌月", confirmation: { evidence: "カード明細", confirmed_on: "2026-10-07" } });
+    let state = (await f.snapshot()).state, s = state.lifestyle.subscriptions![0];
+    expect(s.previous_cycles[0].cycle).toMatchObject({ cancelled: false, confirmed: true }); expect(s.cycle).toMatchObject({ confirmed: true, evidence: "カード明細", plan_id: null }); expect(state.lifestyle.payment_plans).toEqual([]);
+    const jpy = await f.create({ ...terms, interval: "monthly", amount: 1000 }); await f.confirm(jpy);
+    const first = (await f.snapshot()).state.lifestyle.payment_plans![0];
+    const before = (await f.snapshot()).state;
+    await expect(f.send("subscription.bill.next", { id: jpy, terms: { ...terms, interval: "monthly", amount: 1000, billing_on: "2026-11-07" }, reason: "翌月", confirmation: { evidence: "請求書", confirmed_on: "2026-10-08" } })).rejects.toMatchObject({ code: "subscription_dependency" });
+    expect((await f.snapshot()).state).toEqual(before);
+    await f.send("subscription.bill.next", { id: jpy, terms: { ...terms, interval: "monthly", amount: 1200, billing_on: "2026-11-07" }, reason: "翌月", confirmation: { evidence: "請求書", confirmed_on: "2026-10-07" } });
+    state = (await f.snapshot()).state; s = state.lifestyle.subscriptions!.find(v => v.id === jpy)!;
+    const plans = state.lifestyle.payment_plans!;
+    expect(plans.map(p => [p.due_on, p.amount, p.cancelled])).toEqual([["2026-10-07", 1000, false], ["2026-11-07", 1200, false]]);
+    expect(s.previous_cycles[0].cycle.plan_id).toBe(first.id); expect(s.cycle.plan_id).toBe(plans[1].id);
+    await expect(f.send("subscription.bill.next", { id: jpy, terms: { ...terms, interval: "monthly", amount: 1200, billing_on: "2026-11-07" }, reason: "同日" })).rejects.toMatchObject({ code: "subscription_dependency" });
+    await expect(f.send("subscription.save", { id: jpy, terms: { ...terms, interval: "monthly", amount: 1200, billing_on: "2026-10-01" }, reason: "前の回より前" })).rejects.toMatchObject({ code: "subscription_dependency" });
+    await expect(f.send("payment.plan.save", { id: first.id, title: first.title, due_on: "2026-12-01", amount: 1000, kind: "expense", currency: "JPY", category: "other", store: "", source: "合成" })).rejects.toMatchObject({ code: "subscription_dependency" });
+    const unconfirmed = await f.create({ ...terms, contract_state: "unknown", evidence: "", confirmed_on: null, interval: "monthly", amount: 980 });
+    await expect(f.send("subscription.bill.next", { id: unconfirmed, terms: { ...terms, contract_state: "unknown", evidence: "", confirmed_on: null, interval: "monthly", amount: 980, billing_on: "2026-11-07" }, reason: "未確認のまま" })).rejects.toMatchObject({ code: "subscription_dependency" });
+    const unknownDate = await f.create({ ...terms, billing_on: null, amount: null });
+    await expect(f.send("subscription.bill.next", { id: unknownDate, terms: { ...terms, billing_on: null, amount: null }, reason: "日付なし" })).rejects.toMatchObject({ code: "subscription_dependency" });
+  });
+  it("reopens a plan-less cancelled cycle on confirmation and refreshes evidence when a linked bill is corrected", async () => {
+    const f = fixture(), id = await f.create({ ...terms, amount: null });
+    await f.send("subscription.bill.cancel", { id, reason: "誤操作" });
+    await f.send("subscription.save", { id, terms, reason: "金額判明" }); await f.confirm(id);
+    let state = (await f.snapshot()).state;
+    expect(state.lifestyle.payment_plans![0].cancelled).toBe(false); expect(subscriptionBill(state.lifestyle, state.lifestyle.subscriptions![0]).state).toBe("open");
+    await f.send("subscription.save", { id, terms: { ...terms, name: "改名サービス", amount: 15000 }, reason: "値上げ通知メール" });
+    state = (await f.snapshot()).state;
+    expect(state.lifestyle.subscriptions![0].cycle).toMatchObject({ confirmed: true, evidence: "条件訂正で確認: 値上げ通知メール", confirmed_on: "2026-10-07" });
+    expect(state.lifestyle.payment_plans![0]).toMatchObject({ amount: 15000, store: "改名サービス", title: "改名サービス・次回請求", source: "条件訂正で確認: 値上げ通知メール" });
+  });
+});
+describe("subscription planning helpers", () => {
+  const base = (t: Partial<SubscriptionTerms>, previous: string[] = []): Subscription => ({ id: randomUUID(), version: 1, terms: { ...terms, ...t }, cycle: { id: randomUUID(), plan_id: null, confirmed: false, cancelled: false, evidence: "", confirmed_on: null }, preparation_task_id: null, events: [], detached_plans: [],
+    previous_cycles: previous.map(billing_on => ({ cycle: { id: randomUUID(), plan_id: null, confirmed: false, cancelled: false, evidence: "", confirmed_on: null }, terms: { ...terms, ...t, billing_on } })) });
+  it("suggests the next date by interval without drifting after month-end clamping", () => {
+    expect(shiftByInterval("2026-01-31", "monthly")).toBe("2026-02-28"); expect(shiftByInterval("2028-02-29", "annual")).toBe("2029-02-28");
+    expect(nextCycleSuggestion(base({ interval: "monthly", billing_on: "2026-02-28" }, ["2026-01-31"])).billing_on).toBe("2026-03-31");
+    expect(nextCycleSuggestion(base({ interval: "monthly", billing_on: "2026-12-15", notice_on: "2026-12-14", renewal_on: "2027-03-01" }))).toEqual({ billing_on: "2027-01-15", notice_on: "2027-01-14", renewal_on: "2027-03-01" });
+    expect(nextCycleSuggestion(base({ interval: "monthly", billing_on: "2026-04-28" }, ["2026-03-31"])).billing_on).toBe("2026-05-28");
+    expect(nextCycleSuggestion(base({ interval: "unknown", billing_on: "2026-12-15" })).billing_on).toBeNull();
+  });
+  it("lists due notices and bills, and totals JPY monthly equivalents without converting foreign currency", () => {
+    const life = { subscriptions: [
+      base({ name: "A", interval: "monthly", amount: 1000, billing_on: "2026-10-05", notice_on: null }),
+      base({ name: "B", interval: "annual", amount: 12000, billing_on: "2026-10-10", notice_on: "2026-10-12" }),
+      base({ name: "C", interval: "monthly", currency: "USD", amount: 9.99, billing_on: "2026-12-01", notice_on: null }),
+      base({ name: "D", interval: "monthly", amount: 500, contract_state: "ended", billing_on: "2026-10-01" }),
+      base({ name: "E", interval: "other", amount: 300, billing_on: null, notice_on: "2026-10-09", contract_state: "cancellation_requested" }),
+    ] } as Parameters<typeof subscriptionTotals>[0];
+    expect(subscriptionAttention(life, [], "2026-10-07").map(i => [i.name, i.kind])).toEqual([["A", "confirm"], ["B", "confirm"], ["B", "notice"]]);
+    life.subscriptions![0].cycle.confirmed = true; life.subscriptions![1].cycle.cancelled = true;
+    expect(subscriptionAttention(life, [], "2026-10-07").map(i => [i.name, i.kind])).toEqual([["A", "advance"], ["B", "notice"]]);
+    expect(subscriptionTotals(life)).toMatchObject({ monthly: 1000, annual: 12000, annual_monthly: 1000, excluded: ["E"], foreign: ["C 9.99 USD/月"] });
   });
 });

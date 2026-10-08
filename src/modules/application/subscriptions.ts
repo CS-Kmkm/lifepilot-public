@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
 import type { Lifestyle, PaymentPlan } from "../../contracts/lifestyle";
-import type { Subscription, SubscriptionEvent } from "../../contracts/subscriptions";
+import { needsBillDecision, type Subscription, type SubscriptionEvent } from "../../contracts/subscriptions";
 import type { ValidatedCommand } from "./commands";
 import { validatePayments } from "./payments";
-import { paymentProgress } from "../../contracts/payments";
 import { localDate } from "../rules/time";
 
 export function normalizeSubscriptions(life: Lifestyle) { life.subscriptions ??= []; }
@@ -21,6 +20,8 @@ export function validateSubscriptions(life: Lifestyle, backup = false) {
       if (cycle.confirmed && (!cycle.evidence || !cycle.confirmed_on) || !cycle.confirmed && (cycle.evidence !== "" || cycle.confirmed_on !== null) || cycle.plan_id && !cycle.confirmed) fail("請求回の確認根拠が不正です", backup);
       if (cycle.plan_id && s.detached_plans.some(p => p.cycle_id === cycle.id)) fail("同じ請求回に複数の予定参照があります", backup);
     }
+    const dates = [...s.previous_cycles.map(row => row.terms.billing_on), t.billing_on].filter((d): d is string => !!d);
+    if (dates.some((d, i) => i > 0 && d <= dates[i - 1])) fail("請求回の請求日は古い回から順に後の日付にしてください", backup);
     for (const row of s.detached_plans) if (row.cycle_id === c.id && life.payment_plans?.find(p => p.id === row.plan_id)?.cancelled !== true) fail("参考情報へ訂正した請求の予定は取消済みにしてください", backup);
     if (s.preparation_task_id) { if (tasks.has(s.preparation_task_id)) fail("解約準備タスクの参照が重複しています", backup); tasks.add(s.preparation_task_id); }
     for (const row of [{ cycle: c, terms: t }, ...s.previous_cycles, ...s.detached_plans.map(p => ({ cycle: { plan_id: p.plan_id }, terms: p.terms }))]) {
@@ -65,6 +66,22 @@ export function subscriptionTombstones(life: Lifestyle, deleted: ReadonlySet<str
     if (s.preparation_task_id && deleted.has(s.preparation_task_id)) { s.preparation_task_id = null; s.version++; if (now) event(s, "task_unlink", "削除済み準備タスクの参照を解除", now); }
   }
 }
+/** Confirms the current cycle; only a positive JPY bill with a date links one plan. Returns the linked plan ID. */
+function confirmCycle(state: AppState, s: Subscription, evidence: string, confirmedOn: string, now: Date) {
+  const life = state.lifestyle, c = s.cycle, t = s.terms;
+  if (confirmedOn > localDate(now, state.timezone)) fail("請求の確認日は未来にできません");
+  const detached = s.detached_plans.find(p => p.cycle_id === c.id);
+  // Confirming a bill contradicts an earlier plan-less cancellation; a retained cancelled plan keeps the common cancellation.
+  if (!c.plan_id && !detached) c.cancelled = false;
+  c.confirmed = true; c.evidence = evidence; c.confirmed_on = confirmedOn;
+  if (t.currency === "JPY" && t.amount !== null && t.amount > 0 && t.billing_on && !c.plan_id) {
+    const prior = life.payment_plans!.find(p => p.id === detached?.plan_id);
+    const id = prior?.id ?? randomUUID(); c.plan_id = id;
+    const plan: PaymentPlan = { id, version: 1, title: `${t.name}・次回請求`, due_on: t.billing_on, amount: t.amount, currency: "JPY", kind: "expense", category: "other", store: t.name, source: evidence, cancelled: !!prior };
+    if (prior) { Object.assign(prior, plan, { version: prior.version + 1 }); s.detached_plans = s.detached_plans.filter(p => p.plan_id !== prior.id); } else life.payment_plans!.push(plan);
+  }
+  s.version++; event(s, "bill_confirm", "次回1請求の根拠を確認", now); return c.plan_id;
+}
 export function applySubscription(state: AppState, command: ValidatedCommand, now: Date): CommandResult | null {
   if (!command.kind.startsWith("subscription.")) return null;
   const life = state.lifestyle; normalizeSubscriptions(life);
@@ -76,8 +93,10 @@ export function applySubscription(state: AppState, command: ValidatedCommand, no
       const s = id ? find(id) : { id: randomUUID(), version: 0, terms, cycle: { id: randomUUID(), plan_id: null, confirmed: false, cancelled: false, evidence: "", confirmed_on: null }, preparation_task_id: null, events: [], previous_cycles: [], detached_plans: [] } satisfies Subscription;
       if (terms.confirmed_on && terms.confirmed_on > localDate(now, state.timezone)) fail("確認日は未来にできません");
       if (command.kind === "subscription.bill.next") {
-        const old = life.payment_plans!.find(p => p.id === s.cycle.plan_id);
-        if (old ? !["settled", "manually_settled", "cancelled"].includes(paymentProgress(life, old).state) : !s.cycle.cancelled) fail("現在の請求を充当・精算または取消してから、別の請求回を追加してください");
+        // The current cycle keeps its own status (an unpaid plan stays an obligation); only the date must move forward.
+        if (!terms.billing_on) fail("次の回の請求日を入力してください");
+        else if (s.terms.billing_on && terms.billing_on <= s.terms.billing_on) fail("次の請求日は現在の請求日より後の日付で入力してください");
+        if (needsBillDecision(s)) fail("今回の請求が未確認です。確認して予定化するか、請求を取消してから次の回へ進めてください");
         s.previous_cycles.push({ cycle: structuredClone(s.cycle), terms: structuredClone(s.terms) });
         s.cycle = { id: randomUUID(), plan_id: null, confirmed: false, cancelled: false, evidence: "", confirmed_on: null };
       }
@@ -88,25 +107,22 @@ export function applySubscription(state: AppState, command: ValidatedCommand, no
           s.detached_plans.push({ cycle_id: s.cycle.id, plan_id: plan.id, terms: structuredClone(s.terms) });
           s.cycle.plan_id = null; s.cycle.cancelled = true; s.cycle.confirmed = false; s.cycle.evidence = ""; s.cycle.confirmed_on = null;
         } else {
-        if (plan.settlement && (terms.amount !== plan.amount || terms.billing_on !== plan.due_on)) fail("手動精算済みの予定は先に支出画面で再開してください");
-        if (terms.amount !== plan.amount || terms.billing_on !== plan.due_on || terms.name !== s.terms.name) { plan.amount = terms.amount; plan.due_on = terms.billing_on; plan.title = `${terms.name}・次回請求`; plan.version++; }
+        const billChanged = terms.amount !== plan.amount || terms.billing_on !== plan.due_on;
+        if (plan.settlement && billChanged) fail("手動精算済みの予定は先に支出画面で再開してください");
+        if (billChanged || terms.name !== s.terms.name) { plan.amount = terms.amount; plan.due_on = terms.billing_on; plan.title = `${terms.name}・次回請求`; plan.store = terms.name; plan.version++; }
+        // A corrected amount/date is what the owner now confirms; do not keep evidence that described the old bill.
+        if (billChanged) { s.cycle.evidence = plan.source = `条件訂正で確認: ${reason}`; s.cycle.confirmed_on = localDate(now, state.timezone); }
         }
       }
       if (!s.cycle.plan_id && (terms.amount !== s.terms.amount || terms.currency !== s.terms.currency || terms.billing_on !== s.terms.billing_on)) { s.cycle.confirmed = false; s.cycle.evidence = ""; s.cycle.confirmed_on = null; }
-      s.terms = terms; s.version++; event(s, "save", reason, now); if (!id) life.subscriptions!.push(s); result.id = s.id; break;
+      s.terms = terms; s.version++; event(s, "save", reason, now); if (!id) life.subscriptions!.push(s); result.id = s.id;
+      const confirmation = command.kind === "subscription.bill.next" ? command.payload.confirmation : null;
+      if (confirmation) result.id = confirmCycle(state, s, confirmation.evidence, confirmation.confirmed_on, now) ?? s.id;
+      break;
     }
     case "subscription.bill.confirm": {
-      const s = find(command.payload.id), c = s.cycle, t = s.terms;
-      if (command.payload.confirmed_on > localDate(now, state.timezone)) fail("請求の確認日は未来にできません");
-      c.confirmed = true; c.evidence = command.payload.evidence; c.confirmed_on = command.payload.confirmed_on;
-      if (t.currency === "JPY" && t.amount !== null && t.amount > 0 && t.billing_on && !c.plan_id) {
-        const detached = s.detached_plans.find(p => p.cycle_id === c.id);
-        const prior = life.payment_plans!.find(p => p.id === detached?.plan_id);
-        const id = prior?.id ?? randomUUID(); c.plan_id = id;
-        const plan: PaymentPlan = { id, version: 1, title: `${t.name}・次回請求`, due_on: t.billing_on, amount: t.amount, currency: "JPY", kind: "expense", category: "other", store: t.name, source: command.payload.evidence, cancelled: c.cancelled };
-        if (prior) { Object.assign(prior, plan, { version: prior.version + 1 }); s.detached_plans = s.detached_plans.filter(p => p.plan_id !== prior.id); } else life.payment_plans!.push(plan);
-      }
-      s.version++; event(s, "bill_confirm", "次回1請求の根拠を確認", now); result.id = c.plan_id ?? s.id; break;
+      const s = find(command.payload.id);
+      result.id = confirmCycle(state, s, command.payload.evidence, command.payload.confirmed_on, now) ?? s.id; break;
     }
     case "subscription.bill.cancel": {
       const s = find(command.payload.id), p = life.payment_plans!.find(p => p.id === s.cycle.plan_id);

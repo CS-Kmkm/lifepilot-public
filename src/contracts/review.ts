@@ -103,9 +103,11 @@ export function searchRecords(state: ReviewState, filter: SearchFilter, referenc
         ...(!reference && p.events.length > 20 ? ["状態履歴は最新20件を表示。全履歴は詳細で確認できます。"] : []), ...events.map(historyFact)], links: p.task_ids.flatMap(id => taskIds.has(id) ? link("task", id, "関連タスク") : []) }, p.version, historyMatches);
   }
   if (filter.domains.includes("subscription")) for (const s of life.subscriptions ?? []) {
-    const t = s.terms, bill = subscriptionBill(life, s);
+    const t = s.terms, bill = subscriptionBill(life, s), historyFact = (e: typeof s.events[number]) => `${date(e.at, zone)} ${e.reason}`;
+    // Like procedures: list rows keep the latest 20 events, but a keyword still matches the whole history.
+    const historyMatches = !!query && !reference && s.events.some(e => historyFact(e).toLocaleLowerCase("ja-JP").includes(query));
     const day = filter.basis === "deadline" ? t.notice_on : filter.basis === "recorded" ? t.confirmed_on : filter.basis === "domain" || filter.basis === "planned" ? t.billing_on : null;
-    add({ domain: "subscription", id: s.id, title: t.name, date: day, date_basis: filter.basis === "deadline" ? "解約申出期限" : filter.basis === "recorded" ? "条件の本人確認日" : filter.basis === "actual" ? "支払実績は支出の記録で確認" : "次回請求日", state: `${contractStates[t.contract_state]}・${managementStates[t.management_state]}`, source: t.evidence || "未確認", facts: [`料金 ${t.amount ?? "不明"} ${t.currency}`, `請求 ${bill.state}`, `更新 ${t.renewal_on ?? "不明"}`, `終了 ${t.ends_on ?? "不明"}`, ...s.events.map(e => `${e.at} ${e.reason}`)], links: [...link("expense", s.cycle.plan_id, "次回支払予定"), ...link("task", s.preparation_task_id, "解約準備")] }, s.version);
+    add({ domain: "subscription", id: s.id, title: t.name, date: day, date_basis: filter.basis === "deadline" ? "解約申出期限" : filter.basis === "recorded" ? "条件の本人確認日" : filter.basis === "actual" ? "支払実績は支出の記録で確認" : "次回請求日", state: `${contractStates[t.contract_state]}・${managementStates[t.management_state]}`, source: t.evidence || "未確認", facts: [`料金 ${t.amount ?? "不明"} ${t.currency}`, `請求 ${bill.state}`, `更新 ${t.renewal_on ?? "不明"}`, `終了 ${t.ends_on ?? "不明"}`, ...(!reference && s.events.length > 20 ? ["条件履歴は最新20件を表示。全履歴は詳細で確認できます。"] : []), ...(reference ? s.events : s.events.slice(-20)).map(historyFact)], links: [...link("expense", s.cycle.plan_id, "次回支払予定"), ...link("task", s.preparation_task_id, "解約準備")] }, s.version, historyMatches);
   }
   if (filter.domains.includes("inbox")) for (const i of inbox) {
     const basis = filter.basis === "actual" ? "観測日" : filter.basis === "domain" || filter.basis === "recorded" ? "保存日" : "該当する日付なし";
