@@ -178,12 +178,12 @@ describe("extraction boundaries", () => {
     expect(receiptAmounts({ ...draft, adjustment: null })).toBeNull();
     expect(receiptAmounts({ ...draft, total: 325 })).toBeNull();
     expect(receiptAmounts({ ...draft, total: 301, adjustment: 1 })).toEqual([100, 201]);
-    expect(() => parseReceiptOutput({ ...draft, date: "2026-02-30" })).toThrow();
+    expect(parseReceiptOutput({ ...draft, date: "2026-02-30" }).date).toBeNull();
     // Small local models write Japanese dates despite the schema; only unambiguous Gregorian forms are normalized.
     expect(parseReceiptOutput({ ...draft, date: "2026年10月7日", warnings: ["要確認", "要確認"] })).toMatchObject({ date: "2026-10-07", warnings: ["要確認"] });
     expect(parseReceiptOutput({ ...draft, date: "2026/10/07" }).date).toBe("2026-10-07");
-    expect(() => parseReceiptOutput({ ...draft, date: "令和8年10月7日" })).toThrow();
-    expect(() => parseReceiptOutput({ ...draft, date: "2026年2月30日" })).toThrow();
+    expect(parseReceiptOutput({ ...draft, date: "令和8年10月7日" }).date).toBeNull();
+    expect(parseReceiptOutput({ ...draft, date: "2026年2月30日" }).date).toBeNull();
     expect(() => parseReceiptOutput({ ...draft, command: "delete everything" })).toThrow();
     expect(receiptDraftSchema.safeParse({ ...draft, total: null }).success).toBe(true);
   });

@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DomainError } from "../contracts/domain";
 import type { StateStore } from "../contracts/ports";
-import { RECEIPT_MIME_TYPES, emptyReceiptDraft, receiptDraftSchema, receiptHistory, receiptSummary, type Receipt } from "../contracts/receipts";
+import { RECEIPT_MIME_TYPES, emptyReceiptDraft, receiptDraftSchema, receiptHistory, receiptSummary, type Receipt, type ReceiptProvider } from "../contracts/receipts";
 import { receiptOriginalDigest, validateReceipts, validateReceiptStorage } from "../modules/application/receipts";
 import { ensureLifestyle } from "../modules/application/lifestyle";
 import { uuid, version } from "../modules/application/validation";
-import { createReceiptAnalyzer, type ReceiptAnalyzer } from "./receipt-providers";
+import { createReceiptAnalyzer, MAX_RECEIPT_TIMEOUT_MS, type ReceiptAnalyzer } from "./receipt-providers";
 
 const uploadSchema = z.object({ operation_key: uuid, expected_revision: version, name: z.string().min(1).max(200), mime: z.enum(RECEIPT_MIME_TYPES) }).strict();
 const analyzeSchema = z.object({ id: uuid, receipt_version: version, provider: z.enum(["local", "codex"]), external_consent: z.boolean() }).strict();
@@ -48,8 +48,9 @@ export class ReceiptService {
       if (!receipt) throw new DomainError("not_found", "レシートが見つかりません。", 404);
       if (receipt.version !== input.receipt_version) throw new DomainError("version_conflict", "最新のレシートを取得してください。", 409);
       if (receipt.status === "recorded") throw new DomainError("receipt_recorded", "登録済みです。", 409);
-      // A job older than the analyzer deadline (including queueing) can no longer deliver a result.
-      if (receipt.job && now.valueOf() - Date.parse(receipt.job.started_at) < analyzer.timeoutMs + 30_000) throw new DomainError("receipt_processing", "解析中です。最新の状態を取得するか、手入力で下書きを保存してください。", 409);
+      // A job older than its own analyzer's deadline (including queueing) can no longer deliver a result.
+      // The running job may use another provider than this request, e.g. a slow local job re-requested via Codex.
+      if (receipt.job && now.valueOf() - Date.parse(receipt.job.started_at) < this.timeoutOf(receipt.job.provider, analyzer) + 30_000) throw new DomainError("receipt_processing", "解析中です。最新の状態を取得するか、手入力で下書きを保存してください。", 409);
       if (receipt.attempts >= 3) throw new DomainError("receipt_attempts", "この画像の解析は3回までです。手入力で記録できます。", 429);
       const original = (await tx.readOriginals([receipt.original.sha256])).get(receipt.original.sha256);
       if (!original) throw new DomainError("not_found", "レシート原本が見つかりません。", 404);
@@ -74,6 +75,11 @@ export class ReceiptService {
       receipt.job = null; receipt.error = error; receipt.status = error ? "failed" : "draft"; receipt.version++; state.revision++;
       return { discarded: false, receipt: receiptSummary(receipt), revision: state.revision };
     });
+  }
+  /** Deadline of a provider's job; if that provider cannot be configured now, the longest possible deadline. */
+  private timeoutOf(provider: ReceiptProvider, current: ReceiptAnalyzer): number {
+    if (provider === current.provider) return current.timeoutMs;
+    try { return this.analyzer(provider).timeoutMs; } catch { return MAX_RECEIPT_TIMEOUT_MS; }
   }
   /** Reads one original from original storage; the state row only locates it. Bytes were verified when stored. */
   async original(owner: string, id: string) {
