@@ -1,5 +1,5 @@
 import { emptyLifestyle, type Lifestyle } from "./lifestyle";
-import type { Receipt, ReceiptSummary } from "./receipts";
+import type { PortableReceipt, Receipt, ReceiptSummary } from "./receipts";
 import { emptyWorkSchedule, type WorkSchedule, type WorkdayCondition } from "./workdays";
 import type { Procedure } from "./dependencies";
 export type TaskState = "unscheduled" | "scheduled" | "completed" | "skipped" | "cancelled" | "missed";
@@ -36,7 +36,7 @@ export interface AppState {
   data_reset_revision?: number;
 }
 export interface AppSnapshot { state: Omit<AppState, "operations" | "credentials" | "receipts"> & { receipts?: ReceiptSummary[] }; credentials: Omit<CaptureCredential, "secret_hash">[]; today: TodayView; }
-export interface ExportBundle { schema_version: 1; exported_at: string; state: Omit<AppState, "credentials" | "operations">; manifest: {sha256: string; inbox_count: number; task_count: number}; }
+export interface ExportBundle { schema_version: 1; exported_at: string; state: Omit<AppState, "credentials" | "operations" | "receipts"> & { receipts?: PortableReceipt[] }; manifest: {sha256: string; inbox_count: number; task_count: number}; }
 export interface CommandResult { revision: number; id?: string; token?: string; proposal?: Proposal; message?: string; }
 export interface Command { kind: string; operation_key: string; expected_version?: number; payload: Record<string, unknown>; }
 export interface CommandContext { now: Date; owner_id: string; source?: "app" | "capture"; }

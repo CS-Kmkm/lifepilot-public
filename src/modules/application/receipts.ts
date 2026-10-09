@@ -1,45 +1,69 @@
 import { createHash } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
-import { MAX_RECEIPT_BYTES, MAX_RECEIPT_STORAGE, MAX_RECEIPT_JSON_BYTES, duplicateExpenses, receiptAllocations, receiptAmounts, receiptHistory, type Receipt } from "../../contracts/receipts";
+import { MAX_RECEIPT_BYTES, MAX_RECEIPT_STORAGE, MAX_RECEIPT_JSON_BYTES, base64Length, duplicateExpenses, receiptAllocations, receiptAmounts, receiptHistory, type PortableReceipt, type Receipt, type ReceiptMime } from "../../contracts/receipts";
+import type { ReceiptOriginalBlob, StateTransaction } from "../../contracts/ports";
 import { validateCommand, type ValidatedCommand } from "./commands";
 import { applyLifestyle, ensureLifestyle } from "./lifestyle";
 import { localDate } from "../rules";
 
-export function receiptImageBytes(original: Receipt["original"]): Buffer {
+const RECEIPT_IMAGE_ERROR = "JPEG・PNG・WebPの画像（3MiB以内）を選んでください。画像の形式またはハッシュが不正です。";
+export function sniffReceiptMime(bytes: Uint8Array): ReceiptMime | null {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return b.length >= 3 && b[0] === 255 && b[1] === 216 && b[2] === 255 ? "image/jpeg"
+    : b.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? "image/png"
+    : b.length >= 12 && b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP" ? "image/webp" : null;
+}
+/** Validates uploaded bytes once, on entry. Stored originals are trusted afterwards and never re-hashed on routine paths. */
+export function receiptOriginalDigest(bytes: Uint8Array, mime: string): string {
+  if (!bytes.length || bytes.length > MAX_RECEIPT_BYTES || sniffReceiptMime(bytes) !== mime) throw new DomainError("invalid_image", RECEIPT_IMAGE_ERROR);
+  return createHash("sha256").update(bytes).digest("hex");
+}
+/** Decodes and verifies a portable (backup) original. Runs only when a backup is imported. */
+export function portableReceiptBytes(original: PortableReceipt["original"]): Buffer {
   const bytes = Buffer.from(original.base64, "base64");
-  const mime = bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? "image/jpeg"
-    : bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? "image/png"
-    : bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP" ? "image/webp" : null;
-  if (!bytes.length || bytes.length > MAX_RECEIPT_BYTES || bytes.toString("base64") !== original.base64 || mime !== original.mime || createHash("sha256").update(bytes).digest("hex") !== original.sha256)
-    throw new DomainError("invalid_image", "JPEG・PNG・WebPの画像（3MiB以内）を選んでください。画像の形式またはハッシュが不正です。");
+  if (bytes.toString("base64") !== original.base64 || receiptOriginalDigest(bytes, original.mime) !== original.sha256 || (original.size !== undefined && original.size !== bytes.length))
+    throw new DomainError("invalid_image", RECEIPT_IMAGE_ERROR);
   return bytes;
 }
-export function validateReceipts(state: Pick<AppState, "receipts" | "lifestyle">) {
-  const receipts = state.receipts ?? [];
+/** Converts imported receipts to state metadata after verifying every embedded original. */
+export function portableReceiptMetadata(receipts: PortableReceipt[]): { receipts: Receipt[]; blobs: ReceiptOriginalBlob[] } {
+  const blobs: ReceiptOriginalBlob[] = [];
+  const metadata = receipts.map(({ original: { base64: _base64, ...original }, ...receipt }, index) => {
+    const bytes = portableReceiptBytes(receipts[index].original);
+    blobs.push({ sha256: original.sha256, mime: original.mime, bytes });
+    return { ...receipt, original: { ...original, size: bytes.length } };
+  });
+  return { receipts: metadata, blobs };
+}
+/** Metadata-only checks: cost is proportional to the number of receipts, not to stored image bytes. */
+export function validateReceipts(receipts: Receipt[]) {
   if (receipts.length > 200) throw new DomainError("receipt_storage", "レシートの保管上限200件を超えています。出力済みの不要な原本を削除してください。");
   if (new Set(receipts.map(r => r.id)).size !== receipts.length || new Set(receipts.map(r => r.original.sha256)).size !== receipts.length)
     throw new DomainError("invalid_backup", "レシートが重複しています。");
-  let bytes = 0;
   for (const r of receipts) {
-    bytes += receiptImageBytes(r.original).length;
     if ((r.status === "processing") !== (r.job !== null) || r.status !== "recorded" && r.expense_ids.length || new Set(r.expense_ids).size !== r.expense_ids.length)
       throw new DomainError("invalid_backup", "レシートの状態が不正です。");
     // IDs of subsequently deleted transactions are historical references, never recreated facts.
   }
-  if (bytes > MAX_RECEIPT_STORAGE) throw new DomainError("receipt_storage", "レシート画像の保管上限32MiBを超えています。出力済みの不要な原本を削除してください。");
+  if (receipts.reduce((sum, r) => sum + r.original.size, 0) > MAX_RECEIPT_STORAGE) throw new DomainError("receipt_storage", "レシート画像の保管上限32MiBを超えています。出力済みの不要な原本を削除してください。");
   validateReceiptStorage(receipts);
 }
+/** Bounds the portable size: serialized metadata plus the base64 text a backup will embed for each original. */
 export function validateReceiptStorage(receipts: Receipt[]) {
-  if (Buffer.byteLength(JSON.stringify(receipts), "utf8") > MAX_RECEIPT_JSON_BYTES)
+  // Each exported original adds `,"base64":"…"` to its JSON: the text plus 12 characters of field syntax.
+  const embedded = receipts.reduce((sum, r) => sum + base64Length(r.original.size) + 12, 0);
+  if (Buffer.byteLength(JSON.stringify(receipts), "utf8") + embedded > MAX_RECEIPT_JSON_BYTES)
     throw new DomainError("receipt_storage", "レシートの画像・明細・履歴の保管上限を超えています。出力済みの不要な原本を削除してください。");
 }
-export function restoreReceipts(state: AppState, deleted: Set<string>, now: Date) {
-  state.receipts = (state.receipts ?? []).filter(r => !deleted.has(r.id));
-  for (const r of state.receipts) {
+export async function restoreReceipts(receipts: PortableReceipt[], deleted: Set<string>, now: Date, tx: StateTransaction): Promise<Receipt[]> {
+  const kept = portableReceiptMetadata(receipts.filter(r => !deleted.has(r.id)));
+  for (const blob of kept.blobs) await tx.putOriginal(blob);
+  for (const r of kept.receipts) {
     r.job = null;
     if (r.status === "processing") { r.status = "failed"; r.error = "復元により解析を停止しました。"; }
     r.version++; receiptHistory(r, "restored", now);
   }
+  return kept.receipts;
 }
 export function applyReceipt(state: AppState, command: ValidatedCommand, now: Date): CommandResult | null {
   if (command.kind !== "receipt.edit" && command.kind !== "receipt.delete" && command.kind !== "receipt.confirm") return null;

@@ -1,22 +1,26 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { emptyState, type AppState, type Command } from "../../contracts/domain";
-import type { StateStore } from "../../contracts/ports";
+import type { ReceiptOriginalBlob, StateStore, StateTransaction } from "../../contracts/ports";
 import { ApplicationService, validateCommand } from ".";
 import { digest } from "./lifecycle";
 
 /** Serial clone/commit fixture models the port, not real SQL. A rejection discards all edits. */
 class MemoryStore implements StateStore {
   private owners = new Map<string, AppState>();
+  private originals = new Map<string, Map<string, ReceiptOriginalBlob>>();
   private queue = Promise.resolve();
   read(owner: string): Promise<AppState> { return Promise.resolve(structuredClone(this.owners.get(owner) ?? emptyState())); }
-  transact<T>(owner: string, work: (state: AppState) => Promise<T> | T): Promise<T> {
+  transact<T>(owner: string, work: (state: AppState, tx: StateTransaction) => Promise<T> | T): Promise<T> {
     const run = this.queue.then(async () => {
-      const state = await this.read(owner), result = await work(state);
-      this.owners.set(owner, state); return result;
+      const state = await this.read(owner), staged = new Map(this.originals.get(owner));
+      const result = await work(state, { putOriginal: async blob => { if (!staged.has(blob.sha256)) staged.set(blob.sha256, blob); }, readOriginals: async shas => new Map(shas.flatMap(sha => staged.has(sha) ? [[sha, staged.get(sha)!] as const] : [])) });
+      const referenced = new Set((state.receipts ?? []).map(r => r.original.sha256));
+      this.owners.set(owner, state); this.originals.set(owner, new Map([...staged].filter(([sha]) => referenced.has(sha)))); return result;
     });
     this.queue = run.then(() => undefined, () => undefined); return run;
   }
+  async readOriginals(owner: string, shas: string[]) { const stored = this.originals.get(owner) ?? new Map(); return new Map(shas.flatMap(sha => stored.has(sha) ? [[sha, stored.get(sha)!] as const] : [])); }
   close(): Promise<void> { return Promise.resolve(); }
 }
 const NOW = new Date("2026-10-02T22:30:00Z"); // Saturday Oct 3 in Tokyo.
