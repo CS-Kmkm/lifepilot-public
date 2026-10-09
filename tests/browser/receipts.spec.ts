@@ -32,6 +32,14 @@ test("receipt upload, automatic categories, correction, atomic save and duplicat
   // Every row's category stays visible for review even when the totals reconcile and the model reports no doubt.
   await expect(panel.getByLabel("品目と分類の一覧").getByRole("listitem")).toHaveCount(2);
   await expect(panel.getByRole("combobox", { name: "品目1のカテゴリ", exact: true })).toBeVisible();
+  // A choice outside the draft (here the details setting) is unsaved work: uploading another image asks first.
+  let prompt = "";
+  page.once("dialog", dialog => { prompt = dialog.message(); void dialog.dismiss(); });
+  await panel.getByLabel("明細からカテゴリ別に集計する", { exact: true }).uncheck();
+  await panel.getByLabel("レシート画像を選ぶ", { exact: true }).setInputFiles({ name: "other.png", mimeType: "image/png", buffer: image });
+  await expect.poll(() => prompt).toContain("未保存");
+  await expect(panel.getByRole("heading", { name: "読取り内容を確認" })).toBeVisible();
+  await panel.getByLabel("明細からカテゴリ別に集計する", { exact: true }).check();
   await panel.getByLabel("レシートの総額（円）", { exact: true }).fill("300");
   await panel.getByLabel("明細の外にある税・値引きの合計（円）", { exact: true }).fill("");
   await panel.getByRole("button", { name: "明細に税・値引きが含まれることを確認（調整0円）", exact: true }).click();

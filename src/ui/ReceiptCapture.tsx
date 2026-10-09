@@ -104,8 +104,10 @@ function ReceiptReview({ receipt, snapshot, disabled, command, close, onDirty, p
   const [link, setLink] = useState(""), [acknowledged, setAcknowledged] = useState(false), [consent, setConsent] = useState(false), [stocks, setStocks] = useState<Stock[]>([]);
   const [dirty, setDirty] = useState(false), [error, setError] = useState(""), [showImage, setShowImage] = useState(false), [stockPickers, setStockPickers] = useState<number[]>([]);
   const [planUpdates, setPlanUpdates] = useState<string[]>([]);
-  // Stock choices are not part of a saved draft, so they also count as unsaved work.
-  const unsaved = dirty || stocks.length > 0;
+  // Choices outside the draft (account, category, details, link, stock) are not saved with it, so they also count as unsaved work.
+  const choices = stocks.length > 0 || account !== "" || link !== "" || acknowledged || planUpdates.length > 0
+    || category !== (receipt.draft.items[0]?.category ?? "other") || details !== !!receiptAmounts(receipt.draft);
+  const unsaved = dirty || choices;
   useEffect(() => { onDirty(unsaved); return () => onDirty(false); }, [unsaved, onDirty]);
   const life = snapshot.state.lifestyle, amounts = receiptAmounts(draft), allocations = receiptAllocations(draft, category, details && !!amounts);
   const duplicates = duplicateExpenses(life.expenses, draft);
@@ -128,10 +130,10 @@ function ReceiptReview({ receipt, snapshot, disabled, command, close, onDirty, p
     // The approval is tied to these exact quantities, so editing one asks again.
     return [{ product, planned: planned.quantity, purchased, lines: lines.length, key: `${id}:${planned.quantity}:${lines.map(s => `${s.index}=${s.quantity}`).join(",")}` }];
   }) : [];
-  // Saving or re-analysing reloads the review, and stock choices are not part of the saved draft.
-  const dropStocks = () => !stocks.length || window.confirm("在庫への反映の選択（商品・数量・期限）は下書きに保存されず、選び直しになります。続けますか？");
+  // Saving or re-analysing reloads the review, and the choices outside the draft are not saved with it.
+  const dropChoices = () => !choices || window.confirm("支払口座・カテゴリ・明細集計・紐付け・在庫への反映の選択は下書きに保存されず、選び直しになります。続けますか？");
   function saveDraft() {
-    if (!dropStocks()) return;
+    if (!dropChoices()) return;
     const problem = receiptDraftProblem(draft);
     if (problem) { setError(`${problem.row === null ? "" : `品目${problem.row + 1}の`}入力を確認してください。品目名は空欄にせず、金額は整数の円で入力してください。`); return; }
     setError(""); command("receipt.edit", { ...payload, draft: { ...draft, items: draft.items.map(i => ({ ...i, name: i.name.trim() })) } }, snapshot.state.revision);
@@ -144,7 +146,7 @@ function ReceiptReview({ receipt, snapshot, disabled, command, close, onDirty, p
       {provider === "codex" && <label className="lp-receipt-check"><input type="checkbox" checked={consent} disabled={disabled} onChange={e => setConsent(e.target.checked)} />この画像をOpenAIへ送り、ChatGPTの利用枠を使って解析する</label>}
       {!selectedProvider?.available && <p>解析先は未設定です。ローカルモデルまたはCodex接続を設定すると使えます。下の欄から手入力もできます。</p>}
       {dirty && <p>訂正中です。再解析する前に下書きを保存してください。</p>}
-      <button className="lp-button secondary" disabled={disabled || dirty || !selectedProvider?.available || receipt.attempts >= 3 || provider === "codex" && !consent} onClick={() => { if (dropStocks()) analyze(consent); }}>{receipt.attempts ? "もう一度読み取る" : "読み取って自動分類"}</button><small> 試行 {receipt.attempts}/3。自動再送・有料APIへの切替はありません。</small>
+      <button className="lp-button secondary" disabled={disabled || dirty || !selectedProvider?.available || receipt.attempts >= 3 || provider === "codex" && !consent} onClick={() => { if (dropChoices()) analyze(consent); }}>{receipt.attempts ? "もう一度読み取る" : "読み取って自動分類"}</button><small> 試行 {receipt.attempts}/3。自動再送・有料APIへの切替はありません。</small>
     </div>}
     {!recorded && <form onSubmit={e => {
       e.preventDefault();
