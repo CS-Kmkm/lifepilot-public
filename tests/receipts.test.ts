@@ -179,6 +179,11 @@ describe("extraction boundaries", () => {
     expect(receiptAmounts({ ...draft, total: 325 })).toBeNull();
     expect(receiptAmounts({ ...draft, total: 301, adjustment: 1 })).toEqual([100, 201]);
     expect(() => parseReceiptOutput({ ...draft, date: "2026-02-30" })).toThrow();
+    // Small local models write Japanese dates despite the schema; only unambiguous Gregorian forms are normalized.
+    expect(parseReceiptOutput({ ...draft, date: "2026年10月7日", warnings: ["要確認", "要確認"] })).toMatchObject({ date: "2026-10-07", warnings: ["要確認"] });
+    expect(parseReceiptOutput({ ...draft, date: "2026/10/07" }).date).toBe("2026-10-07");
+    expect(() => parseReceiptOutput({ ...draft, date: "令和8年10月7日" })).toThrow();
+    expect(() => parseReceiptOutput({ ...draft, date: "2026年2月30日" })).toThrow();
     expect(() => parseReceiptOutput({ ...draft, command: "delete everything" })).toThrow();
     expect(receiptDraftSchema.safeParse({ ...draft, total: null }).success).toBe(true);
   });
@@ -227,6 +232,33 @@ describe("extraction boundaries", () => {
     expect(await createReceiptAnalyzer("local", localEnv, fake).extract(image)).toEqual(draft);
     expect(body!.stream).toBe(true); expect(body!.response_format.type).toBe("json_schema");
     expect(JSON.stringify(body!.messages[1].content)).toContain(`data:image/png;base64,${imageBase64}`);
+  });
+  it("bounds the generated text, not the per-token event overhead of a long stream", async () => {
+    // ~3000 single-character events with llama-server-sized metadata exceed 512 KiB of raw SSE but carry a small draft.
+    const json = JSON.stringify(draft), padding = "x".repeat(250);
+    const fake = (async (url: URL | RequestInfo) => {
+      if (String(url).includes("/props")) return props(true);
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream({ start(controller) {
+        for (const character of json.padEnd(3000, " ")) controller.enqueue(encoder.encode(`data: ${JSON.stringify({ id: padding, choices: [{ delta: { content: character }, finish_reason: null }] })}\n\n`));
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')); controller.close();
+      } }), { headers: { "Content-Type": "text/event-stream" } });
+    }) as typeof fetch;
+    expect(await createReceiptAnalyzer("local", localEnv, fake).extract(image)).toEqual(draft);
+  });
+  it("cancels the stream when generated text exceeds the cap", async () => {
+    let cancelled = false;
+    const fake = (async (url: URL | RequestInfo) => {
+      if (String(url).includes("/props")) return props(true);
+      // "字" is 3 bytes in UTF-8: 300 Ki characters stay under a 512 Ki JavaScript length but exceed 512 KiB of UTF-8.
+      const event = new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "字".repeat(1024) } }] })}
+
+`);
+      let sent = 0;
+      return new Response(new ReadableStream({ pull(controller) { if (sent++ < 300) controller.enqueue(event); }, cancel() { cancelled = true; } }), { headers: { "Content-Type": "text/event-stream" } });
+    }) as typeof fetch;
+    await expect(createReceiptAnalyzer("local", localEnv, fake).extract(image)).rejects.toThrow("大きすぎ");
+    expect(cancelled).toBe(true);
   });
   it("reports truncated output instead of a partial draft", async () => {
     const fake = (async (url: URL | RequestInfo) => String(url).includes("/props") ? props(true) : sse(['{"date":'], "length")) as typeof fetch;
