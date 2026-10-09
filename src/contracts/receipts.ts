@@ -61,6 +61,8 @@ export const receiptCommands = [
   cmd("receipt.delete", z.object({ id: uuid, receipt_version: version }).strict()),
   cmd("receipt.confirm", z.object({ id: uuid, receipt_version: version, draft: receiptDraftSchema,
     category: receiptCategory, use_details: z.boolean(), account_id: uuid.nullable(), link_id: uuid.nullable(),
-    duplicate_acknowledged: z.boolean(), stocks: z.array(receiptStockSchema).max(50), confirmed: z.literal(true),
+    duplicate_acknowledged: z.boolean(), stocks: z.array(receiptStockSchema).max(50),
+    // Products whose shopping-list quantity the user agreed to replace with this receipt's purchased quantity.
+    plan_updates: z.array(uuid).max(50).default([]), confirmed: z.literal(true),
   }).strict()),
 ] as const;

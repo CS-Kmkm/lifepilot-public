@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
-import { MAX_RECEIPT_BYTES, MAX_RECEIPT_STORAGE, MAX_RECEIPT_JSON_BYTES, base64Length, duplicateExpenses, receiptAllocations, receiptAmounts, receiptHistory, type PortableReceipt, type Receipt, type ReceiptMime } from "../../contracts/receipts";
+import { MAX_RECEIPT_BYTES, MAX_RECEIPT_STORAGE, MAX_RECEIPT_JSON_BYTES, base64Length, duplicateExpenses, duplicateReceiptPurchases, partOfSplitReceipt, planLine, receiptAllocations, receiptAmounts, receiptHistory, type PortableReceipt, type Receipt, type ReceiptMime } from "../../contracts/receipts";
 import type { ReceiptOriginalBlob, StateTransaction } from "../../contracts/ports";
 import { validateCommand, type ValidatedCommand } from "./commands";
 import { applyLifestyle, ensureLifestyle } from "./lifestyle";
@@ -92,8 +92,8 @@ export function applyReceipt(state: AppState, command: ValidatedCommand, now: Da
   if (confirm.use_details && !receiptAmounts(draft)) throw new DomainError("receipt_amounts", "内訳と総額が一致しません。訂正するか「総額だけ記録」を選んでください。");
   if (confirm.stocks.length && (!confirm.use_details || confirm.link_id))
     throw new DomainError("receipt_stock", "在庫への反映は、内訳が総額と一致する新規支出で選べます。");
-  if (new Set(confirm.stocks.map(s => s.index)).size !== confirm.stocks.length || new Set(confirm.stocks.map(s => s.product_id)).size !== confirm.stocks.length)
-    throw new DomainError("receipt_stock", "同じ品目・商品を重複して選ばないでください。");
+  // One receipt line feeds at most one product; several lines (separate packs, discounted and regular) may feed the same product.
+  if (new Set(confirm.stocks.map(s => s.index)).size !== confirm.stocks.length) throw new DomainError("receipt_stock", "同じ品目を重複して選ばないでください。");
   if (confirm.account_id && !life.accounts?.some(a => a.id === confirm.account_id)) throw new DomainError("not_found", "選択した口座がありません。", 409);
   const run = (kind: string, payload: Record<string, unknown>) => applyLifestyle(state, validateCommand({ kind, payload, operation_key: command.operation_key, expected_version: command.expected_version }), now)!;
   const ids: string[] = [];
@@ -101,31 +101,49 @@ export function applyReceipt(state: AppState, command: ValidatedCommand, now: Da
     const e = life.expenses.find(e => e.id === confirm.link_id);
     if (!e || (e.kind ?? "expense") !== "expense" || e.status !== "paid" || e.confirmation !== "confirmed" || e.date !== draft.date || e.amount !== draft.total)
       throw new DomainError("receipt_link", "同じ日付・総額の確認済み支出を選んでください。既存の支出内容は変更しません。", 409);
+    if (partOfSplitReceipt(life.expenses, e)) throw new DomainError("receipt_link", "この支出は別のレシートの一部です。レシート全体をこの支出へ紐付けることはできません。", 409);
     ids.push(e.id);
   } else {
-    if (duplicateExpenses(life.expenses, draft).length && !confirm.duplicate_acknowledged)
-      throw new DomainError("receipt_duplicate", "同じ日付・金額の支出があります。既存へ紐付けるか、別の購入であることを確認してください。", 409);
-    const amounts = receiptAmounts(draft);
+    if ((duplicateExpenses(life.expenses, draft).length || duplicateReceiptPurchases(life.expenses, state.receipts!, draft, receipt.id).length) && !confirm.duplicate_acknowledged)
+      throw new DomainError("receipt_duplicate", "同じ日付・総額の支出または登録済みレシートがあります。既存へ紐付けるか、別の購入であることを確認してください。", 409);
+    const amounts = receiptAmounts(draft), provenance = { id: receipt.id, date: draft.date, total: draft.total };
     const allocations = receiptAllocations(draft, confirm.category, confirm.use_details);
-    for (const stock of confirm.stocks) {
-      const line = draft.items[stock.index], product = life.products.find(product => product.id === stock.product_id);
-      if (!line || !product || product.unit !== stock.unit || !amounts || amounts[stock.index] <= 0)
+    const products = new Map<string, typeof confirm.stocks>();
+    for (const stock of confirm.stocks) products.set(stock.product_id, [...products.get(stock.product_id) ?? [], stock]);
+    for (const [productId, lines] of products) {
+      const product = life.products.find(product => product.id === productId);
+      for (const stock of lines) if (!draft.items[stock.index] || !product || product.unit !== stock.unit || !amounts || amounts[stock.index] <= 0)
         throw new DomainError("receipt_stock", "商品・単位・品目の金額を確認してください。");
-      let shopping = life.shopping.find(s => s.product_id === product.id && s.status === "needed");
-      if (shopping && shopping.quantity !== stock.quantity) throw new DomainError("receipt_stock", `「${product.name}」の買い物予定は${shopping.quantity}${product.unit}です。先に数量を確認してください。`, 409);
-      if (!shopping) {
-        const result = run("shopping.add", { product_id: product.id, quantity: stock.quantity });
-        shopping = life.shopping.find(s => s.id === result.id)!;
+      const planned = life.shopping.find(s => s.product_id === productId && s.status === "needed");
+      // One line fulfils the shopping-list item. The receipt is the purchase fact, but the list is the user's plan:
+      // its quantity is replaced only with explicit approval. Other lines of the product are separate purchases.
+      const fulfils = planned ? planLine(lines, planned.quantity) : undefined;
+      if (planned && fulfils!.quantity !== planned.quantity && !confirm.plan_updates.includes(productId))
+        throw new DomainError("receipt_plan_quantity", `「${product!.name}」の買い物予定は${planned.quantity}${product!.unit}、今回の購入は${fulfils!.quantity}${product!.unit}です。購入実績に合わせるか確認してください。`, 409);
+      for (const stock of fulfils ? [fulfils, ...lines.filter(s => s !== fulfils)] : [...lines].sort((a, b) => a.index - b.index)) {
+        const line = draft.items[stock.index];
+        // Each line is its own lot, so its expiry and amount stay separate.
+        let shopping = stock === fulfils ? planned : undefined;
+        if (shopping && shopping.quantity !== stock.quantity) { shopping.quantity = stock.quantity; shopping.version++; }
+        if (!shopping) {
+          const result = run("shopping.add", { product_id: productId, quantity: stock.quantity });
+          shopping = life.shopping.find(s => s.id === result.id)!;
+        }
+        run("shopping.purchase", { id: shopping.id, date: draft.date, amount: amounts![stock.index], category: line.category, store: draft.store, expiry: stock.expiry });
+        const expense = life.expenses.find(e => e.id === shopping!.expense_id)!;
+        expense.source = "receipt"; expense.account_id = confirm.account_id; expense.receipt = provenance;
+        ids.push(expense.id);
+        allocations.find(a => a.category === line.category)!.amount -= amounts![stock.index];
       }
-      run("shopping.purchase", { id: shopping.id, date: draft.date, amount: amounts[stock.index], category: line.category, store: draft.store, expiry: stock.expiry });
-      const expense = life.expenses.find(e => e.id === shopping!.expense_id)!;
-      expense.source = "receipt"; expense.account_id = confirm.account_id;
-      ids.push(expense.id);
-      allocations.find(a => a.category === line.category)!.amount -= amounts[stock.index];
     }
     const remaining = allocations.filter(a => a.amount > 0), amount = remaining.reduce((sum, a) => sum + a.amount, 0);
-    if (amount > 0) ids.push(run("transaction.save", { kind: "expense", date: draft.date, title: `${draft.store}の買い物`.slice(0, 200), amount, category: remaining[0].category, store: draft.store, status: "paid", currency: "JPY", source: "receipt", confirmation: "confirmed", account_id: confirm.account_id, destination_account_id: null, refund_of: null, allocations: remaining }).id!);
+    if (amount > 0) {
+      const id = run("transaction.save", { kind: "expense", date: draft.date, title: `${draft.store}の買い物`.slice(0, 200), amount, category: remaining[0].category, store: draft.store, status: "paid", currency: "JPY", source: "receipt", confirmation: "confirmed", account_id: confirm.account_id, destination_account_id: null, refund_of: null, allocations: remaining }).id!;
+      life.expenses.find(e => e.id === id)!.receipt = provenance;
+      ids.push(id);
+    }
   }
+  if (!confirm.link_id && ids.length > 1) for (const e of life.expenses) if (e.receipt?.id === receipt.id) e.receipt.split = true;
   receiptHistory(receipt, confirm.link_id ? "linked" : "recorded", now);
   receipt.draft = structuredClone(draft); receipt.expense_ids = ids; receipt.status = "recorded"; receipt.job = null; receipt.error = null; receipt.version++;
   validateReceiptStorage(state.receipts!);

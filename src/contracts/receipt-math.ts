@@ -42,6 +42,42 @@ export function receiptAllocations(draft: ReceiptDraft, fallback: Expense["categ
 export function duplicateExpenses(expenses: Expense[], draft: ReceiptDraft) {
   return expenses.filter(e => (e.kind ?? "expense") === "expense" && e.status === "paid" && e.date === draft.date && e.amount === draft.total);
 }
+/** True when the transaction is one part of a receipt purchase split into several transactions; a whole receipt cannot be linked to it. */
+export function partOfSplitReceipt(expenses: Expense[], expense: Expense) {
+  // `split` is fixed when recorded, so it still holds after the other parts are reverted or the amount is corrected.
+  return !!expense.receipt && (!!expense.receipt.split || expenses.some(e => e.id !== expense.id && e.receipt?.id === expense.receipt!.id));
+}
+/** A purchase recorded earlier from a receipt, possibly split into several transactions. */
+export interface ReceiptPurchase { receipt_id: string; store: string; amount: number; transactions: number; }
+type RecordedReceipt = { id: string; status: string; draft: Pick<ReceiptDraft, "date" | "store" | "total">; expense_ids: string[] };
+/**
+ * Earlier receipt purchases with the same date and total. Stock purchases split one receipt into several
+ * transactions, so single-amount matching alone misses them. Each transaction keeps the receipt's printed date and
+ * total, which survive deleting the receipt, re-shooting it (a different image hash), and later edits, cancellation
+ * or reverts of some of the transactions.
+ */
+export function duplicateReceiptPurchases(expenses: Expense[], receipts: RecordedReceipt[], draft: ReceiptDraft, self: string): ReceiptPurchase[] {
+  if (!draft.date || draft.total === null) return [];
+  // A transaction already offered by duplicateExpenses can be linked there; it is not listed twice.
+  const single = new Set(duplicateExpenses(expenses, draft).map(e => e.id));
+  const groups = new Map<string, Expense[]>();
+  for (const e of expenses) if (e.receipt && e.receipt.id !== self && e.receipt.date === draft.date && e.receipt.total === draft.total) groups.set(e.receipt.id, [...groups.get(e.receipt.id) ?? [], e]);
+  const found: ReceiptPurchase[] = [];
+  // Only a receipt recorded as one transaction is represented by that transaction; a split group stays listed.
+  for (const [receipt_id, rows] of groups) if (!(rows.length === 1 && !rows[0].receipt!.split && single.has(rows[0].id))) found.push({ receipt_id, store: rows[0].store, amount: draft.total, transactions: rows.length });
+  // Recorded receipts still in state also cover purchases linked to an existing transaction.
+  for (const r of receipts) {
+    if (r.id === self || r.status !== "recorded" || r.draft.date !== draft.date || r.draft.total !== draft.total) continue;
+    if (groups.has(r.id) || r.expense_ids.some(id => single.has(id))) continue;
+    found.push({ receipt_id: r.id, store: r.draft.store, amount: r.draft.total, transactions: r.expense_ids.length });
+  }
+  return found;
+}
+/** The line that fulfils a product's shopping-list item: one with exactly the planned quantity, else the earliest on the receipt. */
+export function planLine<T extends { index: number; quantity: number | null }>(lines: T[], planned: number): T {
+  const ordered = [...lines].sort((a, b) => a.index - b.index);
+  return ordered.find(line => line.quantity === planned) ?? ordered[0];
+}
 const integerIn = (n: number | null, min: number, max: number) => n === null || (Number.isInteger(n) && n >= min && n <= max);
 /**
  * Lightweight browser-side check that mirrors receiptDraftSchema closely enough to point at the affected row.

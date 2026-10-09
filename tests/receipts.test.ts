@@ -4,7 +4,8 @@ import { ApplicationService } from "../src/modules/application";
 import { ReceiptService } from "../src/platform/receipts";
 import { EmbeddedPostgresStore } from "../src/platform/database/store";
 import { digest } from "../src/modules/application/lifecycle";
-import { receiptAmounts, receiptDraftSchema, type ReceiptDraft, type Receipt } from "../src/contracts/receipts";
+import { duplicateExpenses, duplicateReceiptPurchases, partOfSplitReceipt, planLine, receiptAmounts, receiptDraftSchema, type ReceiptDraft, type Receipt } from "../src/contracts/receipts";
+import type { Expense } from "../src/contracts/lifestyle";
 import { validateReceiptStorage } from "../src/modules/application/receipts";
 import { createReceiptAnalyzer, parseReceiptOutput, type ReceiptAnalyzer } from "../src/platform/receipt-providers";
 
@@ -101,6 +102,62 @@ describe("receipt workflow in PostgreSQL", () => {
     expect(state.lifestyle.expenses.map(e => e.amount).sort((a, b) => a - b)).toEqual([108, 216]);
     expect(state.receipts![0].expense_ids).toHaveLength(2);
   });
+  it("recognizes a purchase split by stock lines when the same receipt is shot again, before and after deleting the original", async () => {
+    const { owner, receipts } = fixture();
+    const egg = await command(owner, "product.save", { name: "卵", unit: "パック", quantity: 0, expiry: null, threshold: 0 });
+    const first = await upload(owner, receipts);
+    await command(owner, "receipt.confirm", confirmation(first.receipt.id, 1, { stocks: [{ index: 0, product_id: egg.id, quantity: 1, unit: "パック", expiry: null }] }));
+    const split = (await store.read(owner)).lifestyle.expenses;
+    expect(split.map(e => e.amount).sort((a, b) => a - b)).toEqual([108, 216]);
+    expect(split.every(e => e.receipt?.id === first.receipt.id && e.receipt.total === 324 && e.receipt.split)).toBe(true);
+    // A re-shot or re-compressed photo has a different hash, and no single 324-yen transaction exists.
+    const reshot = await upload(owner, receipts, { ...image, name: "reshot.png", bytes: Buffer.concat([image.bytes, Buffer.from([1])]) });
+    await expect(command(owner, "receipt.confirm", confirmation(reshot.receipt.id, 1))).rejects.toThrow("登録済みレシート");
+    await command(owner, "receipt.delete", { id: reshot.receipt.id, receipt_version: 1 });
+    await command(owner, "receipt.delete", { id: first.receipt.id, receipt_version: 2 });
+    // Reverting the stock purchase leaves only the 216-yen remainder, which still carries the receipt's date and total.
+    await command(owner, "shopping.revert", { id: (await store.read(owner)).lifestyle.shopping[0].id });
+    expect((await store.read(owner)).lifestyle.expenses.map(e => e.amount)).toEqual([216]);
+    const again = await upload(owner, receipts, { ...image, name: "again.png", bytes: Buffer.concat([image.bytes, Buffer.from([2])]) });
+    await expect(command(owner, "receipt.confirm", confirmation(again.receipt.id, 1))).rejects.toThrow("登録済みレシート");
+    await command(owner, "receipt.confirm", confirmation(again.receipt.id, 1, { duplicate_acknowledged: true }));
+    expect((await store.read(owner)).lifestyle.expenses).toHaveLength(2);
+  });
+  it("stocks several receipt lines of one product as separate lots, and changes a different planned quantity only when approved", async () => {
+    const { owner, receipts } = fixture();
+    const egg = await command(owner, "product.save", { name: "卵", unit: "パック", quantity: 0, expiry: null, threshold: 0 });
+    const plan = await command(owner, "shopping.add", { product_id: egg.id, quantity: 3 });
+    const r = await upload(owner, receipts);
+    const twoEggs = { ...draft, items: [draft.items[0], { ...draft.items[1], name: "卵（特売）", category: "groceries" as const, unit: "パック" }] };
+    const stocks = [{ index: 0, product_id: egg.id, quantity: 1, unit: "パック", expiry: "2026-10-20" }, { index: 1, product_id: egg.id, quantity: 2, unit: "パック", expiry: "2026-10-15" }];
+    // Neither line has the planned 3 packs; the plan would become the first line's 1 pack, so approval is required.
+    await expect(command(owner, "receipt.confirm", confirmation(r.receipt.id, 1, { draft: twoEggs, stocks }))).rejects.toThrow("購入実績に合わせるか");
+    expect((await store.read(owner)).lifestyle.shopping[0]).toMatchObject({ id: plan.id, status: "needed", quantity: 3 });
+    await command(owner, "receipt.confirm", confirmation(r.receipt.id, 1, { draft: twoEggs, stocks, plan_updates: [egg.id] }));
+    const life = (await store.read(owner)).lifestyle;
+    expect(life.products[0]).toMatchObject({ quantity: 3, expiry: "2026-10-15" });
+    expect(life.shopping.map(s => [s.status, s.quantity])).toEqual([["purchased", 1], ["purchased", 2]]);
+    expect(life.shopping[0].id).toBe(plan.id);
+    expect(life.expenses.map(e => e.amount)).toEqual([108, 216]);
+    expect(life.expenses.every(e => e.receipt?.id === r.receipt.id)).toBe(true);
+  });
+  it("fulfils a plan with the line of the planned quantity without changing it", async () => {
+    const { owner, receipts } = fixture();
+    const egg = await command(owner, "product.save", { name: "卵", unit: "パック", quantity: 0, expiry: null, threshold: 0 });
+    const plan = await command(owner, "shopping.add", { product_id: egg.id, quantity: 2 });
+    const r = await upload(owner, receipts);
+    const twoEggs = { ...draft, items: [draft.items[0], { ...draft.items[1], name: "卵（特売）", category: "groceries" as const, unit: "パック" }] };
+    await command(owner, "receipt.confirm", confirmation(r.receipt.id, 1, { draft: twoEggs, stocks: [{ index: 0, product_id: egg.id, quantity: 1, unit: "パック", expiry: null }, { index: 1, product_id: egg.id, quantity: 2, unit: "パック", expiry: null }] }));
+    const life = (await store.read(owner)).lifestyle;
+    expect(life.shopping.find(s => s.id === plan.id)).toMatchObject({ status: "purchased", quantity: 2 });
+    expect(life.products[0].quantity).toBe(3);
+  });
+  it("still rejects one receipt line feeding two products", async () => {
+    const { owner, receipts } = fixture();
+    const egg = await command(owner, "product.save", { name: "卵", unit: "パック", quantity: 0, expiry: null, threshold: 0 });
+    const r = await upload(owner, receipts);
+    await expect(command(owner, "receipt.confirm", confirmation(r.receipt.id, 1, { stocks: [{ index: 0, product_id: egg.id, quantity: 1, unit: "パック", expiry: null }, { index: 0, product_id: egg.id, quantity: 1, unit: "パック", expiry: null }] }))).rejects.toThrow("同じ品目");
+  });
   it("keeps 30 MiB of incompressible originals out of the state row and exports/restores them within the pilot cap", async () => {
     const { owner, receipts } = fixture();
     // Random bytes behave like camera JPEGs: PostgreSQL cannot compress them, unlike zero-filled fixtures.
@@ -163,6 +220,34 @@ describe("receipt workflow in PostgreSQL", () => {
     expect((await store.read(owner)).receipts).toHaveLength(0);
     const corrupt = structuredClone(backup); corrupt.state.receipts![0].original.sha256 = "0".repeat(64); corrupt.manifest.sha256 = digest(corrupt.state);
     await expect(app.restore(owner, corrupt, randomUUID(), (await store.read(owner)).revision, now)).rejects.toThrow("ハッシュ");
+  });
+});
+
+describe("receipt purchase matching", () => {
+  const receiptId = randomUUID(), provenance = { id: receiptId, date: "2026-10-08", total: 324 };
+  const expense = (amount: number, extra: Partial<Expense> = {}): Expense => ({ id: randomUUID(), version: 1, date: "2026-10-08", title: "t", amount, category: "groceries", store: "テスト商店", status: "paid", shopping_id: null, receipt: provenance, ...extra });
+  it("keeps a split purchase listed even when one part was edited to the receipt total, and refuses linking to that part", () => {
+    const edited = expense(324), rest = expense(216);
+    expect(duplicateExpenses([edited, rest], draft)).toEqual([edited]);
+    expect(duplicateReceiptPurchases([edited, rest], [], draft, randomUUID())).toEqual([{ receipt_id: receiptId, store: "テスト商店", amount: 324, transactions: 2 }]);
+    expect(partOfSplitReceipt([edited, rest], edited)).toBe(true);
+    // A receipt recorded as one transaction is offered for linking instead of being listed twice.
+    // A recorded split stays a part after the other parts are reverted and the remainder is corrected to the total.
+    const remainder = expense(324, { receipt: { ...provenance, split: true } });
+    expect(duplicateReceiptPurchases([remainder], [], draft, randomUUID())).toHaveLength(1);
+    expect(partOfSplitReceipt([remainder], remainder)).toBe(true);
+    const whole = expense(324);
+    expect(duplicateReceiptPurchases([whole], [], draft, randomUUID())).toEqual([]);
+    expect(partOfSplitReceipt([whole], whole)).toBe(false);
+  });
+  it("matches provenance after a part was cancelled or its amount changed", () => {
+    expect(duplicateReceiptPurchases([expense(100, { status: "cancelled" }), expense(200)], [], draft, randomUUID())).toHaveLength(1);
+    expect(duplicateReceiptPurchases([expense(200)], [], { ...draft, total: 325 }, randomUUID())).toEqual([]);
+  });
+  it("fulfils a plan with the planned quantity, else the earliest receipt line regardless of selection order", () => {
+    expect(planLine([{ index: 1, quantity: 2 }, { index: 0, quantity: 1 }], 1).index).toBe(0);
+    expect(planLine([{ index: 1, quantity: 2 }, { index: 0, quantity: 1 }], 3).index).toBe(0);
+    expect(planLine([{ index: 0, quantity: 1 }, { index: 1, quantity: 2 }], 2).index).toBe(1);
   });
 });
 
