@@ -1,7 +1,8 @@
 import { normalizeSubscriptions, subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
 import { emptyLifestyle } from "../../contracts/lifestyle";
-import { receiptSchema } from "../../contracts/receipts";
-import { validateReceipts } from "./receipts";
+import { receiptPortableSchema } from "../../contracts/receipts";
+import type { ReceiptOriginalBlob } from "../../contracts/ports";
+import { portableReceiptMetadata, validateReceipts } from "./receipts";
 import { emptyWorkSchedule } from "../../contracts/workdays";
 import { ensureDependencies, validateDependencies } from "../../contracts/dependencies";
 import { procedureSchema, taskIds } from "./dependency-schema";
@@ -52,7 +53,7 @@ const placement = z.object({ task_id: uuid, start: instant, end: instant, prepar
 const journal = z.object({ id: uuid, kind: z.string().max(100), at: instant, refs: z.array(z.string().max(250)).max(10000),
   before: z.record(z.string(), z.union([inboxSchema, taskSchema, routineSchema, procedureSchema, z.null()])),
   after_versions: z.record(z.string(), version), undone: z.boolean() }).strict();
-const stateSchema = z.object({ receipts: z.array(receiptSchema).max(200).optional(), work_schedule: workSchedule.optional(), lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
+const stateSchema = z.object({ receipts: z.array(receiptPortableSchema).max(200).optional(), work_schedule: workSchedule.optional(), lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
   tasks: z.array(taskSchema).max(100000), routines: z.array(routineSchema).max(10000), procedures: z.array(procedureSchema).max(100000).optional(), weekly_template: weeklyTemplate,
   day_overrides: z.array(dayOverride).max(3660), calendar_blocks: z.array(calendarBlock).max(10000),
   proposals: z.array(z.object({ id: uuid, input_revision: version, expires_at: instant, placements: z.array(placement).max(10000),
@@ -69,8 +70,9 @@ const bundleSchema = z.object({ schema_version: z.literal(1), exported_at: insta
 }).strict();
 
 /** Export exactly the portable public schema, never credentials, operation receipts, or webhook secrets. */
-export function portableState(state: AppState): ExportBundle["state"] {
-  const copy = structuredClone(state); ensureLifestyle(copy); ensureDependencies(copy);
+export function portableState(state: AppState, originals: ReadonlyMap<string, ReceiptOriginalBlob> = new Map()): ExportBundle["state"] {
+  const { receipts, ...rest } = state;
+  const copy = structuredClone(rest) as AppState; ensureLifestyle(copy); ensureDependencies(copy);
   // Concurrency boundaries are local; restore always assigns new ones.
   const { credentials: _credentials, operations: _operations, lifestyle_revision: _lifestyleRevision, data_reset_revision: _dataResetRevision, ...portable } = copy;
   const deleted = new Set([...portable.deleted_ids, ...[...portable.inbox, ...portable.tasks, ...portable.procedures].filter((item) => item.deleted_at).map((item) => item.id)]);
@@ -89,11 +91,17 @@ export function portableState(state: AppState): ExportBundle["state"] {
   // An export is disabled for external sends and requires explicit reconfiguration after import.
   portable.notification_settings.enabled = false;
   portable.notification_settings.channel = "local_preview";
-  portable.receipts = (portable.receipts ?? []).filter(r => !deleted.has(r.id)).map(r => ({ ...r, job: null, status: r.status === "processing" ? "failed" : r.status, error: r.status === "processing" ? "解析中に出力しました。再試行または手入力を選んでください。" : r.error }));
-  return portable;
+  // Originals are stored outside the state row; a backup embeds them so it stays self-contained.
+  const portableReceipts = (receipts ?? []).filter(r => !deleted.has(r.id)).map(r => {
+    const blob = originals.get(r.original.sha256);
+    if (!blob) throw new DomainError("receipt_original_missing", "レシート原本を読み込めないため出力を中止しました。");
+    return { ...structuredClone(r), original: { ...r.original, base64: Buffer.from(blob.bytes.buffer, blob.bytes.byteOffset, blob.bytes.byteLength).toString("base64") },
+      job: null, status: r.status === "processing" ? "failed" as const : r.status, error: r.status === "processing" ? "解析中に出力しました。再試行または手入力を選んでください。" : r.error };
+  });
+  return { ...portable, receipts: portableReceipts };
 }
-export function makeExport(state: AppState, now: Date): ExportBundle {
-  const portable = portableState(state);
+export function makeExport(state: AppState, now: Date, originals: ReadonlyMap<string, ReceiptOriginalBlob> = new Map()): ExportBundle {
+  const portable = portableState(state, originals);
   return { schema_version: 1, exported_at: now.toISOString(), state: portable,
     manifest: { sha256: digest(portable), inbox_count: portable.inbox.length, task_count: portable.tasks.length } };
 }
@@ -115,7 +123,7 @@ export function validateExport(value: unknown): ExportBundle {
   normalizeSubscriptions(state.lifestyle);
   validateSubscriptionTasks(state, true);
   validateLifestyle(state.lifestyle);
-  validateReceipts(state);
+  validateReceipts(portableReceiptMetadata(state.receipts ?? []).receipts);
   for (const collection of [state.inbox, state.tasks, state.routines, state.procedures, state.proposals, state.journal, state.reflections, state.calendar_blocks, state.notification_deliveries]) {
     if (new Set(collection.map((item) => item.id)).size !== collection.length) throw new DomainError("invalid_backup", "バックアップのIDが重複しています");
   }

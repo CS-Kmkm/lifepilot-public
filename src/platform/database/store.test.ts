@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import pg from "pg";
-import { EmbeddedPostgresStore, postgresPoolConfig } from "./store";
+import { createHash } from "node:crypto";
+import { emptyState, type AppState } from "@/contracts/domain";
+import { EmbeddedPostgresStore, mutateState, postgresPoolConfig } from "./store";
 import { applicationTables, schemaSql } from "./schema";
 const stores: EmbeddedPostgresStore[]=[];
 afterEach(async()=>{await Promise.all(stores.splice(0).map(s=>s.close()));});
@@ -14,6 +16,31 @@ describe("embedded PostgreSQL transactions",()=>{
   it("serializes concurrent aggregate changes without losing an update",async()=>{
     const store=create();await Promise.all(Array.from({length:8},()=>store.transact("a",async s=>{await Promise.resolve();s.revision++;})));
     expect((await store.read("a")).revision).toBe(8);
+  },30000);
+});
+describe("state row writes",()=>{
+  async function withDb(run:(db:import("@electric-sql/pglite").PGlite)=>Promise<void>){const {PGlite}=await import("@electric-sql/pglite");const db=new PGlite();try{await db.exec(schemaSql);await run(db);}finally{await db.close();}}
+  const xmin=async(db:import("@electric-sql/pglite").PGlite)=>(await db.query<{xmin:string}>("SELECT xmin::text AS xmin FROM lifepilot_state WHERE owner_id='a'")).rows[0].xmin;
+  it("leaves the row untouched when the work changes nothing, so reads create no dead tuples",async()=>{
+    await withDb(async db=>{
+      await db.transaction(tx=>mutateState(tx,"a",s=>{s.revision=1;}));const written=await xmin(db);
+      expect((await db.transaction(tx=>mutateState(tx,"a",()=>"read"))).written).toBe(false);
+      expect(await xmin(db)).toBe(written);
+      expect((await db.transaction(tx=>mutateState(tx,"a",s=>{s.revision=2;}))).written).toBe(true);
+      expect(await xmin(db)).not.toBe(written);
+    });
+  },30000);
+  it("moves originals that the first pilot kept inside the state row into original storage",async()=>{
+    await withDb(async db=>{
+      const bytes=Buffer.from([255,216,255,1,2,3]),sha256=createHash("sha256").update(bytes).digest("hex");
+      const state={...emptyState(),receipts:[{original:{name:"a.jpg",mime:"image/jpeg",sha256,base64:bytes.toString("base64")}}]};
+      await db.query("INSERT INTO lifepilot_state (owner_id, state) VALUES ('a', $1::jsonb)",[JSON.stringify(state)]);
+      await db.transaction(tx=>mutateState(tx,"a",()=>undefined));
+      const stored=(await db.query<{state:AppState}>("SELECT state FROM lifepilot_state WHERE owner_id='a'")).rows[0].state;
+      expect(stored.receipts![0].original).toEqual({name:"a.jpg",mime:"image/jpeg",sha256,size:6});
+      const row=(await db.query<{bytes:Uint8Array}>("SELECT bytes FROM lifepilot_receipt_originals WHERE owner_id='a' AND sha256=$1",[sha256])).rows[0];
+      expect(Buffer.from(row.bytes).equals(bytes)).toBe(true);
+    });
   },30000);
 });
 describe("shared attempt limiter",()=>{

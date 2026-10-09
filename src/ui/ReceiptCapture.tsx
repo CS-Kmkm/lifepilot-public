@@ -4,7 +4,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import type { AppSnapshot } from "../contracts/domain";
 import { expenseCategories, type Expense } from "../contracts/lifestyle";
-import { MAX_RECEIPT_BYTES, duplicateExpenses, receiptAllocations, receiptAmounts, receiptDraftSchema, type ReceiptDraft, type ReceiptProvider, type ReceiptSummary } from "../contracts/receipts";
+// receipt-math is zod-free; importing only types from contracts/receipts keeps the schema library out of the browser bundle.
+import { MAX_RECEIPT_BYTES, RECEIPT_MIME_TYPES, duplicateExpenses, receiptAllocations, receiptAmounts, receiptDraftProblem, type ReceiptDraft } from "../contracts/receipt-math";
+import type { ReceiptProvider, ReceiptSummary } from "../contracts/receipts";
 import type { LifeCommand } from "./LifestylePages";
 import { FinanceConfirm } from "./FinanceTransactions";
 
@@ -12,23 +14,41 @@ const money = (n: number) => `${n.toLocaleString("ja-JP")}円`;
 const number = (s: string) => s === "" ? null : Number(s);
 function Field({ label, children }: { label: string; children: ReactNode }) { return <label className="lp-field"><span>{label}</span>{children}</label>; }
 function Categories() { return <>{Object.entries(expenseCategories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</>; }
-async function request<T>(url: string, body?: unknown): Promise<T> {
-  const response = await fetch(url, { method: body === undefined ? "GET" : "POST", headers: body === undefined ? undefined : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store" });
+async function request<T>(url: string, body?: unknown, raw?: { blob: Blob; mime: string }): Promise<T> {
+  const response = await fetch(url, raw ? { method: "POST", headers: { "Content-Type": raw.mime }, body: raw.blob, cache: "no-store" }
+    : { method: body === undefined ? "GET" : "POST", headers: body === undefined ? undefined : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store" });
   const result = await response.json();
   if (!response.ok) throw new Error(result.message ?? "処理を確認できません。最新の状態を取得してください。");
   return result;
 }
-type Provider = { id: ReceiptProvider; label: string; available: boolean; model: string };
+type Provider = { id: ReceiptProvider; label: string; available: boolean; model: string; timeout_seconds: number | null };
+const MAX_EDGE = 2048;
+/** Images within the pilot limit are kept byte-for-byte. Larger phone photos are re-encoded on the device instead of being rejected. */
+async function fitForUpload(file: File): Promise<{ blob: Blob; mime: string; resized: boolean }> {
+  if (file.size <= MAX_RECEIPT_BYTES) return { blob: file, mime: file.type, resized: false };
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.85, 0.75, 0.6]) {
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", quality));
+      if (blob && blob.size <= MAX_RECEIPT_BYTES) return { blob, mime: "image/jpeg", resized: true };
+    }
+  } finally { bitmap.close(); }
+  throw new Error("画像を3MiB以内に縮小できませんでした。撮影サイズを小さくしてください。");
+}
 type Props = { snapshot: AppSnapshot; disabled: boolean; command: LifeCommand; refresh: () => Promise<void> };
 
 export function ReceiptCapture({ snapshot, disabled, command, refresh }: Props) {
   const receipts = snapshot.state.receipts ?? [];
-  const [providers, setProviders] = useState<Provider[]>([]), [provider, setProvider] = useState<ReceiptProvider>("ollama");
+  const [providers, setProviders] = useState<Provider[]>([]), [provider, setProvider] = useState<ReceiptProvider>("local");
   const [selected, setSelected] = useState<string | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
   const inFlight = useRef(false);
   const uploadKey = useRef<{ file: File; key: string; revision: number } | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { let live = true; void request<{ providers: Provider[] }>("/api/receipts").then(r => { if (live) { setProviders(r.providers); setProvider(r.providers.find(p => p.available)?.id ?? "ollama"); } }).catch(e => { if (live) setError(e.message); }); return () => { live = false; }; }, []);
+  useEffect(() => { let live = true; void request<{ providers: Provider[] }>("/api/receipts").then(r => { if (live) { setProviders(r.providers); setProvider(r.providers.find(p => p.available)?.id ?? "local"); } }).catch(e => { if (live) setError(e.message); }); return () => { live = false; }; }, []);
   async function work(action: () => Promise<void>) {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(""); setMessage("");
@@ -36,21 +56,25 @@ export function ReceiptCapture({ snapshot, disabled, command, refresh }: Props) 
     finally { try { await refresh(); } catch { setError(previous => `${previous} 一覧を更新できませんでした。最新の状態を取得してください。`); } inFlight.current = false; setBusy(false); }
   }
   async function upload(file: File) {
-    if (file.size > MAX_RECEIPT_BYTES || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) { setError("JPEG・PNG・WebPの画像（3MiB以内）を選んでください。HEICはJPEGに変換してください。"); return; }
+    if (!(RECEIPT_MIME_TYPES as readonly string[]).includes(file.type)) { setError("JPEG・PNG・WebPの画像を選んでください。HEICはJPEGに変換してください。"); return; }
     await work(async () => {
       if (uploadKey.current?.file !== file) uploadKey.current = { file, key: crypto.randomUUID(), revision: snapshot.state.revision };
-      const data = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1]); reader.onerror = () => reject(new Error("画像を読み込めませんでした。")); reader.readAsDataURL(file); });
-      const result = await request<{ receipt: ReceiptSummary; duplicate: boolean }>("/api/receipts", { operation_key: uploadKey.current.key, expected_revision: uploadKey.current.revision, original: { name: file.name.slice(0, 200) || "receipt", mime: file.type, base64: data } });
-      setSelected(result.receipt.id); setMessage(result.duplicate ? "同じ画像は保存済みです。既存のレシートを開きました。" : "画像を保存しました。解析先を選んで読み取るか、手入力できます。");
+      // The image is sent as the raw body: no base64 inflation and no full-size string copies on the main thread.
+      const fitted = await fitForUpload(file);
+      const query = new URLSearchParams({ operation_key: uploadKey.current.key, expected_revision: String(uploadKey.current.revision), name: file.name.slice(0, 200) || "receipt" });
+      const result = await request<{ receipt: ReceiptSummary; duplicate: boolean }>(`/api/receipts?${query}`, undefined, fitted);
+      setSelected(result.receipt.id); setMessage(result.duplicate ? "同じ画像は保存済みです。既存のレシートを開きました。" : `画像を保存しました${fitted.resized ? "（3MiBを超えたため長辺2048pxのJPEGに縮小）" : ""}。解析先を選んで読み取るか、手入力できます。`);
       uploadKey.current = null; if (input.current) input.current.value = "";
     });
   }
   const receipt = receipts.find(r => r.id === selected);
+  const timeoutSeconds = providers.find(p => p.id === provider)?.timeout_seconds;
+  const busyHint = timeoutSeconds ? `解析は最大${Math.ceil(timeoutSeconds / 60)}分ほどかかります。` : "";
   return <section className="lp-panel lp-life-panel lp-receipts"><h2>レシートから記録</h2><p>撮る・選ぶ → 読取りと分類 → 確認してまとめて登録。読めない箇所だけ直せます。</p>
     <div className="lp-form-grid"><Field label="レシート画像を選ぶ"><input ref={input} type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled || busy} onChange={e => { const file = e.target.files?.[0]; if (file) void upload(file); }} /></Field>
       <Field label="カメラでレシートを撮る"><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={disabled || busy} onChange={e => { const file = e.target.files?.[0]; if (file) void upload(file); }} /></Field></div>
-    <p className="lp-muted">1枚3MiBまで。画像の保存だけでは外部へ送信しません。支出への反映は確認後です。</p>
-    {busy && <p role="status">処理中です。解析は最大2分ほどかかります。</p>}{error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+    <p className="lp-muted">3MiBを超える写真はこの端末で縮小して保存します。画像の保存だけでは外部へ送信しません。支出への反映は確認後です。</p>
+    {busy && <p role="status">処理中です。{busyHint}</p>}{error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     <button className="lp-text-button" disabled={disabled || busy} onClick={() => void work(async () => { setMessage("最新のレシートを取得しました。"); })}>レシートの最新の状態を取得</button>
     {receipt && <ReceiptReview key={`${receipt.id}:${receipt.version}`} receipt={receipt} snapshot={snapshot} disabled={disabled || busy} command={command} close={() => setSelected(null)} provider={provider} setProvider={setProvider} providers={providers}
       analyze={external => void work(async () => { const result = await request<{ discarded: boolean; message?: string; receipt?: ReceiptSummary }>("/api/receipts/analyze", { id: receipt.id, receipt_version: receipt.version, provider, external_consent: external }); setMessage(result.discarded ? result.message ?? "古い結果を破棄しました。" : result.receipt?.error ?? "読取り候補を作成しました。内容を確認してください。"); })} />}
@@ -63,7 +87,7 @@ function ReceiptReview({ receipt, snapshot, disabled, command, close, provider, 
   const [draft, setDraft] = useState<ReceiptDraft>(() => structuredClone(receipt.draft)), [details, setDetails] = useState(!!receiptAmounts(receipt.draft));
   const [category, setCategory] = useState<Expense["category"]>(receipt.draft.items[0]?.category ?? "other"), [account, setAccount] = useState("");
   const [link, setLink] = useState(""), [acknowledged, setAcknowledged] = useState(false), [consent, setConsent] = useState(false), [stocks, setStocks] = useState<Stock[]>([]);
-  const [dirty, setDirty] = useState(false), [error, setError] = useState("");
+  const [dirty, setDirty] = useState(false), [error, setError] = useState(""), [showImage, setShowImage] = useState(false), [stockPickers, setStockPickers] = useState<number[]>([]);
   const life = snapshot.state.lifestyle, amounts = receiptAmounts(draft), allocations = receiptAllocations(draft, category, details && !!amounts);
   const duplicates = duplicateExpenses(life.expenses, draft);
   const recorded = receipt.status === "recorded";
@@ -76,15 +100,13 @@ function ReceiptReview({ receipt, snapshot, disabled, command, close, provider, 
   const selectedProvider = providers.find(p => p.id === provider);
   const activeProducts = life.products.filter(p => p.usage_state !== "retired" && p.kind !== "prepared");
   function saveDraft() {
-    const parsed = receiptDraftSchema.safeParse(draft);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0], row = issue.path[0] === "items" && typeof issue.path[1] === "number" ? `品目${issue.path[1] + 1}の` : "";
-      setError(`${row}入力を確認してください。品目名は空欄にせず、金額は整数の円で入力してください。`); return;
-    }
-    setError(""); command("receipt.edit", { ...payload, draft: parsed.data }, snapshot.state.revision);
+    const problem = receiptDraftProblem(draft);
+    if (problem) { setError(`${problem.row === null ? "" : `品目${problem.row + 1}の`}入力を確認してください。品目名は空欄にせず、金額は整数の円で入力してください。`); return; }
+    setError(""); command("receipt.edit", { ...payload, draft: { ...draft, items: draft.items.map(i => ({ ...i, name: i.name.trim() })) } }, snapshot.state.revision);
   }
   return <div className="lp-receipt-review"><div className="lp-inline-actions"><h3>{recorded ? "登録したレシート" : "読取り内容を確認"}</h3><button className="lp-text-button" disabled={disabled} onClick={() => { if (!dirty || window.confirm("未保存の訂正を閉じますか？下書きを保存すると後で続けられます。")) close(); }}>レシートを閉じる</button></div>
-    <details><summary>レシート画像を見る</summary><Image unoptimized loading="eager" width={1000} height={1400} className="lp-receipt-image" src={`/api/receipts/${receipt.id}/image`} alt={`${receipt.original.name}の原本`} /></details>
+    {/* Rendered only while open: a closed details element still downloads eager images, and originals are never cached. */}
+    <details onToggle={e => setShowImage(e.currentTarget.open)}><summary>レシート画像を見る</summary>{showImage && <Image unoptimized loading="lazy" width={1000} height={1400} className="lp-receipt-image" src={`/api/receipts/${receipt.id}/image`} alt={`${receipt.original.name}の原本`} />}</details>
     {receipt.error && <p role="alert">{receipt.error}</p>}
     {!recorded && <div className="lp-receipt-analysis"><Field label="読取り方法"><select value={provider} disabled={disabled} onChange={e => { setProvider(e.target.value as ReceiptProvider); setConsent(false); }}>{providers.map(p => <option key={p.id} value={p.id}>{p.label}{p.available ? "" : "（未設定）"}</option>)}</select></Field>
       {provider === "codex" && <label className="lp-receipt-check"><input type="checkbox" checked={consent} disabled={disabled} onChange={e => setConsent(e.target.checked)} />この画像をOpenAIへ送り、ChatGPTの利用枠を使って解析する</label>}
@@ -112,9 +134,11 @@ function ReceiptReview({ receipt, snapshot, disabled, command, close, provider, 
             <Field label={`品目${index + 1}の金額（円）`}><input type="number" step="1" min="-1000000000" max="1000000000" value={line.amount ?? ""} onChange={e => item(index, { amount: number(e.target.value) })} /></Field>
             <Field label={`品目${index + 1}のカテゴリ`}><select value={line.category} onChange={e => item(index, { category: e.target.value as Expense["category"], uncertain: false })}><Categories /></select></Field></div>
           {line.uncertain && <p>要確認：読取りまたは分類に曖昧さがあります。</p>}{line.raw_name && line.raw_name !== line.name && <small>原文：{line.raw_name}</small>}
-          {details && amounts && !link && <Field label={`品目${index + 1}を在庫へ反映（任意）`}><select value={stocks.find(s => s.index === index)?.product_id ?? ""} onChange={e => { const product = activeProducts.find(p => p.id === e.target.value); setStocks([...stocks.filter(s => s.index !== index), ...(product ? [{ index, product_id: product.id, quantity: line.unit === product.unit && line.quantity ? line.quantity : 1, unit: product.unit, expiry: null }] : [])]); }}><option value="">在庫へ反映しない</option>{activeProducts.map(p => <option key={p.id} value={p.id}>{p.name}（{p.unit}）</option>)}</select></Field>}
+          {details && amounts && !link && !stockPickers.includes(index) && !stocks.some(s => s.index === index) && <button type="button" className="lp-text-button" onClick={() => setStockPickers([...stockPickers, index])}>品目{index + 1}を在庫へ反映する</button>}
+          {/* The product list is rendered only for rows the user opens, not for every line on each keystroke. */}
+          {details && amounts && !link && (stockPickers.includes(index) || stocks.some(s => s.index === index)) && <Field label={`品目${index + 1}を在庫へ反映（任意）`}><select value={stocks.find(s => s.index === index)?.product_id ?? ""} onChange={e => { const product = activeProducts.find(p => p.id === e.target.value); setStocks([...stocks.filter(s => s.index !== index), ...(product ? [{ index, product_id: product.id, quantity: line.unit === product.unit && line.quantity ? line.quantity : 1, unit: product.unit, expiry: null }] : [])]); }}><option value="">在庫へ反映しない</option>{activeProducts.map(p => <option key={p.id} value={p.id}>{p.name}（{p.unit}）</option>)}</select></Field>}
           {stocks.filter(s => s.index === index && details && amounts && !link).map(stock => <div className="lp-form-grid" key={stock.index}><Field label={`品目${index + 1}の入庫数量（${stock.unit}）`}><input required type="number" min="0.001" max="1000000" step="0.001" value={stock.quantity} onChange={e => setStocks(stocks.map(s => s.index === index ? { ...s, quantity: Number(e.target.value) } : s))} /></Field><Field label={`品目${index + 1}の期限（任意）`}><input type="date" value={stock.expiry ?? ""} onChange={e => setStocks(stocks.map(s => s.index === index ? { ...s, expiry: e.target.value || null } : s))} /></Field></div>)}
-          <button type="button" className="lp-text-button" onClick={() => { change({ ...draft, items: draft.items.filter((_, i) => i !== index) }); setStocks([]); }}>品目{index + 1}を外す</button>
+          <button type="button" className="lp-text-button" onClick={() => { change({ ...draft, items: draft.items.filter((_, i) => i !== index) }); setStocks([]); setStockPickers([]); }}>品目{index + 1}を外す</button>
         </div>)}
         <button type="button" className="lp-text-button" disabled={draft.items.length >= 100} onClick={() => change({ ...draft, items: [...draft.items, { name: "", raw_name: "", amount: null, category, quantity: null, unit: "", uncertain: false }] })}>品目を追加</button>
         <Field label="明細の外にある税・値引きの合計（円）"><input type="number" min="-1000000000" max="1000000000" step="1" value={draft.adjustment ?? ""} onChange={e => change({ ...draft, adjustment: number(e.target.value) })} /></Field><p className="lp-muted">明細に含まれていない税は正、値引きは負。すべて明細に含まれる場合は0。カテゴリには金額比で配分します。</p>

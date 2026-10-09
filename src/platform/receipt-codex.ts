@@ -1,10 +1,10 @@
-import { spawn, execFileSync, execFile, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, execFile, type ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
 import { DomainError } from "../contracts/domain";
-import type { Receipt } from "../contracts/receipts";
 
 type RpcValue = Record<string, unknown>;
+export const CODEX_TIMEOUT_MS = 120_000;
 const unavailable = () => new DomainError("receipt_codex", "Codexで解析できませんでした。ChatGPTログイン・利用枠・CLIの版を確認してください。APIへの切替は行いません。", 503);
 export const CODEX_RECEIPT_CONFIG = {
   forced_login_method: "chatgpt", model_provider: "openai", web_search: "disabled", project_doc_max_bytes: 0,
@@ -19,27 +19,34 @@ export function codexReceiptEnvironment(source: Record<string, string | undefine
   const allowed = new Set(["PATH", "PATHEXT", "USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "CODEX_HOME"]);
   return { ...Object.fromEntries(Object.entries(source).filter(([key]) => allowed.has(key.toUpperCase()))), NODE_ENV: "production" };
 }
-function codexProcess(): ChildProcessWithoutNullStreams {
+// Resolved once per server process and asynchronously: a synchronous lookup stalled every request for ~0.2 s.
+let windowsEntry: Promise<string> | null = null;
+function codexWindowsEntry(): Promise<string> {
+  windowsEntry ??= new Promise<string>((resolve, reject) => execFile("where.exe", ["codex"], { windowsHide: true, encoding: "utf8" }, (error, stdout) => {
+    // npm's Windows .cmd shim cannot be spawned without a shell. Invoke its JS entrypoint with Node instead.
+    const shim = error ? undefined : stdout.split(/\r?\n/).find(p => p.endsWith(".cmd"));
+    if (shim) resolve(path.join(path.dirname(shim), "node_modules", "@openai", "codex", "bin", "codex.js")); else reject(unavailable());
+  })).catch(error => { windowsEntry = null; throw error; });
+  return windowsEntry;
+}
+async function codexProcess(): Promise<ChildProcessWithoutNullStreams> {
   const args = ["app-server", "--stdio", ...Object.entries(CODEX_RECEIPT_CONFIG).flatMap(([key, value]) => ["-c", `${key}=${toml(value)}`])];
   const env = codexReceiptEnvironment(process.env);
   const options = { cwd: os.tmpdir(), env, windowsHide: true, stdio: "pipe" as const };
+  // A native executable path also avoids the extra Node shim process.
   if (process.env.LIFEPILOT_CODEX_BIN) return spawn(process.env.LIFEPILOT_CODEX_BIN, args, options);
   if (process.platform !== "win32") return spawn("codex", args, options);
-  // npm's Windows .cmd shim cannot be spawned without a shell. Invoke its JS entrypoint with Node instead.
-  const shim = execFileSync("where.exe", ["codex"], { windowsHide: true, encoding: "utf8" }).split(/\r?\n/).find(p => p.endsWith(".cmd"));
-  const entry = shim && path.join(path.dirname(shim), "node_modules", "@openai", "codex", "bin", "codex.js");
-  if (!entry) throw unavailable();
-  return spawn(process.execPath, [entry, ...args], options);
+  return spawn(process.execPath, [await codexWindowsEntry(), ...args], options);
 }
 function toml(value: unknown): string {
   if (value !== null && !Array.isArray(value) && typeof value === "object") return `{${Object.entries(value).map(([k, v]) => `${k}=${toml(v)}`).join(",")}}`;
   return JSON.stringify(value);
 }
 /** One ephemeral image-only turn; use the installed login, never read/copy authentication files. */
-export async function extractWithCodex(original: Receipt["original"], prompt: string, outputSchema: unknown, model: string,
-  launch: () => ChildProcessWithoutNullStreams = codexProcess): Promise<string> {
+export async function extractWithCodex(image: { mime: string; bytes: Uint8Array }, prompt: string, outputSchema: unknown, model: string,
+  launch: () => ChildProcessWithoutNullStreams | Promise<ChildProcessWithoutNullStreams> = codexProcess): Promise<string> {
   let child: ChildProcessWithoutNullStreams;
-  try { child = launch(); } catch { throw unavailable(); }
+  try { child = await launch(); } catch { throw unavailable(); }
   let counter = 0, buffer = "", total = 0, lastAnswer = "", settled = false;
   const pending = new Map<number, { resolve: (v: RpcValue) => void; reject: (e: Error) => void }>();
   let complete!: (v: string) => void, fail!: (e: Error) => void;
@@ -55,7 +62,7 @@ export async function extractWithCodex(original: Receipt["original"], prompt: st
     else child.kill();
   };
   const rejectAll = () => { if (settled) return; settled = true; const error = unavailable(); for (const p of pending.values()) p.reject(error); pending.clear(); fail(error); stop(); };
-  const timer = setTimeout(rejectAll, 120_000);
+  const timer = setTimeout(rejectAll, CODEX_TIMEOUT_MS);
   function send(message: unknown) { child.stdin.write(`${JSON.stringify(message)}\n`); }
   const rpc = (method: string, params: unknown) => new Promise<RpcValue>((resolve, reject) => { if (settled) { reject(unavailable()); return; } const id = ++counter; pending.set(id, { resolve, reject }); send({ id, method, params }); });
   child.on("error", rejectAll); child.on("exit", () => { if (!settled) rejectAll(); }); child.stdin.on("error", rejectAll);
@@ -99,7 +106,7 @@ export async function extractWithCodex(original: Receipt["original"], prompt: st
     }) as { thread?: { id?: string } };
     if (!thread.thread?.id) throw unavailable();
     await rpc("turn/start", { threadId: thread.thread.id, model, effort: "low", outputSchema, input: [
-      { type: "text", text: "このレシートをJSONにしてください。" }, { type: "image", url: `data:${original.mime};base64,${original.base64}` },
+      { type: "text", text: "このレシートをJSONにしてください。" }, { type: "image", url: `data:${image.mime};base64,${Buffer.from(image.bytes.buffer, image.bytes.byteOffset, image.bytes.byteLength).toString("base64")}` },
     ] });
     return await result;
   } catch (cause) { rejectAll(); throw cause instanceof DomainError ? cause : unavailable(); }

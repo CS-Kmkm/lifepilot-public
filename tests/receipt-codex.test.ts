@@ -1,11 +1,10 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { extractWithCodex, codexReceiptEnvironment } from "../src/platform/receipt-codex";
 import { RECEIPT_PROMPT, receiptOutputSchema, parseReceiptOutput } from "../src/platform/receipt-providers";
 
-const original = { name: "test.png", mime: "image/png" as const, base64: "aGVsbG8=", sha256: "0".repeat(64) };
+const original = { mime: "image/png", bytes: Buffer.from("hello") };
 function fake(accountType = "chatgpt", used: number | null = 0, status = "completed", credits = false, item = "agentMessage") {
   const script = `const readline=require('node:readline');
     const send=v=>process.stdout.write(JSON.stringify(v)+'\\n');
@@ -47,7 +46,7 @@ it.skipIf(process.env.LIFEPILOT_TEST_CODEX !== "1")("optional real Codex extract
   // The fixture explicitly says it is not a real transaction. Ask only for transcription,
   // retaining that warning; this smoke test never creates a ledger entry.
   const prompt = `${RECEIPT_PROMPT} This is a synthetic verification receipt. Transcribe its visible date, merchant, amounts and items even though its footer says it is a test. Keep a synthetic-data warning; do not represent it as a real purchase.`;
-  const output = await extractWithCodex({ ...original, base64: image.toString("base64"), sha256: createHash("sha256").update(image).digest("hex") }, prompt, receiptOutputSchema, process.env.LIFEPILOT_RECEIPT_CODEX_MODEL ?? "gpt-6-sol");
+  const output = await extractWithCodex({ mime: "image/png", bytes: image }, prompt, receiptOutputSchema, process.env.LIFEPILOT_RECEIPT_CODEX_MODEL ?? "gpt-6-sol");
   const draft = parseReceiptOutput(output);
   expect(draft.total, JSON.stringify(draft)).toBe(324); expect(draft.date).toBe("2026-10-01"); expect(draft.items.length).toBeGreaterThan(0);
 }, 150000);

@@ -1,13 +1,13 @@
 import { test, expect } from "@playwright/test";
 import { logIn } from "./login";
 
-// Run on a dedicated data directory with tests/fixtures/receipt-ollama.mjs, never real records.
+// Run on a dedicated data directory with tests/fixtures/receipt-local.mjs, never real records.
 test("receipt upload, automatic categories, correction, atomic save and duplicate recovery on mobile", async ({ page }) => {
   test.setTimeout(120000);
   page.setDefaultTimeout(15000);
   await logIn(page);
   const providers = await page.request.get("/api/receipts");
-  const available = (await providers.json()).providers.find((p: { id: string }) => p.id === "ollama");
+  const available = (await providers.json()).providers.find((p: { id: string }) => p.id === "local");
   test.skip(available?.model !== "receipt-test-fixture", "The synthetic local provider must be configured explicitly.");
   const initial = await (await page.request.get("/api/state")).json();
   const cleared = await page.request.post("/api/commands", { data: { kind: "data.clear", payload: { confirmation: "DELETE" }, operation_key: crypto.randomUUID(), expected_version: initial.state.revision }, headers: { Origin: new URL(page.url()).origin } });
@@ -16,6 +16,8 @@ test("receipt upload, automatic categories, correction, atomic save and duplicat
   await page.setViewportSize({ width: 375, height: 812 });
   const navigation = page.getByRole("navigation", { name: "モバイルメニュー" });
   await navigation.getByRole("button", { name: "支出", exact: true }).click();
+  let imageRequests = 0;
+  page.on("request", request => { if (/\/api\/receipts\/[^/]+\/image/.test(request.url())) imageRequests++; });
   const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "レシートから記録", exact: true }) });
   // Render a synthetic merchant receipt; screenshot creates the upload fixture.
   const fixture = await page.context().newPage();
@@ -50,6 +52,8 @@ test("receipt upload, automatic categories, correction, atomic save and duplicat
   await panel.getByLabel("レシート画像を選ぶ", { exact: true }).setInputFiles({ name: "same.png", mimeType: "image/png", buffer: image });
   await expect(panel.getByRole("status").filter({ hasText: "同じ画像は保存済み" })).toBeVisible();
   expect((await (await page.request.get("/api/state")).json()).state.receipts).toHaveLength(1);
+  // Closed details must not download the original; it loads only when the user opens it.
+  expect(imageRequests).toBe(0);
   await panel.getByText("レシート画像を見る", { exact: true }).click();
   await expect(panel.getByRole("img")).toBeVisible();
   await expect.poll(() => panel.getByRole("img").evaluate(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0)).toBe(true);
@@ -61,4 +65,27 @@ test("receipt upload, automatic categories, correction, atomic save and duplicat
   const original = await page.request.get(`/api/receipts/${id}/image`); expect(original.ok()).toBe(true); expect(original.headers()["cache-control"]).toContain("no-store");
   const anonymous = await page.context().browser()!.newContext();
   expect((await anonymous.request.get(`${new URL(page.url()).origin}/api/receipts/${id}/image`)).status()).toBe(401); await anonymous.close();
+});
+
+test("photos over the 3 MiB pilot limit are downscaled on the device instead of rejected", async ({ page }) => {
+  test.setTimeout(120000);
+  await logIn(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole("navigation", { name: "モバイルメニュー" }).getByRole("button", { name: "支出", exact: true }).click();
+  const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "レシートから記録", exact: true }) });
+  // Random pixels keep the PNG incompressible, like a large camera photo.
+  const png = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas"); canvas.width = 1100; canvas.height = 1100;
+    const context = canvas.getContext("2d")!, pixels = context.createImageData(1100, 1100);
+    for (let i = 0; i < pixels.data.length; i += 4) { pixels.data[i] = Math.random() * 255; pixels.data[i + 1] = Math.random() * 255; pixels.data[i + 2] = Math.random() * 255; pixels.data[i + 3] = 255; }
+    context.putImageData(pixels, 0, 0);
+    const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!), "image/png"));
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  });
+  expect(png.length).toBeGreaterThan(3 * 1024 * 1024);
+  await panel.getByLabel("レシート画像を選ぶ", { exact: true }).setInputFiles({ name: "large-photo.png", mimeType: "image/png", buffer: Buffer.from(png) });
+  await expect(page.getByRole("status").filter({ hasText: "縮小" })).toBeVisible();
+  const state = await (await page.request.get("/api/state")).json();
+  const saved = state.state.receipts.find((r: { original: { name: string } }) => r.original.name === "large-photo.png");
+  expect(saved.original.mime).toBe("image/jpeg"); expect(saved.original.size).toBeLessThanOrEqual(3 * 1024 * 1024);
 });
