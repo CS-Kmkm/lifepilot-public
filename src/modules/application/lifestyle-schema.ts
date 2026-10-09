@@ -36,7 +36,8 @@ const cookingFields = { date: dateOnly, title, consumption, quantity: positiveQu
 const cookingSchema = z.object({ id: uuid, version, ...cookingFields, output_id: uuid }).strict();
 export const expenseSchema = z.object({ id: uuid, version, ...expenseFields, status: z.enum(["planned", "paid", "cancelled"]), shopping_id: uuid.nullable(), meal_id: uuid.nullable().optional(),
   kind: financeFields.kind.optional(), currency: financeFields.currency.optional(), source: financeFields.source.optional(), confirmation: financeFields.confirmation.optional(),
-  account_id: financeFields.account_id.optional(), destination_account_id: financeFields.destination_account_id.optional(), refund_of: financeFields.refund_of.optional(), allocations: financeFields.allocations.optional() }).strict()
+  account_id: financeFields.account_id.optional(), destination_account_id: financeFields.destination_account_id.optional(), refund_of: financeFields.refund_of.optional(), allocations: financeFields.allocations.optional(),
+  receipt: z.object({ id: uuid, date: dateOnly, total: yen, split: z.boolean().optional() }).strict().nullable().optional() }).strict()
   .refine(e => Object.keys(financeFields).every(k => e[k as keyof typeof e] === undefined) || Object.keys(financeFields).every(k => e[k as keyof typeof e] !== undefined), "Finance metadata must be complete or absent in a legacy record");
 export const shoppingSchema = z.object({ id: uuid, version, product_id: uuid, quantity: positiveQuantity, status: z.enum(["needed", "purchased"]), expense_id: uuid.nullable() }).strict();
 export const budgetSchema = z.object({ month, total: yen.nullable(), food: yen.nullable() }).strict();

@@ -55,7 +55,7 @@ describe("typed task DAG and manual procedures", () => {
   it("derives waiting, explains placement and completion candidates, and never auto-completes", async () => {
     const f = fixture(); const a = await f.add("書類取得"), b = await f.add("申請提出"); await f.dependencies(b, [a]);
     const state = await f.read(); state.weekly_template.weekdays["1"] = [{ start: "10:00", end: "12:00", reserve_minutes: 0 }];
-    const placements = createPlacements({ ...state, credentials: [], operations: {} }, "2026-10-05", now);
+    const placements = createPlacements({ ...state, credentials: [], operations: {}, receipts: [] }, "2026-10-05", now);
     expect(placements.placements.map(p => p.task_id)).not.toContain(b);
     expect(placements.reasons.join("\n")).toContain("未完了の前提: 書類取得");
     await expect(f.run("task.complete", { id: b }, (await f.task(b)).version)).rejects.toMatchObject({ code: "dependency_waiting", status: 409 });
@@ -72,7 +72,7 @@ describe("typed task DAG and manual procedures", () => {
     await f.run("task.skip", { id: a }, 1);
     const state = await f.read(); state.weekly_template.weekdays["1"] = [{ start: "10:00", end: "12:00", reserve_minutes: 0 }];
     expect(unmetPrerequisites(state, await f.task(b))).toEqual([]); expect(waivedPrerequisites(state, await f.task(b))).toEqual([{ id: a, title: "書類取得", state: "skipped" }]);
-    expect(createPlacements({ ...state, credentials: [], operations: {} }, "2026-10-05", now).placements.map(p => p.task_id)).toContain(b);
+    expect(createPlacements({ ...state, credentials: [], operations: {}, receipts: [] }, "2026-10-05", now).placements.map(p => p.task_id)).toContain(b);
     await f.run("task.edit", { id: b, planned_start: "2026-10-05T01:00:00Z", planned_end: "2026-10-05T01:20:00Z" }, (await f.task(b)).version);
     await f.run("task.complete", { id: c }, (await f.task(c)).version);
     expect(await f.task(b)).toMatchObject({ state: "scheduled" }); expect(await f.task(c)).toMatchObject({ state: "completed" });

@@ -18,6 +18,15 @@ export async function bodyJson(request: Request, maxBytes=1048576): Promise<unkn
   while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>maxBytes){await reader.cancel();throw new DomainError("TOO_LARGE","入力が大きすぎます。",413);}chunks.push(value);}
   try {return JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{throw new DomainError("INVALID_JSON","入力を確認してください。",422);}
 }
+/** Bounded raw request body for binary uploads; the declared length is checked before reading. */
+export async function bodyBytes(request: Request, maxBytes: number): Promise<Uint8Array> {
+  const declaredLength=Number(request.headers.get("content-length")??0);
+  if (!Number.isFinite(declaredLength) || declaredLength>maxBytes) throw new DomainError("TOO_LARGE", "入力が大きすぎます。",413);
+  const reader=request.body?.getReader(); if (!reader) throw new DomainError("INVALID_BODY","入力を確認してください。",422);
+  const chunks: Uint8Array[]=[];let total=0;
+  while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>maxBytes){await reader.cancel();throw new DomainError("TOO_LARGE","入力が大きすぎます。",413);}chunks.push(value);}
+  return Buffer.concat(chunks);
+}
 export function success(data: unknown, status=200): NextResponse {
   return NextResponse.json(data,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 }

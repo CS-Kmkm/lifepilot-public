@@ -16,10 +16,17 @@ export interface StockEvent { id: string; product_id: string; at: string; kind: 
 export const transactionKinds = { expense: "支出", income: "収入", refund: "返金", transfer: "口座間振替" } as const;
 export const accountKinds = { cash: "現金", bank: "銀行", card: "カード", unknown: "不明" } as const;
 export interface Account { id: string; version: number; name: string; kind: keyof typeof accountKinds; currency: "JPY"; opening_balance: number | null; source: string; }
+/** `split`: the receipt was recorded as several transactions, so none of them alone is the whole purchase. */
+export interface ReceiptProvenance { id: string; date: string; total: number; split?: boolean; }
 export interface Allocation { category: keyof typeof expenseCategories; amount: number; }
 /** Single canonical ledger; the historical Expense identity also hosts additive transaction kinds. */
 export interface Expense { id: string; version: number; date: string; title: string; amount: number; category: keyof typeof expenseCategories; store: string; status: "planned" | "paid" | "cancelled"; shopping_id: string | null; meal_id?: string | null;
   kind?: keyof typeof transactionKinds; currency?: "JPY"; source?: string; confirmation?: "confirmed" | "unconfirmed"; account_id?: string | null; destination_account_id?: string | null; refund_of?: string | null; allocations?: Allocation[];
+  /**
+   * Receipt purchase this transaction was recorded from, as printed on the receipt. It is kept when the receipt is deleted
+   * and does not follow later edits of the transaction, so a re-shot receipt is still recognized.
+   */
+  receipt?: ReceiptProvenance | null;
 }
 export interface ShoppingItem { id: string; version: number; product_id: string; quantity: number; status: "needed" | "purchased"; expense_id: string | null; }
 export interface Budget { month: string; total: number | null; food: number | null; }

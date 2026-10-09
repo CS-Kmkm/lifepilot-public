@@ -1,4 +1,5 @@
 import { emptyLifestyle, type Lifestyle } from "./lifestyle";
+import type { PortableReceipt, Receipt, ReceiptSummary } from "./receipts";
 import { emptyWorkSchedule, type WorkSchedule, type WorkdayCondition } from "./workdays";
 import type { Procedure } from "./dependencies";
 export type TaskState = "unscheduled" | "scheduled" | "completed" | "skipped" | "cancelled" | "missed";
@@ -21,6 +22,7 @@ export interface JournalEntry { id: string; kind: string; at: string; refs: stri
 export interface OperationReceipt { digest: string; result: CommandResult; }
 export interface Reflection { id: string; date: string; helpful: string; burden: number | null; }
 export interface AppState {
+  receipts?: Receipt[];
   work_schedule?: WorkSchedule; lifestyle: Lifestyle; schema_version: 1; revision: number; timezone: string;
   inbox: InboxItem[]; tasks: Task[]; routines: Routine[]; procedures: Procedure[];
   weekly_template: WeeklyTemplate; day_overrides: DayOverride[]; calendar_blocks: CalendarBlock[];
@@ -33,13 +35,14 @@ export interface AppState {
   /** Local restore/clear boundary; legacy rows start at their first read revision. */
   data_reset_revision?: number;
 }
-export interface AppSnapshot { state: Omit<AppState, "operations" | "credentials">; credentials: Omit<CaptureCredential, "secret_hash">[]; today: TodayView; }
-export interface ExportBundle { schema_version: 1; exported_at: string; state: Omit<AppState, "credentials" | "operations">; manifest: {sha256: string; inbox_count: number; task_count: number}; }
+export interface AppSnapshot { state: Omit<AppState, "operations" | "credentials" | "receipts"> & { receipts?: ReceiptSummary[] }; credentials: Omit<CaptureCredential, "secret_hash">[]; today: TodayView; }
+export interface ExportBundle { schema_version: 1; exported_at: string; state: Omit<AppState, "credentials" | "operations" | "receipts"> & { receipts?: PortableReceipt[] }; manifest: {sha256: string; inbox_count: number; task_count: number}; }
 export interface CommandResult { revision: number; id?: string; token?: string; proposal?: Proposal; message?: string; }
 export interface Command { kind: string; operation_key: string; expected_version?: number; payload: Record<string, unknown>; }
 export interface CommandContext { now: Date; owner_id: string; source?: "app" | "capture"; }
 export class DomainError extends Error { constructor(public code: string, message: string, public status = 422) { super(message); this.name = "DomainError"; } }
 export function emptyState(): AppState { return {
+  receipts: [],
   work_schedule: emptyWorkSchedule(), lifestyle: emptyLifestyle(), schema_version: 1, revision: 0, timezone: "Asia/Tokyo", inbox: [], tasks: [], routines: [], procedures: [],
   weekly_template: {weekdays: {}}, day_overrides: [], calendar_blocks: [], proposals: [], credentials: [],
   notification_settings: {enabled: false, send_time: "08:00", timezone: "Asia/Tokyo", channel: "local_preview", webhook_url: null},

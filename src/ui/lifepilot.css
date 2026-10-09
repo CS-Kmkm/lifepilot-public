@@ -38,3 +38,21 @@
 .lp-subscription-attention { margin: .5rem 0 1rem; padding-left: 1.25rem; overflow-wrap: anywhere; }
 .lp-subscription-attention li { margin: .35rem 0; }
 .lp-subscription-attention .lp-text-button { margin-left: .5rem; }
+/* Receipt review keeps exception fields and optional inventory readable on phones. */
+.lp-receipt-review { margin: 20px 0; padding: 18px; border: 1px solid var(--border, #ddd); border-radius: 14px; }
+.lp-receipt-image { display: block; width: auto; height: auto; max-width: 100%; max-height: 650px; object-fit: contain; margin: 12px auto; }
+.lp-receipt-analysis { padding: 12px 0; }
+.lp-receipt-check { display: flex; gap: 9px; align-items: flex-start; margin: 14px 0; }
+.lp-receipt-check input { width: auto; flex: 0 0 auto; margin-top: 4px; }
+.lp-receipt-item { padding: 14px 0; border-bottom: 1px solid #ddd; }
+.lp-receipt-item.needs-review { border-left: 3px solid #a87832; padding-left: 12px; }
+.lp-receipt-totals { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 16px 0; }
+.lp-receipts details > summary { cursor: pointer; padding: 12px 0; }
+.lp-receipts input[type=file] { width: 100%; max-width: 100%; }
+.lp-receipt-duplicates { padding: 14px; border: 1px solid #cfa867; border-radius: 10px; margin: 12px 0; }
+@media (max-width: 600px) { .lp-receipt-review { padding: 12px; } .lp-receipts .lp-form-grid { grid-template-columns: 1fr; } .lp-receipts button { max-width: 100%; white-space: normal; } }
+.lp-receipt-categories { list-style: none; margin: 8px 0 16px; padding: 0; }
+.lp-receipt-categories li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(8rem, 12rem); gap: 6px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid #eee; }
+.lp-receipt-categories li.needs-review { border-left: 3px solid #a87832; padding-left: 8px; }
+.lp-receipt-categories span:first-child { overflow-wrap: anywhere; }
+@media (max-width: 600px) { .lp-receipt-categories li { grid-template-columns: minmax(0, 1fr) auto; } .lp-receipt-categories select { grid-column: 1 / -1; } }

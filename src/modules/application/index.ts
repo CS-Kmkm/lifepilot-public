@@ -1,5 +1,7 @@
 import { subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
 import { applyLifestyle, ensureLifestyle, applyLifestyleTombstones, isLifestyleCommand } from "./lifestyle";
+import { applyReceipt, restoreReceipts } from "./receipts";
+import { receiptSummary } from "../../contracts/receipts";
 import { dependencyImpact, ensureDependencies, isResolvedPrerequisite, procedureEvent, requireReady, taskDependents, unmetPrerequisites, validateDependencies, type Procedure } from "../../contracts/dependencies";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { DomainError, emptyState, type AppSnapshot, type AppState, type Command, type CommandResult, type ExportBundle, type InboxItem, type JournalEntry, type Routine, type Task } from "../../contracts/domain";
@@ -153,8 +155,9 @@ export class ApplicationService {
       purgeExpiredTrash(state, now);
       syncRoutines(state, now);
       if (before !== canonical(state)) state.revision++;
-      const copied = clone(state), { operations: _operations, credentials, ...publicState } = copied;
-      return { state: publicState, credentials: credentials.map(({ secret_hash: _hash, ...credential }) => credential), today: buildToday(state, now) };
+      // Strip private and bulky fields before copying; receipt summaries omit extracted text and history.
+      const { operations: _operations, credentials, receipts, ...publicState } = state;
+      return { state: { ...clone(publicState), receipts: (receipts ?? []).map(receiptSummary) }, credentials: credentials.map(({ secret_hash: _hash, ...credential }) => ({ ...credential })), today: buildToday(state, now) };
     });
   }
 
@@ -166,22 +169,27 @@ export class ApplicationService {
 
   async exportData(ownerId: string, now: Date): Promise<ExportBundle> {
     checkOwner(ownerId); checkNow(now);
-    return makeExport(await this.store.read(ownerId), now);
+    // One transaction, so a concurrent delete/clear cannot prune an original between reading state and bytes.
+    // makeExport works on copies, so the row is not rewritten.
+    return this.store.transact(ownerId, async (state, tx) => makeExport(state, now, await tx.readOriginals((state.receipts ?? []).map(r => r.original.sha256))));
   }
 
   async restore(ownerId: string, value: ExportBundle | unknown, operationKey: string, expectedRevision: number, now: Date): Promise<CommandResult> {
     checkOwner(ownerId); checkNow(now);
     if (!uuid.safeParse(operationKey).success || !version.safeParse(expectedRevision).success) throw new DomainError("invalid_input", "復元の操作キーまたは版が不正です");
     const bundle = validateExport(value);
-    const requestDigest = digest({ kind: "data.restore", schema_version: 1, payload: bundle, expected_version: expectedRevision });
-    return this.store.transact(ownerId, (state) => {
+    // validateExport proved manifest.sha256 === digest(bundle.state), so the manifest identifies the payload without a second full pass.
+    const requestDigest = digest({ kind: "data.restore", schema_version: 1, payload: { exported_at: bundle.exported_at, manifest: bundle.manifest }, expected_version: expectedRevision });
+    return this.store.transact(ownerId, async (state, tx) => {
       const key = `data.restore:${operationKey}`, replay = state.operations[key];
       if (replay) { if (replay.digest !== requestDigest) throw new DomainError("idempotency_conflict", "同じ操作キーの内容が変わっています", 409); return clone(replay.result); }
       checkVersion(state.revision, expectedRevision);
       const revision = state.revision + 1, deleted = new Set([...state.deleted_ids, ...bundle.state.deleted_ids,
         ...[...bundle.state.inbox, ...bundle.state.tasks, ...bundle.state.procedures].filter((item) => item.deleted_at).map((item) => item.id)]);
-      const restored: AppState = { ...clone(bundle.state), credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, data_reset_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
+      const { receipts: portableReceipts, ...portable } = bundle.state;
+      const restored: AppState = { ...clone(portable), receipts: [], credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, data_reset_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
       applyLifestyleTombstones(restored.lifestyle, deleted, now);
+      restored.receipts = await restoreReceipts(portableReceipts ?? [], deleted, now, tx);
       restored.notification_settings.enabled = false;
       restored.notification_settings.channel = "local_preview";
       restored.notification_settings.webhook_url = null;
@@ -249,7 +257,7 @@ export class ApplicationService {
     const result = this.apply(state, owner, command, now, source);
     validateDependencies(state);
     if (!(command.kind === "review.apply" && command.payload.changes.length === 0 && !command.payload.reflection)) state.revision++;
-    if (isLifestyleCommand(command.kind) || command.kind === "workday.lunch.plan" || command.kind === "data.clear") state.lifestyle_revision = state.revision;
+    if (isLifestyleCommand(command.kind) || command.kind === "receipt.confirm" || command.kind === "workday.lunch.plan" || command.kind === "data.clear") state.lifestyle_revision = state.revision;
     if (command.kind === "data.clear") state.data_reset_revision = state.revision;
     result.revision = state.revision;
     if (command.kind !== "review.apply" && command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge" && command.kind !== "procedure.purge") recordJournal(state, before, command.kind, now);
@@ -259,6 +267,8 @@ export class ApplicationService {
   }
 
   private apply(state: AppState, owner: string, command: ValidatedCommand, now: Date, source: "app" | "capture"): CommandResult {
+    const receiptResult = applyReceipt(state, command, now);
+    if (receiptResult) return receiptResult;
     const lifestyleResult = applyLifestyle(state, command, now);
     if (lifestyleResult) return lifestyleResult;
     const result: CommandResult = { revision: state.revision };
