@@ -44,9 +44,10 @@ export const receiptPortableSchema = z.object({ ...receiptFields, original: rece
 export type Receipt = z.infer<typeof receiptSchema>;
 export type PortableReceipt = z.infer<typeof receiptPortableSchema>;
 export type ReceiptProvider = "local" | "codex";
-export type ReceiptSummary = Omit<Receipt, "extracted" | "history">;
-export function receiptSummary({ extracted: _extracted, history: _history, ...receipt }: Receipt): ReceiptSummary {
-  return structuredClone(receipt);
+/** `edited`: the current draft is a saved correction, which a new analysis would replace. */
+export type ReceiptSummary = Omit<Receipt, "extracted" | "history"> & { edited: boolean };
+export function receiptSummary({ extracted: _extracted, history, ...receipt }: Receipt): ReceiptSummary {
+  return { ...structuredClone(receipt), edited: history.at(-1)?.action === "edited" };
 }
 export function receiptHistory(receipt: Receipt, action: Receipt["history"][number]["action"], now: Date) {
   receipt.history = [...receipt.history, { at: now.toISOString(), action, draft: action === "restored" ? null : structuredClone(receipt.draft) }].slice(-10);
