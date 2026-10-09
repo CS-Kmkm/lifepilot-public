@@ -4,7 +4,7 @@ import { ApplicationService } from "../src/modules/application";
 import { ReceiptService } from "../src/platform/receipts";
 import { EmbeddedPostgresStore } from "../src/platform/database/store";
 import { digest } from "../src/modules/application/lifecycle";
-import { duplicateExpenses, duplicateReceiptPurchases, partOfSplitReceipt, planLine, receiptAmounts, receiptDraftSchema, type ReceiptDraft, type Receipt } from "../src/contracts/receipts";
+import { duplicateExpenses, duplicateReceiptPurchases, partOfSplitReceipt, purchasedQuantity, receiptAmounts, receiptDraftSchema, type ReceiptDraft, type Receipt } from "../src/contracts/receipts";
 import type { Expense } from "../src/contracts/lifestyle";
 import { validateReceiptStorage } from "../src/modules/application/receipts";
 import { createReceiptAnalyzer, parseReceiptOutput, type ReceiptAnalyzer } from "../src/platform/receipt-providers";
@@ -23,6 +23,7 @@ function fixture(extract = analyzer) { return { owner: randomUUID(), receipts: n
 async function upload(owner: string, receipts: ReceiptService, original = image) { return receipts.upload(owner, { ...original, operation_key: randomUUID(), expected_revision: (await store.read(owner)).revision }, now); }
 async function originalBase64(receipts: ReceiptService, owner: string, id: string) { return Buffer.from((await receipts.original(owner, id)).bytes).toString("base64"); }
 async function command(owner: string, kind: string, payload: Record<string, unknown>) { return app.execute(owner, { kind, payload, operation_key: randomUUID(), expected_version: (await store.read(owner)).revision }, now); }
+const twoEggs: ReceiptDraft = { ...draft, items: [draft.items[0], { ...draft.items[1], name: "卵（特売）", category: "groceries", unit: "パック" }] };
 function confirmation(id: string, receipt_version: number, overrides = {}) { return { id, receipt_version, draft: structuredClone(draft), category: "other", use_details: true, account_id: null, link_id: null, duplicate_acknowledged: false, stocks: [], confirmed: true, ...overrides }; }
 
 describe("receipt workflow in PostgreSQL", () => {
@@ -123,34 +124,32 @@ describe("receipt workflow in PostgreSQL", () => {
     await command(owner, "receipt.confirm", confirmation(again.receipt.id, 1, { duplicate_acknowledged: true }));
     expect((await store.read(owner)).lifestyle.expenses).toHaveLength(2);
   });
-  it("stocks several receipt lines of one product as separate lots, and changes a different planned quantity only when approved", async () => {
+  it("fulfils a 3-pack plan with 1 + 2 packs on two lines without approval, keeping each line a separate lot", async () => {
     const { owner, receipts } = fixture();
     const egg = await command(owner, "product.save", { name: "卵", unit: "パック", quantity: 0, expiry: null, threshold: 0 });
     const plan = await command(owner, "shopping.add", { product_id: egg.id, quantity: 3 });
     const r = await upload(owner, receipts);
-    const twoEggs = { ...draft, items: [draft.items[0], { ...draft.items[1], name: "卵（特売）", category: "groceries" as const, unit: "パック" }] };
-    const stocks = [{ index: 0, product_id: egg.id, quantity: 1, unit: "パック", expiry: "2026-10-20" }, { index: 1, product_id: egg.id, quantity: 2, unit: "パック", expiry: "2026-10-15" }];
-    // Neither line has the planned 3 packs; the plan would become the first line's 1 pack, so approval is required.
-    await expect(command(owner, "receipt.confirm", confirmation(r.receipt.id, 1, { draft: twoEggs, stocks }))).rejects.toThrow("購入実績に合わせるか");
-    expect((await store.read(owner)).lifestyle.shopping[0]).toMatchObject({ id: plan.id, status: "needed", quantity: 3 });
-    await command(owner, "receipt.confirm", confirmation(r.receipt.id, 1, { draft: twoEggs, stocks, plan_updates: [egg.id] }));
+    // Selection order differs from receipt order; lots are still recorded in receipt order.
+    const stocks = [{ index: 1, product_id: egg.id, quantity: 2, unit: "パック", expiry: "2026-10-15" }, { index: 0, product_id: egg.id, quantity: 1, unit: "パック", expiry: "2026-10-20" }];
+    await command(owner, "receipt.confirm", confirmation(r.receipt.id, 1, { draft: twoEggs, stocks }));
     const life = (await store.read(owner)).lifestyle;
     expect(life.products[0]).toMatchObject({ quantity: 3, expiry: "2026-10-15" });
-    expect(life.shopping.map(s => [s.status, s.quantity])).toEqual([["purchased", 1], ["purchased", 2]]);
-    expect(life.shopping[0].id).toBe(plan.id);
+    expect(life.shopping.map(s => [s.id === plan.id, s.status, s.quantity])).toEqual([[true, "purchased", 1], [false, "purchased", 2]]);
     expect(life.expenses.map(e => e.amount)).toEqual([108, 216]);
-    expect(life.expenses.every(e => e.receipt?.id === r.receipt.id)).toBe(true);
+    expect(life.expenses.every(e => e.receipt?.id === r.receipt.id && e.receipt.split)).toBe(true);
   });
-  it("fulfils a plan with the line of the planned quantity without changing it", async () => {
+  it("changes a plan whose quantity differs from the product's total only when approved", async () => {
     const { owner, receipts } = fixture();
     const egg = await command(owner, "product.save", { name: "卵", unit: "パック", quantity: 0, expiry: null, threshold: 0 });
     const plan = await command(owner, "shopping.add", { product_id: egg.id, quantity: 2 });
     const r = await upload(owner, receipts);
-    const twoEggs = { ...draft, items: [draft.items[0], { ...draft.items[1], name: "卵（特売）", category: "groceries" as const, unit: "パック" }] };
-    await command(owner, "receipt.confirm", confirmation(r.receipt.id, 1, { draft: twoEggs, stocks: [{ index: 0, product_id: egg.id, quantity: 1, unit: "パック", expiry: null }, { index: 1, product_id: egg.id, quantity: 2, unit: "パック", expiry: null }] }));
+    const stocks = [{ index: 0, product_id: egg.id, quantity: 1, unit: "パック", expiry: null }, { index: 1, product_id: egg.id, quantity: 2, unit: "パック", expiry: null }];
+    await expect(command(owner, "receipt.confirm", confirmation(r.receipt.id, 1, { draft: twoEggs, stocks }))).rejects.toThrow("合計3パック");
+    expect((await store.read(owner)).lifestyle.shopping[0]).toMatchObject({ id: plan.id, status: "needed", quantity: 2 });
+    await command(owner, "receipt.confirm", confirmation(r.receipt.id, 1, { draft: twoEggs, stocks, plan_updates: [egg.id] }));
     const life = (await store.read(owner)).lifestyle;
-    expect(life.shopping.find(s => s.id === plan.id)).toMatchObject({ status: "purchased", quantity: 2 });
     expect(life.products[0].quantity).toBe(3);
+    expect(life.shopping.every(s => s.status === "purchased")).toBe(true);
   });
   it("still rejects one receipt line feeding two products", async () => {
     const { owner, receipts } = fixture();
@@ -244,10 +243,10 @@ describe("receipt purchase matching", () => {
     expect(duplicateReceiptPurchases([expense(100, { status: "cancelled" }), expense(200)], [], draft, randomUUID())).toHaveLength(1);
     expect(duplicateReceiptPurchases([expense(200)], [], { ...draft, total: 325 }, randomUUID())).toEqual([]);
   });
-  it("fulfils a plan with the planned quantity, else the earliest receipt line regardless of selection order", () => {
-    expect(planLine([{ index: 1, quantity: 2 }, { index: 0, quantity: 1 }], 1).index).toBe(0);
-    expect(planLine([{ index: 1, quantity: 2 }, { index: 0, quantity: 1 }], 3).index).toBe(0);
-    expect(planLine([{ index: 0, quantity: 1 }, { index: 1, quantity: 2 }], 2).index).toBe(1);
+  it("totals a product's lines for the plan comparison, without floating-point drift", () => {
+    expect(purchasedQuantity([{ quantity: 1 }, { quantity: 2 }])).toBe(3);
+    expect(purchasedQuantity([{ quantity: 0.1 }, { quantity: 0.2 }])).toBe(0.3);
+    expect(purchasedQuantity([{ quantity: 1 }, { quantity: null }])).toBeNull();
   });
 });
 

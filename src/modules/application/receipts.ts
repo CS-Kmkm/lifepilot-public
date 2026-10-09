@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
-import { MAX_RECEIPT_BYTES, MAX_RECEIPT_STORAGE, MAX_RECEIPT_JSON_BYTES, base64Length, duplicateExpenses, duplicateReceiptPurchases, partOfSplitReceipt, planLine, receiptAllocations, receiptAmounts, receiptHistory, type PortableReceipt, type Receipt, type ReceiptMime } from "../../contracts/receipts";
+import { MAX_RECEIPT_BYTES, MAX_RECEIPT_STORAGE, MAX_RECEIPT_JSON_BYTES, base64Length, duplicateExpenses, duplicateReceiptPurchases, partOfSplitReceipt, purchasedQuantity, receiptAllocations, receiptAmounts, receiptHistory, type PortableReceipt, type Receipt, type ReceiptMime } from "../../contracts/receipts";
 import type { ReceiptOriginalBlob, StateTransaction } from "../../contracts/ports";
 import { validateCommand, type ValidatedCommand } from "./commands";
 import { applyLifestyle, ensureLifestyle } from "./lifestyle";
@@ -115,15 +115,16 @@ export function applyReceipt(state: AppState, command: ValidatedCommand, now: Da
       for (const stock of lines) if (!draft.items[stock.index] || !product || product.unit !== stock.unit || !amounts || amounts[stock.index] <= 0)
         throw new DomainError("receipt_stock", "商品・単位・品目の金額を確認してください。");
       const planned = life.shopping.find(s => s.product_id === productId && s.status === "needed");
-      // One line fulfils the shopping-list item. The receipt is the purchase fact, but the list is the user's plan:
-      // its quantity is replaced only with explicit approval. Other lines of the product are separate purchases.
-      const fulfils = planned ? planLine(lines, planned.quantity) : undefined;
-      if (planned && fulfils!.quantity !== planned.quantity && !confirm.plan_updates.includes(productId))
-        throw new DomainError("receipt_plan_quantity", `「${product!.name}」の買い物予定は${planned.quantity}${product!.unit}、今回の購入は${fulfils!.quantity}${product!.unit}です。購入実績に合わせるか確認してください。`, 409);
-      for (const stock of fulfils ? [fulfils, ...lines.filter(s => s !== fulfils)] : [...lines].sort((a, b) => a.index - b.index)) {
+      // The plan is compared with everything bought of the product on this receipt. The receipt is the purchase fact,
+      // but the list is the user's plan: a different total needs explicit approval.
+      const purchased = purchasedQuantity(lines)!;
+      if (planned && purchased !== planned.quantity && !confirm.plan_updates.includes(productId))
+        throw new DomainError("receipt_plan_quantity", `「${product!.name}」の買い物予定は${planned.quantity}${product!.unit}、今回の購入は合計${purchased}${product!.unit}です。購入実績に合わせるか確認してください。`, 409);
+      for (const [n, stock] of [...lines].sort((a, b) => a.index - b.index).entries()) {
         const line = draft.items[stock.index];
-        // Each line is its own lot, so its expiry and amount stay separate.
-        let shopping = stock === fulfils ? planned : undefined;
+        // Each line is its own lot with its own expiry and amount. The earliest line is recorded on the planned item
+        // and later lines as additional purchases, which together fulfil the plan.
+        let shopping = n === 0 ? planned : undefined;
         if (shopping && shopping.quantity !== stock.quantity) { shopping.quantity = stock.quantity; shopping.version++; }
         if (!shopping) {
           const result = run("shopping.add", { product_id: productId, quantity: stock.quantity });

@@ -73,10 +73,10 @@ export function duplicateReceiptPurchases(expenses: Expense[], receipts: Recorde
   }
   return found;
 }
-/** The line that fulfils a product's shopping-list item: one with exactly the planned quantity, else the earliest on the receipt. */
-export function planLine<T extends { index: number; quantity: number | null }>(lines: T[], planned: number): T {
-  const ordered = [...lines].sort((a, b) => a.index - b.index);
-  return ordered.find(line => line.quantity === planned) ?? ordered[0];
+/** Total purchased quantity of one product across its receipt lines, compared with the shopping-list quantity. */
+export function purchasedQuantity(lines: { quantity: number | null }[]): number | null {
+  if (lines.some(line => line.quantity === null)) return null;
+  return Math.round(lines.reduce((sum, line) => sum + line.quantity!, 0) * 1000) / 1000;
 }
 const integerIn = (n: number | null, min: number, max: number) => n === null || (Number.isInteger(n) && n >= min && n <= max);
 /**

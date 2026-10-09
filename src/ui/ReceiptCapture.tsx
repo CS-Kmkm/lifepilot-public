@@ -5,7 +5,7 @@ import Image from "next/image";
 import type { AppSnapshot } from "../contracts/domain";
 import { expenseCategories, type Expense } from "../contracts/lifestyle";
 // receipt-math is zod-free; importing only types from contracts/receipts keeps the schema library out of the browser bundle.
-import { MAX_RECEIPT_BYTES, RECEIPT_MIME_TYPES, duplicateExpenses, duplicateReceiptPurchases, partOfSplitReceipt, planLine, receiptAllocations, receiptAmounts, receiptDraftProblem, type ReceiptDraft } from "../contracts/receipt-math";
+import { MAX_RECEIPT_BYTES, RECEIPT_MIME_TYPES, duplicateExpenses, duplicateReceiptPurchases, partOfSplitReceipt, purchasedQuantity, receiptAllocations, receiptAmounts, receiptDraftProblem, type ReceiptDraft } from "../contracts/receipt-math";
 import type { ReceiptProvider, ReceiptSummary } from "../contracts/receipts";
 import type { LifeCommand } from "./LifestylePages";
 import { FinanceConfirm } from "./FinanceTransactions";
@@ -120,14 +120,13 @@ function ReceiptReview({ receipt, snapshot, disabled, command, close, onDirty, p
   const selectedProvider = providers.find(p => p.id === provider);
   const activeProducts = life.products.filter(p => p.usage_state !== "retired" && p.kind !== "prepared");
   const stocking = details && !!amounts && !link;
-  // Shopping-list items whose quantity the line fulfilling them would replace (same rule as the server); each needs approval.
+  // Shopping-list items whose quantity differs from this receipt's total for the product (same rule as the server).
   const planChanges = stocking ? [...new Set(stocks.map(s => s.product_id))].flatMap(id => {
     const product = life.products.find(p => p.id === id), planned = life.shopping.find(s => s.product_id === id && s.status === "needed");
-    const lines = stocks.filter(s => s.product_id === id);
-    if (!product || !planned || lines.some(s => s.quantity === null)) return [];
-    const line = planLine(lines, planned.quantity), others = Math.round(lines.filter(s => s !== line).reduce((sum, s) => sum + s.quantity!, 0) * 1000) / 1000;
-    // The approval is tied to these exact quantities and line, so editing either asks again.
-    return line.quantity === planned.quantity ? [] : [{ product, planned: planned.quantity, purchased: line.quantity!, others, key: `${id}:${line.index}:${planned.quantity}:${line.quantity}` }];
+    const lines = stocks.filter(s => s.product_id === id), purchased = purchasedQuantity(lines);
+    if (!product || !planned || purchased === null || purchased === planned.quantity) return [];
+    // The approval is tied to these exact quantities, so editing one asks again.
+    return [{ product, planned: planned.quantity, purchased, lines: lines.length, key: `${id}:${planned.quantity}:${lines.map(s => `${s.index}=${s.quantity}`).join(",")}` }];
   }) : [];
   // Saving or re-analysing reloads the review, and stock choices are not part of the saved draft.
   const dropStocks = () => !stocks.length || window.confirm("在庫への反映の選択（商品・数量・期限）は下書きに保存されず、選び直しになります。続けますか？");
@@ -186,7 +185,7 @@ function ReceiptReview({ receipt, snapshot, disabled, command, close, onDirty, p
         <Field label="明細の外にある税・値引きの合計（円）"><input type="number" min="-1000000000" max="1000000000" step="1" value={draft.adjustment ?? ""} onChange={e => change({ ...draft, adjustment: number(e.target.value) })} /></Field><p className="lp-muted">明細に含まれていない税は正、値引きは負。すべて明細に含まれる場合は0。カテゴリには金額比で配分します。</p>
       </details>
       {(duplicates.length > 0 || purchases.length > 0) && <div className="lp-receipt-duplicates">{purchases.length > 0 && <><p>同じ日付・総額のレシートを登録済みです。同じ買い物を二重に記録していないか確認してください。</p><ul>{purchases.map(p => <li key={p.receipt_id}>{p.store || "店名未設定"} · {money(p.amount)}{p.transactions > 1 ? `（在庫の購入を含む${p.transactions}件の支出に分けて記録）` : ""}</li>)}</ul></>}{duplicates.length > 0 && <><p>同じ日付・総額の支出が{duplicates.length}件あります。</p><Field label="既存の支出へ紐付ける"><select value={link} onChange={e => setLink(e.target.value)}><option value="">新しい支出として登録</option>{duplicates.filter(e => e.confirmation === "confirmed" && !partOfSplitReceipt(life.expenses, e)).map(e => <option key={e.id} value={e.id}>{e.title} · {e.store || "店名未設定"} · {money(e.amount)}</option>)}</select></Field></>}{!link && <label className="lp-receipt-check"><input type="checkbox" checked={acknowledged} onChange={e => setAcknowledged(e.target.checked)} />既存の支出・レシートとは別の購入です</label>}{link && <p>既存の金額・カテゴリ・口座を保持します。支出の追加と在庫反映は行いません。</p>}</div>}
-      {planChanges.map(c => <label className="lp-receipt-check" key={c.product.id}><input type="checkbox" checked={planUpdates.includes(c.key)} onChange={e => setPlanUpdates(e.target.checked ? [...planUpdates, c.key] : planUpdates.filter(k => k !== c.key))} />「{c.product.name}」の買い物予定 {c.planned}{c.product.unit} → 今回の購入 {c.purchased}{c.product.unit}{c.others > 0 ? `（ほかの行の${c.others}${c.product.unit}は別の購入として記録）` : ""}。購入実績に合わせて予定を更新する</label>)}
+      {planChanges.map(c => <label className="lp-receipt-check" key={c.product.id}><input type="checkbox" checked={planUpdates.includes(c.key)} onChange={e => setPlanUpdates(e.target.checked ? [...planUpdates, c.key] : planUpdates.filter(k => k !== c.key))} />「{c.product.name}」の買い物予定 {c.planned}{c.product.unit} → 今回の購入 {c.lines > 1 ? `合計${c.purchased}${c.product.unit}（${c.lines}行）` : `${c.purchased}${c.product.unit}`}。購入実績に合わせて予定を更新する</label>)}
       {stocks.length > 0 && stocking && <p>選択した{stocks.length}品目の商品・数量を確認してください。購入支出と残りの支出に分け、合計{money(draft.total ?? 0)}を1回だけ記録します。</p>}
       {error && <p role="alert">{error}</p>}
       {!recorded && <div className="lp-inline-actions"><button className="lp-button" disabled={!link && (duplicates.length > 0 || purchases.length > 0) && !acknowledged}>{link ? "確認して既存の支出へ紐付ける" : "確認してまとめて登録"}</button><button type="button" className="lp-button secondary" onClick={saveDraft}>下書きを保存</button></div>}
