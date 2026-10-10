@@ -27,6 +27,15 @@ $recovery = Join-Path $root 'recovered'
 foreach ($name in @('lifepilot.json','database.dump')) {
   if ((Get-Content (Join-Path $recovery $name) -Raw).Trim() -ne 'synthetic-content') { throw 'Recovered content mismatch.' }
 }
+$global:backupCheckAge = $age
+function Invoke-FailingAge {
+  $input | & $global:backupCheckAge @args
+  if ($args[-1] -like '*database.dump.age') { $global:LASTEXITCODE = 1 }
+}
+$partialDestination = Join-Path $root 'partial-must-not-exist'
+$rejected = $false
+try { & (Join-Path $PSScriptRoot 'recover-files.ps1') -BackupDirectory $backup -Destination $partialDestination -AgeExe Invoke-FailingAge } catch { $rejected = $true }
+if (-not $rejected -or (Test-Path $partialDestination) -or @(Get-ChildItem $root -Force -Filter '.lifepilot-recovery-*').Count) { throw 'Failed second decryption left plaintext outputs.' }
 Add-Content (Join-Path $backup 'database.dump.age') 'tamper'
 $rejectedDestination = Join-Path $root 'must-not-exist'
 $rejected = $false
@@ -40,4 +49,19 @@ $global:backupCheckAnswer = 'new-synthetic-password'
 $updated = Import-Clixml (Join-Path $config 'secrets.xml')
 if ([Net.NetworkCredential]::new('', $updated.Identity).Password -ne $key) { throw 'Recovery key was changed.' }
 if ([Net.NetworkCredential]::new('', $updated.Password).Password -ne $global:backupCheckAnswer) { throw 'DB password was not updated.' }
-Write-Host 'PASS: authenticated recovery, corruption rejection before output, DPAPI password update preserving recovery key.'
+. (Join-Path $PSScriptRoot 'clipboard.ps1')
+$global:backupCheckClipboard = ''
+function Set-Clipboard { param($Value) $global:backupCheckClipboard = $Value }
+function Get-Clipboard { param([switch]$Raw) $global:backupCheckClipboard }
+function Read-Host { param($Prompt,[switch]$AsSecureString) 'CANCEL' }
+$rejected = $false
+try { Save-RecoveryKey -Identity 'synthetic-key' } catch { $rejected = $true }
+if (-not $rejected -or $global:backupCheckClipboard) { throw 'Canceled setup retained clipboard key.' }
+function Read-Host { throw 'synthetic input exception' }
+try { Save-RecoveryKey -Identity 'synthetic-key' } catch { }
+if ($global:backupCheckClipboard) { throw 'Setup exception retained clipboard key.' }
+function Read-Host { $global:backupCheckClipboard = 'different-user-copy'; 'SAVED' }
+Save-RecoveryKey -Identity 'synthetic-key'
+if ($global:backupCheckClipboard -ne 'different-user-copy') { throw 'Another clipboard value was erased.' }
+
+Write-Host 'PASS: authenticated recovery, partial plaintext cleanup, clipboard cleanup and DPAPI updates.'

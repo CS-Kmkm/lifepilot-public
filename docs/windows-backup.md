@@ -25,6 +25,8 @@ pwsh -NoProfile -File C:\Users\user\lifepilot\scripts\backup\setup.ps1
 
 DBパスワードと復元鍵はWindowsのDPAPIで暗号化して保存し、同じWindowsユーザーだけが利用します。復元鍵のパスワードマネージャーへの保存は、PC故障やWindowsアカウントの喪失時に必要です。秘密値をチャットへ貼りません。
 
+保存確認を中止したり通常の例外で終了した場合も、復元鍵がクリップボードの現在値のままなら消去します。途中で別の内容をコピーした場合は、その内容を残します。プロセスの強制終了や電源断、Windowsのクリップボード履歴からの消去までは保証できません。
+
 初回のバックアップと読み戻し検証が成功した後にタスクを登録します。初回取得に失敗した場合はタスクを登録しません。設定ファイルを作成済みの場合は上書きしないため、原因を直した後に `run.ps1`、次に `schedule.ps1` を実行します。DBパスワードの入力間違いや変更は、次のコマンドで更新します。復元鍵は保持され、以前の保護済み資格情報も残ります。更新後に `run.ps1` で成功を確認し、未登録の場合だけ `schedule.ps1` を実行します。
 
 ```powershell
@@ -57,6 +59,8 @@ pwsh -NoProfile -File C:\Users\user\lifepilot\scripts\backup\run.ps1
 ## 復元ファイルを取り出す
 
 次のコマンドは、新しい保存先へ復号するだけで、DBを書き換えません。復元鍵を手元で入力します。
+
+復号は権限を制限した一時フォルダーで行い、両ファイルが成功してから保存先として確定します。失敗した場合は、その実行で作った平文だけを削除します。強制終了で一時フォルダーが残った場合は、自分の復号処理が動いていないことを確認してから処理してください。
 
 ```powershell
 pwsh -NoProfile -File C:\Users\user\lifepilot\scripts\backup\recover-files.ps1 -BackupDirectory 'C:\LifePilotBackups\lifepilot-<日時>-<ID>' -Destination 'C:\LifePilotBackups\recovery-<新しい名前>'

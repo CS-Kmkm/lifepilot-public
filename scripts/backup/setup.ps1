@@ -44,11 +44,8 @@ $identity = ($keyLines | Where-Object { $_ -like 'AGE-SECRET-KEY-*' } | Select-O
 if (-not $identity) { throw 'Encryption key generation failed.' }
 $recipient = $identity | & (Join-Path $toolRoot 'age\age-keygen.exe') -y 2>$null
 if ($LASTEXITCODE -ne 0 -or $recipient -notlike 'age1*') { throw 'Recipient generation failed.' }
-Set-Clipboard -Value $identity
-Write-Host 'The backup recovery key is now on your clipboard. Save it in your password manager as LifePilot Backup Recovery Key.'
-Write-Host 'This key is needed if this Windows account or PC is lost. Do not send it through chat.'
-if ((Read-Host 'After saving it, type SAVED to continue') -cne 'SAVED') { throw 'Setup stopped before registering the task.' }
-Set-Clipboard -Value ''
+. (Join-Path $PSScriptRoot 'clipboard.ps1')
+Save-RecoveryKey -Identity $identity
 $identitySecret = ConvertTo-SecureString $identity -AsPlainText -Force
 @{ Password = $password; Identity = $identitySecret } | Export-Clixml -LiteralPath (Join-Path $configDirectory 'secrets.xml')
 $identity = $null; $keyLines = $null
