@@ -24,10 +24,15 @@ if ((Invoke-BackupMonitor -Root $badRoot -Notifier { }) -ne 1) { throw 'Unwritab
 if ($LASTEXITCODE -ne 1 -or (Get-Content (Join-Path $root 'last-run.json') -Raw | ConvertFrom-Json).status -ne 'failure') { throw 'Missing configuration was not recorded.' }
 . (Join-Path $PSScriptRoot 'task-owner.ps1')
 $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent()
+$expectedArguments = ' -File "{0}\run.ps1" -Root "{1}"' -f $PSScriptRoot,$root
+$expectedExecutable = (Get-Command pwsh.exe).Source
 foreach ($owner in @($currentUser.User.Value,$currentUser.Name)) {
-  $task = [pscustomobject]@{ Principal=[pscustomobject]@{UserId=$owner}; Actions=@([pscustomobject]@{Arguments=(' -File "{0}\run.ps1" -Root "{1}"' -f $PSScriptRoot,$root)}) }
-  if (-not (Test-BackupTaskOwnership -Task $task -Sid $currentUser.User.Value -Root $root -ScriptDirectory $PSScriptRoot)) { throw 'Equivalent task owner was refused.' }
-  if (Test-BackupTaskOwnership -Task $task -Sid 'S-1-5-18' -Root $root -ScriptDirectory $PSScriptRoot) { throw 'Different task owner was accepted.' }
-  if (Test-BackupTaskOwnership -Task $task -Sid $currentUser.User.Value -Root 'C:\different-root' -ScriptDirectory $PSScriptRoot) { throw 'Different backup installation was accepted.' }
+  $task = [pscustomobject]@{ Principal=[pscustomobject]@{UserId=$owner}; Actions=@([pscustomobject]@{Execute=$expectedExecutable; Arguments=$expectedArguments}) }
+  if (-not (Test-BackupTaskOwnership -Task $task -Sid $currentUser.User.Value -Executable $expectedExecutable -Arguments $expectedArguments)) { throw 'Equivalent task owner was refused.' }
+  if (Test-BackupTaskOwnership -Task $task -Sid 'S-1-5-18' -Executable $expectedExecutable -Arguments $expectedArguments) { throw 'Different task owner was accepted.' }
+  foreach ($wrongArguments in @($expectedArguments.Replace($root,'C:\different-root'),$expectedArguments.Replace('run.ps1','verify-production.ps1'))) {
+    if (Test-BackupTaskOwnership -Task $task -Sid $currentUser.User.Value -Executable $expectedExecutable -Arguments $wrongArguments) { throw 'Different backup installation or script was accepted.' }
+  }
+  if (Test-BackupTaskOwnership -Task $task -Sid $currentUser.User.Value -Executable 'C:\wrong-pwsh.exe' -Arguments $expectedArguments) { throw 'Different executable was accepted.' }
 }
 Write-Host 'PASS: overdue/failure detection, notification failures, retry grace, initialization failure recording and task ownership checks.'

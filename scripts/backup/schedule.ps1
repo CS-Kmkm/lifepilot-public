@@ -12,7 +12,10 @@ foreach ($name in @($taskName,'LifePilot Backup Health Check')) {
   $existing = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
   if ($existing) {
     if (-not $Update) { throw 'Task already exists; use -Update for this installation.' }
-    if (-not (Test-BackupTaskOwnership -Task $existing -Sid $sid -Root $Root -ScriptDirectory $PSScriptRoot)) { throw 'Existing task does not belong to this installation; do not replace it.' }
+    $expectedScript = if ($name -eq $taskName) { 'run.ps1' } else { 'monitor.ps1' }
+    $expectedArguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "{0}" -Root "{1}"' -f (Join-Path $PSScriptRoot $expectedScript),$Root
+    if ($name -eq $taskName) { $expectedArguments += ' -IfDue' }
+    if (-not (Test-BackupTaskOwnership -Task $existing -Sid $sid -Executable (Get-Command pwsh.exe).Source -Arguments $expectedArguments)) { throw 'Existing task does not belong to this installation; do not replace it.' }
   }
 }
 $action = New-ScheduledTaskAction -Execute (Get-Command pwsh.exe).Source -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -File "{0}" -Root "{1}" -IfDue' -f (Join-Path $PSScriptRoot 'run.ps1'),$Root) -WorkingDirectory $repo
