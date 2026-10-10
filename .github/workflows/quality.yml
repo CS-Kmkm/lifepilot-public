@@ -93,9 +93,39 @@ jobs:
           node-version: 22.18.0
       - name: Verify failure, cancellation and missing evidence block the gate
         run: node --test scripts/ci/require-success.test.mjs
+  windows-backup:
+    name: Windows backup recovery
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d # v4.1.0
+        with:
+          version: 10.33.0
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.18.0
+          cache: pnpm
+      - name: Frozen installation
+        run: pnpm install --frozen-lockfile
+      - name: Official pinned backup clients
+        shell: pwsh
+        run: ./scripts/backup/install-tools.ps1
+      - name: Snapshot, crash recovery and full synthetic database restore
+        run: node scripts/backup/check-backup.mjs
+      - name: PowerShell recovery, notification and credential failure checks
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/backup/check-powershell.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'PowerShell recovery checks failed.' }
+          pwsh -NoProfile -File scripts/backup/check-health.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Backup health checks failed.' }
   quality-gate:
     name: Quality gate
-    needs: [checks, gate-probes]
+    needs: [checks, gate-probes, windows-backup]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -107,4 +137,5 @@ jobs:
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
           PROBES_RESULT: ${{ needs.gate-probes.result }}
-        run: node scripts/ci/require-success.mjs "$CHECKS_RESULT" "$PROBES_RESULT"
+          BACKUP_RESULT: ${{ needs.windows-backup.result }}
+        run: node scripts/ci/require-success.mjs "$CHECKS_RESULT" "$PROBES_RESULT" "$BACKUP_RESULT"

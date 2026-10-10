@@ -82,6 +82,8 @@ pwsh -NoProfile -File C:\Users\user\lifepilot\scripts\backup\recover-files.ps1 -
 pwsh -NoProfile -File C:\Users\user\lifepilot\scripts\backup\verify-production.ps1
 ```
 
+PRとmain更新時のQualityワークフローではWindows Runnerで架空DBの完全復元、強制終了からの復帰、PowerShellの障害系を実行します。このジョブの成功もQuality gateの必須条件です。CIでは本番データ・秘密値を使いません。
+
 復元にはageと、DB復元時にはPostgreSQLのクライアントが必要です。バックアップフォルダーに加え、この手順書と `scripts/backup` も別媒体へ保存してください。別PCでは上記のツール準備コマンドを使えます。復号コマンドの `-AgeExe '新しい場所\age.exe'` で別の配置も指定できます。このリポジトリや `.data/backup-tools` を移動・削除すると自動実行が失敗するため、移動する際はタスクと設定のパスも更新します。
 
 参照：[PostgreSQL pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html)、[Supabase接続方式](https://supabase.com/docs/guides/database/connecting-to-postgres)、[age](https://github.com/FiloSottile/age)、[Windowsタスクの設定](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtasksettingsset)。
