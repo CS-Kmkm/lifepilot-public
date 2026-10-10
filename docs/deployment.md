@@ -79,7 +79,30 @@ $bytes = [byte[]]::new(32); [System.Security.Cryptography.RandomNumberGenerator]
 1. 「Add New → Project」でGitHubの `CS-Kmkm/lifepilot` をImportします。GitHub Appのアクセス許可は、このリポジトリだけに限定します。
 2. Framework PresetはNext.js、Root Directoryはリポジトリ直下のままにします。Install・Buildコマンドは既定（lockfileからpnpmを検出）を使います。ビルドログでpnpm 10とNode.js 22が使われたことを確認します（初回デプロイ時に確認）。
 3. 関数リージョンは `vercel.json` の `regions: ["hnd1"]` で指定済みです。デプロイ後、Settings → Functionsで「Tokyo, Japan (hnd1)」になっていることを確認します。
-4. 環境変数を設定してから再デプロイします（次節）。最初のImport時のデプロイは環境変数がないため、ログインや朝の処理が503になっても問題ありません。
+4. Deployment Checksを設定し、環境変数を登録してから再デプロイします（次の2つの節）。最初のImport時のデプロイは環境変数がないため、ログインや朝の処理が503になっても問題ありません。
+
+### 本番への切替条件（Deployment Checks）
+
+環境変数を登録する前に、この節の手順5まで（チェック状態と割り当ての確認・記録）を済ませます。Import時の最初のデプロイはこの設定より前に作られますが、環境変数がないため503で止まり、データには触れません。
+
+mainへのpushでVercelは本番ビルドを作りますが、CIの `Quality gate`（`.github/workflows/quality.yml`）が同じコミットで成功するまで、本番ドメインを新しいデプロイへ切り替えないようにします（Issue #18）。[VercelのDeployment Checks](https://vercel.com/docs/deployment-checks)を使い、トークンなどの秘密値はGitHubへ置きません。
+
+1. Settings → Gitで、`CS-Kmkm/lifepilot` に接続していることを確認します。
+2. Settings → Environments → Productionで、本番ドメインへの自動割り当て（automatic aliasing）が有効なことを確認します。
+3. Settings → Build and Deployment → Deployment Checksで「Add Checks」を選び、Providerに「GitHub」を選びます。「Select checks to add」を開き、一覧が空なら「Show All Checks」をオンにして、`Quality gate` だけを選んで「Add」を押します。それでも見つからない場合は「Enter a GitHub SHA」に、CIが実行されたコミットのSHAを入れて探します。「Send workflow updates to Vercel」のコードは、現在のpushトリガー方式では追加しません。2026-10-10、ユーザーはこの画面から `Quality gate` を追加できたと報告しています。本番URLへの切り替え保留はまだ未確認です。
+4. 環境変数はまだ登録せず、無害な変更（文書の修正など）をPRからmainへ入れます。その本番デプロイが `Quality gate` の完了まで `https://<project>.vercel.app` に割り当てられず、成功後に割り当てられることをDeploymentsで確認します。ビルドが完了（Ready）した時点で `Quality gate` がまだ実行中で、その間は割り当てられていなかったことを見ます。`Quality gate` がビルドより先に終わった場合は保留を観察できないため、成否と扱わず、別の無害な変更でやり直します。環境変数がない間のデプロイは503を返すだけなので、この確認に秘密値は要りません。Vercelの説明は保留の対象を独自ドメインとして書いているため、`<project>.vercel.app` でも保留されることをこの方式の採用条件にします。
+5. 同じデプロイ・コミットについて、Vercel上の `Quality gate` がPendingからPassedへ変わることと、Pendingの間は本番URLへの割り当てが保留され、Passedの後に割り当てられることを確認します。割り当ての遅れだけでチェックが保留したとは判断しません。確認した結果（日時、コミット、Vercelのチェック状態、割り当てまでの状態）を、秘密値を除いてIssue #18へ記録します。4と5のチェック状態・割り当ての確認が通れば、Issue #18の該当項目を完了にし、`docs/ci-quality-gates.md` の該当段落を確認結果へ更新します。
+
+3で設定できない場合や、4で `<project>.vercel.app` が保留されない場合は、Issue #18へ記録して連携方式を見直します（保留の対象になる独自ドメインを本番に使う、またはGitHub Actionsの `Quality gate` の後からデプロイする）。見直すまで、次の「環境変数」以降へ進まず、本番秘密値を登録しません。
+
+mainは保護ルールで `Quality gate` の成功を必須にしているため、失敗するコミットを意図的にmainへ入れることはしません。失敗時に割り当てが止まることは、4の保留の確認と、Vercelの説明（全チェックの成功まで割り当てない）を根拠とします。
+
+運用上の注意:
+
+- この方式は、`quality.yml` がmainへのpushごとに `Quality gate` を実行することに依存します（`repository_dispatch` は使わないため、workflowと `vercel.json` の変更は不要です）。mainへのpushトリガーを外したり、`paths` などで絞ったりしません。絞ると本番が切り替わらなくなります。
+- `Quality gate` はジョブ名で識別されます。`quality.yml` のジョブ名を変えたり、別のworkflowに同じ名前のジョブを作ったりしません。変える場合は、mainの保護ルールとこの設定も同時に直します。
+- デプロイの詳細画面の「Force Promote」は、このチェックを迂回して本番へ割り当てます。通常は使いません。緊急でやむを得ず使った場合は、日時と理由をIssueへ記録します。手動のPromote・Redeployや以前のデプロイへの切り戻しがチェックの対象になるかは、初回デプロイ時に確認します。
+- チェックが失敗した本番ビルドは割り当てられないまま残ります。本番ドメインは直前の成功したデプロイのままです。原因を直した変更をPRからmainへ入れ直します。ただし、mainへ続けてpushしたために前の実行がキャンセルされて失敗した場合は（`quality.yml` は同じブランチの実行中の処理を取り消します）、対応は不要です。新しいコミットのデプロイが、その `Quality gate` の成功後に割り当てられます。
 
 ### 環境変数
 
