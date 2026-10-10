@@ -2,12 +2,13 @@ import './load-app.mjs';
 import pg from 'pg';
 import { spawn } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readFile, writeFile, open, unlink, stat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import { randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { acquireBackupLock } from './lock.mjs';
 
 // Dynamic imports are intentional: hooks must be registered before resolving the TS graph.
 const { makeExport, validateExport } = await import('../../src/modules/application/lifecycle.ts');
@@ -79,12 +80,10 @@ export async function runBackup(config, { password, identity }) {
   const local = ['127.0.0.1', 'localhost'].includes(config.host);
   if (!local && (config.port !== 5432 || !config.host.endsWith('.pooler.supabase.com'))) throw new Error('A Supabase session pooler on port 5432 is required');
   await mkdir(config.root, { recursive: true });
-  const lockPath = path.join(config.root, 'running.lock');
-  const lock = await open(lockPath, 'wx');
+  const releaseLock = await acquireBackupLock(config.root);
   let directory;
   let client;
   try {
-    await lock.writeFile(JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
     const ca = await readFile(config.caFile, 'utf8');
     const url = new URL('postgresql://placeholder/postgres');
     url.hostname = config.host; url.port = String(config.port); url.username = config.user; url.password = password;
@@ -129,8 +128,7 @@ export async function runBackup(config, { password, identity }) {
     throw error;
   } finally {
     if (client) await client.end().catch(() => {});
-    await lock.close();
-    await unlink(lockPath); // Only this invocation's lock, after exclusive creation.
+    await releaseLock();
   }
 }
 

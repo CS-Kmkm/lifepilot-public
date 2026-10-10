@@ -46,13 +46,21 @@ JSONとDBは同じPostgreSQLスナップショットで読み取ります。平�
 
 `C:\LifePilotBackups\last-run.json` が最新の実行結果、`last-success.json` が最後の成功です。タスク スケジューラの `LifePilot Weekly Encrypted Backup` でも次の実行時刻と結果を確認できます。PC起動・ネット接続・Windowsへのサインインが必要です。失敗時は15分間隔で最大3回再試行します。
 
+`LifePilot Backup Health Check` は毎日22:00とサインインの5分後に確認します。失敗・中断から1時間以上経過した場合、成功履歴がない場合、または最後の成功から8日以上経過した場合はWindowsで警告を表示します。直近1時間は実行・再試行を待ちます。`backup-alert.json` に検知結果と通知実行の成否を残し、通知や記録に失敗した場合は監視タスクもエラー終了します。サインインしていない間は警告を表示できないため、タスク スケジューラの結果も確認してください。
+
+既存の設定に監視タスクを追加する場合は、次を実行します。指定した保存先・ユーザー・スクリプトに属するタスクだけを更新します。
+
+```powershell
+pwsh -NoProfile -File C:\Users\user\lifepilot\scripts\backup\schedule.ps1 -Update
+```
+
 手動で追加取得する場合：
 
 ```powershell
 pwsh -NoProfile -File C:\Users\user\lifepilot\scripts\backup\run.ps1
 ```
 
-プロセスが異常終了すると `running.lock` が残る場合があります。実行中のバックアップがないことを確認してから、そのロックだけを取り除きます。バックアップフォルダーや取得物を削除しません。
+排他制御にはWindowsの名前付きパイプを使います。異常終了や電源断でもOSが解放するため、次回は自動で再開できます。旧版の `running.lock` が残っていても新版の実行には影響せず、削除は不要です。
 
 保存先は同じPCのCドライブです。PC故障にも備えるには、完了したフォルダー全体をUSB・外付けディスクへ定期的にコピーし、媒体を外して保管します。`config` のコピーだけでは別のPCで秘密値を復元できないため、復元鍵は独立して保管します。
 
@@ -67,6 +75,12 @@ pwsh -NoProfile -File C:\Users\user\lifepilot\scripts\backup\recover-files.ps1 -
 ```
 
 `lifepilot.json` はアプリの「JSONから復元」で使いますが、その操作は現在のデータを置き換えます。月1回程度の試験は、本番アプリや本番DBではなく、別のローカル環境で行います。DBダンプの試験は新しい隔離DBへ `pg_restore --no-owner --no-acl` で復元し、画像原本とJSONが復元できることを照合します。新規DBにも既存のpublicスキーマがあるため、試験用の新規DBに限り `--clean --if-exists --exit-on-error` を加えます。本番DBを復元先に指定しません。復号した生活データは平文なので、試験後の取り扱いにも注意します。
+
+このPCでは次のコマンドで最新の成功バックアップを、新しく作ったローカル隔離DBへ復元してJSON・画像原本の一致を検証できます。Supabaseへ接続せず、既存のDBやバックアップは変更しません。復元鍵を同じWindowsユーザーのDPAPIから読み取ります。一時DBは毎回生成するランダムなパスワードによるSCRAM認証を要求し、保存ファイルの権限も制限します。終了後に停止・削除します。
+
+```powershell
+pwsh -NoProfile -File C:\Users\user\lifepilot\scripts\backup\verify-production.ps1
+```
 
 復元にはageと、DB復元時にはPostgreSQLのクライアントが必要です。バックアップフォルダーに加え、この手順書と `scripts/backup` も別媒体へ保存してください。別PCでは上記のツール準備コマンドを使えます。復号コマンドの `-AgeExe '新しい場所\age.exe'` で別の配置も指定できます。このリポジトリや `.data/backup-tools` を移動・削除すると自動実行が失敗するため、移動する際はタスクと設定のパスも更新します。
 
