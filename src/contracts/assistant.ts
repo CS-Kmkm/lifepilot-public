@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { dateOnly, deadline, instant, minutes, rawText, title, uuid, version } from "../modules/application/validation";
 
-export const assistantProvider = z.enum(["local", "codex"]);
-export const assistantTerms = z.enum(["a0-v1"]);
+export const assistantProvider = z.enum(["local", "codex", "chatgpt"]);
+export const assistantTerms = z.enum(["a0-v1", "a0-siwc-v1"]);
 const id = z.object({ id: uuid }).strict();
 const action = <K extends string, P extends z.ZodType>(kind: K, payload: P, existing = false) => z.object({
   kind: z.literal(kind), payload, expected_version: existing ? version : z.null(),
@@ -23,9 +23,9 @@ export type AssistantAction = z.infer<typeof assistantActionSchema>;
 export const assistantChangeSchema=z.object({label:z.string().max(10000),fields:z.array(z.object({name:z.string().max(100),before:z.string().max(20000),after:z.string().max(20000)}).strict()).max(50)}).strict();
 export const assistantChangesSchema=z.array(assistantChangeSchema).max(20);
 export const assistantConsentSchema = z.object({ version, provider: assistantProvider, model: z.string().min(1).max(200),
-  terms_version: assistantTerms, granted: z.boolean(), confirmed_at: instant }).strict();
+  terms_version: assistantTerms, connection_id: uuid.optional(), granted: z.boolean(), confirmed_at: instant }).strict();
 export const assistantMessageSchema = z.object({ id: uuid, version, raw_text: rawText, captured_at: instant, provider: assistantProvider,
-  model: z.string().min(1).max(200), consent_version: version, input_revision: version, expires_at: instant,
+  model: z.string().min(1).max(200), connection_id: uuid.optional(), consent_version: version, input_revision: version, expires_at: instant,
   status: z.enum(["queued", "processing", "ready", "failed", "applied", "rejected"]),
   failure_code: z.enum(["auth","quota","provider"]).optional(),
   output: assistantOutputSchema.nullable(), changes:assistantChangesSchema.optional(), result_ids: z.array(uuid).max(3), context_ids: z.array(uuid).max(1000).default([]), replaces_id: uuid.nullable() }).strict()
@@ -37,8 +37,10 @@ export type AssistantMessage = z.infer<typeof assistantMessageSchema>;
 export function emptyAssistant(): AssistantState { return {consent:null,messages:[]}; }
 const cmd = <K extends string, P extends z.ZodType>(kind: K, payload: P) => z.object({kind:z.literal(kind),operation_key:uuid,expected_version:version,payload}).strict();
 export const assistantCommands = [
-  cmd("assistant.consent", z.object({provider:assistantProvider,model:z.string().min(1).max(200),terms_version:assistantTerms,granted:z.boolean()}).strict()),
-  cmd("assistant.request", z.object({raw_text:rawText,provider:assistantProvider,model:z.string().min(1).max(200),consent_version:version,replaces_id:uuid.nullable().default(null)}).strict()),
+  cmd("assistant.consent", z.object({provider:assistantProvider,model:z.string().min(1).max(200),terms_version:assistantTerms,connection_id:uuid.optional(),granted:z.boolean()}).strict()
+    .refine(p=>p.provider==="chatgpt"?p.terms_version==="a0-siwc-v1"&&!!p.connection_id:p.terms_version==="a0-v1"&&!p.connection_id)),
+  cmd("assistant.request", z.object({raw_text:rawText,provider:assistantProvider,model:z.string().min(1).max(200),connection_id:uuid.optional(),consent_version:version,replaces_id:uuid.nullable().default(null)}).strict()
+    .refine(p=>p.provider==="chatgpt"?!!p.connection_id:!p.connection_id)),
   cmd("assistant.apply", z.object({id:uuid,candidate_version:version,input_revision:version,consent_version:version,confirmed:z.literal(true)}).strict()),
   cmd("assistant.reject", id), cmd("assistant.delete", id),
 ] as const;

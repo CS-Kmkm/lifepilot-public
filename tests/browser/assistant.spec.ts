@@ -1,7 +1,15 @@
 import {test,expect} from "@playwright/test";
 import {logIn} from "./login";
 
-
+test("hosted ChatGPT setup stays disabled without authorization and keeps mobile layout usable",async({page})=>{
+  await logIn(page);await page.setViewportSize({width:375,height:800});
+  await page.locator(".lp-mobile-extra").getByRole("button",{name:"次の一歩",exact:true}).click();
+  await page.getByLabel("会話の接続先").selectOption("chatgpt");
+  await expect(page.getByText("ChatGPT接続は準備中です。利用可能になったらここから接続できます。",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"ChatGPTで続ける",exact:true})).toBeDisabled();
+  await expect(page.getByRole("button",{name:"相談して候補を作る",exact:true})).toBeDisabled();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
 
 test("new feature pages can be opened from mobile navigation",async({page})=>{
   await logIn(page);await page.setViewportSize({width:375,height:800});
