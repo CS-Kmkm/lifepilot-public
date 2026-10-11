@@ -35,7 +35,7 @@ export const calendarBlock = z.object({ id: uuid, start: instant, end: instant, 
   .refine((value) => value.start < value.end, "Block must end after start");
 export const notificationSettings = z.object({ enabled: z.boolean(), send_time: clockTime, timezone,
   channel: z.enum(["local_preview", "webhook"]), webhook_url: z.url().max(2048).nullable(),
-}).strict().refine((value) => value.channel !== "webhook" || (value.webhook_url !== null && value.webhook_url.startsWith("https://")), "Webhook requires HTTPS URL");
+}).strict().refine((value) => value.webhook_url === null, "Configure webhook secrets on the server, not in application state");
 
 export const workdayContext = z.object({ mode: z.enum(["unknown", "office", "home", "off"]), lunch: z.enum(["unknown", "packed", "home", "out", "skip"]), source: z.enum(["unknown", "home", "restaurant", "convenience", "other"]) }).strict()
   .refine(value => value.lunch !== "skip" || value.source === "unknown", "Skipped lunch has no procurement source");

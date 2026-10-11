@@ -162,7 +162,7 @@ export class ApplicationService {
       if (before !== canonical(state)) state.revision++;
       // Strip private and bulky fields before copying; receipt summaries omit extracted text and history.
       const { operations: _operations, credentials, receipts, ...publicState } = state;
-      return { state: { ...clone(publicState), receipts: (receipts ?? []).map(receiptSummary) }, credentials: credentials.map(({ secret_hash: _hash, ...credential }) => ({ ...credential })), today: buildToday(state, now) };
+      return { state: { ...clone(publicState), notification_settings: { ...publicState.notification_settings, webhook_url: null }, receipts: (receipts ?? []).map(receiptSummary) }, credentials: credentials.map(({ secret_hash: _hash, ...credential }) => ({ ...credential })), today: buildToday(state, now) };
     });
   }
 
@@ -475,8 +475,6 @@ export class ApplicationService {
       case "planning.settings": checkVersion(state.revision, command.expected_version); Object.assign(state, command.payload); break;
       case "settings.update":
         checkVersion(state.revision, command.expected_version);
-        // The morning job sends only local previews until an external route is selected (#17).
-        if (command.payload.notification_settings.channel !== "local_preview") throw new DomainError("provider_not_selected", "外部通知の経路は選定・確認後に有効化できます");
         Object.assign(state, command.payload); break;
       case "planning.propose": {
         const placements = createPlacements(state, command.payload.date, new Date(now.valueOf() + REVIEW_LEAD_MS));
