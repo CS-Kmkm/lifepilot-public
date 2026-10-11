@@ -10,7 +10,9 @@
 
 レシート画像から日付・店名・品目・カテゴリの候補を読み取り、訂正後に支出へまとめて登録できます。解析はこのPC上のOpenAI互換ローカルLLM（llama.cpp `llama-server` など）、または既存ChatGPT利用枠を使うCodex接続を設定します。詳しくは[レシート読取りの手順と費用](docs/receipt-ocr.md)を参照してください。実レシートの精度評価は未実施です。
 
-外出先への配備、iPhone実機でのCapture、実端末への通知、AIによる会話・献立提案は未導入です。元要件すべての完成ではありません。提供範囲と検証は[実装状況](docs/implementation-status.md)、今回の受け入れ条件は[機能要件](docs/requirements.md)を参照してください。
+CSVの取引取込・表示出力、健康と運動の記録、目標と管理状態、朝のWebhook送信、タスクだけのAI会話をローカル実装しました。使い方は[CSV](docs/csv-transactions.md)、[健康・運動](docs/health-exercise.md)、[目標・管理](docs/goals-management.md)、[Webhook](docs/morning-webhook.md)、[次の一歩の相談](docs/task-assistant.md)を参照してください。会話はローカルLLM／Codexを選択でき、専用の接続設定と送信許可が必要です。
+
+外出先への配備、iPhone実機でのCapture・通知到達、実モデルによるA0試用、AIによる献立提案は未検証・未導入です。元要件すべての完成ではありません。提供範囲と検証は[実装状況](docs/implementation-status.md)、受け入れ条件は[機能要件](docs/requirements.md)を参照してください。
 
 ## ローカルで起動
 
@@ -51,7 +53,7 @@ pnpm exec playwright install chromium
 pnpm exec playwright test
 ```
 
-朝の一覧は `local_preview` として実装しています。設定で有効にし、32文字以上の `LIFEPILOT_JOB_SECRET` をサーバーと呼出元に設定すると `node scripts/morning-job.mjs` から保護された処理を呼べます。Vercelでは `vercel.json` のCron（毎日UTC 23時台＝日本時間8時台）が `CRON_SECRET` 付きで呼び出します。外部への配信は含まれません。当日の朝一覧は、設定時刻から60分以内（当日23:59まで）の最初の呼出しで1件だけ作り、それより遅れた呼出しでの自動追送はしません。既定の08:00から送信時刻を変える場合は、`vercel.json` のスケジュールも対応するUTCの時に変えます。詳細は[実装状況](docs/implementation-status.md)を参照してください。
+朝の一覧は `local_preview` または設定済みのWebhook経路を選べます。設定で有効にし、32文字以上の `LIFEPILOT_JOB_SECRET` をサーバーと呼出元に設定すると `node scripts/morning-job.mjs` から保護された処理を呼べます。Vercelでは `vercel.json` のCron（毎日UTC 23時台＝日本時間8時台）が `CRON_SECRET` 付きで呼び出します。Webhookの接続設定・受付と端末到達の違いは[朝のWebhook](docs/morning-webhook.md)を参照してください。当日の朝一覧は、設定時刻から60分以内（当日23:59まで）の最初の呼出しで1件だけ作り、それより遅れた呼出しでの自動追送はしません。既定の08:00から送信時刻を変える場合は、`vercel.json` のスケジュールも対応するUTCの時に変えます。詳細は[実装状況](docs/implementation-status.md)を参照してください。
 
 ## 配備
 
@@ -93,4 +95,4 @@ M0ではLLMを使わず、原文・出所・操作・訂正の境界を先に通
 
 iPhone SE第2世代・Apple Watch SE、PC、外出先利用を目指します。本人が3案の比較後にTypeScript／Next.js／pnpm／PostgreSQLを選択しました。Rustは実測で必要になった部分に検討します。外部OCRは学習不使用が条件で、具体的提供者・保持条件・配備先・費用上限は未決定です。
 
-次はネイティブ／ホスト型PostgreSQLでの統合・復元試験、配備先と費用、iPhone実機の入口と朝の通知経路を確認します。A0はLLM提供者と送信条件の選択後に実装します。英語の担当範囲・作業依頼テンプレートは[計画時の実装エージェント向け手順（履歴）](.ai/implementation-dispatch.md)、作業契約・監査原文は[.aiの案内](.ai/README.md)を参照してください。
+次はネイティブ／ホスト型PostgreSQLでの統合・復元試験、配備先と費用、iPhone実機の入口と朝の通知経路を確認します。A0は接続設定・専用同意の後、実モデルでの会話試用と負担評価を行います。英語の担当範囲・作業依頼テンプレートは[計画時の実装エージェント向け手順（履歴）](.ai/implementation-dispatch.md)、作業契約・監査原文は[.aiの案内](.ai/README.md)を参照してください。
