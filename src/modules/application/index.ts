@@ -1,6 +1,8 @@
 import { emptyGoals } from "../../contracts/goals";
 import { applyGoals, goalTombstones, validateGoals } from "./goals";
 import { subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
+import { applyAssistant, assistantTombstones, assertAssistantCandidate } from "./assistant";
+import type { AssistantAction } from "../../contracts/assistant";
 import { applyCsv } from "./csv";
 import { applyLifestyle, ensureLifestyle, applyLifestyleTombstones, isLifestyleCommand } from "./lifestyle";
 import { applyHealth, healthTombstones } from "./health";
@@ -125,6 +127,7 @@ function purge(state: AppState, kind: "inbox" | "task" | "procedure", id: string
   else if (kind === "task") state.tasks = state.tasks.filter((item) => item.id !== id);
   else state.procedures = state.procedures.filter((item) => item.id !== id);
   state.deleted_ids = [...new Set([...state.deleted_ids, id])];
+  assistantTombstones(state, new Set([id]));
   const deleted = new Set([id]);
   const subscriptionVersions = (state.lifestyle.subscriptions ?? []).map(s => s.version).join(",");
   subscriptionTombstones(state.lifestyle, deleted, now);
@@ -194,7 +197,12 @@ export class ApplicationService {
       const { receipts: portableReceipts, ...portable } = bundle.state;
       const restored: AppState = { ...clone(portable), receipts: [], credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, data_reset_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
       restored.goals = clone(portable.goals ?? emptyGoals());
+      restored.assistant = clone(portable.assistant ?? {consent:null,messages:[]});
+      const calls=new Map((restored.assistant.daily_calls??[]).map(c=>[c.date,c.count]));
+      for(const c of state.assistant?.daily_calls??[])calls.set(c.date,Math.max(c.count,calls.get(c.date)??0));
+      if(calls.size)restored.assistant.daily_calls=[...calls].sort(([a],[b])=>a.localeCompare(b)).slice(-30).map(([date,count])=>({date,count}));
       applyLifestyleTombstones(restored.lifestyle, deleted, now);
+      assistantTombstones(restored, deleted, true);
       healthTombstones(restored.health, deleted);
       restored.receipts = await restoreReceipts(portableReceipts ?? [], deleted, now, tx);
       restored.notification_settings.enabled = false;
@@ -264,6 +272,7 @@ export class ApplicationService {
     }
     const before = clone(entities(state));
     const result = this.apply(state, owner, command, now, source);
+    if (!command.kind.startsWith("assistant.")) assistantTombstones(state, new Set(state.deleted_ids));
     goalTombstones(state, new Set(state.deleted_ids));
     validateGoals(state);
     validateDependencies(state);
@@ -271,13 +280,42 @@ export class ApplicationService {
     if (isLifestyleCommand(command.kind) || command.kind === "csv.import" || command.kind === "receipt.confirm" || command.kind === "workday.lunch.plan" || command.kind === "data.clear") state.lifestyle_revision = state.revision;
     if (command.kind === "data.clear") state.data_reset_revision = state.revision;
     result.revision = state.revision;
-    if (command.kind !== "review.apply" && command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge" && command.kind !== "procedure.purge") recordJournal(state, before, command.kind, now);
+    if (!command.kind.startsWith("assistant.") && command.kind !== "review.apply" && command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge" && command.kind !== "procedure.purge") recordJournal(state, before, command.kind, now);
     const { token: _token, ...receipt } = result;
     state.operations[operation] = { digest: requestDigest, result: clone(receipt) };
     return clone(result);
   }
 
+  private applyAssistantAction(state:AppState,owner:string,action:AssistantAction,now:Date,operationKey:string):CommandResult {
+      const kind=action.kind==="task.place"?"task.edit":action.kind;
+      const payload=action.kind==="task.place"?{id:action.payload.id,planned_start:action.payload.start,planned_end:action.payload.end,
+        intended_on:localDate(new Date(action.payload.start),state.timezone)}:action.payload;
+      const nested = validateCommand({ kind, operation_key:operationKey, payload,
+        ...(action.expected_version === null ? {} : {expected_version:action.expected_version}) });
+      const before = clone(entities(state));
+      const result = this.apply(state, owner, nested, now, "app");
+      if(kind!=="action.undo")recordJournal(state,before,kind,now);
+      return result;
+  }
+
+  /** Apply the same business Commands on a detached clone, rejecting impossible candidates before showing them. */
+  previewAssistantActions(state:AppState,owner:string,actions:AssistantAction[],now:Date,capturedAt=now.toISOString()) {
+    assertAssistantCandidate(state,actions,capturedAt,now);
+    const simulated=clone(state),before=new Map([...state.tasks,...state.inbox,...state.routines].map(t=>[t.id,t]));
+    for(const action of actions)this.applyAssistantAction(simulated,owner,action,now,randomUUID());
+    validateDependencies(simulated);validateGoals(simulated);
+    const after=new Map([...simulated.tasks,...simulated.inbox,...simulated.routines].map(t=>[t.id,t]));
+    const display=(v:unknown)=>v===undefined?"記録なし":v===null?"不明・未設定":typeof v==="object"?JSON.stringify(v):String(v);
+    return [...new Set([...before.keys(),...after.keys()])].flatMap(id=>{
+      const old=before.get(id) as unknown as Record<string,unknown>|undefined,newer=after.get(id) as unknown as Record<string,unknown>|undefined;
+      const fields=[...new Set([...Object.keys(old??{}),...Object.keys(newer??{})])].filter(k=>!["id","version","updated_at","created_at","captured_at"].includes(k)&&JSON.stringify(old?.[k])!==JSON.stringify(newer?.[k])).map(name=>({name,before:display(old?.[name]),after:name==="completed_at"&&newer?.[name]?"確認して適用した時刻":display(newer?.[name])}));
+      return fields.length?[{label:String(newer?.title??newer?.raw_text??old?.title??old?.raw_text??"記録"),fields}]:[];
+    });
+  }
+
   private apply(state: AppState, owner: string, command: ValidatedCommand, now: Date, source: "app" | "capture"): CommandResult {
+    const assistantResult = applyAssistant(state, command, now, action => this.applyAssistantAction(state,owner,action,now,command.operation_key));
+    if (assistantResult) return assistantResult;
     const csvResult = applyCsv(state, command, now);
     if (csvResult) return csvResult;
     const goalsResult = applyGoals(state, command, now);
@@ -342,10 +380,15 @@ export class ApplicationService {
           status: "open", version: 1, task_id: null, deleted_at: null };
         state.inbox.push(item); result.id = item.id; break;
       }
-      case "inbox.edit": case "inbox.archive": case "inbox.organize": case "inbox.unlink": case "inbox.delete": {
+      case "inbox.edit": case "inbox.archive": case "inbox.organize": case "inbox.link": case "inbox.unlink": case "inbox.delete": {
         const item = entity(state.inbox, command.payload.id); checkVersion(item.version, command.expected_version);
         if (command.kind === "inbox.edit") item.raw_text = command.payload.raw_text;
         if (command.kind === "inbox.archive") item.status = "archived";
+        if(command.kind==="inbox.link") {
+          const task=entity(state.tasks,command.payload.task_id);checkVersion(task.version,command.payload.task_version);
+          if(item.task_id||item.status!=="open"||task.inbox_id)throw new DomainError("already_organized","メモとタスクの現在のリンクを確認してください。",409);
+          item.task_id=task.id;item.status="organized";task.inbox_id=item.id;task.version++;
+        }
         if (command.kind === "inbox.organize") {
           if (item.task_id) throw new DomainError("already_organized", "このメモは整理済みです", 409);
           const task = freshTask({ title: command.payload.title, intended_on: command.payload.intended_on, deadline: command.payload.deadline,
@@ -525,7 +568,7 @@ export class ApplicationService {
       case "reflection.add": state.reflections.push({ ...command.payload, id: randomUUID(), date: localDate(now, state.timezone) }); result.id = state.reflections.at(-1)!.id; break;
       case "data.clear": {
         checkVersion(state.revision, command.expected_version);
-        const revision = state.revision; Object.assign(state, emptyState(), { revision }); result.message = "すべてのデータとCapture資格情報を削除しました"; break;
+        const revision = state.revision,daily_calls=clone(state.assistant?.daily_calls??[]); Object.assign(state, emptyState(), { revision }); state.assistant!.daily_calls=daily_calls; result.message = "すべてのデータとCapture資格情報を削除しました"; break;
       }
       default: throw new DomainError("invalid_input", "対応していない操作です");
     }
