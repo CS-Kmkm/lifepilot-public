@@ -54,12 +54,14 @@ describe("validated command boundaries", () => {
 });
 
 describe("notification route selection", () => {
-  it("refuses an external route until one is selected, keeping the morning job on local previews", async () => {
+  it("keeps webhook secrets out of app state but accepts opting into the server-configured route", async () => {
     const { service, store } = fixture();
     const settings = { enabled: true, send_time: "08:00", timezone: "Asia/Tokyo", channel: "webhook", webhook_url: "https://example.invalid/hook" };
     await expect(service.execute("owner", request("settings.update", { timezone: "Asia/Tokyo", notification_settings: settings }, 0), NOW))
-      .rejects.toMatchObject({ code: "provider_not_selected" });
+      .rejects.toMatchObject({ code: "invalid_input" });
     expect((await store.read("owner")).notification_settings.channel).toBe("local_preview");
+    await service.execute("owner", request("settings.update", { timezone:"Asia/Tokyo",notification_settings:{...settings,webhook_url:null}},0),NOW);
+    expect((await store.read("owner")).notification_settings.channel).toBe("webhook");
   });
 });
 
