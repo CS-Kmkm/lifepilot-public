@@ -6,6 +6,7 @@ import { assistantContext, requestAssistant } from "../src/platform/assistant";
 import { assistantInfer } from "../src/platform/assistant-providers";
 import { digest } from "../src/modules/application/lifecycle";
 import type { Command } from "../src/contracts/domain";
+import { invalidateSiwcConsent } from "../src/platform/siwc-http";
 const stores:EmbeddedPostgresStore[]=[];
 afterEach(async()=>{await Promise.all(stores.splice(0).map(s=>s.close()));});
 const now=new Date("2026-10-11T01:00:00Z");
@@ -13,7 +14,14 @@ const cmd=(kind:string,payload:Record<string,unknown>,expected_version?:number):
 async function fixture(){const store=new EmbeddedPostgresStore();stores.push(store);const service=new ApplicationService(store,{credentialSecret:"synthetic-assistant-secret".repeat(2)});
   await service.execute("owner",cmd("assistant.consent",{provider:"local",model:"synthetic",terms_version:"a0-v1",granted:true},0),now);return {store,service};}
 const output={reply:"明日の書類を準備できます。",next_step:"用紙を探す",reason:"予定と実績は別です。",actions:[{kind:"task.add" as const,expected_version:null,payload:{title:"書類を準備",intended_on:"2026-10-12",deadline:{kind:"unknown" as const},duration_minutes:null,preparation_minutes:null,priority:0}}]};
-
+it("hosted requests bind consent to a connection and disconnect invalidates ready candidates",async()=>{
+  const f=await fixture(),connection_id=randomUUID();
+  await f.service.execute("owner",cmd("assistant.consent",{provider:"chatgpt",model:"synthetic",terms_version:"a0-siwc-v1",connection_id,granted:true},1),now);
+  await expect(f.service.execute("owner",cmd("assistant.request",{raw_text:"合成相談",provider:"chatgpt",model:"synthetic",connection_id:randomUUID(),consent_version:2},2),now)).rejects.toMatchObject({code:"assistant_consent"});
+  await requestAssistant("owner",cmd("assistant.request",{raw_text:"合成相談",provider:"chatgpt",model:"synthetic",connection_id,consent_version:2},2),now,f.store,f.service,vi.fn<typeof assistantInfer>().mockResolvedValue(output));
+  let state=await f.store.read("owner");expect(state.assistant!.messages[0]).toMatchObject({status:"ready",connection_id});expect(state.tasks).toHaveLength(0);
+  await invalidateSiwcConsent(f.store,"owner");state=await f.store.read("owner");expect(state.assistant!.consent!.granted).toBe(false);expect(state.assistant!.messages[0].status).toBe("rejected");expect(state.tasks).toHaveLength(0);
+},30000);
 async function ready(){const f=await fixture();const command=cmd("assistant.request",{raw_text:"明日書類を準備",provider:"local",model:"synthetic",consent_version:1},1);
   const infer=vi.fn<typeof assistantInfer>().mockResolvedValue(output);const result=await requestAssistant("owner",command,now,f.store,f.service,infer);return {...f,result,command,infer};}
 it("stores the original without updates until exact confirmation; distinct-key double application creates once",async()=>{

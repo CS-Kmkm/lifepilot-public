@@ -111,7 +111,7 @@ export default function LifePilotApp() {
       setAuth(status);
       if (status.authenticated) {
         const next = await api<AppSnapshot>("/api/state");
-        if (mounted) { currentSnapshot.current = next; setSnapshot(next); }
+        if (mounted) { currentSnapshot.current = next; setSnapshot(next); if(new URLSearchParams(window.location.search).has("chatgpt"))setPage("assistant"); }
       }
     }).catch(cause => { if (mounted) setInitialError(failure(cause)); });
     return () => { mounted = false; };

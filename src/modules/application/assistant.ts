@@ -67,7 +67,7 @@ export function applyAssistant(state: AppState, command: ValidatedCommand, now: 
   }
   if (command.kind === "assistant.request") {
     const consent = assistant.consent;
-    if (!consent?.granted || consent.version !== command.payload.consent_version || consent.provider !== command.payload.provider || consent.model !== command.payload.model)
+    if (!consent?.granted || consent.version !== command.payload.consent_version || consent.provider !== command.payload.provider || consent.model !== command.payload.model || consent.connection_id !== command.payload.connection_id)
       throw new DomainError("assistant_consent", "会話専用の送信条件を確認し、送信を許可してください。",409);
     if (assistant.messages.length >= 1000) throw new DomainError("assistant_limit","会話の上限です。不要な会話を削除してください。");
     const date=localDate(now,state.timezone),calls=assistant.daily_calls??=[];
