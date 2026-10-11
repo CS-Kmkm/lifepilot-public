@@ -1,3 +1,4 @@
+import { emptyGoals, type GoalsState } from "./goals";
 import { emptyLifestyle, type Lifestyle } from "./lifestyle";
 import type { PortableReceipt, Receipt, ReceiptSummary } from "./receipts";
 import { emptyWorkSchedule, type WorkSchedule, type WorkdayCondition } from "./workdays";
@@ -24,6 +25,7 @@ export interface OperationReceipt { digest: string; result: CommandResult; }
 export interface Reflection { id: string; date: string; helpful: string; burden: number | null; }
 export interface AppState {
   health?: Health;
+  goals?: GoalsState;
   receipts?: Receipt[];
   work_schedule?: WorkSchedule; lifestyle: Lifestyle; schema_version: 1; revision: number; timezone: string;
   inbox: InboxItem[]; tasks: Task[]; routines: Routine[]; procedures: Procedure[];
@@ -46,6 +48,7 @@ export class DomainError extends Error { constructor(public code: string, messag
 export function emptyState(): AppState { return {
   health: emptyHealth(),
   receipts: [],
+  goals: emptyGoals(),
   work_schedule: emptyWorkSchedule(), lifestyle: emptyLifestyle(), schema_version: 1, revision: 0, timezone: "Asia/Tokyo", inbox: [], tasks: [], routines: [], procedures: [],
   weekly_template: {weekdays: {}}, day_overrides: [], calendar_blocks: [], proposals: [], credentials: [],
   notification_settings: {enabled: false, send_time: "08:00", timezone: "Asia/Tokyo", channel: "local_preview", webhook_url: null},

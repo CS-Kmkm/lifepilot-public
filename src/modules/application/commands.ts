@@ -1,3 +1,4 @@
+import { goalCommands } from "./goals-schema";
 import { budgetSchema, lifestyleCommands } from "./lifestyle-schema";
 import { csvImportPayload } from "../../contracts/csv";
 import { healthCommands } from "./health-schema";
@@ -31,6 +32,7 @@ const cmd = <K extends string, P extends z.ZodType>(kind: K, payload: P, hasVers
 const entity = z.object({ id: uuid }).strict();
 export const commandSchema = z.discriminatedUnion("kind", [
   ...healthCommands,
+  ...goalCommands,
   ...lifestyleCommands,
   ...receiptCommands,
   cmd("csv.import", csvImportPayload, true),

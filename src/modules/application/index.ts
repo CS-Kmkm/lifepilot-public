@@ -1,3 +1,5 @@
+import { emptyGoals } from "../../contracts/goals";
+import { applyGoals, goalTombstones, validateGoals } from "./goals";
 import { subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
 import { applyCsv } from "./csv";
 import { applyLifestyle, ensureLifestyle, applyLifestyleTombstones, isLifestyleCommand } from "./lifestyle";
@@ -89,6 +91,7 @@ function checkPlanOccupancy(state: AppState, task: Task): void {
   }
 }
 function validateUndoAggregate(state: AppState, restoredRefs: readonly string[]): void {
+  validateGoals(state);
   try { validateSubscriptionTasks(state); } catch { throw new DomainError("undo_dependency", "解約準備にリンクしたタスクは先に定期の支払の参照を解除してください", 409); }
   try { validateDependencies(state); }
   catch (error) { if (error instanceof DomainError) throw new DomainError("undo_dependency", `後続の前提・関連変更を確認してください: ${error.message}`, 409); throw error; }
@@ -190,6 +193,7 @@ export class ApplicationService {
         ...[...bundle.state.inbox, ...bundle.state.tasks, ...bundle.state.procedures].filter((item) => item.deleted_at).map((item) => item.id)]);
       const { receipts: portableReceipts, ...portable } = bundle.state;
       const restored: AppState = { ...clone(portable), receipts: [], credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, data_reset_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
+      restored.goals = clone(portable.goals ?? emptyGoals());
       applyLifestyleTombstones(restored.lifestyle, deleted, now);
       healthTombstones(restored.health, deleted);
       restored.receipts = await restoreReceipts(portableReceipts ?? [], deleted, now, tx);
@@ -199,6 +203,8 @@ export class ApplicationService {
       restored.proposals.forEach((proposal) => { if (proposal.state === "pending") proposal.state = "rejected"; });
       restored.inbox = restored.inbox.filter((item) => !deleted.has(item.id) && !item.deleted_at);
       restored.tasks = restored.tasks.filter((item) => !deleted.has(item.id) && !item.deleted_at);
+      goalTombstones(restored, deleted);
+      validateGoals(restored);
       validateSubscriptionTasks(restored, true);
       restored.procedures = restored.procedures.filter((item) => !deleted.has(item.id) && !item.deleted_at);
       // Tombstones win over an older backup; unlink explicitly and advance versions.
@@ -258,6 +264,8 @@ export class ApplicationService {
     }
     const before = clone(entities(state));
     const result = this.apply(state, owner, command, now, source);
+    goalTombstones(state, new Set(state.deleted_ids));
+    validateGoals(state);
     validateDependencies(state);
     if (!(command.kind === "review.apply" && command.payload.changes.length === 0 && !command.payload.reflection)) state.revision++;
     if (isLifestyleCommand(command.kind) || command.kind === "csv.import" || command.kind === "receipt.confirm" || command.kind === "workday.lunch.plan" || command.kind === "data.clear") state.lifestyle_revision = state.revision;
@@ -272,6 +280,8 @@ export class ApplicationService {
   private apply(state: AppState, owner: string, command: ValidatedCommand, now: Date, source: "app" | "capture"): CommandResult {
     const csvResult = applyCsv(state, command, now);
     if (csvResult) return csvResult;
+    const goalsResult = applyGoals(state, command, now);
+    if (goalsResult) return goalsResult;
     const receiptResult = applyReceipt(state, command, now);
     if (receiptResult) return receiptResult;
     const lifestyleResult = applyLifestyle(state, command, now);

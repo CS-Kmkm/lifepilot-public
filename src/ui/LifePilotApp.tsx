@@ -1,5 +1,6 @@
 "use client";
 import { CsvFinance } from "./CsvFinance";
+import { GoalsPage } from "./GoalsPage";
 import { SubscriptionsPage, SubscriptionTodayNotice } from "./Subscriptions";
 import { HealthPage } from "./HealthPage";
 import { ReceiptCapture } from "./ReceiptCapture";
@@ -14,7 +15,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { AppSnapshot, Command, CommandResult, Deadline, Task, InboxItem, TimeWindow, CalendarBlock, ExportBundle } from "../contracts/domain";
 
-type Page = "health" | "subscriptions" | "procedures" | "meals" | "inventory" | "finance" | "today" | "inbox" | "tasks" | "routines" | "planning" | "reflection" | "search" | "settings";
+type Page = "health" | "goals" | "subscriptions" | "procedures" | "meals" | "inventory" | "finance" | "today" | "inbox" | "tasks" | "routines" | "planning" | "reflection" | "search" | "settings";
 type RequestFailure = { message: string; code: string; status?: number; requestId?: string; fields?: Record<string, string> };
 type Pending = { path: string; body: unknown; success: (result: CommandResult) => void; label: string };
 const ModalContext = createContext<{ disabled: boolean; error: ReactNode }>({ disabled: false, error: null });
@@ -22,6 +23,7 @@ const pages: { id: Page; label: string; icon: string }[] = [
   { id: "today", label: "今日", icon: "sun" }, { id: "inbox", label: "Inbox", icon: "inbox" },
   { id: "subscriptions", label: "定期の支払", icon: "repeat" },
   { id: "health", label: "健康・運動", icon: "leaf" },
+  { id: "goals", label: "目標・管理", icon: "leaf" },
   { id: "procedures", label: "手続き", icon: "list" },
   { id: "tasks", label: "タスク", icon: "list" }, { id: "routines", label: "ルーティン", icon: "repeat" },
   { id: "planning", label: "時間の使い方", icon: "clock" }, { id: "reflection", label: "振り返り", icon: "leaf" },
@@ -180,6 +182,7 @@ export default function LifePilotApp() {
 
     {page === "tasks" && <DependenciesPanel snapshot={snapshot!} disabled={disabled} onCommand={command} />}
     {page === "subscriptions" && <SubscriptionsPage snapshot={snapshot!} disabled={disabled} onCommand={command} openPayments={() => setPage("finance")} openTasks={() => setPage("tasks")} />}
+    {page === "goals" && <GoalsPage snapshot={snapshot!} disabled={disabled} onCommand={command} />}
     {page === "procedures" && <ProceduresPage snapshot={snapshot!} disabled={disabled} onCommand={command} />}
     {page === "routines" && <section className="lp-panel"><SectionTitle title="繰り返すこと" note="休止中の過去の回を、再開時にまとめて作りません。" action={<button className="lp-button secondary" disabled={disabled} onClick={() => setModal(<Modal title="ルーティンを追加" onClose={closeModal}><RoutineForm date={today.date} onSubmit={payload => command("routine.add", payload, undefined, () => setModal(null))} /></Modal>)}><Icon name="plus" size={16} />追加</button>} />{state.routines.length ? state.routines.map(routine => <article className="lp-routine" key={routine.id}><span className={`lp-routine-symbol ${routine.active ? "" : "paused"}`}><Icon name="repeat" /></span><div><h3>{routine.title}</h3><p>{routine.kind === "weekly" ? `${routine.weekdays.map(day => weekdays[day]).join("・")}曜日` : `完了から${routine.interval_days}日後`} · 起点 {dateLabel(routine.anchor_on)}</p><span className={`lp-tag ${routine.active ? "" : "neutral"}`}>{routine.active ? "有効" : "休止中"}</span></div><button className="lp-button small secondary" disabled={disabled} onClick={() => confirm(routine.active ? "ルーティンを休止" : "ルーティンを再開", routine.active ? "既存の期限付きタスクは残ります。任意の回の生成を休止します。" : "過去の回をまとめて作らずに再開します。", routine.active ? "休止する" : "再開する", () => command("routine.toggle", { id: routine.id, active: !routine.active }, routine.version, () => setModal(null)))}>{routine.active ? "休止" : "再開"}</button></article>) : <Empty title="必要になったら、ルーティンに" icon="repeat">曜日を固定するか、完了から何日後かを選べます。</Empty>}</section>}
 
