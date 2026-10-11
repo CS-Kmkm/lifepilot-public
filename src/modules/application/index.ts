@@ -1,6 +1,7 @@
 import { subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
 import { applyCsv } from "./csv";
 import { applyLifestyle, ensureLifestyle, applyLifestyleTombstones, isLifestyleCommand } from "./lifestyle";
+import { applyHealth, healthTombstones } from "./health";
 import { applyReceipt, restoreReceipts } from "./receipts";
 import { receiptSummary } from "../../contracts/receipts";
 import { dependencyImpact, ensureDependencies, isResolvedPrerequisite, procedureEvent, requireReady, taskDependents, unmetPrerequisites, validateDependencies, type Procedure } from "../../contracts/dependencies";
@@ -190,6 +191,7 @@ export class ApplicationService {
       const { receipts: portableReceipts, ...portable } = bundle.state;
       const restored: AppState = { ...clone(portable), receipts: [], credentials: [], operations: clone(state.operations), revision, lifestyle_revision: revision, data_reset_revision: revision, deleted_ids: [...deleted], suppress_notifications_on: localDate(now, bundle.state.timezone) };
       applyLifestyleTombstones(restored.lifestyle, deleted, now);
+      healthTombstones(restored.health, deleted);
       restored.receipts = await restoreReceipts(portableReceipts ?? [], deleted, now, tx);
       restored.notification_settings.enabled = false;
       restored.notification_settings.channel = "local_preview";
@@ -274,6 +276,8 @@ export class ApplicationService {
     if (receiptResult) return receiptResult;
     const lifestyleResult = applyLifestyle(state, command, now);
     if (lifestyleResult) return lifestyleResult;
+    const healthResult = applyHealth(state, command, now);
+    if (healthResult) return healthResult;
     const result: CommandResult = { revision: state.revision };
     switch (command.kind) {
       case "task.dependencies": {
