@@ -7,6 +7,8 @@ coverage/
 .env.local
 .env.*.local
 .ai/workspaces/
+.ai/worktrees/
+.ai/integration/
 .ai/test-results/
 .ai/browser-cache/
 .data/
