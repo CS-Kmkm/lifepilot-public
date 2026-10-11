@@ -21,6 +21,8 @@ export interface ReceiptProvenance { id: string; date: string; total: number; sp
 export interface Allocation { category: keyof typeof expenseCategories; amount: number; }
 /** Single canonical ledger; the historical Expense identity also hosts additive transaction kinds. */
 export interface Expense { id: string; version: number; date: string; title: string; amount: number; category: keyof typeof expenseCategories; store: string; status: "planned" | "paid" | "cancelled"; shopping_id: string | null; meal_id?: string | null;
+  /** Stable CSV source/external identifier; survives edits and portable backups. */
+  csv_key?: string;
   kind?: keyof typeof transactionKinds; currency?: "JPY"; source?: string; confirmation?: "confirmed" | "unconfirmed"; account_id?: string | null; destination_account_id?: string | null; refund_of?: string | null; allocations?: Allocation[];
   /**
    * Receipt purchase this transaction was recorded from, as printed on the receipt. It is kept when the receipt is deleted
