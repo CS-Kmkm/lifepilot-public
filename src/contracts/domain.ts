@@ -3,6 +3,7 @@ import { emptyLifestyle, type Lifestyle } from "./lifestyle";
 import type { PortableReceipt, Receipt, ReceiptSummary } from "./receipts";
 import { emptyWorkSchedule, type WorkSchedule, type WorkdayCondition } from "./workdays";
 import type { Procedure } from "./dependencies";
+import type { AssistantState } from "./assistant";
 import { emptyHealth, type Health } from "./health";
 export type TaskState = "unscheduled" | "scheduled" | "completed" | "skipped" | "cancelled" | "missed";
 export type Deadline = { kind: "none" | "unknown" } | { kind: "date"; value: string } | { kind: "instant"; value: string };
@@ -24,6 +25,7 @@ export interface JournalEntry { id: string; kind: string; at: string; refs: stri
 export interface OperationReceipt { digest: string; result: CommandResult; }
 export interface Reflection { id: string; date: string; helpful: string; burden: number | null; }
 export interface AppState {
+  assistant?: AssistantState;
   health?: Health;
   goals?: GoalsState;
   receipts?: Receipt[];
@@ -46,6 +48,7 @@ export interface Command { kind: string; operation_key: string; expected_version
 export interface CommandContext { now: Date; owner_id: string; source?: "app" | "capture"; }
 export class DomainError extends Error { constructor(public code: string, message: string, public status = 422) { super(message); this.name = "DomainError"; } }
 export function emptyState(): AppState { return {
+  assistant: {consent:null,messages:[]},
   health: emptyHealth(),
   receipts: [],
   goals: emptyGoals(),
