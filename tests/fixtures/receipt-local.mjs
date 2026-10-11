@@ -12,7 +12,17 @@ const server = createServer(async (request, response) => {
   const content = JSON.stringify({ date: "2026-10-01", store: "合成テスト商店", total: 324, adjustment: 24,
     items: [{ name: "卵", raw_name: "ﾀﾏｺﾞ", amount: 100, category: "groceries", quantity: 1, unit: "パック", uncertain: false }, { name: "石けん", raw_name: "石けん", amount: 200, category: "household", quantity: 1, unit: "個", uncertain: true }], warnings: [] });
   response.writeHead(200, { "Content-Type": "text/event-stream" });
+  const delay = Math.max(0, Math.min(60_000, Number(process.env.LIFEPILOT_TEST_RECEIPT_DELAY_MS) || 0));
+  if (delay) {
+    const disconnected = await new Promise(resolve => {
+      const closed = () => { clearTimeout(timer); resolve(true); };
+      const timer = setTimeout(() => { response.off("close", closed); resolve(false); }, delay);
+      response.once("close", closed);
+    });
+    if (disconnected) return;
+  }
   for (const part of [content.slice(0, 40), content.slice(40)]) response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: part }, finish_reason: null }] })}\n\n`);
   response.end(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
 });
-server.listen(11439, "127.0.0.1", () => console.log("Synthetic receipt provider on 127.0.0.1:11439"));
+const port = Number(process.env.LIFEPILOT_TEST_RECEIPT_PORT || 11439);
+server.listen(port, "127.0.0.1", () => console.log(`Synthetic receipt provider on 127.0.0.1:${port}`));

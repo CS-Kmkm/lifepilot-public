@@ -4,7 +4,7 @@ import os from "node:os";
 import { DomainError } from "../contracts/domain";
 
 type RpcValue = Record<string, unknown>;
-export const CODEX_TIMEOUT_MS = 120_000;
+export const CODEX_TIMEOUT_MS = 300_000;
 const unavailable = () => new DomainError("receipt_codex", "Codexで解析できませんでした。ChatGPTログイン・利用枠・CLIの版を確認してください。APIへの切替は行いません。", 503);
 export const CODEX_RECEIPT_CONFIG = {
   forced_login_method: "chatgpt", model_provider: "openai", web_search: "disabled", project_doc_max_bytes: 0,
@@ -44,7 +44,8 @@ function toml(value: unknown): string {
 }
 /** One ephemeral image-only turn; use the installed login, never read/copy authentication files. */
 export async function extractWithCodex(image: { mime: string; bytes: Uint8Array } | null, prompt: string, outputSchema: unknown, model: string,
-  launch: () => ChildProcessWithoutNullStreams | Promise<ChildProcessWithoutNullStreams> = codexProcess): Promise<string> {
+  launch: () => ChildProcessWithoutNullStreams | Promise<ChildProcessWithoutNullStreams> = codexProcess, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
   let child: ChildProcessWithoutNullStreams;
   try { child = await launch(); } catch { throw unavailable(); }
   let counter = 0, buffer = "", total = 0, lastAnswer = "", settled = false;
@@ -63,6 +64,9 @@ export async function extractWithCodex(image: { mime: string; bytes: Uint8Array 
   };
   const rejectAll = () => { if (settled) return; settled = true; const error = unavailable(); for (const p of pending.values()) p.reject(error); pending.clear(); fail(error); stop(); };
   const timer = setTimeout(rejectAll, CODEX_TIMEOUT_MS);
+  const cancelled = () => rejectAll();
+  signal?.addEventListener("abort", cancelled, { once: true });
+  if (signal?.aborted) cancelled();
   function send(message: unknown) { child.stdin.write(`${JSON.stringify(message)}\n`); }
   const rpc = (method: string, params: unknown) => new Promise<RpcValue>((resolve, reject) => { if (settled) { reject(unavailable()); return; } const id = ++counter; pending.set(id, { resolve, reject }); send({ id, method, params }); });
   child.on("error", rejectAll); child.on("exit", () => { if (!settled) rejectAll(); }); child.stdin.on("error", rejectAll);
@@ -110,5 +114,5 @@ export async function extractWithCodex(image: { mime: string; bytes: Uint8Array 
     ] : [{type:"text",text:"Use only the task context supplied in the instructions to return the requested JSON. Do not perform any action."}] });
     return await result;
   } catch (cause) { rejectAll(); throw cause instanceof DomainError ? cause : unavailable(); }
-  finally { clearTimeout(timer); stop(); }
+  finally { clearTimeout(timer); signal?.removeEventListener("abort", cancelled); stop(); }
 }

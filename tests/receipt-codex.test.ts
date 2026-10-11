@@ -26,6 +26,14 @@ function fake(accountType = "chatgpt", used: number | null = 0, status = "comple
   return () => spawn(process.execPath, ["-e", script], { windowsHide: true, stdio: "pipe" });
 }
 describe("Codex receipt app-server protocol", () => {
+  it("stops a running app-server process when cancelled", async () => {
+    const controller = new AbortController();
+    const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { windowsHide: true, stdio: "pipe" });
+    const extraction = extractWithCodex(original, "fixture", {}, "fixture", () => child, controller.signal);
+    controller.abort();
+    await expect(extraction).rejects.toThrow("APIへの切替は行いません");
+    await new Promise<void>(resolve => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once("exit", () => resolve()); });
+  });
   it("initializes an ephemeral subscription turn with no environment and returns only final output", async () => {
     expect(await extractWithCodex(original, "fixture", {}, "fixture", fake())).toBe('{"result":"fixture"}');
   });

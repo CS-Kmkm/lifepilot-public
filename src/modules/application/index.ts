@@ -1,3 +1,4 @@
+import { applyReceiptMapping, receiptMappingTombstones } from "./receipt-mappings";
 import { emptyGoals } from "../../contracts/goals";
 import { applyGoals, goalTombstones, validateGoals } from "./goals";
 import { subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
@@ -202,6 +203,7 @@ export class ApplicationService {
       for(const c of state.assistant?.daily_calls??[])calls.set(c.date,Math.max(c.count,calls.get(c.date)??0));
       if(calls.size)restored.assistant.daily_calls=[...calls].sort(([a],[b])=>a.localeCompare(b)).slice(-30).map(([date,count])=>({date,count}));
       applyLifestyleTombstones(restored.lifestyle, deleted, now);
+      receiptMappingTombstones(restored, deleted);
       assistantTombstones(restored, deleted, true);
       healthTombstones(restored.health, deleted);
       restored.receipts = await restoreReceipts(portableReceipts ?? [], deleted, now, tx);
@@ -273,6 +275,7 @@ export class ApplicationService {
     const before = clone(entities(state));
     const result = this.apply(state, owner, command, now, source);
     if (!command.kind.startsWith("assistant.")) assistantTombstones(state, new Set(state.deleted_ids));
+    receiptMappingTombstones(state, new Set(state.deleted_ids));
     goalTombstones(state, new Set(state.deleted_ids));
     validateGoals(state);
     validateDependencies(state);
@@ -320,6 +323,8 @@ export class ApplicationService {
     if (csvResult) return csvResult;
     const goalsResult = applyGoals(state, command, now);
     if (goalsResult) return goalsResult;
+    const mappingResult = applyReceiptMapping(state, command, now);
+    if (mappingResult) return mappingResult;
     const receiptResult = applyReceipt(state, command, now);
     if (receiptResult) return receiptResult;
     const lifestyleResult = applyLifestyle(state, command, now);

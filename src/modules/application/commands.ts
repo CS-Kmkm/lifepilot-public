@@ -1,3 +1,4 @@
+import { receiptMappingCommands } from "./receipt-mappings-schema";
 import { goalCommands } from "./goals-schema";
 import { budgetSchema, lifestyleCommands } from "./lifestyle-schema";
 import { csvImportPayload } from "../../contracts/csv";
@@ -36,6 +37,7 @@ export const commandSchema = z.discriminatedUnion("kind", [
   ...goalCommands,
   ...lifestyleCommands,
   ...receiptCommands,
+  ...receiptMappingCommands,
   ...assistantCommands,
   cmd("csv.import", csvImportPayload, true),
   cmd("task.dependencies", z.object({ id: uuid, prerequisite_ids: taskIds, input_revision: version }).strict(), true),

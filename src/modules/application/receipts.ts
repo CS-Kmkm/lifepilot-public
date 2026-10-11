@@ -1,3 +1,5 @@
+import { learnReceiptMappings } from "./receipt-mappings";
+import { isReceiptStockLine } from "../../contracts/receipt-suggestions";
 import { createHash } from "node:crypto";
 import { DomainError, type AppState, type CommandResult } from "../../contracts/domain";
 import { MAX_RECEIPT_BYTES, MAX_RECEIPT_STORAGE, MAX_RECEIPT_JSON_BYTES, base64Length, duplicateExpenses, duplicateReceiptPurchases, partOfSplitReceipt, purchasedQuantity, receiptAllocations, receiptAmounts, receiptHistory, type PortableReceipt, type Receipt, type ReceiptMime } from "../../contracts/receipts";
@@ -89,9 +91,9 @@ export function applyReceipt(state: AppState, command: ValidatedCommand, now: Da
   if (command.expected_version < state.lifestyle_revision!) throw new DomainError("version_conflict", "支出・在庫が更新されています。最新の内容を確認してください。", 409);
   if (!draft.date || draft.date > localDate(now, state.timezone) || !draft.total || !draft.store.trim())
     throw new DomainError("receipt_required", "購入日（今日以前）・店名・総額（1円以上）を確認してください。");
-  if (confirm.use_details && !receiptAmounts(draft)) throw new DomainError("receipt_amounts", "内訳と総額が一致しません。訂正するか「総額だけ記録」を選んでください。");
+  if (confirm.use_details && !receiptAmounts(draft)) throw new DomainError("receipt_amounts", "確認した品目の金額が総額を超えています。訂正するか「総額だけ記録」を選んでください。");
   if (confirm.stocks.length && (!confirm.use_details || confirm.link_id))
-    throw new DomainError("receipt_stock", "在庫への反映は、内訳が総額と一致する新規支出で選べます。");
+    throw new DomainError("receipt_stock", "在庫への反映は、金額が確認できる内訳を使う新規支出で選べます。");
   // One receipt line feeds at most one product; several lines (separate packs, discounted and regular) may feed the same product.
   if (new Set(confirm.stocks.map(s => s.index)).size !== confirm.stocks.length) throw new DomainError("receipt_stock", "同じ品目を重複して選ばないでください。");
   if (confirm.account_id && !life.accounts?.some(a => a.id === confirm.account_id)) throw new DomainError("not_found", "選択した口座がありません。", 409);
@@ -112,7 +114,7 @@ export function applyReceipt(state: AppState, command: ValidatedCommand, now: Da
     for (const stock of confirm.stocks) products.set(stock.product_id, [...products.get(stock.product_id) ?? [], stock]);
     for (const [productId, lines] of products) {
       const product = life.products.find(product => product.id === productId);
-      for (const stock of lines) if (!draft.items[stock.index] || !product || product.unit !== stock.unit || !amounts || amounts[stock.index] <= 0)
+      for (const stock of lines) if (!draft.items[stock.index] || !isReceiptStockLine(draft.items[stock.index]) || !product || product.unit !== stock.unit || !amounts || amounts[stock.index] <= 0)
         throw new DomainError("receipt_stock", "商品・単位・品目の金額を確認してください。");
       const planned = life.shopping.find(s => s.product_id === productId && s.status === "needed");
       // The plan is compared with everything bought of the product on this receipt. The receipt is the purchase fact,
@@ -145,6 +147,7 @@ export function applyReceipt(state: AppState, command: ValidatedCommand, now: Da
     }
   }
   if (!confirm.link_id && ids.length > 1) for (const e of life.expenses) if (e.receipt?.id === receipt.id) e.receipt.split = true;
+  learnReceiptMappings(state, draft, confirm.stocks, now);
   receiptHistory(receipt, confirm.link_id ? "linked" : "recorded", now);
   receipt.draft = structuredClone(draft); receipt.expense_ids = ids; receipt.status = "recorded"; receipt.job = null; receipt.error = null; receipt.version++;
   validateReceiptStorage(state.receipts!);

@@ -20,24 +20,25 @@ export const emptyReceiptDraft = (): ReceiptDraft => ({ date: null, store: "", t
 /** Length of the base64 text a portable backup holds for an original of this many bytes. */
 export const base64Length = (bytes: number) => 4 * Math.ceil(bytes / 3);
 
-/** Apportion explicitly known receipt-level tax/discount using largest remainder, in integer yen. */
+/** Known line amounts are facts; receipt-level tax and discounts never invent line prices. */
+export function receiptAllocationStatus(draft: ReceiptDraft) {
+  const known = draft.items.reduce((sum, item) => sum + Math.max(item.amount ?? 0, 0), 0);
+  const residual = draft.total === null ? null : draft.total - known;
+  const problem = draft.total === null ? "missing_total" : !Number.isInteger(draft.total) || draft.total < 0 || draft.items.some(item => item.amount !== null && !Number.isInteger(item.amount)) ? "invalid_amount" : residual! < 0 ? "negative_residual" : null;
+  return { known, residual, problem };
+}
 export function receiptAmounts(draft: ReceiptDraft): number[] | null {
-  if (draft.total === null || !draft.items.length || draft.adjustment === null || draft.items.some(i => i.amount === null)) return null;
-  const sum = draft.items.reduce((s, i) => s + i.amount!, 0);
-  if (sum + draft.adjustment !== draft.total || sum <= 0 || draft.items.some(i => i.amount! < 0)) return null;
-  const weights = draft.items.map(i => i.amount! / sum * draft.total!);
-  const amounts = weights.map(Math.floor);
-  const remainder = draft.total - amounts.reduce((s, n) => s + n, 0);
-  const order = weights.map((n, i) => ({ i, fraction: n - amounts[i] })).sort((a, b) => b.fraction - a.fraction || a.i - b.i);
-  for (let i = 0; i < remainder; i++) amounts[order[i].i]++;
-  return amounts;
+  if (receiptAllocationStatus(draft).problem) return null;
+  return draft.items.map(item => Math.max(item.amount ?? 0, 0));
 }
 export function receiptAllocations(draft: ReceiptDraft, fallback: Expense["category"], details = true) {
   const amounts = details ? receiptAmounts(draft) : null;
   if (!amounts) return [{ category: fallback, amount: draft.total ?? 0 }];
   const totals = new Map<Expense["category"], number>();
   draft.items.forEach((item, i) => totals.set(item.category, (totals.get(item.category) ?? 0) + amounts[i]));
-  return [...totals].map(([category, amount]) => ({ category, amount }));
+  const residual = receiptAllocationStatus(draft).residual!;
+  if (residual > 0) totals.set("other", (totals.get("other") ?? 0) + residual);
+  return [...totals].filter(([, amount]) => amount > 0).map(([category, amount]) => ({ category, amount }));
 }
 export function duplicateExpenses(expenses: Expense[], draft: ReceiptDraft) {
   return expenses.filter(e => (e.kind ?? "expense") === "expense" && e.status === "paid" && e.date === draft.date && e.amount === draft.total);

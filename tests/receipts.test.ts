@@ -36,7 +36,7 @@ describe("receipt workflow in PostgreSQL", () => {
     const value = { kind: "receipt.confirm", payload: confirmation(uploaded.receipt.id, output.receipt!.version), operation_key: randomUUID(), expected_version: (await store.read(owner)).revision };
     const [a, b] = await Promise.all([app.execute(owner, value, now), app.execute(owner, value, now)]); expect(a).toEqual(b);
     const state = await store.read(owner); expect(state.lifestyle.expenses).toHaveLength(1);
-    expect(state.lifestyle.expenses[0].allocations).toEqual([{ category: "groceries", amount: 108 }, { category: "household", amount: 216 }]);
+    expect(state.lifestyle.expenses[0].allocations).toEqual([{ category: "groceries", amount: 100 }, { category: "household", amount: 200 }, { category: "other", amount: 24 }]);
     expect((await app.snapshot(owner, now)).state.receipts![0].original).not.toHaveProperty("base64");
     expect(await originalBase64(receipts, owner, uploaded.receipt.id)).toBe(imageBase64);
     await expect(receipts.original("another-owner", uploaded.receipt.id)).rejects.toThrow();
@@ -100,8 +100,8 @@ describe("receipt workflow in PostgreSQL", () => {
     const state = await store.read(owner);
     expect(state.lifestyle.products.map(p => p.quantity)).toEqual([1, 1]);
     expect(state.lifestyle.shopping.map(s => s.status)).toEqual(["purchased", "purchased"]);
-    expect(state.lifestyle.expenses.map(e => e.amount).sort((a, b) => a - b)).toEqual([108, 216]);
-    expect(state.receipts![0].expense_ids).toHaveLength(2);
+    expect(state.lifestyle.expenses.map(e => e.amount).sort((a, b) => a - b)).toEqual([24, 100, 200]);
+    expect(state.receipts![0].expense_ids).toHaveLength(3);
   });
   it("recognizes a purchase split by stock lines when the same receipt is shot again, before and after deleting the original", async () => {
     const { owner, receipts } = fixture();
@@ -109,16 +109,16 @@ describe("receipt workflow in PostgreSQL", () => {
     const first = await upload(owner, receipts);
     await command(owner, "receipt.confirm", confirmation(first.receipt.id, 1, { stocks: [{ index: 0, product_id: egg.id, quantity: 1, unit: "パック", expiry: null }] }));
     const split = (await store.read(owner)).lifestyle.expenses;
-    expect(split.map(e => e.amount).sort((a, b) => a - b)).toEqual([108, 216]);
+    expect(split.map(e => e.amount).sort((a, b) => a - b)).toEqual([100, 224]);
     expect(split.every(e => e.receipt?.id === first.receipt.id && e.receipt.total === 324 && e.receipt.split)).toBe(true);
     // A re-shot or re-compressed photo has a different hash, and no single 324-yen transaction exists.
     const reshot = await upload(owner, receipts, { ...image, name: "reshot.png", bytes: Buffer.concat([image.bytes, Buffer.from([1])]) });
     await expect(command(owner, "receipt.confirm", confirmation(reshot.receipt.id, 1))).rejects.toThrow("登録済みレシート");
     await command(owner, "receipt.delete", { id: reshot.receipt.id, receipt_version: 1 });
     await command(owner, "receipt.delete", { id: first.receipt.id, receipt_version: 2 });
-    // Reverting the stock purchase leaves only the 216-yen remainder, which still carries the receipt's date and total.
+    // Reverting the stock purchase leaves only the 224-yen remainder, which still carries the receipt's date and total.
     await command(owner, "shopping.revert", { id: (await store.read(owner)).lifestyle.shopping[0].id });
-    expect((await store.read(owner)).lifestyle.expenses.map(e => e.amount)).toEqual([216]);
+    expect((await store.read(owner)).lifestyle.expenses.map(e => e.amount)).toEqual([224]);
     const again = await upload(owner, receipts, { ...image, name: "again.png", bytes: Buffer.concat([image.bytes, Buffer.from([2])]) });
     await expect(command(owner, "receipt.confirm", confirmation(again.receipt.id, 1))).rejects.toThrow("登録済みレシート");
     await command(owner, "receipt.confirm", confirmation(again.receipt.id, 1, { duplicate_acknowledged: true }));
@@ -135,7 +135,7 @@ describe("receipt workflow in PostgreSQL", () => {
     const life = (await store.read(owner)).lifestyle;
     expect(life.products[0]).toMatchObject({ quantity: 3, expiry: "2026-10-15" });
     expect(life.shopping.map(s => [s.id === plan.id, s.status, s.quantity])).toEqual([[true, "purchased", 1], [false, "purchased", 2]]);
-    expect(life.expenses.map(e => e.amount)).toEqual([108, 216]);
+    expect(life.expenses.map(e => e.amount)).toEqual([100, 200, 24]);
     expect(life.expenses.every(e => e.receipt?.id === r.receipt.id && e.receipt.split)).toBe(true);
   });
   it("changes a plan whose quantity differs from the product's total only when approved", async () => {
@@ -257,11 +257,11 @@ describe("extraction boundaries", () => {
     const record = { original: { name: "a.png", mime: "image/png", sha256: "0".repeat(64), size: 1 }, draft: largeDraft, extracted: largeDraft, history: Array.from({ length: 10 }, () => ({ at: now.toISOString(), action: "edited", draft: largeDraft })) } as Receipt;
     expect(() => validateReceiptStorage(Array.from({ length: 40 }, () => record))).toThrow("保管上限");
   });
-  it("keeps unknowns unknown and apportions known tax without losing yen", () => {
-    expect(receiptAmounts(draft)).toEqual([108, 216]);
-    expect(receiptAmounts({ ...draft, adjustment: null })).toBeNull();
-    expect(receiptAmounts({ ...draft, total: 325 })).toBeNull();
-    expect(receiptAmounts({ ...draft, total: 301, adjustment: 1 })).toEqual([100, 201]);
+  it("keeps line prices exact and leaves tax unclassified", () => {
+    expect(receiptAmounts(draft)).toEqual([100, 200]);
+    expect(receiptAmounts({ ...draft, adjustment: null })).toEqual([100, 200]);
+    expect(receiptAmounts({ ...draft, total: 325 })).toEqual([100, 200]);
+    expect(receiptAmounts({ ...draft, total: 301, adjustment: 1 })).toEqual([100, 200]);
     expect(parseReceiptOutput({ ...draft, date: "2026-02-30" }).date).toBeNull();
     // Small local models write Japanese dates despite the schema; only unambiguous Gregorian forms are normalized.
     expect(parseReceiptOutput({ ...draft, date: "2026年10月7日", warnings: ["要確認", "要確認"] })).toMatchObject({ date: "2026-10-07", warnings: ["要確認"] });
@@ -383,7 +383,7 @@ describe("extraction boundaries", () => {
     await expect(createReceiptAnalyzer("local", localEnv, fake, { idleMs: 50 }).extract(image)).rejects.toThrow("止まった");
   });
   it("bounds the local deadline", () => {
-    expect(() => createReceiptAnalyzer("local", { ...localEnv, LIFEPILOT_RECEIPT_TIMEOUT_SECONDS: "5" })).toThrow("30〜540");
+    expect(() => createReceiptAnalyzer("local", { ...localEnv, LIFEPILOT_RECEIPT_TIMEOUT_SECONDS: "5" })).toThrow("30〜1800");
     expect(createReceiptAnalyzer("local", { ...localEnv, LIFEPILOT_RECEIPT_TIMEOUT_SECONDS: "540" }).timeoutMs).toBe(540_000);
   });
 });

@@ -28,7 +28,8 @@ test("receipt upload, automatic categories, correction, atomic save and duplicat
   await panel.getByRole("button", { name: "読み取って自動分類" }).click();
   await expect(panel.getByLabel("レシートの総額（円）", { exact: true })).toHaveValue("324");
   await expect(panel.getByLabel("登録するカテゴリ集計")).toContainText("自炊食材");
-  await expect(panel.getByLabel("登録するカテゴリ集計")).toContainText("108円");
+  await expect(panel.getByLabel("登録するカテゴリ集計")).toContainText("100円");
+  await expect(panel.getByLabel("登録するカテゴリ集計")).toContainText("24円");
   // Every row's category stays visible for review even when the totals reconcile and the model reports no doubt.
   await expect(panel.getByLabel("品目と分類の一覧").getByRole("listitem")).toHaveCount(2);
   await expect(panel.getByRole("combobox", { name: "品目1のカテゴリ", exact: true })).toBeVisible();

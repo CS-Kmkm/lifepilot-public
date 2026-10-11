@@ -35,7 +35,7 @@ const receiptFields = {
   id: uuid, version, created_at: instant, status: z.enum(["draft", "processing", "failed", "recorded"]),
   draft: receiptDraftSchema, extracted: receiptDraftSchema.nullable(),
   attempts: z.number().int().min(0).max(3), error: z.string().max(400).nullable(),
-  job: z.object({ id: uuid, started_at: instant, provider: z.enum(["local", "codex"]), model: z.string().min(1).max(200) }).strict().nullable(),
+  job: z.object({ id: uuid, started_at: instant, provider: z.enum(["local", "codex"]), model: z.string().min(1).max(200), phase: z.enum(["queued", "generating"]).optional() }).strict().nullable(),
   expense_ids: z.array(uuid).max(101),
   history: z.array(z.object({ at: instant, action: z.enum(["analyzed", "edited", "recorded", "linked", "restored"]), draft: receiptDraftSchema.nullable() }).strict()).max(10),
 };
@@ -62,8 +62,8 @@ export const receiptCommands = [
   cmd("receipt.delete", z.object({ id: uuid, receipt_version: version }).strict()),
   cmd("receipt.confirm", z.object({ id: uuid, receipt_version: version, draft: receiptDraftSchema,
     category: receiptCategory, use_details: z.boolean(), account_id: uuid.nullable(), link_id: uuid.nullable(),
-    duplicate_acknowledged: z.boolean(), stocks: z.array(receiptStockSchema).max(50),
+    duplicate_acknowledged: z.boolean(), stocks: z.array(receiptStockSchema).max(100),
     // Products whose shopping-list quantity the user agreed to replace with this receipt's purchased quantity.
-    plan_updates: z.array(uuid).max(50).default([]), confirmed: z.literal(true),
+    plan_updates: z.array(uuid).max(100).default([]), confirmed: z.literal(true),
   }).strict()),
 ] as const;
