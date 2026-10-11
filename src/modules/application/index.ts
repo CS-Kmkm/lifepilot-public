@@ -1,4 +1,5 @@
 import { subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
+import { applyCsv } from "./csv";
 import { applyLifestyle, ensureLifestyle, applyLifestyleTombstones, isLifestyleCommand } from "./lifestyle";
 import { applyReceipt, restoreReceipts } from "./receipts";
 import { receiptSummary } from "../../contracts/receipts";
@@ -257,7 +258,7 @@ export class ApplicationService {
     const result = this.apply(state, owner, command, now, source);
     validateDependencies(state);
     if (!(command.kind === "review.apply" && command.payload.changes.length === 0 && !command.payload.reflection)) state.revision++;
-    if (isLifestyleCommand(command.kind) || command.kind === "receipt.confirm" || command.kind === "workday.lunch.plan" || command.kind === "data.clear") state.lifestyle_revision = state.revision;
+    if (isLifestyleCommand(command.kind) || command.kind === "csv.import" || command.kind === "receipt.confirm" || command.kind === "workday.lunch.plan" || command.kind === "data.clear") state.lifestyle_revision = state.revision;
     if (command.kind === "data.clear") state.data_reset_revision = state.revision;
     result.revision = state.revision;
     if (command.kind !== "review.apply" && command.kind !== "data.clear" && command.kind !== "action.undo" && command.kind !== "inbox.purge" && command.kind !== "task.purge" && command.kind !== "procedure.purge") recordJournal(state, before, command.kind, now);
@@ -267,6 +268,8 @@ export class ApplicationService {
   }
 
   private apply(state: AppState, owner: string, command: ValidatedCommand, now: Date, source: "app" | "capture"): CommandResult {
+    const csvResult = applyCsv(state, command, now);
+    if (csvResult) return csvResult;
     const receiptResult = applyReceipt(state, command, now);
     if (receiptResult) return receiptResult;
     const lifestyleResult = applyLifestyle(state, command, now);

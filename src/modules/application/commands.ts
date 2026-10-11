@@ -1,4 +1,5 @@
 import { budgetSchema, lifestyleCommands } from "./lifestyle-schema";
+import { csvImportPayload } from "../../contracts/csv";
 import { receiptCommands } from "../../contracts/receipts";
 import { procedureInput, taskIds } from "./dependency-schema";
 import { z } from "zod";
@@ -30,6 +31,7 @@ const entity = z.object({ id: uuid }).strict();
 export const commandSchema = z.discriminatedUnion("kind", [
   ...lifestyleCommands,
   ...receiptCommands,
+  cmd("csv.import", csvImportPayload, true),
   cmd("task.dependencies", z.object({ id: uuid, prerequisite_ids: taskIds, input_revision: version }).strict(), true),
   cmd("procedure.add", procedureInput),
   cmd("procedure.edit", z.object({ id: uuid, ...procedureInput.shape, event_note: rawText.nullable().default(null) }).strict().refine(value => procedureInput.safeParse(Object.fromEntries(Object.entries(value).filter(([key]) => key !== "id" && key !== "event_note"))).success, "Invalid procedure"), true),

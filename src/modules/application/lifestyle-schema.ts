@@ -35,6 +35,12 @@ export const productSchema = z.object({ id: uuid, version, ...productFields, con
 const cookingFields = { date: dateOnly, title, consumption, quantity: positiveQuantity };
 const cookingSchema = z.object({ id: uuid, version, ...cookingFields, output_id: uuid }).strict();
 export const expenseSchema = z.object({ id: uuid, version, ...expenseFields, status: z.enum(["planned", "paid", "cancelled"]), shopping_id: uuid.nullable(), meal_id: uuid.nullable().optional(),
+  csv_key: z.string().max(450).refine(value => {
+    try {
+      const parts: unknown = JSON.parse(value);
+      return Array.isArray(parts) && parts.length === 2 && parts.every(part => typeof part === "string" && part === part.trim() && part.length > 0 && part.length <= 100 && !/[\u0000-\u001f\u007f]/u.test(part)) && JSON.stringify(parts) === value;
+    } catch { return false; }
+  }, "Invalid CSV provenance key").optional(),
   kind: financeFields.kind.optional(), currency: financeFields.currency.optional(), source: financeFields.source.optional(), confirmation: financeFields.confirmation.optional(),
   account_id: financeFields.account_id.optional(), destination_account_id: financeFields.destination_account_id.optional(), refund_of: financeFields.refund_of.optional(), allocations: financeFields.allocations.optional(),
   receipt: z.object({ id: uuid, date: dateOnly, total: yen, split: z.boolean().optional() }).strict().nullable().optional() }).strict()

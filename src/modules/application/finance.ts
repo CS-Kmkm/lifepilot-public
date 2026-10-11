@@ -16,7 +16,12 @@ export function validateFinance(life: Lifestyle, backup = false) {
   const accounts = new Map((life.accounts ?? []).map(a => [a.id, a]));
   const ledger = new Map(life.expenses.map(e => [e.id, e]));
   const refunded = new Map<string, number>();
+  const csvKeys = new Set<string>();
   for (const e of life.expenses) {
+    if (e.csv_key) {
+      if (csvKeys.has(e.csv_key)) fail("CSVの取込IDが重複しています");
+      csvKeys.add(e.csv_key);
+    }
     const kind = e.kind ?? "expense", lines = e.allocations ?? [{ category: e.category, amount: e.amount }];
     if (!Number.isSafeInteger(e.amount) || e.amount < 0 || (kind !== "expense" && e.amount === 0) || e.currency !== "JPY" || !e.source?.trim()) fail("金額・通貨・出所を確認してください");
     for (const id of [e.account_id, e.destination_account_id]) if (id && (!accounts.has(id) || accounts.get(id)!.currency !== e.currency)) fail("口座の参照先または通貨が不正です");
