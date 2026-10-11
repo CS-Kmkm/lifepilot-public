@@ -1,6 +1,9 @@
+import { goalCommands } from "./goals-schema";
 import { budgetSchema, lifestyleCommands } from "./lifestyle-schema";
 import { csvImportPayload } from "../../contracts/csv";
+import { healthCommands } from "./health-schema";
 import { receiptCommands } from "../../contracts/receipts";
+import { assistantCommands } from "../../contracts/assistant";
 import { procedureInput, taskIds } from "./dependency-schema";
 import { z } from "zod";
 import { DomainError } from "../../contracts/domain";
@@ -29,8 +32,11 @@ const cmd = <K extends string, P extends z.ZodType>(kind: K, payload: P, hasVers
 });
 const entity = z.object({ id: uuid }).strict();
 export const commandSchema = z.discriminatedUnion("kind", [
+  ...healthCommands,
+  ...goalCommands,
   ...lifestyleCommands,
   ...receiptCommands,
+  ...assistantCommands,
   cmd("csv.import", csvImportPayload, true),
   cmd("task.dependencies", z.object({ id: uuid, prerequisite_ids: taskIds, input_revision: version }).strict(), true),
   cmd("procedure.add", procedureInput),
@@ -43,6 +49,7 @@ export const commandSchema = z.discriminatedUnion("kind", [
   cmd("inbox.edit", z.object({ id: uuid, raw_text: rawText }).strict(), true),
   cmd("inbox.archive", entity, true),
   cmd("inbox.organize", z.object({ id: uuid, title, intended_on: dateOnly.nullable().default(null), deadline: deadline.default({ kind: "unknown" }) }).strict(), true),
+  cmd("inbox.link", z.object({id:uuid,task_id:uuid,task_version:version}).strict(),true),
   cmd("inbox.unlink", entity, true), cmd("inbox.delete", entity, true),
   cmd("inbox.restore", entity, true), cmd("inbox.purge", entity, true),
   cmd("task.add", taskCreate),

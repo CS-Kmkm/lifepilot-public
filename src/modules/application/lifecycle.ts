@@ -1,4 +1,11 @@
+import { goalsSchema } from "./goals-schema";
+import { goalTombstones, validateGoals } from "./goals";
 import { normalizeSubscriptions, subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
+import { assistantStateSchema } from "../../contracts/assistant";
+import { assistantTombstones } from "./assistant";
+import { healthSchema } from "./health-schema";
+import { emptyHealth } from "../../contracts/health";
+import { healthTombstones, validateHealth } from "./health";
 import { emptyLifestyle } from "../../contracts/lifestyle";
 import { receiptPortableSchema } from "../../contracts/receipts";
 import type { ReceiptOriginalBlob } from "../../contracts/ports";
@@ -53,7 +60,7 @@ const placement = z.object({ task_id: uuid, start: instant, end: instant, prepar
 const journal = z.object({ id: uuid, kind: z.string().max(100), at: instant, refs: z.array(z.string().max(250)).max(10000),
   before: z.record(z.string(), z.union([inboxSchema, taskSchema, routineSchema, procedureSchema, z.null()])),
   after_versions: z.record(z.string(), version), undone: z.boolean() }).strict();
-const stateSchema = z.object({ receipts: z.array(receiptPortableSchema).max(200).optional(), work_schedule: workSchedule.optional(), lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
+const stateSchema = z.object({ health: healthSchema.optional(), goals: goalsSchema.optional(), assistant: assistantStateSchema.optional(), receipts: z.array(receiptPortableSchema).max(200).optional(), work_schedule: workSchedule.optional(), lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
   tasks: z.array(taskSchema).max(100000), routines: z.array(routineSchema).max(10000), procedures: z.array(procedureSchema).max(100000).optional(), weekly_template: weeklyTemplate,
   day_overrides: z.array(dayOverride).max(3660), calendar_blocks: z.array(calendarBlock).max(10000),
   proposals: z.array(z.object({ id: uuid, input_revision: version, expires_at: instant, placements: z.array(placement).max(10000),
@@ -76,6 +83,7 @@ export function portableState(state: AppState, originals: ReadonlyMap<string, Re
   // Concurrency boundaries are local; restore always assigns new ones.
   const { credentials: _credentials, operations: _operations, lifestyle_revision: _lifestyleRevision, data_reset_revision: _dataResetRevision, ...portable } = copy;
   const deleted = new Set([...portable.deleted_ids, ...[...portable.inbox, ...portable.tasks, ...portable.procedures].filter((item) => item.deleted_at).map((item) => item.id)]);
+  assistantTombstones(portable as AppState, deleted, true);
   portable.inbox = portable.inbox.filter((item) => !item.deleted_at && !deleted.has(item.id));
   portable.tasks = portable.tasks.filter((item) => !item.deleted_at && !deleted.has(item.id));
   portable.procedures = portable.procedures.filter((item) => !item.deleted_at && !deleted.has(item.id));
@@ -84,7 +92,9 @@ export function portableState(state: AppState, originals: ReadonlyMap<string, Re
   const inboxIds = new Set(portable.inbox.map((item) => item.id)), taskIds = new Set(portable.tasks.map((item) => item.id));
   for (const item of portable.inbox) if (item.task_id && !taskIds.has(item.task_id)) { item.task_id = null; if (item.status === "organized") item.status = "open"; }
   for (const task of portable.tasks) if (task.inbox_id && !inboxIds.has(task.inbox_id)) task.inbox_id = null;
+  goalTombstones(portable, deleted);
   subscriptionTombstones(portable.lifestyle, deleted);
+  healthTombstones(portable.health, deleted);
   portable.journal = portable.journal.filter((entry) => !journalReferencesDeleted(entry, deleted));
   portable.proposals = portable.proposals.filter((proposal) => !proposalReferencesDeleted(proposal, deleted) && proposal.placements.every((item) => taskIds.has(item.task_id)));
   portable.notification_settings.webhook_url = null;
@@ -111,10 +121,11 @@ export function validateExport(value: unknown): ExportBundle {
   const bundle = parsed.data;
   if (bundle.manifest.sha256 !== digest(bundle.state) || bundle.manifest.inbox_count !== bundle.state.inbox.length || bundle.manifest.task_count !== bundle.state.tasks.length)
     throw new DomainError("invalid_backup", "バックアップのハッシュまたは件数が一致しません");
-  const state = { ...bundle.state, work_schedule: bundle.state.work_schedule ?? emptyWorkSchedule(), lifestyle: bundle.state.lifestyle ?? emptyLifestyle(), procedures: bundle.state.procedures ?? [] };
+  const state = { ...bundle.state, health: bundle.state.health ?? emptyHealth(), work_schedule: bundle.state.work_schedule ?? emptyWorkSchedule(), lifestyle: bundle.state.lifestyle ?? emptyLifestyle(), procedures: bundle.state.procedures ?? [] };
   for (const task of state.tasks) task.prerequisite_ids ??= [];
   try { validateDependencies(state); }
   catch (error) { if (error instanceof DomainError) throw new DomainError("invalid_backup", `バックアップの前提・手続き参照が不正です: ${error.message}`); throw error; }
+  try { validateGoals(state); } catch { throw new DomainError("invalid_backup", "目標や管理の参照が不正です"); }
   normalizeMealExpenses(state.lifestyle);
   normalizeNutrition(state.lifestyle);
   normalizeInventory(state.lifestyle);
@@ -123,6 +134,7 @@ export function validateExport(value: unknown): ExportBundle {
   normalizeSubscriptions(state.lifestyle);
   validateSubscriptionTasks(state, true);
   validateLifestyle(state.lifestyle);
+  validateHealth(state.health);
   validateReceipts(portableReceiptMetadata(state.receipts ?? []).receipts);
   for (const collection of [state.inbox, state.tasks, state.routines, state.procedures, state.proposals, state.journal, state.reflections, state.calendar_blocks, state.notification_deliveries]) {
     if (new Set(collection.map((item) => item.id)).size !== collection.length) throw new DomainError("invalid_backup", "バックアップのIDが重複しています");
@@ -131,7 +143,7 @@ export function validateExport(value: unknown): ExportBundle {
   const life = state.lifestyle;
   const lifestyleIds = ([life.meals, life.products, life.stock_events, life.expenses, life.shopping, life.cooking, life.accounts, life.meal_templates, life.meal_tradeoffs,
     life.replenishment_rules, life.meal_proposals, life.meal_preparations, life.payment_plans, life.payment_matches, life.subscriptions, (life.subscriptions ?? []).flatMap(s => [{ id: s.cycle.id }, ...s.events, ...s.previous_cycles.map(c => ({ id: c.cycle.id }))])] as ({ id: string }[] | null | undefined)[]).flatMap((items) => (items ?? []).map((item) => item.id));
-  const entityIds = [...state.inbox, ...state.tasks, ...state.routines, ...state.procedures, ...(state.receipts ?? [])].map((item) => item.id).concat(lifestyleIds);
+  const entityIds = [...state.inbox, ...state.tasks, ...state.routines, ...state.procedures, ...(state.receipts ?? []), ...(state.assistant?.messages ?? [])].map((item) => item.id).concat(lifestyleIds, [...(state.health?.records ?? []), ...(state.health?.plans ?? []), ...(state.health?.results ?? [])].map(x=>x.id), (state.goals?.goals ?? []).flatMap(g=>[g.id,...g.milestones.map(m=>m.id)]), (state.goals?.management ?? []).map(m=>m.id));
   if (new Set(entityIds).size !== entityIds.length) throw new DomainError("invalid_backup", "異なる項目でIDが重複しています");
   if (new Set(state.day_overrides.map((item) => item.date)).size !== state.day_overrides.length) throw new DomainError("invalid_backup", "日別設定が重複しています");
   const inboxById = new Map(state.inbox.map((item) => [item.id, item]));

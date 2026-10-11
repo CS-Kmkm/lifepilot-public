@@ -36,7 +36,7 @@ export function checkPassword(candidate: unknown, config: AuthConfig): boolean {
   return timingSafeEqual(scryptSync(candidate, salt, 32), scryptSync(config.password, salt, 32));
 }
 export function createSession(config: AuthConfig, now = Date.now()): string {
-  const payload = Buffer.from(JSON.stringify({owner: OWNER, expires: Math.floor(now/1000)+EIGHT_HOURS})).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({owner: OWNER, expires: Math.floor(now/1000)+EIGHT_HOURS, nonce: randomBytes(16).toString("base64url")})).toString("base64url");
   return `${payload}.${createHmac("sha256",config.secret).update(payload).digest("base64url")}`;
 }
 export function verifySession(token: string | undefined, config: AuthConfig, now = Date.now()): string | null {
