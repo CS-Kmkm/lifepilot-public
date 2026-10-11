@@ -6,7 +6,7 @@ export default defineConfig(base, {
   use: { baseURL: "http://127.0.0.1:3100", trace: "off", video: "off", screenshot: "off" },
   webServer: [
     // Synthetic OpenAI-compatible vision provider, so the receipt workflow runs instead of being skipped.
-    { command: "node tests/fixtures/receipt-local.mjs", url: "http://127.0.0.1:11439/props", reuseExistingServer: false, timeout: 30_000 },
+    { command: "node tests/fixtures/receipt-local.mjs", url: "http://127.0.0.1:11439/props", reuseExistingServer: false, timeout: 30_000, env: { LIFEPILOT_TEST_RECEIPT_DELAY_MS: "3000" } },
     { command: "node tests/fixtures/assistant-local.mjs", url: "http://127.0.0.1:8096", reuseExistingServer: false, timeout: 30_000 },
     {
       command: "pnpm start --port 3100",
