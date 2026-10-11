@@ -1,3 +1,5 @@
+import { receiptMappingSchema } from "./receipt-mappings-schema";
+import { receiptMappingTombstones, validateReceiptMappings } from "./receipt-mappings";
 import { goalsSchema } from "./goals-schema";
 import { goalTombstones, validateGoals } from "./goals";
 import { normalizeSubscriptions, subscriptionTombstones, validateSubscriptionTasks } from "./subscriptions";
@@ -60,7 +62,7 @@ const placement = z.object({ task_id: uuid, start: instant, end: instant, prepar
 const journal = z.object({ id: uuid, kind: z.string().max(100), at: instant, refs: z.array(z.string().max(250)).max(10000),
   before: z.record(z.string(), z.union([inboxSchema, taskSchema, routineSchema, procedureSchema, z.null()])),
   after_versions: z.record(z.string(), version), undone: z.boolean() }).strict();
-const stateSchema = z.object({ health: healthSchema.optional(), goals: goalsSchema.optional(), assistant: assistantStateSchema.optional(), receipts: z.array(receiptPortableSchema).max(200).optional(), work_schedule: workSchedule.optional(), lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
+const stateSchema = z.object({ receipt_mappings: z.array(receiptMappingSchema).max(10000).optional(), health: healthSchema.optional(), goals: goalsSchema.optional(), assistant: assistantStateSchema.optional(), receipts: z.array(receiptPortableSchema).max(200).optional(), work_schedule: workSchedule.optional(), lifestyle: lifestyleSchema.optional(), schema_version: z.literal(1), revision: version, timezone, inbox: z.array(inboxSchema).max(100000),
   tasks: z.array(taskSchema).max(100000), routines: z.array(routineSchema).max(10000), procedures: z.array(procedureSchema).max(100000).optional(), weekly_template: weeklyTemplate,
   day_overrides: z.array(dayOverride).max(3660), calendar_blocks: z.array(calendarBlock).max(10000),
   proposals: z.array(z.object({ id: uuid, input_revision: version, expires_at: instant, placements: z.array(placement).max(10000),
@@ -92,6 +94,7 @@ export function portableState(state: AppState, originals: ReadonlyMap<string, Re
   const inboxIds = new Set(portable.inbox.map((item) => item.id)), taskIds = new Set(portable.tasks.map((item) => item.id));
   for (const item of portable.inbox) if (item.task_id && !taskIds.has(item.task_id)) { item.task_id = null; if (item.status === "organized") item.status = "open"; }
   for (const task of portable.tasks) if (task.inbox_id && !inboxIds.has(task.inbox_id)) task.inbox_id = null;
+  receiptMappingTombstones(portable, deleted);
   goalTombstones(portable, deleted);
   subscriptionTombstones(portable.lifestyle, deleted);
   healthTombstones(portable.health, deleted);
@@ -126,6 +129,7 @@ export function validateExport(value: unknown): ExportBundle {
   try { validateDependencies(state); }
   catch (error) { if (error instanceof DomainError) throw new DomainError("invalid_backup", `バックアップの前提・手続き参照が不正です: ${error.message}`); throw error; }
   try { validateGoals(state); } catch { throw new DomainError("invalid_backup", "目標や管理の参照が不正です"); }
+  validateReceiptMappings(state);
   normalizeMealExpenses(state.lifestyle);
   normalizeNutrition(state.lifestyle);
   normalizeInventory(state.lifestyle);

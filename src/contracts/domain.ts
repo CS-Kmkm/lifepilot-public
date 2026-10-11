@@ -1,3 +1,4 @@
+import type { ReceiptMapping } from "./receipt-suggestions";
 import { emptyGoals, type GoalsState } from "./goals";
 import { emptyLifestyle, type Lifestyle } from "./lifestyle";
 import type { PortableReceipt, Receipt, ReceiptSummary } from "./receipts";
@@ -29,6 +30,7 @@ export interface AppState {
   health?: Health;
   goals?: GoalsState;
   receipts?: Receipt[];
+  receipt_mappings?: ReceiptMapping[];
   work_schedule?: WorkSchedule; lifestyle: Lifestyle; schema_version: 1; revision: number; timezone: string;
   inbox: InboxItem[]; tasks: Task[]; routines: Routine[]; procedures: Procedure[];
   weekly_template: WeeklyTemplate; day_overrides: DayOverride[]; calendar_blocks: CalendarBlock[];
@@ -51,6 +53,7 @@ export function emptyState(): AppState { return {
   assistant: {consent:null,messages:[]},
   health: emptyHealth(),
   receipts: [],
+  receipt_mappings: [],
   goals: emptyGoals(),
   work_schedule: emptyWorkSchedule(), lifestyle: emptyLifestyle(), schema_version: 1, revision: 0, timezone: "Asia/Tokyo", inbox: [], tasks: [], routines: [], procedures: [],
   weekly_template: {weekdays: {}}, day_overrides: [], calendar_blocks: [], proposals: [], credentials: [],

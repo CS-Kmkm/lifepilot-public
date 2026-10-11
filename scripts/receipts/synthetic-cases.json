@@ -1,0 +1,49 @@
+[
+  {
+    "id": "synthetic-example",
+    "ground_truth": {
+      "date": "2026-10-08",
+      "total": 150,
+      "items": [
+        {
+          "name": "Synthetic item",
+          "amount": 100,
+          "product_id": "synthetic-product",
+          "quantity": 1,
+          "unit": "pack"
+        },
+        {
+          "name": "Unknown price",
+          "amount": null,
+          "product_id": null
+        }
+      ]
+    },
+    "extracted": {
+      "date": null,
+      "total": 150,
+      "items": [
+        {
+          "name": "Synthetic item",
+          "amount": 100
+        },
+        {
+          "name": "Unknown price",
+          "amount": null
+        }
+      ]
+    },
+    "suggestions": [
+      {
+        "index": 0,
+        "product_id": "synthetic-product",
+        "quantity": 1,
+        "unit": "pack"
+      }
+    ],
+    "correction": {
+      "seconds": 10,
+      "actions": 2
+    }
+  }
+]

@@ -333,7 +333,7 @@ describe("everyday records on SQL", () => {
     // Legacy purchase events without snapshots revert stock but leave expiry untouched.
     await f.send("product.save", { ...productFields, id: p.id, quantity: 0, expiry: "2026-09-30" });
     await buy(s.id, "2026-10-20");
-    await store.transact(f.owner, state => { const e = state.lifestyle.stock_events.at(-1)!; delete e.expiry_before; delete e.expiry_uncertain_before; delete e.expiry_after; delete e.expiry_uncertain_after; });
+    await store.transact(f.owner, state => { const e = state.lifestyle.stock_events.at(-1)!; delete e.expiry_before; delete e.expiry_uncertain_before; delete e.expiry_after; delete e.expiry_uncertain_after; delete e.purchase_expiry; delete e.purchase_expiry_replaced; });
     await f.send("shopping.revert", { id: s.id });
     expect(await product()).toMatchObject({ quantity: 0, expiry: "2026-10-20", expiry_uncertain: false });
     // A later item still purchased with the same expiry pair keeps its dated stock when the earlier purchase is reverted.
@@ -342,9 +342,9 @@ describe("everyday records on SQL", () => {
     const second = await f.send("shopping.add", { product_id: tofu.id, quantity: 1 }); await buy(second.id, "2026-10-10");
     await f.send("shopping.revert", { id: first.id });
     expect(await tofuNow()).toMatchObject({ quantity: 1, expiry: "2026-10-10", expiry_uncertain: false });
-    // Documented residual: restore is one step, so reverting the later purchase too leaves the earlier purchase's expiry (same or different date) on empty stock.
+    // Cancelling the remaining lot restores the original unknown expiry on empty stock.
     await f.send("shopping.delete", { id: first.id }); await f.send("shopping.revert", { id: second.id });
-    expect(await tofuNow()).toMatchObject({ quantity: 0, expiry: "2026-10-10", expiry_uncertain: false });
+    expect(await tofuNow()).toMatchObject({ quantity: 0, expiry: null, expiry_uncertain: true });
     // Restoring an older backup whose purchase was reverted since undoes that purchase's expiry with its stock.
     const rice = await f.send("product.save", { ...productFields, name: "米", quantity: 0, expiry: "2026-09-01" }), riceNow = async () => (await f.snapshot()).state.lifestyle.products.find(x => x.id === rice.id);
     const bag = await f.send("shopping.add", { product_id: rice.id, quantity: 1 }); await buy(bag.id, "2027-03-01");
