@@ -144,8 +144,9 @@ describe("stale analysis lock", () => {
     const codexAt = (seconds: number) => receipts.analyze(owner, { id: receipt.id, receipt_version: 2, provider: "codex", external_consent: true }, new Date(start.valueOf() + seconds * 1000));
     await expect(codexAt(300)).rejects.toThrow("解析中");
     await expect(codexAt(569)).rejects.toThrow("解析中");
-    // The fallback is the longest configurable deadline (540 s + 30 s), not an indefinite lock.
-    expect((await codexAt(571)).receipt?.status).toBe("draft");
+    // The fallback is the longest configurable deadline (1800 s + 30 s), not an indefinite lock.
+    await expect(codexAt(1829)).rejects.toThrow("解析中");
+    expect((await codexAt(1831)).receipt?.status).toBe("draft");
     release();
     expect((await local).discarded).toBe(true);
   }, 30000);

@@ -10,6 +10,9 @@ import { createReceiptAnalyzer, MAX_RECEIPT_TIMEOUT_MS, type ReceiptAnalyzer } f
 
 const uploadSchema = z.object({ operation_key: uuid, expected_revision: version, name: z.string().min(1).max(200), mime: z.enum(RECEIPT_MIME_TYPES) }).strict();
 const analyzeSchema = z.object({ id: uuid, receipt_version: version, provider: z.enum(["local", "codex"]), external_consent: z.boolean() }).strict();
+const cancelSchema = z.object({ id: uuid, receipt_version: version, job_id: uuid }).strict();
+// Shared across route-handler service instances; persistent job identity remains authoritative.
+const activeJobs = new Map<string, AbortController>();
 function parsed<T>(schema: z.ZodType<T>, value: unknown): T { const result = schema.safeParse(value); if (!result.success) throw new DomainError("invalid_input", "レシートの入力を確認してください。"); return result.data; }
 export interface ReceiptUpload { operation_key: unknown; expected_revision: unknown; name: unknown; mime: unknown; bytes: Uint8Array; }
 export class ReceiptService {
@@ -54,13 +57,31 @@ export class ReceiptService {
       if (receipt.attempts >= 3) throw new DomainError("receipt_attempts", "この画像の解析は3回までです。手入力で記録できます。", 429);
       const original = (await tx.readOriginals([receipt.original.sha256])).get(receipt.original.sha256);
       if (!original) throw new DomainError("not_found", "レシート原本が見つかりません。", 404);
-      receipt.job = { id: jobId, started_at: now.toISOString(), provider: analyzer.provider, model: analyzer.model };
+      if (receipt.job) activeJobs.get(receipt.job.id)?.abort();
+      receipt.job = { id: jobId, started_at: now.toISOString(), provider: analyzer.provider, model: analyzer.model, phase: "queued" };
       receipt.status = "processing"; receipt.error = null; receipt.attempts++; receipt.version++; state.revision++;
       return { original, reset: state.data_reset_revision };
     });
+    const controller = new AbortController(); activeJobs.set(jobId, controller);
+    // Application commands and backup restoration also invalidate jobs. Stop their inference promptly.
+    let checking = false;
+    const watcher = setInterval(async () => {
+      if (checking) return; checking = true;
+      try {
+        const state = await this.store.read(owner);
+        if (state.data_reset_revision !== claim.reset || state.receipts?.find(r => r.id === input.id)?.job?.id !== jobId) controller.abort();
+      } catch { controller.abort(); } finally { checking = false; }
+    }, 500);
+    const progress = async (phase: "queued" | "generating") => this.store.transact(owner, state => {
+      const receipt = state.receipts?.find(r => r.id === input.id);
+      if (!receipt || receipt.job?.id !== jobId || state.data_reset_revision !== claim.reset) { controller.abort(); return; }
+      // Phase is observational metadata: updating it must not invalidate the editable draft's version.
+      if (receipt.job.phase !== phase) receipt.job.phase = phase;
+    });
     let draft = null, error: string | null = null;
-    try { draft = receiptDraftSchema.parse(await analyzer.extract(claim.original)); }
+    try { draft = receiptDraftSchema.parse(await analyzer.extract(claim.original, { signal: controller.signal, onProgress: progress })); }
     catch (cause) { error = cause instanceof DomainError ? cause.message : "解析できませんでした。接続・利用枠を確認して再試行するか、手入力で記録できます。"; }
+    finally { clearInterval(watcher); activeJobs.delete(jobId); }
     return this.store.transact(owner, state => {
       const receipt = state.receipts?.find(r => r.id === input.id);
       if (!receipt || receipt.job?.id !== jobId || state.data_reset_revision !== claim.reset)
@@ -75,6 +96,25 @@ export class ReceiptService {
       receipt.job = null; receipt.error = error; receipt.status = error ? "failed" : "draft"; receipt.version++; state.revision++;
       return { discarded: false, receipt: receiptSummary(receipt), revision: state.revision };
     });
+  }
+  async progress(owner: string, id: string) {
+    if (!uuid.safeParse(id).success) throw new DomainError("not_found", "レシートが見つかりません。", 404);
+    const state = await this.store.read(owner), receipt = state.receipts?.find(r => r.id === id);
+    if (!receipt) throw new DomainError("not_found", "レシートが見つかりません。", 404);
+    return { receipt: receiptSummary(receipt), revision: state.revision };
+  }
+  async cancel(owner: string, value: unknown) {
+    const input = parsed(cancelSchema, value);
+    const result = await this.store.transact(owner, state => {
+      const receipt = state.receipts?.find(r => r.id === input.id);
+      if (!receipt) throw new DomainError("not_found", "レシートが見つかりません。", 404);
+      if (receipt.version !== input.receipt_version || receipt.job?.id !== input.job_id)
+        throw new DomainError("version_conflict", "最新の解析状態を取得してください。", 409);
+      receipt.job = null; receipt.status = "draft"; receipt.error = null; receipt.version++; state.revision++;
+      return { receipt: receiptSummary(receipt), revision: state.revision };
+    });
+    activeJobs.get(input.job_id)?.abort();
+    return result;
   }
   /** Deadline of a provider's job; if that provider cannot be configured now, the longest possible deadline. */
   private timeoutOf(provider: ReceiptProvider, current: ReceiptAnalyzer): number {
