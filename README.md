@@ -65,6 +65,11 @@ pnpm exec playwright test
 
 | 資料 | 役割 |
 |---|---|
+| [統合コンセプト（再編案）](docs/refactoring/product-concept.md) | 領域別サブページ × 横断管理、共通データ・操作の原則 | 
+| [機能配置表（再編案）](docs/refactoring/feature-map.md) | 現行16画面と主要機能の新しい所属、回帰シナリオ | 
+| [Issue構造・依存関係](docs/refactoring/issue-structure.md) | 3 Epicの子Issue、依存、設計/採用/マージの判断ゲート | 
+| [リファクタリング計画](docs/refactoring/implementation-plan.md) | R0〜R7のPR分割、互換性・検証・着手手順 |
+| [共通RDB・AI検索基盤の将来設計](docs/refactoring/data-ai-foundation.md) | 正規化RDB、段階移行、Embedding、Life Contextの設計方針 | 
 | [コンセプト](docs/concept.md) | 目的、AIの位置づけ、M0・A0と拡張先、元要求の採否 |
 | [機能要件](docs/requirements.md) | 機能の大枠、守る12条件、段階別の範囲、画面と利用者の受け入れ条件 |
 | [実装要件](docs/implementation-requirements.md) | F01〜F40、N01〜N10、共有契約C01〜C08とA0の受け入れ例。実装とテストの入口 |
