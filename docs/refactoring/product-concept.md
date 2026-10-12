@@ -149,7 +149,13 @@ LifePilotは**生活全体を同じデータ基盤で扱い、生活領域ごと
 6. Domain／Perspective／Lifecycleの区別がコンポーネント・Application・Queryの責務と矛盾しない。型と依存の分離はこの目的に従う。
 7. 本リファクタリングは**現在の主要機能を再配置する作業**。汎用TimeEntry、新規家事・衣服・仕事・学習専用機能、外部カレンダー同期、実モデル・実機評価、DB全面正規化は別件。
 
-## 7. 文書とIssueの責務
+## 7. 当初の全生活領域要件と長期データ/AI基盤の補完
+
+**この設計の3軸・3層をUIに反映しても、当初の9生活領域をすべて実装したことにはならない。** 現在の食事・健康・Task・金銭・在庫の主要機能と、当初要件の家事・衣服・仕事・学習等の未実装/部分実装の差は、[Product Gap Epic #90](https://github.com/CS-Kmkm/lifepilot/issues/90) で別途管理する。各領域の**機能の新設**と #81 の**既存機能の再配置**を混同しない。
+
+将来の全領域・AI利用を想定するL3基盤は、現時点ではPostgreSQL上のJSONB集約状態が中心。正規化RDB・FK・領域間関係・履歴/出所・検索Index・Embeddingの格納/更新/削除/用途制限がすべて完成しているわけではない。[共通RDB/AI基盤の設計案](data-ai-foundation.md) と [Data/AI Foundation Epic #91](https://github.com/CS-Kmkm/lifepilot/issues/91)（#100〜#103）で**長期の構造と段階移行**を検討する。Task/Meal/Finance/Healthの事実・確認済み状態をVector IndexやLLM応答で置き換えず、派生Embeddingは元Recordの版・所有者・削除に追随させる。実DB移行と外部Embedding処理は別の採用判断後に進める。
+
+## 8. 文書とIssueの責務
 
 - **本書**: 製品の根本原則と「なぜこう設計するか」。
 - **[feature-map.md](feature-map.md)**: 現行機能・正本・移動先・横断リンクの対応表。R0で全Command/テストまで完成させる。
