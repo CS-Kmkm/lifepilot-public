@@ -66,6 +66,7 @@ pnpm exec playwright test
 | 資料 | 役割 |
 |---|---|
 | [統合コンセプト（再編案）](docs/refactoring/product-concept.md) | 領域別サブページ × 横断管理、共通データ・操作の原則 | 
+| [R0ソース・要件監査](docs/refactoring/r0-feature-traceability.md) | 現行16画面、133 Command、テスト、既存要件、ADR案への入口 |
 | [機能配置表（再編案）](docs/refactoring/feature-map.md) | 現行16画面と主要機能の新しい所属、回帰シナリオ | 
 | [Issue構造・依存関係](docs/refactoring/issue-structure.md) | 3 Epicの子Issue、依存、設計/採用/マージの判断ゲート | 
 | [リファクタリング計画](docs/refactoring/implementation-plan.md) | R0〜R7のPR分割、互換性・検証・着手手順 |
