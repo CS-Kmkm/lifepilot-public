@@ -4,6 +4,7 @@
 
 製品の最上位設計: [product-concept.md](product-concept.md)  
 現行機能の所在と正本: [feature-map.md](feature-map.md)  
+**全Epicの親子・ブロッカー・着手ゲート: [issue-structure.md](issue-structure.md)**  
 全体進捗: [Epic #81](https://github.com/CS-Kmkm/lifepilot/issues/81)  
 設計PR: [#80](https://github.com/CS-Kmkm/lifepilot/pull/80)  
 起点: `main` (`b93103178b185a92e8efa16f9322dc3a175f40b7`, 2026-10-12 時点)。実装開始時は最新mainとOpen PRを再確認。
