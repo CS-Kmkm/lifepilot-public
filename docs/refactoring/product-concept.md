@@ -158,7 +158,7 @@ LifePilotは**生活全体を同じデータ基盤で扱い、生活領域ごと
 ## 8. 文書とIssueの責務
 
 - **本書**: 製品の根本原則と「なぜこう設計するか」。
-- **[issue-structure.md](issue-structure.md)**: 3つのEpicの親子構造・Hard-blocking依存・着手と採用のゲート。ネイティブGitHub Sub-issue未登録の状況も明記。
+- **[issue-structure.md](issue-structure.md)**: 3つのEpicの親子構造・Hard-blocking依存・着手と採用のゲート。GitHubネイティブSub-issue計20件の登録・検証状況を明記。
 - **[feature-map.md](feature-map.md)**: 現行機能・正本・移動先・横断リンクの対応表。R0で全Command/テストまで完成させる。
 - **[implementation-plan.md](implementation-plan.md)**: 段階間の依存、共通の品質・変更管理。
 - **[Epic #81](https://github.com/CS-Kmkm/lifepilot/issues/81)**: 全体の進捗・完了ゲート・子Issueへの入口。
