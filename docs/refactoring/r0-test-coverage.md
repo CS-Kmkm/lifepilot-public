@@ -1,6 +1,6 @@
 # R0: 既存テストとCommandの直接参照対応表
 
-> `main` = `b93103178b185a92e8efa16f9322dc3a175f40b7` に存在する `tests/**` の62個のTypeScriptテストソース（`tests/**` 54件と `src/**` 8件）を静的に検査する。**この表は各テストファイルのコードにCommand kindの文字列リテラルが登場することだけを示す**。ブラウザーUI経由の間接テスト、モック経路、未実行の分岐、カバレッジ率の保証ではない。R0で対象の回帰試験群に紐付け、R7で必要なE2Eを強化する。
+> `main` = `b93103178b185a92e8efa16f9322dc3a175f40b7` に存在する `tests/**` 54件と `src/**` 8件の計62個のTypeScriptソース（**自動テストファイルは61件、`tests/browser/login.ts` はE2E共通ヘルパー1件**）を静的に検査する。**この表は各テストファイルのコードにCommand kindの文字列リテラルが登場することだけを示す**。ブラウザーUI経由の間接テスト、モック経路、未実行の分岐、カバレッジ率の保証ではない。R0で対象の回帰試験群に紐付け、R7で必要なE2Eを強化する。
 
 | テストファイル | kind直接言及数 | スキーマ上のkindの直接言及 |
 | --- | ---: | --- |
@@ -69,7 +69,7 @@
 
 ## コマンド文字列の直接出現に関する監査結果
 
-- Command定義 `133` kinds、テストソース `62` ファイル（`tests/` 54 + `src/` 8）。
+- Command定義 `133` kinds、検査したTSソース `62` 件（テスト/spec `61` 件、E2Eヘルパー `1` 件）。
 - いずれかのテストソースにliteralとして名前が現れるkind：**126件**。それ以外：**7件**。
 - リテラル参照のないkind：`inbox.archive`、`planning.reject`、`procedure.restore`、`meal.proposal.delete`、`meal.tradeoff.delete`、`exercise.plan.edit`、`exercise.plan.unmatch`。
 - これは**テストが不足している件数とは同義でない**。Browser UI操作・`Health`テストのhelper・動的に選ばれるCommandや、ライブラリ/Schema検証を使う場合がある。必要な分岐カバレッジの測定・改善はR7で別途判断する。
