@@ -1,6 +1,6 @@
 # LifePilot 既存機能の配置表（R0 baseline）
 
-基準: 2026-10-12 \`main\` = \`b93103178b185a92e8efa16f9322dc3a175f40b7\`。本表はソースと画面構成から分かる**現行機能の配置案**であり、全Command網羅を保証する最終監査表ではない。実装前のR0で実際のCommand一覧・API・テスト・現行UIを照合し、漏れを埋めること。[統合コンセプト](product-concept.md)／[実装計画](implementation-plan.md)。
+基準: 2026-10-12 `main` = `b93103178b185a92e8efa16f9322dc3a175f40b7`。本表はソースと画面構成から分かる**現行機能の配置案**であり、全Command網羅を保証する最終監査表ではない。実装前のR0で実際のCommand一覧・API・テスト・現行UIを照合し、漏れを埋めること。[統合コンセプト](product-concept.md)／[実装計画](implementation-plan.md)。
 
 ## 0. 配置の判定ルール（LifePilotの3軸・3層）
 
@@ -36,51 +36,51 @@ UIの3層は、**(L1) Today/Inbox等の共通入口 → (L2) Domainサブペー�
 
 | 現行メニュー | 新しい主な所属 | 想定パス | 正本・注意点 |
 | --- | --- | --- | --- |
-| 今日 \`today\` | 共通Home/Today | \`/today\` | Task、CalendarBlock、食事・在庫・支払などのProjection |
-| 次の一歩 \`assistant\` | 共通Assistant | \`/assistant\` | A0はタスク限定、同意・差分確認・Command適用を保持 |
-| Inbox \`inbox\` | 共通Capture/Inbox | \`/inbox\` | 原文・未整理・整理済み。提案を確定記録にしない |
-| 定期の支払 \`subscriptions\` | 横断：金銭 > 定期支払 | \`/manage/finance/recurring\` | Contract/Subscription、各請求、解約準備Task |
-| 健康・運動 \`health\` | 領域：健康 | \`/domains/health\` | HealthRecord、ExercisePlan/Result |
-| 目標・管理 \`goals\` | 横断：タスク・目標 > 目標 | \`/manage/goals\` | Goal、ManagementPlan、節目・タスク関係 |
-| 手続き \`procedures\` | 横断：タスク・目標 > 手続き | \`/manage/tasks/procedures\` | Procedure、Task前提、提出・確認を分離 |
-| タスク \`tasks\` | 横断：タスク | \`/manage/tasks\` | Task、依存関係。領域属性は任意の拡張 |
-| ルーティン \`routines\` | 横断：タスク > 繰り返し | \`/manage/tasks/routines\` | Routineと当該回のTaskを区別 |
-| 時間の使い方 \`planning\` | 横断：カレンダー・時間 | \`/manage/calendar/planning\` | WeeklyTemplate、DayOverride、CalendarBlock、Task配置 |
-| 振り返り \`reflection\` | 横断：分析・レビュー | \`/insights/review\` | 実績・欠測・未整理を区別。任意の振り返り |
-| 食事 \`meals\` | 領域：食事 | \`/domains/food\` | MealとNutrition、献立／調理など |
-| 在庫・買い物 \`inventory\` | 横断：在庫と食事の領域ビュー | \`/manage/inventory\`、\`/domains/food/stock\` | Product/StockEvent/ShoppingItemは一つ。表示をフィルタ |
-| 支出 \`finance\` | 横断：金銭 | \`/manage/finance\` | Expense/Account/PaymentPlan/Budgetほか |
-| 横断検索 \`search\` | 共通検索 | \`/search\` | 既存SearchDomain一覧を段階的に拡張 |
-| 設定 \`settings\` | 共通設定 | \`/settings\` | 認証、通知、資格情報、出力・復元、Undo等 |
+| 今日 `today` | 共通Home/Today | `/today` | Task、CalendarBlock、食事・在庫・支払などのProjection |
+| 次の一歩 `assistant` | 共通Assistant | `/assistant` | A0はタスク限定、同意・差分確認・Command適用を保持 |
+| Inbox `inbox` | 共通Capture/Inbox | `/inbox` | 原文・未整理・整理済み。提案を確定記録にしない |
+| 定期の支払 `subscriptions` | 横断：金銭 > 定期支払 | `/manage/finance/recurring` | Contract/Subscription、各請求、解約準備Task |
+| 健康・運動 `health` | 領域：健康 | `/domains/health` | HealthRecord、ExercisePlan/Result |
+| 目標・管理 `goals` | 横断：タスク・目標 > 目標 | `/manage/goals` | Goal、ManagementPlan、節目・タスク関係 |
+| 手続き `procedures` | 横断：タスク・目標 > 手続き | `/manage/tasks/procedures` | Procedure、Task前提、提出・確認を分離 |
+| タスク `tasks` | 横断：タスク | `/manage/tasks` | Task、依存関係。領域属性は任意の拡張 |
+| ルーティン `routines` | 横断：タスク > 繰り返し | `/manage/tasks/routines` | Routineと当該回のTaskを区別 |
+| 時間の使い方 `planning` | 横断：カレンダー・時間 | `/manage/calendar/planning` | WeeklyTemplate、DayOverride、CalendarBlock、Task配置 |
+| 振り返り `reflection` | 横断：分析・レビュー | `/insights/review` | 実績・欠測・未整理を区別。任意の振り返り |
+| 食事 `meals` | 領域：食事 | `/domains/food` | MealとNutrition、献立／調理など |
+| 在庫・買い物 `inventory` | 横断：在庫と食事の領域ビュー | `/manage/inventory`、`/domains/food/stock` | Product/StockEvent/ShoppingItemは一つ。表示をフィルタ |
+| 支出 `finance` | 横断：金銭 | `/manage/finance` | Expense/Account/PaymentPlan/Budgetほか |
+| 横断検索 `search` | 共通検索 | `/search` | 既存SearchDomain一覧を段階的に拡張 |
+| 設定 `settings` | 共通設定 | `/settings` | 認証、通知、資格情報、出力・復元、Undo等 |
 
-\`/domains/food\` 等のパスは設計案であり、R0のADRで最終確定する。既存 \`/\` は \`/today\` へ移動するか互換的に表示する。URL変更を機能のデータ形式変更と結び付けない。
+`/domains/food` 等のパスは設計案であり、R0のADRで最終確定する。既存 `/` は `/today` へ移動するか互換的に表示する。URL変更を機能のデータ形式変更と結び付けない。
 
 ## 2. コンポーネント・機能単位での所属
 
 | 既存実装・コンポーネント | 主表示先／サブページ | 横断参照先 | 既存の正本・注意 |
 | --- | --- | --- | --- |
-| \`LifeToday\` | Today、食事概要への導線 | カレンダー・在庫・金銭 | Todayは確認の入口。元データを保存しない |
-| \`MealsPage\` | 食事 > 記録 | Today、カレンダー、検索、分析 | 予定と実績、Mealの取消、支出リンクと在庫消費 |
-| \`MealCandidates\` | 食事 > 献立・調理 | カレンダー、買い物・在庫 | 定番・需要・提案と確定を分離 |
-| \`LunchPlanning\` | 食事 > 昼食計画 | カレンダーの勤務形態参照 | 勤務形態だけで食事需要を確定しない |
-| \`NutritionReview\` | 食事 > 栄養・分析 | 横断分析（要約のみ） | 欠測と記録済みの区別 |
-| \`CookingInventory\` | 食事 > 調理・作り置き | 全在庫・履歴、検索 | 原材料消費と出来上がりを二重計上しない |
-| \`InventoryPage\`／\`ProductLifecycle\` | 全在庫 > 一覧・履歴 | 食事 > 食材、Today | 食品・日用品の同じProductを共有。残量訂正・購入取消 |
+| `LifeToday` | Today、食事概要への導線 | カレンダー・在庫・金銭 | Todayは確認の入口。元データを保存しない |
+| `MealsPage` | 食事 > 記録 | Today、カレンダー、検索、分析 | 予定と実績、Mealの取消、支出リンクと在庫消費 |
+| `MealCandidates` | 食事 > 献立・調理 | カレンダー、買い物・在庫 | 定番・需要・提案と確定を分離 |
+| `LunchPlanning` | 食事 > 昼食計画 | カレンダーの勤務形態参照 | 勤務形態だけで食事需要を確定しない |
+| `NutritionReview` | 食事 > 栄養・分析 | 横断分析（要約のみ） | 欠測と記録済みの区別 |
+| `CookingInventory` | 食事 > 調理・作り置き | 全在庫・履歴、検索 | 原材料消費と出来上がりを二重計上しない |
+| `InventoryPage`／`ProductLifecycle` | 全在庫 > 一覧・履歴 | 食事 > 食材、Today | 食品・日用品の同じProductを共有。残量訂正・購入取消 |
 | Shopping / Purchase関連フォーム | 食事 > 買い物、全在庫 > 補充 | 金銭、Today、カレンダー | 買う予定は入庫・支出実績にしない |
-| \`ReceiptCapture\`／\`ReceiptInventory\`／\`ReceiptMappings\` | 金銭 > 取込、在庫反映の確認 | 在庫、検索 | OCR候補・品目対応・確認済み登録・原本、操作中断 |
-| \`CsvFinance\` | 金銭 > 取込／出力 | 取引 | プレビュー・重複回避・CSV安全対策 |
-| \`FinancePage\`／\`FinanceTransactions\` | 金銭 > 取引・概要・口座・予算 | 食事、全体分析、検索 | 収支・返金・振替・口座・予算、未確認と実績 |
-| \`PaymentPlans\` | 金銭 > 支払予定 | カレンダー（期限）・Today | 部分充当・手動精算を維持 |
-| \`SubscriptionsPage\`／\`SubscriptionTodayNotice\` | 金銭 > 定期支払／Today | タスク・カレンダー・検索 | 契約・請求・解約準備は別状態 |
-| \`HealthPage\` | 健康 > 睡眠／運動／計測 | カレンダー、分析 | 記録・運動予定・実績・本人確認を維持 |
-| \`GoalsPage\`／\`GoalsForms\`／\`ManagementForm\` | 目標・管理 | タスク・Today・分析 | 増減維持保護と管理状態 |
-| \`DependenciesPanel\`／\`ProceduresPage\` | タスク > 前提／手続き | Today・カレンダー・検索 | DAG、期限、提出と相手確認を維持 |
-| Task / Routine / Planning forms in \`LifePilotApp\` | タスク > 一覧・繰り返し、カレンダー > 配置 | Today・各領域 | Task/Routine/CalendarBlock等は別概念 |
-| \`WorkdaySettings\` | カレンダー > 勤務条件 | 食事の昼食計画、Task配置 | WorkScheduleを共通に参照 |
-| \`CrossDomainSearch\` | 検索 | 全ての対象領域 | \`contracts/review.ts\` の登録を型付きadapter化 |
-| \`CrossDomainReview\` | 分析 > 週月レビュー | 各領域へのリンク | 0～3件の変更は元のCommandで確認 |
-| \`AssistantPage\` | 共通Assistant | Task・Routine・Today | A0以外の自動更新を増やさない |
-| \`NotificationSettings\`・認証・輸出／復元 | 共通設定 | Today通知 | 秘密値の除外と復元後の通知停止 |
+| `ReceiptCapture`／`ReceiptInventory`／`ReceiptMappings` | 金銭 > 取込、在庫反映の確認 | 在庫、検索 | OCR候補・品目対応・確認済み登録・原本、操作中断 |
+| `CsvFinance` | 金銭 > 取込／出力 | 取引 | プレビュー・重複回避・CSV安全対策 |
+| `FinancePage`／`FinanceTransactions` | 金銭 > 取引・概要・口座・予算 | 食事、全体分析、検索 | 収支・返金・振替・口座・予算、未確認と実績 |
+| `PaymentPlans` | 金銭 > 支払予定 | カレンダー（期限）・Today | 部分充当・手動精算を維持 |
+| `SubscriptionsPage`／`SubscriptionTodayNotice` | 金銭 > 定期支払／Today | タスク・カレンダー・検索 | 契約・請求・解約準備は別状態 |
+| `HealthPage` | 健康 > 睡眠／運動／計測 | カレンダー、分析 | 記録・運動予定・実績・本人確認を維持 |
+| `GoalsPage`／`GoalsForms`／`ManagementForm` | 目標・管理 | タスク・Today・分析 | 増減維持保護と管理状態 |
+| `DependenciesPanel`／`ProceduresPage` | タスク > 前提／手続き | Today・カレンダー・検索 | DAG、期限、提出と相手確認を維持 |
+| Task / Routine / Planning forms in `LifePilotApp` | タスク > 一覧・繰り返し、カレンダー > 配置 | Today・各領域 | Task/Routine/CalendarBlock等は別概念 |
+| `WorkdaySettings` | カレンダー > 勤務条件 | 食事の昼食計画、Task配置 | WorkScheduleを共通に参照 |
+| `CrossDomainSearch` | 検索 | 全ての対象領域 | `contracts/review.ts` の登録を型付きadapter化 |
+| `CrossDomainReview` | 分析 > 週月レビュー | 各領域へのリンク | 0～3件の変更は元のCommandで確認 |
+| `AssistantPage` | 共通Assistant | Task・Routine・Today | A0以外の自動更新を増やさない |
+| `NotificationSettings`・認証・輸出／復元 | 共通設定 | Today通知 | 秘密値の除外と復元後の通知停止 |
 
 ## 3. 正本・Projection・操作の所有関係
 
@@ -109,7 +109,7 @@ UIの3層は、**(L1) Today/Inbox等の共通入口 → (L2) Domainサブペー�
 
 | ID | 最小シナリオ | 否定すべき誤動作 |
 | --- | --- | --- |
-| F-01 | \`/\` と深いURLでToday・領域ページを開き、更新後も復元 | URLが無効、画面選択が消える |
+| F-01 | `/` と深いURLでToday・領域ページを開き、更新後も復元 | URLが無効、画面選択が消える |
 | F-02 | 食事の予定→実績→取消、在庫と支出リンクを確認 | 二重消費・二重支出・孤立参照 |
 | F-03 | 献立と調理→作り置き→摂取 | 原材料を再消費、出来上がり数量がずれる |
 | F-04 | 買い物→購入→レシート訂正→金銭と在庫確認 | 未確認候補で即入庫・二重計上 |
