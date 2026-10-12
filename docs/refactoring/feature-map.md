@@ -1,6 +1,6 @@
 # LifePilot 既存機能の配置表（R0 baseline）
 
-基準: 2026-10-12 `main` = `b93103178b185a92e8efa16f9322dc3a175f40b7`。本表はソースと画面構成から分かる**現行機能の配置案**であり、全Command網羅を保証する最終監査表ではない。実装前のR0で実際のCommand一覧・API・テスト・現行UIを照合し、漏れを埋めること。[統合コンセプト](product-concept.md)／[実装計画](implementation-plan.md)。
+基準: 2026-10-12 `main` = `b93103178b185a92e8efa16f9322dc3a175f40b7`。本表はソースと画面構成から分かる**現行機能の配置案**であり、全Command網羅を保証する最終監査表ではない。実装前のR0で実際のCommand一覧・API・テスト・現行UIを照合し、漏れを埋めること。[統合コンセプト](product-concept.md)／[実装計画](implementation-plan.md)。 **完全なCommand/テスト単位の棚卸しと未決ADRは [R0 Issue #82](https://github.com/CS-Kmkm/lifepilot/issues/82) が担当**。
 
 ## 0. 配置の判定ルール（LifePilotの3軸・3層）
 
