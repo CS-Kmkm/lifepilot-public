@@ -1,6 +1,6 @@
 # R0: 既存テストとCommandの直接参照対応表
 
-> `main` = `b93103178b185a92e8efa16f9322dc3a175f40b7` に存在する `tests/**` の54個のTypeScriptテストソースを静的に検査する。**この表は各テストファイルのコードにCommand kindの文字列リテラルが登場することだけを示す**。ブラウザーUI経由の間接テスト、モック経路、未実行の分岐、カバレッジ率の保証ではない。R0で対象の回帰試験群に紐付け、R7で必要なE2Eを強化する。
+> `main` = `b93103178b185a92e8efa16f9322dc3a175f40b7` に存在する `tests/**` の62個のTypeScriptテストソース（`tests/**` 54件と `src/**` 8件）を静的に検査する。**この表は各テストファイルのコードにCommand kindの文字列リテラルが登場することだけを示す**。ブラウザーUI経由の間接テスト、モック経路、未実行の分岐、カバレッジ率の保証ではない。R0で対象の回帰試験群に紐付け、R7で必要なE2Eを強化する。
 
 | テストファイル | kind直接言及数 | スキーマ上のkindの直接言及 |
 | --- | ---: | --- |
@@ -58,3 +58,18 @@
 | [tests/siwc-routes.test.ts](../../tests/siwc-routes.test.ts) | 2 | `assistant.apply`, `assistant.consent` |
 | [tests/siwc.test.ts](../../tests/siwc.test.ts) | 2 | `assistant.consent`, `data.clear` |
 | [tests/subscriptions.test.ts](../../tests/subscriptions.test.ts) | 15 | `action.undo`, `data.clear`, `payment.match`, `payment.plan.reopen`, `payment.plan.save`, `subscription.bill.cancel`, `subscription.bill.confirm`, `subscription.bill.next`, `subscription.delete`, `subscription.prepare`, `subscription.save`, `task.complete`, `task.delete`, `task.purge`, `transaction.save` |
+| [src/modules/application/application.test.ts](../../src/modules/application/application.test.ts) | 26 | `action.undo`, `capture.add`, `credential.create`, `credential.revoke`, `data.clear`, `inbox.delete`, `inbox.edit`, `inbox.organize`, `inbox.purge`, `inbox.restore`, `inbox.unlink`, `planning.apply`, `planning.propose`, `planning.settings`, `reflection.add`, `routine.add`, `routine.toggle`, `settings.update`, `task.add`, `task.complete`, `task.delete`, `task.edit`, `task.postpone`, `task.purge`, `task.restore`, `task.skip` |
+| [src/modules/application/health.test.ts](../../src/modules/application/health.test.ts) | 17 | `data.clear`, `exercise.plan.add`, `exercise.plan.delete`, `exercise.plan.execute`, `exercise.plan.match`, `exercise.plan.postpone`, `exercise.plan.reopen`, `exercise.plan.shorten`, `exercise.plan.skip`, `exercise.result.add`, `exercise.result.delete`, `exercise.result.edit`, `health.record.add`, `health.record.delete`, `health.record.edit`, `health.settings`, `task.add` |
+| [src/modules/application/workdays.test.ts](../../src/modules/application/workdays.test.ts) | 14 | `action.undo`, `data.clear`, `meal.confirm`, `meal.delete`, `meal.save`, `planning.apply`, `planning.propose`, `planning.settings`, `task.add`, `task.delete`, `task.edit`, `task.purge`, `workday.lunch.plan`, `workday.settings` |
+| [src/modules/rules/rules.test.ts](../../src/modules/rules/rules.test.ts) | 0 | —（UI経由等の可能性あり） |
+| [src/modules/rules/workdays.test.ts](../../src/modules/rules/workdays.test.ts) | 0 | —（UI経由等の可能性あり） |
+| [src/platform/auth/session.test.ts](../../src/platform/auth/session.test.ts) | 0 | —（UI経由等の可能性あり） |
+| [src/platform/database/store.test.ts](../../src/platform/database/store.test.ts) | 0 | —（UI経由等の可能性あり） |
+| [src/platform/notifications.test.ts](../../src/platform/notifications.test.ts) | 0 | —（UI経由等の可能性あり） |
+
+## コマンド文字列の直接出現に関する監査結果
+
+- Command定義 `133` kinds、テストソース `62` ファイル（`tests/` 54 + `src/` 8）。
+- いずれかのテストソースにliteralとして名前が現れるkind：**126件**。それ以外：**7件**。
+- リテラル参照のないkind：`inbox.archive`、`planning.reject`、`procedure.restore`、`meal.proposal.delete`、`meal.tradeoff.delete`、`exercise.plan.edit`、`exercise.plan.unmatch`。
+- これは**テストが不足している件数とは同義でない**。Browser UI操作・`Health`テストのhelper・動的に選ばれるCommandや、ライブラリ/Schema検証を使う場合がある。必要な分岐カバレッジの測定・改善はR7で別途判断する。
