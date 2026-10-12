@@ -24,9 +24,9 @@ export function validateHealth(health: Health | undefined) {
   if (!healthSchema.safeParse(health).success) throw new DomainError("invalid_backup", "健康・運動の形式が不正です");
   const ids = [...health.records, ...health.plans, ...health.results].map(r => r.id);
   if (new Set(ids).size !== ids.length) throw new DomainError("invalid_backup", "健康・運動のIDが重複しています");
-  const matched = new Set<string>();
+  const matched = new Set<string>(), results = new Map(health.results.map(r => [r.id, r]));
   for (const plan of health.plans) if (plan.result_id) {
-    const result = health.results.find(r => r.id === plan.result_id);
+    const result = results.get(plan.result_id);
     if (!result?.confirmed || matched.has(plan.result_id) || plan.state === "skipped") throw new DomainError("invalid_backup", "運動実績の照合が不正です");
     matched.add(plan.result_id);
   }

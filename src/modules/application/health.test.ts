@@ -5,7 +5,7 @@ import { emptyHealth, healthSummary } from "../../contracts/health";
 import type { StateStore, StateTransaction } from "../../contracts/ports";
 import { ApplicationService, validateCommand } from ".";
 import { digest, validateExport } from "./lifecycle";
-import { applyHealth } from "./health";
+import { applyHealth, validateHealth } from "./health";
 
 class MemoryStore implements StateStore {
   state = emptyState();
@@ -122,6 +122,19 @@ describe("health portable lifecycle", () => {
     backup.state.health!.records[0].id = randomUUID();
     backup.state.health!.plans.push({ id: randomUUID(), version: 1, date, title: "運動", minutes: null, state: "planned", result_id: randomUUID() });
     backup.manifest.sha256 = digest(backup.state); expect(() => validateExport(backup)).toThrow("照合");
+  });
+  it("rejects duplicate result IDs before lookup and preserves confirmed-link validation", () => {
+    const health = emptyHealth(), result = { id: randomUUID(), version: 1, date, title: "運動", minutes: 20, source: "本人入力", confirmed: true };
+    health.results.push(result);
+    health.plans.push({ id: randomUUID(), version: 1, date, title: "予定", minutes: 20, state: "planned", result_id: result.id });
+    expect(() => validateHealth(health)).not.toThrow();
+    health.results.push({ ...result, confirmed: false });
+    expect(() => validateHealth(health)).toThrow("重複");
+    health.results.pop(); result.confirmed = false;
+    expect(() => validateHealth(health)).toThrow("照合");
+    result.confirmed = true;
+    health.plans.push({ ...health.plans[0], id: randomUUID() });
+    expect(() => validateHealth(health)).toThrow("照合");
   });
   it("clears health records, plans, results and owner sleep target", async () => {
     const { store, service } = fixture();
