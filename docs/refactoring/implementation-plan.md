@@ -2,6 +2,18 @@
 
 状態: 2026-10-12 設計・Issue起票用。基準main: \`b93103178b185a92e8efa16f9322dc3a175f40b7\`。実装着手時は最新mainとの差分と進行中PRを再確認する。目的は [統合コンセプト](product-concept.md)、詳細な現行→目標の対応は [機能配置表](feature-map.md) を正とする。
 
+## 対応するGitHub Issue（2026-10-12起票）
+
+- [Epic #81](https://github.com/CS-Kmkm/lifepilot/issues/81): 全体進捗・ゲート・最終受入れ
+- [R0 #82](https://github.com/CS-Kmkm/lifepilot/issues/82): 監査・設計確定
+- [R1 #83](https://github.com/CS-Kmkm/lifepilot/issues/83): Shell・URL
+- [R2 #84](https://github.com/CS-Kmkm/lifepilot/issues/84): 食事・健康
+- [R3 #85](https://github.com/CS-Kmkm/lifepilot/issues/85): 金銭・タスク・在庫
+- [R4 #86](https://github.com/CS-Kmkm/lifepilot/issues/86): Calendar/Time
+- [R5 #87](https://github.com/CS-Kmkm/lifepilot/issues/87): Today・検索・分析
+- [R6 #88](https://github.com/CS-Kmkm/lifepilot/issues/88): Application・Contracts
+- [R7 #89](https://github.com/CS-Kmkm/lifepilot/issues/89): UX・全回帰
+
 ## 0. 全担当に共通の作業契約
 
 **優先順位は (1)既存の意味・安全性とデータ互換性 (2)利用導線の改善 (3)コード責務分離 (4)見た目の統一。** 整理を理由に実績・履歴を破壊しない。
