@@ -6,7 +6,7 @@
 現行機能の所在と正本: [feature-map.md](feature-map.md)  
 全体進捗: [Epic #81](https://github.com/CS-Kmkm/lifepilot/issues/81)  
 設計PR: [#80](https://github.com/CS-Kmkm/lifepilot/pull/80)  
-起点: \`main\` (\`b93103178b185a92e8efa16f9322dc3a175f40b7\`, 2026-10-12 時点)。実装開始時は最新mainとOpen PRを再確認。
+起点: `main` (`b93103178b185a92e8efa16f9322dc3a175f40b7`, 2026-10-12 時点)。実装開始時は最新mainとOpen PRを再確認。
 
 ## 1. 前提となる3軸・3層
 
@@ -36,10 +36,10 @@
 
 - 業務データの正本を複製しない。領域別ページと横断ビューは同一IDを参照し、更新は既存のTyped Command／Cross-domain Use Caseを経由させる。
 - Task ≠ Schedule ≠ ActivityLog、予定 ≠ 実績、支払予定 ≠ 取引実績、契約 ≠ 請求、不明 ≠ 0、観測 ≠ 確定。無い実績を見積りや完了日時から補わない。
-- \`src/contracts\`、\`src/modules/application\`、\`src/platform\` を変更するときは \`schema_version\`、冪等性、version、Undo、履歴、削除・復元・JSON出力・レシート原本・秘密除外への影響を評価。
-- 最初は \`lifepilot_state\` JSONBと既存APIを維持。DB全面正規化、汎用Event Sourcing、汎用TimeEntry、全領域AI等は別の採用判断とする。
+- `src/contracts`、`src/modules/application`、`src/platform` を変更するときは `schema_version`、冪等性、version、Undo、履歴、削除・復元・JSON出力・レシート原本・秘密除外への影響を評価。
+- 最初は `lifepilot_state` JSONBと既存APIを維持。DB全面正規化、汎用Event Sourcing、汎用TimeEntry、全領域AI等は別の採用判断とする。
 - すべてのUIに共通のフラットメニューを復活させず、Home／領域別／横断の構造にする。未実装の専門領域は表示しない。
-- 現行機能を削除せず、旧から新への移動先を \`feature-map.md\` に残す。URL変更時は直リンク・戻る／進む・再読込と検索結果のリンクを回帰。
+- 現行機能を削除せず、旧から新への移動先を `feature-map.md` に残す。URL変更時は直リンク・戻る／進む・再読込と検索結果のリンクを回帰。
 - 外部サービスの有効化・課金・実データ送信・本番DB変更・保留Issue #2/#75 の再開は禁止。CIの合成回帰検証と未実施の実機受入れは区別する。
 
 ## 4. 変更PRの契約
@@ -55,11 +55,11 @@
 5. 変更前後の同一ユーザーフローでの回帰テスト、品質ゲート結果、skipsの理由
 6. 未実装・未検証・保留事項と参照先
 
-品質ゲート: \`pnpm typecheck\`、\`pnpm lint\`、\`pnpm test\`、\`pnpm build\`、関係するPlaywright。既存のCIにある実PostgreSQL・Windowsバックアップ復旧・Quality gateを弱めない。テスト失敗をskip・期待値の無条件修正によって隠さない。
+品質ゲート: `pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build`、関係するPlaywright。既存のCIにある実PostgreSQL・Windowsバックアップ復旧・Quality gateを弱めない。テスト失敗をskip・期待値の無条件修正によって隠さない。
 
 ## 5. AI実装エージェントへの最小共通指示
 
-> 最新のmainと現在のPRを確認。まず \`docs/refactoring/product-concept.md\` の**3軸・3層・管理ループ**を読み、次に担当する **Issue #NN** の全文を読む。具体的なスコープ・実装順・完了条件は**そのIssue本文だけを正**とする。ほかの段階の作業を前倒ししない。既存機能・正本・業務契約・データ互換を保ち、変更前後の利用シナリオをテストする。専用ブランチ／独立PRにまとめ、レビュー待ちで止める。合意のないmainマージ・外部接続・デプロイ・延期Issueの再開はしない。実装内容・テスト・未検証範囲をPRとIssueへ報告する。
+> 最新のmainと現在のPRを確認。まず `docs/refactoring/product-concept.md` の**3軸・3層・管理ループ**を読み、次に担当する **Issue #NN** の全文を読む。具体的なスコープ・実装順・完了条件は**そのIssue本文だけを正**とする。ほかの段階の作業を前倒ししない。既存機能・正本・業務契約・データ互換を保ち、変更前後の利用シナリオをテストする。専用ブランチ／独立PRにまとめ、レビュー待ちで止める。合意のないmainマージ・外部接続・デプロイ・延期Issueの再開はしない。実装内容・テスト・未検証範囲をPRとIssueへ報告する。
 
 ## 6. 最終の判定
 
