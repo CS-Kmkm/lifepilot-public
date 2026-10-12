@@ -43,3 +43,18 @@
 | [tests/meal-expense.test.ts](../../tests/meal-expense.test.ts) | 13 | `expense.delete`, `expense.pay`, `expense.save`, `meal.confirm`, `meal.delete`, `meal.revert`, `meal.save`, `payment.record`, `payment.unmatch`, `product.save`, `shopping.add`, `shopping.purchase`, `shopping.revert` |
 | [tests/morning-job-route.test.ts](../../tests/morning-job-route.test.ts) | 0 | —（UI経由等の可能性あり） |
 | [tests/notification-webhook.test.ts](../../tests/notification-webhook.test.ts) | 0 | —（UI経由等の可能性あり） |
+| [tests/nutrition.test.ts](../../tests/nutrition.test.ts) | 5 | `data.clear`, `meal.delete`, `meal.revert`, `meal.save`, `nutrition.targets.save` |
+| [tests/payments.test.ts](../../tests/payments.test.ts) | 20 | `account.delete`, `account.save`, `data.clear`, `expense.pay`, `meal.confirm`, `meal.delete`, `meal.revert`, `meal.save`, `payment.match`, `payment.plan.cancel`, `payment.plan.delete`, `payment.plan.reopen`, `payment.plan.save`, `payment.plan.settle`, `payment.record`, `payment.unmatch`, `transaction.cancel`, `transaction.confirm`, `transaction.delete`, `transaction.save` |
+| [tests/postgres.integration.test.ts](../../tests/postgres.integration.test.ts) | 2 | `capture.add`, `credential.create` |
+| [tests/product-lifecycle.test.ts](../../tests/product-lifecycle.test.ts) | 12 | `cooking.delete`, `cooking.save`, `meal.confirm`, `meal.delete`, `meal.save`, `product.discard`, `product.purge`, `product.resume`, `product.retire`, `product.save`, `shopping.add`, `shopping.purchase` |
+| [tests/receipt-accounting.test.ts](../../tests/receipt-accounting.test.ts) | 7 | `product.discard`, `product.save`, `receipt.confirm`, `shopping.add`, `shopping.delete`, `shopping.purchase`, `shopping.revert` |
+| [tests/receipt-codex.test.ts](../../tests/receipt-codex.test.ts) | 0 | —（UI経由等の可能性あり） |
+| [tests/receipt-evaluation.test.ts](../../tests/receipt-evaluation.test.ts) | 0 | —（UI経由等の可能性あり） |
+| [tests/receipt-extraction.test.ts](../../tests/receipt-extraction.test.ts) | 0 | —（UI経由等の可能性あり） |
+| [tests/receipt-inventory.test.ts](../../tests/receipt-inventory.test.ts) | 5 | `data.clear`, `product.save`, `receipt.confirm`, `receipt.mapping.delete`, `receipt.mapping.edit` |
+| [tests/receipt-jobs.test.ts](../../tests/receipt-jobs.test.ts) | 0 | —（UI経由等の可能性あり） |
+| [tests/receipt-many-items.test.ts](../../tests/receipt-many-items.test.ts) | 0 | —（UI経由等の可能性あり） |
+| [tests/receipts.test.ts](../../tests/receipts.test.ts) | 7 | `data.clear`, `product.save`, `receipt.confirm`, `receipt.delete`, `receipt.edit`, `shopping.add`, `shopping.revert` |
+| [tests/siwc-routes.test.ts](../../tests/siwc-routes.test.ts) | 2 | `assistant.apply`, `assistant.consent` |
+| [tests/siwc.test.ts](../../tests/siwc.test.ts) | 2 | `assistant.consent`, `data.clear` |
+| [tests/subscriptions.test.ts](../../tests/subscriptions.test.ts) | 15 | `action.undo`, `data.clear`, `payment.match`, `payment.plan.reopen`, `payment.plan.save`, `subscription.bill.cancel`, `subscription.bill.confirm`, `subscription.bill.next`, `subscription.delete`, `subscription.prepare`, `subscription.save`, `task.complete`, `task.delete`, `task.purge`, `transaction.save` |
