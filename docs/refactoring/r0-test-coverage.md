@@ -17,3 +17,16 @@
 | [tests/browser/health.spec.ts](../../tests/browser/health.spec.ts) | 0 | —（UI経由等の可能性あり） |
 | [tests/browser/lifestyle.spec.ts](../../tests/browser/lifestyle.spec.ts) | 0 | —（UI経由等の可能性あり） |
 | [tests/browser/login.ts](../../tests/browser/login.ts) | 0 | —（UI経由等の可能性あり） |
+| [tests/browser/meal-candidates.spec.ts](../../tests/browser/meal-candidates.spec.ts) | 5 | `data.clear`, `meal.confirm`, `meal.replenishment.save`, `product.save`, `shopping.add` |
+| [tests/browser/meal-expense.spec.ts](../../tests/browser/meal-expense.spec.ts) | 9 | `expense.save`, `meal.confirm`, `meal.save`, `payment.match`, `payment.plan.cancel`, `payment.plan.reopen`, `payment.unmatch`, `product.save`, `transaction.save` |
+| [tests/browser/notifications.spec.ts](../../tests/browser/notifications.spec.ts) | 2 | `assistant.request`, `settings.update` |
+| [tests/browser/nutrition.spec.ts](../../tests/browser/nutrition.spec.ts) | 0 | —（UI経由等の可能性あり） |
+| [tests/browser/payments.spec.ts](../../tests/browser/payments.spec.ts) | 10 | `account.save`, `payment.match`, `payment.plan.save`, `payment.record`, `payment.unmatch`, `product.save`, `shopping.add`, `shopping.purchase`, `transaction.delete`, `transaction.save` |
+| [tests/browser/product-lifecycle.spec.ts](../../tests/browser/product-lifecycle.spec.ts) | 5 | `cooking.save`, `data.clear`, `meal.save`, `product.save`, `shopping.add` |
+| [tests/browser/receipt-improvements.spec.ts](../../tests/browser/receipt-improvements.spec.ts) | 3 | `data.clear`, `product.save`, `receipt.edit` |
+| [tests/browser/receipts.spec.ts](../../tests/browser/receipts.spec.ts) | 1 | `data.clear` |
+| [tests/browser/search-residuals.spec.ts](../../tests/browser/search-residuals.spec.ts) | 3 | `cooking.save`, `procedure.add`, `product.save` |
+| [tests/browser/shortfall-settlement.spec.ts](../../tests/browser/shortfall-settlement.spec.ts) | 3 | `payment.match`, `payment.plan.save`, `transaction.save` |
+| [tests/browser/subscriptions.spec.ts](../../tests/browser/subscriptions.spec.ts) | 2 | `subscription.save`, `task.complete` |
+| [tests/browser/workdays.spec.ts](../../tests/browser/workdays.spec.ts) | 3 | `data.clear`, `task.add`, `task.edit` |
+| [tests/browser/workflow.spec.ts](../../tests/browser/workflow.spec.ts) | 5 | `capture.add`, `credential.create`, `credential.revoke`, `inbox.delete`, `inbox.purge` |
