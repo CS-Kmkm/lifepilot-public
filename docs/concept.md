@@ -16,6 +16,8 @@ LifePilotは、**生活領域ごとの専門的なサブページ**と、**生�
 
 アプリの中核は単なる情報の記録ではなく、**各領域の状態を時間・金銭・資源・目標・予定などの制約に結び付け、実行可能な生活計画と次の行動を支援すること**にある。入力と確認の負担を最小化し、AI/OCR等は確認可能な補助経路とする。安全・費用・休息・余暇などの優先は本人が選ぶ。
 
+**当初の生活領域別機能不足**は [Product Gap Epic #90](https://github.com/CS-Kmkm/lifepilot/issues/90) で個別の追加開発として追跡し、現在の「再編だけ」の完了と区別する。**将来のRDBとAI/Embedding基盤**は [共通データ/AI設計案](refactoring/data-ai-foundation.md) と [Data/AI Foundation Epic #91](https://github.com/CS-Kmkm/lifepilot/issues/91) に分離する。
+
 **詳細な設計の正本**: [製品コンセプト・根本設計方針](refactoring/product-concept.md)。  
 **既存機能の移動先**: [機能配置表](refactoring/feature-map.md)。  
 **開発管理**: [Epic #81](https://github.com/CS-Kmkm/lifepilot/issues/81) と各段階の Issue #82〜#89（**個別の実装指示は各Issueを正とする**）。共通の依存・品質・移行規則は [実装計画](refactoring/implementation-plan.md)。
