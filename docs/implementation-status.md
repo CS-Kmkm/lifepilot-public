@@ -14,7 +14,7 @@ PCの常時起動を必要としないVercel向けのSign in with ChatGPT経路�
 
 Git履歴では、定期の支払はPR #59、レシートOCRはPR #60、レシートの性能改善はPR #61、配備ゲートの確認手順はPR #64、Windows暗号化バックアップはPR #65でmainへ統合済み。OCRはCodexとローカルモデルで合成画像の接続確認済みだが、実レシート精度とiPhoneは未検証。Windowsバックアップは初回の実DB読取りバックアップと、ローカル隔離DBへの復元・画像原本の一致確認が記録されている。バックアップの定期実行の継続性、別媒体への保管、ホスト側の保持・復旧条件まで完了したとは扱わない。詳細は[レシート読取り](receipt-ocr.md)と[Windowsバックアップ](windows-backup.md)。
 
-GitHubのmain必須チェックと失敗時のマージ拒否は確認済み。VercelのDeployment Checksはユーザーによる設定報告があるが、同じコミットのQuality gateがPendingの間に本番URLへの割り当てが保留される動作は未確認。確認手順は[CIの検証](ci-quality-gates.md)と[配備手順](deployment.md)。これらは過去の記録であり、今回、サービス設定・実データ・バックアップへのアクセスは行っていない。
+GitHubのmain必須チェックと失敗時のマージ拒否は確認済み。ただし2026-10-13から、Actionsの支払い制限により必須チェックを一時的に外している（[CIの検証](ci-quality-gates.md)）。VercelのDeployment Checksはユーザーによる設定報告があるが、同じコミットのQuality gateがPendingの間に本番URLへの割り当てが保留される動作は未確認。確認手順は[CIの検証](ci-quality-gates.md)と[配備手順](deployment.md)。これらは過去の記録であり、今回、サービス設定・実データ・バックアップへのアクセスは行っていない。
 
 ## 残る検証・次の優先課題
 
