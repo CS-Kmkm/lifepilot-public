@@ -1,0 +1,78 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { EmbeddedLp2Store } from "@/lp2/store";
+import { Lp2Service } from "@/lp2/service";
+import { createSession } from "@/platform/auth/session";
+
+const context = vi.hoisted(() => ({ cookie: undefined as string | undefined, runtime: undefined as unknown }));
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => context.cookie ? { value: context.cookie } : undefined }) }));
+vi.mock('@/lp2/runtime', () => ({ getLp2Runtime: async () => context.runtime }));
+import { POST } from "@/app/api/lp2/commands/route";
+import { GET as summary } from "@/app/api/lp2/summary/route";
+import { GET as exportRoute } from "@/app/api/lp2/export/route";
+import { POST as restoreRoute } from "@/app/api/lp2/restore/route";
+import { GET as purchaseRoute } from "@/app/api/lp2/purchases/route";
+import { GET as operationRoute } from "@/app/api/lp2/operations/route";
+
+const store = new EmbeddedLp2Store();
+const owner = 'lifepilot-owner';
+const config = { password: 'synthetic-local', secret: 'synthetic-lp2-session-'.repeat(3), localDevelopment: true };
+function request(path: string, body: unknown, origin = 'http://localhost:3000') {
+  return new Request(`http://localhost:3000/api/lp2/${path}`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+}
+beforeEach(async () => {
+  vi.stubEnv('LIFEPILOT_PASSWORD', config.password);
+  vi.stubEnv('LIFEPILOT_SESSION_SECRET', config.secret);
+  context.cookie = createSession(config);
+  await store.initialize();
+  context.runtime = { store, service: new Lp2Service(store) };
+});
+afterAll(async () => { vi.unstubAllEnvs(); await store.close(); });
+describe('LP2 authenticated route to normalized database', () => {
+  it('refuses missing auth, foreign origin and forged owner before persistence', async () => {
+    context.cookie = undefined;
+    expect((await POST(request('commands', {kind:'purchase.create',payload:{}}))).status).toBe(401);
+    context.cookie = createSession(config);
+    expect((await POST(request('commands', {}, 'https://foreign.example'))).status).toBe(403);
+    expect((await POST(request('commands', {kind:'purchase.create',payload:{},owner:'other'}))).status).toBe(422);
+    expect((await POST(request('commands',{kind:'purchase.create',payload:{operation_key:randomUUID(),title:'invalid\u0000title',purchased_on:null,lines:[{name:'合成',unit:'個',product_kind:'material',quantity:null,amount:0,domains:[]}]}}))).status).toBe(422);
+    expect((await store.query(owner, 'SELECT id FROM lp2.purchases WHERE owner_id=$1',[owner])).rows).toHaveLength(0);
+  });
+  it('creates and replays mixed purchase through HTTP then exports; rejects nonempty restore', async () => {
+    const payload = { operation_key: randomUUID(), title:'合成購入', purchased_on:'2026-10-14', lines:[
+      { name:'合成食材',unit:'個',product_kind:'material',quantity:1,amount:800,domains:['food'] },
+      { name:'合成洗剤',unit:'本',product_kind:'material',quantity:1,amount:200,domains:['household'] },
+    ] };
+    const first = await POST(request('commands',{kind:'purchase.create',payload}));
+    expect(first.status).toBe(200);
+    const result = await first.json();
+    const details=await (await purchaseRoute(new Request(`http://localhost:3000/api/lp2/purchases?id=${result.purchase_id}`))).json();
+    expect(details.purchase.purchased_on).toBe('2026-10-14');
+    expect(JSON.stringify(details)).not.toContain('"owner_id"');
+    expect(await (await operationRoute(new Request(`http://localhost:3000/api/lp2/operations?key=${payload.operation_key}`))).json()).toEqual(result);
+    expect(await (await POST(request('commands',{kind:'purchase.create',payload}))).json()).toEqual(result);
+    const aggregate = await summary(new Request('http://localhost:3000/api/lp2/summary'));
+    expect(aggregate.status).toBe(200);
+    const bundle = await (await exportRoute(new Request('http://localhost:3000/api/lp2/export'))).json();
+    expect(bundle.schema_version).toBe(1);
+    expect((await restoreRoute(request('restore',{bundle,confirmed_source_owner:owner}))).status).toBe(409);
+    expect((await store.query(owner,'SELECT id FROM lp2.transactions WHERE owner_id=$1',[owner])).rows).toHaveLength(1);
+    const target = new EmbeddedLp2Store();
+    try {
+      await target.initialize(); context.runtime={store:target,service:new Lp2Service(target)};
+      const restored=await restoreRoute(request('restore',{bundle,confirmed_source_owner:owner}));
+      expect(restored.status).toBe(200);
+      const restoredDetails=await (await purchaseRoute(new Request(`http://localhost:3000/api/lp2/purchases?id=${result.purchase_id}`))).json();
+      expect(restoredDetails.purchase.id).toBe(result.purchase_id);
+      expect(restoredDetails.purchase.purchased_on).toBe('2026-10-14');
+      expect((await (await summary(new Request('http://localhost:3000/api/lp2/summary'))).json()).total).toBe(1000);
+    } finally { await target.close(); context.runtime={store,service:new Lp2Service(store)}; }
+    const householdLine=details.lines.find((l:{domains:string[]})=>l.domains.includes('household'));
+    const allocation=details.allocations.find((a:{purchase_line_id:string})=>a.purchase_line_id===householdLine.id);
+    const refunded=await POST(request('commands',{kind:'transaction.refund',payload:{operation_key:randomUUID(),transaction_id:result.transaction_id,amount:200,expected_revisions:details.refs,allocations:[{allocation_id:allocation.id,amount:200}]}}));
+    expect(refunded.status).toBe(200);
+    const afterRefund=await (await summary(new Request('http://localhost:3000/api/lp2/summary'))).json();
+    expect(afterRefund.total).toBe(800); expect(afterRefund.by_domain.food).toBe(800); expect(afterRefund.by_domain.household).toBe(0);
+    expect((await POST(request('commands',{kind:'purchase.cancel',payload:{operation_key:randomUUID(),purchase_id:result.purchase_id,expected_revisions:details.refs}}))).status).toBe(409);
+  });
+});

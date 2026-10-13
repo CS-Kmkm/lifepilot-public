@@ -1,0 +1,196 @@
+export const detailTypes = {
+  products: "product", purchases: "purchase", purchase_lines: "purchase_line",
+  stock_movements: "stock_movement", accounts: "account", transactions: "transaction",
+  allocations: "allocation", source_connections: "source_connection", source_items: "source_item", coverage: "coverage",
+} as const;
+
+export const quantityScale = 1_000_000n;
+export const maximumQuantity = 1_000_000_000;
+export const maximumQuantityScaled = BigInt(maximumQuantity) * quantityScale;
+/** Exact decimal interpretation of a public number; never round excess precision. */
+export function quantityToScaled(value: number): bigint | null {
+  if (!Number.isFinite(value)) return null;
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(value.toString());
+  if (!match) return null;
+  const fractional = match[3] ?? "";
+  const exponent = Number(match[4] ?? 0) - fractional.length + 6;
+  let units = BigInt(match[2] + fractional);
+  if (exponent >= 0) units *= 10n ** BigInt(exponent);
+  else {
+    const divisor = 10n ** BigInt(-exponent);
+    if (units % divisor !== 0n) return null;
+    units /= divisor;
+  }
+  if (match[1]) units = -units;
+  return units < -maximumQuantityScaled || units > maximumQuantityScaled ? null : units;
+}
+
+const money = "double precision NOT NULL CHECK (amount >= 0 AND amount <= 9007199254740991 AND amount = floor(amount))";
+// Float8 represents every supported JPY integer exactly; checks reject fractions,
+// NaN and infinities while both pg and PGlite return the same JavaScript number.
+const detail = (name: string, columns: string) => `CREATE TABLE IF NOT EXISTS lp2.${name} (
+ owner_id text NOT NULL, id uuid NOT NULL, ${columns}, PRIMARY KEY(owner_id,id),
+ FOREIGN KEY(owner_id,id) REFERENCES lp2.records(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED);`;
+
+export const schemaSql = `
+CREATE SCHEMA IF NOT EXISTS lp2;
+DO $$ BEGIN
+ IF to_regclass('lp2.schema_version') IS NULL AND EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='lp2') THEN
+ RAISE EXCEPTION 'LP2 unversioned schema is incompatible; initialize a new database'; END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS lp2.schema_version(singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), version integer NOT NULL);
+INSERT INTO lp2.schema_version(singleton,version) VALUES(true,2) ON CONFLICT DO NOTHING;
+DO $$ BEGIN
+ IF (SELECT version FROM lp2.schema_version WHERE singleton) IS DISTINCT FROM 2 THEN
+ RAISE EXCEPTION 'LP2 physical schema version is incompatible'; END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS lp2.owner_scopes(owner_id text PRIMARY KEY CHECK(length(owner_id)>0));
+CREATE TABLE IF NOT EXISTS lp2.records(
+ owner_id text NOT NULL REFERENCES lp2.owner_scopes(owner_id) ON DELETE RESTRICT,
+ id uuid NOT NULL, record_type text NOT NULL CHECK(record_type IN (${Object.values(detailTypes).map(t => `'${t}'`).join(",")})),
+ revision integer NOT NULL DEFAULT 1 CHECK(revision>0),
+ status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled','deleted')),
+ certainty text NOT NULL DEFAULT 'user_confirmed' CHECK(certainty IN ('unknown','estimated','observed','user_confirmed')),
+ source_item_id uuid, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(owner_id,id));
+${detail("products", "name text NOT NULL, unit text NOT NULL, product_kind text NOT NULL CHECK(product_kind IN ('material','prepared'))")}
+${detail("purchases", "title text NOT NULL, purchased_on date")}
+${detail("purchase_lines", `purchase_id uuid NOT NULL, product_id uuid NOT NULL,
+ quantity numeric CHECK(quantity>0 AND quantity<=1000000000 AND quantity=round(quantity,6)), amount ${money},
+ FOREIGN KEY(owner_id,purchase_id) REFERENCES lp2.purchases(owner_id,id) ON DELETE RESTRICT,
+ FOREIGN KEY(owner_id,product_id) REFERENCES lp2.products(owner_id,id) ON DELETE RESTRICT`)}
+${detail("stock_movements", `product_id uuid NOT NULL, purchase_line_id uuid,
+ quantity numeric NOT NULL CHECK(quantity<>0 AND abs(quantity)<=1000000000 AND quantity=round(quantity,6)),
+ FOREIGN KEY(owner_id,product_id) REFERENCES lp2.products(owner_id,id) ON DELETE RESTRICT,
+ FOREIGN KEY(owner_id,purchase_line_id) REFERENCES lp2.purchase_lines(owner_id,id) ON DELETE RESTRICT`)}
+${detail("accounts", "name text NOT NULL")}
+${detail("transactions", `purchase_id uuid, account_id uuid, kind text NOT NULL CHECK(kind IN ('income','expense','refund','transfer')),
+ amount ${money}, refund_of uuid, CHECK((kind='refund')=(refund_of IS NOT NULL)), CHECK(id IS DISTINCT FROM refund_of),
+ FOREIGN KEY(owner_id,purchase_id) REFERENCES lp2.purchases(owner_id,id) ON DELETE RESTRICT,
+ FOREIGN KEY(owner_id,account_id) REFERENCES lp2.accounts(owner_id,id) ON DELETE RESTRICT,
+ FOREIGN KEY(owner_id,refund_of) REFERENCES lp2.transactions(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED`)}
+${detail("allocations", `transaction_id uuid NOT NULL, purchase_line_id uuid NOT NULL, refund_of_allocation_id uuid, amount ${money},
+ FOREIGN KEY(owner_id,refund_of_allocation_id) REFERENCES lp2.allocations(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
+ FOREIGN KEY(owner_id,transaction_id) REFERENCES lp2.transactions(owner_id,id) ON DELETE RESTRICT,
+ FOREIGN KEY(owner_id,purchase_line_id) REFERENCES lp2.purchase_lines(owner_id,id) ON DELETE RESTRICT`)}
+CREATE TABLE IF NOT EXISTS lp2.domain_assignments(owner_id text NOT NULL,record_id uuid NOT NULL,
+ domain text NOT NULL CHECK(domain IN ('food','sleep','exercise','household','wardrobe','work','learning')),
+ basis text NOT NULL CHECK(basis IN ('user','explicit_context','confirmed_relation','rule_candidate')), confirmed boolean NOT NULL,
+ PRIMARY KEY(owner_id,record_id,domain), FOREIGN KEY(owner_id,record_id) REFERENCES lp2.records(owner_id,id) ON DELETE RESTRICT);
+CREATE TABLE IF NOT EXISTS lp2.operations(owner_id text NOT NULL REFERENCES lp2.owner_scopes(owner_id) ON DELETE RESTRICT,
+ operation_key text NOT NULL CHECK(length(operation_key)>0), request_hash text NOT NULL, result jsonb NOT NULL,
+ PRIMARY KEY(owner_id,operation_key));
+${detail("source_connections", "name text NOT NULL, authorized boolean NOT NULL DEFAULT false, auto_apply boolean NOT NULL DEFAULT false, external_send boolean NOT NULL DEFAULT false")}
+${detail("source_items", `connection_id uuid NOT NULL, external_id text, source_revision text, content_hash text NOT NULL, raw_text text NOT NULL,
+ state text NOT NULL CHECK(state IN ('received','parsed','needs_review','ready','applied','rejected','failed')),
+ FOREIGN KEY(owner_id,connection_id) REFERENCES lp2.source_connections(owner_id,id) ON DELETE RESTRICT`)}
+${detail("coverage", `connection_id uuid NOT NULL, data_type text NOT NULL, from_date date NOT NULL, to_date date NOT NULL,
+ state text NOT NULL CHECK(state IN ('unconnected','success','partial','failed','stopped')), CHECK(from_date<=to_date),
+ FOREIGN KEY(owner_id,connection_id) REFERENCES lp2.source_connections(owner_id,id) ON DELETE RESTRICT`)}
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='lp2_records_source_fk' AND conrelid='lp2.records'::regclass) THEN
+ ALTER TABLE lp2.records ADD CONSTRAINT lp2_records_source_fk FOREIGN KEY(owner_id,source_item_id)
+ REFERENCES lp2.source_items(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED; END IF;
+END $$;
+CREATE OR REPLACE FUNCTION lp2.check_detail_type() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM lp2.records WHERE owner_id=NEW.owner_id AND id=NEW.id AND record_type=TG_ARGV[0]) THEN
+ RAISE EXCEPTION 'LP2 detail record type mismatch' USING ERRCODE='23514'; END IF; RETURN NEW;
+END $$;
+${Object.entries(detailTypes).map(([table, type]) => `DROP TRIGGER IF EXISTS detail_type ON lp2.${table};
+CREATE CONSTRAINT TRIGGER detail_type AFTER INSERT OR UPDATE ON lp2.${table}
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.check_detail_type('${type}');`).join("\n")}
+CREATE OR REPLACE FUNCTION lp2.check_record_type() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.record_type IS DISTINCT FROM OLD.record_type THEN RAISE EXCEPTION 'LP2 record type is immutable' USING ERRCODE='23514'; END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS immutable_type ON lp2.records;
+CREATE TRIGGER immutable_type BEFORE UPDATE ON lp2.records FOR EACH ROW EXECUTE FUNCTION lp2.check_record_type();
+${[
+ ["records", "source_item_id"], ["purchase_lines", "purchase_id"], ["purchase_lines", "product_id"],
+ ["stock_movements", "product_id"], ["stock_movements", "purchase_line_id"],
+ ["transactions", "purchase_id"], ["transactions", "account_id"], ["transactions", "refund_of"],
+ ["allocations", "transaction_id"], ["allocations", "purchase_line_id"], ["allocations", "refund_of_allocation_id"],
+ ["source_items", "connection_id"], ["coverage", "connection_id"],
+].map(([table, column]) => `CREATE INDEX IF NOT EXISTS ${table}_${column}_idx ON lp2.${table}(owner_id,${column});`).join("\n")}
+CREATE OR REPLACE FUNCTION lp2.check_transaction(scope text, key uuid) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE t lp2.transactions%ROWTYPE; active boolean; BEGIN
+ SELECT * INTO t FROM lp2.transactions WHERE owner_id=scope AND id=key;
+ IF NOT FOUND THEN RETURN; END IF;
+ SELECT status='active' INTO active FROM lp2.records WHERE owner_id=scope AND id=key;
+ IF active AND (SELECT COALESCE(sum(a.amount),0) FROM lp2.allocations a JOIN lp2.records ar ON ar.owner_id=a.owner_id AND ar.id=a.id
+ WHERE a.owner_id=scope AND a.transaction_id=key AND ar.status='active')>t.amount THEN
+ RAISE EXCEPTION 'LP2 allocations exceed transaction' USING ERRCODE='23514'; END IF;
+ IF (SELECT COALESCE(sum(r.amount),0) FROM lp2.transactions r JOIN lp2.records rr ON rr.owner_id=r.owner_id AND rr.id=r.id
+ WHERE r.owner_id=scope AND r.refund_of=key AND rr.status='active')>t.amount THEN
+ RAISE EXCEPTION 'LP2 refund exceeds original expense' USING ERRCODE='23514'; END IF;
+ IF EXISTS(SELECT 1 FROM lp2.transactions r JOIN lp2.records rr ON rr.owner_id=r.owner_id AND rr.id=r.id
+ WHERE r.owner_id=scope AND r.refund_of=key AND rr.status='active' AND (t.kind<>'expense' OR NOT active)) THEN
+ RAISE EXCEPTION 'LP2 refund original must be active expense' USING ERRCODE='23514'; END IF;
+ IF active AND t.kind='refund' AND NOT EXISTS(SELECT 1 FROM lp2.transactions original JOIN lp2.records ore ON ore.owner_id=original.owner_id AND ore.id=original.id
+ WHERE original.owner_id=scope AND original.id=t.refund_of AND original.kind='expense' AND ore.status='active') THEN
+ RAISE EXCEPTION 'LP2 refund original must be active expense' USING ERRCODE='23514'; END IF;
+ IF EXISTS(SELECT 1 FROM lp2.allocations a JOIN lp2.purchase_lines l ON l.owner_id=a.owner_id AND l.id=a.purchase_line_id
+ WHERE a.owner_id=scope AND a.transaction_id=key AND t.purchase_id IS DISTINCT FROM l.purchase_id) THEN
+ RAISE EXCEPTION 'LP2 allocation purchase mismatch' USING ERRCODE='23514'; END IF;
+ IF EXISTS(SELECT 1 FROM lp2.allocations a LEFT JOIN lp2.allocations original ON original.owner_id=a.owner_id AND original.id=a.refund_of_allocation_id
+ WHERE a.owner_id=scope AND a.transaction_id=key AND ((t.kind='refund' AND (original.transaction_id IS DISTINCT FROM t.refund_of OR original.purchase_line_id IS DISTINCT FROM a.purchase_line_id))
+ OR (t.kind<>'refund' AND a.refund_of_allocation_id IS NOT NULL))) THEN
+ RAISE EXCEPTION 'LP2 refund allocation reference mismatch' USING ERRCODE='23514'; END IF;
+ IF EXISTS(SELECT 1 FROM lp2.allocations original WHERE original.owner_id=scope AND original.transaction_id=key AND
+ (SELECT COALESCE(sum(a.amount),0) FROM lp2.allocations a JOIN lp2.records ar ON ar.owner_id=a.owner_id AND ar.id=a.id
+ WHERE a.owner_id=scope AND a.refund_of_allocation_id=original.id AND ar.status='active')>original.amount) THEN
+ RAISE EXCEPTION 'LP2 refunded allocations exceed original' USING ERRCODE='23514'; END IF;
+END $$;
+CREATE OR REPLACE FUNCTION lp2.check_stock(scope text, key uuid) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+ IF (SELECT COALESCE(sum(m.quantity),0) FROM lp2.stock_movements m JOIN lp2.records r ON r.owner_id=m.owner_id AND r.id=m.id
+ WHERE m.owner_id=scope AND m.product_id=key AND r.status='active')<0 THEN
+ RAISE EXCEPTION 'LP2 known stock cannot be negative' USING ERRCODE='23514'; END IF;
+ IF EXISTS(SELECT 1 FROM lp2.stock_movements m JOIN lp2.purchase_lines l ON l.owner_id=m.owner_id AND l.id=m.purchase_line_id
+ WHERE m.owner_id=scope AND m.product_id=key AND m.product_id<>l.product_id) THEN
+ RAISE EXCEPTION 'LP2 stock product mismatch' USING ERRCODE='23514'; END IF;
+END $$;
+CREATE OR REPLACE FUNCTION lp2.check_affected(scope text, family text, key uuid) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE linked uuid; BEGIN
+ IF family='transaction' THEN
+ PERFORM lp2.check_transaction(scope,key);
+ SELECT refund_of INTO linked FROM lp2.transactions WHERE owner_id=scope AND id=key;
+ IF linked IS NOT NULL THEN PERFORM lp2.check_transaction(scope,linked); END IF;
+ ELSIF family='allocation' THEN
+ FOR linked IN SELECT transaction_id FROM lp2.allocations WHERE owner_id=scope AND id=key
+ UNION SELECT original.transaction_id FROM lp2.allocations a JOIN lp2.allocations original ON original.owner_id=a.owner_id AND original.id=a.refund_of_allocation_id WHERE a.owner_id=scope AND a.id=key
+ LOOP PERFORM lp2.check_transaction(scope,linked); END LOOP;
+ ELSIF family='purchase_line' THEN
+ FOR linked IN SELECT transaction_id FROM lp2.allocations WHERE owner_id=scope AND purchase_line_id=key
+ LOOP PERFORM lp2.check_transaction(scope,linked); END LOOP;
+ FOR linked IN SELECT product_id FROM lp2.stock_movements WHERE owner_id=scope AND purchase_line_id=key
+ LOOP PERFORM lp2.check_stock(scope,linked); END LOOP;
+ ELSIF family='stock_movement' THEN
+ SELECT product_id INTO linked FROM lp2.stock_movements WHERE owner_id=scope AND id=key;
+ IF linked IS NOT NULL THEN PERFORM lp2.check_stock(scope,linked); END IF;
+ END IF;
+END $$;
+CREATE OR REPLACE FUNCTION lp2.check_money_totals() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE family text; BEGIN
+ IF TG_TABLE_NAME='records' THEN family := COALESCE(NEW.record_type,OLD.record_type);
+ ELSE family := CASE TG_TABLE_NAME WHEN 'transactions' THEN 'transaction' WHEN 'allocations' THEN 'allocation'
+ WHEN 'purchase_lines' THEN 'purchase_line' WHEN 'stock_movements' THEN 'stock_movement' END; END IF;
+ IF TG_OP<>'DELETE' THEN PERFORM lp2.check_affected(NEW.owner_id,family,NEW.id); END IF;
+ IF TG_OP<>'INSERT' THEN
+ PERFORM lp2.check_affected(OLD.owner_id,family,OLD.id);
+ IF TG_TABLE_NAME='transactions' THEN
+ IF OLD.refund_of IS NOT NULL THEN PERFORM lp2.check_transaction(OLD.owner_id,OLD.refund_of); END IF;
+ ELSIF TG_TABLE_NAME='allocations' THEN
+ PERFORM lp2.check_transaction(OLD.owner_id,OLD.transaction_id);
+ PERFORM lp2.check_affected(OLD.owner_id,'allocation',OLD.refund_of_allocation_id);
+ ELSIF TG_TABLE_NAME='stock_movements' THEN PERFORM lp2.check_stock(OLD.owner_id,OLD.product_id);
+ END IF;
+ END IF;
+ RETURN NULL;
+END $$;
+${["transactions", "allocations", "records", "stock_movements", "purchase_lines"].map(table => `DROP TRIGGER IF EXISTS money_totals ON lp2.${table};
+CREATE CONSTRAINT TRIGGER money_totals AFTER INSERT OR UPDATE OR DELETE ON lp2.${table}
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.check_money_totals();`).join("\n")}
+`;

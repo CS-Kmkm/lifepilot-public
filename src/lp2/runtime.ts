@@ -1,0 +1,26 @@
+import pg from "pg";
+import { DomainError } from "@/contracts/domain";
+import { PgLp2Store } from "./store";
+import { Lp2Service } from "./service";
+
+type Runtime = Promise<{ store: PgLp2Store; service: Lp2Service }>;
+const cache = globalThis as typeof globalThis & { lp2Runtime?: Runtime };
+export function getLp2Runtime() {
+  if (!cache.lp2Runtime) {
+    cache.lp2Runtime = (async () => {
+      const value = process.env.LIFEPILOT_LP2_DATABASE_URL;
+      if (!value || (process.env.NODE_ENV === "production" && process.env.LIFEPILOT_LOCAL_ONLY !== "1")) {
+        throw new DomainError("LP2_SETUP_REQUIRED", "LP2のローカル検証用データベースを設定してください。", 503);
+      }
+      const url = new URL(value);
+      if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.search || url.hash || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || !url.pathname.startsWith('/lifepilot_lp2_')) {
+        throw new DomainError("LP2_DATABASE_REJECTED", "LP2専用のローカルデータベースを指定してください。", 503);
+      }
+      const store = new PgLp2Store(new pg.Pool({ connectionString: value, max: 5 }));
+      try { await store.initialize(); }
+      catch (error) { await store.close(); throw error; }
+      return { store, service: new Lp2Service(store) };
+    })().catch(error => { cache.lp2Runtime = undefined; throw error; });
+  }
+  return cache.lp2Runtime;
+}
