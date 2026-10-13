@@ -1,6 +1,8 @@
 # R0: LifePilot ユーザージャーニーとデータ所有の検証シナリオ
 
-**Status: Proposed / R0の設計レビュー対象**。基準は `main` `b93103178b185a92e8efa16f9322dc3a175f40b7`。根拠: [元コンセプト](../../.ai/reviews/original-concept.md)、[16画面と正本](r0-feature-traceability.md)、[133 Commands](r0-command-inventory.md)。URLは [ADR](r0-architecture-decisions.md) 案。以下は**将来の横断利用の受入れフロー**で、現行の16ページUIですべて実現できていると断定しない。
+> **履歴資料（2026-10-12時点）:** 以下の現行実装の記述・提案・チェックリストは当時の記録です。新設計は[LP2仕様](README.md)、継承・置換の判断は[対応表](feature-map.md)を参照してください。旧ADRの承認、旧URL/Command/データ互換、旧フェーズ順は後続実装の必須条件ではありません。
+
+**Status: LP2で置換（継承/置換の詳細は対応表）— 以下は旧提案の記録。**。基準は `main` `b93103178b185a92e8efa16f9322dc3a175f40b7`。根拠: [元コンセプト](../../.ai/reviews/original-concept.md)、[16画面と正本](r0-feature-traceability.md)、[133 Commands](r0-command-inventory.md)。URLは [ADR](r0-architecture-decisions.md) 案。以下は**将来の横断利用の受入れフロー**で、現行の16ページUIですべて実現できていると断定しない。
 
 ## J-01 食事→献立・在庫・買い物→購入→支出→栄養レビュー
 

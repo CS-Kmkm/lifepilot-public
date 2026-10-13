@@ -1,5 +1,7 @@
 # R0: Typed Command 全件棚卸し（2026-10-12 main）
 
+> **履歴資料（2026-10-12時点）:** 以下の現行実装の記述・提案・チェックリストは当時の記録です。新設計は[LP2仕様](README.md)、継承・置換の判断は[対応表](feature-map.md)を参照してください。旧ADRの承認、旧URL/Command/データ互換、旧フェーズ順は後続実装の必須条件ではありません。
+
 **根拠:** `main` commit `b93103178b185a92e8efa16f9322dc3a175f40b7` の `commandSchema`、およびそこへspreadする各Zod Command配列をソースから抽出した。**合計 133 種類の一意なCommand kind**。分類はドメイン/横断責務の概略であり、各種の例外・payload・`expected_version`・トランザクションの詳細は記載の型定義とR6のテストに従う。
 
 **注:** `src/modules/application/commands.ts` の `reviewChange` に現れる `budget.save` などはNested changeにも用いられる。`budget.save` の正本Command定義は `lifestyle-schema.ts` にある。テスト本文に文字列がない場合も、UI-E2E経由で実行され得るため「未テスト」と断定しない。

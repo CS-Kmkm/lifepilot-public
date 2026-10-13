@@ -1,5 +1,7 @@
 # R0: 当初要件と現行実装の差分監査
 
+> **履歴資料（2026-10-12時点）:** 以下の現行実装の記述・提案・チェックリストは当時の記録です。新設計は[LP2仕様](README.md)、継承・置換の判断は[対応表](feature-map.md)を参照してください。旧ADRの承認、旧URL/Command/データ互換、旧フェーズ順は後続実装の必須条件ではありません。
+
 **監査基準**: `main` `b93103178b185a92e8efa16f9322dc3a175f40b7`（PR #80のドキュメント統合前の実装コード）。根拠は [.ai/reviews/original-concept.md](../../.ai/reviews/original-concept.md)、[docs/concept.md](../concept.md) §3〜4、[implementation-requirements.md](../implementation-requirements.md) のF01〜F40、[現行型](../../src/contracts/domain.ts)、[全Command](r0-command-inventory.md)、[機能配置](r0-feature-traceability.md) と [Product Gap Epic #90](https://github.com/CS-Kmkm/lifepilot/issues/90)。本書は**実装スコープと未実装要件の分類**を示すもので、実機評価や機能品質を測定した結果ではない。
 
 ## 1. 区分の定義

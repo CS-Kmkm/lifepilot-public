@@ -1,5 +1,7 @@
 # R0: UI・正本・Command・テストの機能移行追跡表
 
+> **履歴資料（2026-10-12時点）:** 以下の現行実装の記述・提案・チェックリストは当時の記録です。新設計は[LP2仕様](README.md)、継承・置換の判断は[対応表](feature-map.md)を参照してください。旧ADRの承認、旧URL/Command/データ互換、旧フェーズ順は後続実装の必須条件ではありません。
+
 **現行基準**: `main` `b93103178b185a92e8efa16f9322dc3a175f40b7` (2026-10-12)。本表は `src/ui/LifePilotApp.tsx` の `Page` と `pages` 全16項目をソースで突合し、`src/ui/LifestylePages.tsx` 等の子画面・Zodの[133 Command](r0-command-inventory.md)・[61テスト＋1補助ファイル](r0-test-coverage.md)・現行 [AppState](../../src/contracts/domain.ts)に対応付けた**静的コード監査**。ブラウザーの変更後実行、非表示操作の動的カバレッジ、製品採用はまだ証明されていない。URLは R0のADRレビューで承認するまで **提案** とする。
 
 ## 1. 16の現行ページと新しい所属
