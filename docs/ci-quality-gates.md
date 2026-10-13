@@ -26,9 +26,17 @@ GitHubのRe-runは当初のイベントpayloadを使う。Draft/Readyを切り�
 
 2026-10-06にmainの保護ルールを設定し、APIで読み戻した。必須チェックはGitHub Actions（app ID `15368`）が発行する `Quality gate`。`strict: true` で最新mainへの追従を要求し、`enforce_admins: true` で管理者にも適用する。force pushとブランチ削除は許可しない。確認方法は `gh api repos/CS-Kmkm/lifepilot/branches/main/protection`。
 
+2026-10-13、GitHub Actionsがアカウントの支払い制限（「recent account payments have failed or your spending limit needs to be increased」）でジョブを起動しなくなり、`Quality gate` が常に失敗してすべてのPRがマージできなくなった。そのため、ユーザーの判断でmainの必須チェック（`Quality gate` と `strict`）を一時的に外し、APIで `required_status_checks: null` を読み戻した。force pushとブランチ削除の禁止、`enforce_admins: true` は維持している。外している間は、失敗するコードもmainへマージできる。マージ前にローカルで `pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build` を実行する。VercelのDeployment Checksも `Quality gate` を待つ設定のため、本番割り当ては進まない想定だが、実際の保留動作は未確認。Actionsが復旧したら、次の手順で必須チェックを元に戻し、APIで読み戻す。
+
+```bash
+gh api -X PATCH repos/CS-Kmkm/lifepilot/branches/main/protection/required_status_checks --input - <<'EOF'
+{"strict": true, "checks": [{"context": "Quality gate", "app_id": 15368}]}
+EOF
+```
+
 失敗確認用の[PR #39](https://github.com/CS-Kmkm/lifepilot/pull/39)（head `a82495e`）には、意図的に失敗するunit testを1件だけ追加した。[CI実行37419710955](https://github.com/CS-Kmkm/lifepilot/actions/runs/37419710955)でキャッシュあり／なしのChecksがそれぞれ237件通過・その1件だけ失敗し、`Quality gate` も失敗した。ゲート負例ジョブは成功している。必須チェック設定と `mergeStateStatus: BLOCKED` を読み戻した後、未マージでcloseした。マージ操作や保護の迂回は行っていない。失敗テストはmainへ取り込まない。確認方法は `gh pr view 39 --json state,mergedAt,headRefOid` と、上記CI実行のログ・完了ジョブ。close後のマージ状態ではなく、close前のBLOCKED読み戻しを証拠としている。
 
-deployment jobは置かない。2026-10-06時点ではデプロイ先が未定で連携を保留したが、2026-10-07にVercel（`vercel.json`、[配備手順](deployment.md)）へ決まった。2026-10-09、ユーザーはVercelのDeployment Checksで `Quality gate` を必須にする方式を選んだ。同じコミットの `Quality gate` が成功するまで本番ドメインへの割り当てを保留する設定を使う。実際の保留動作は別途確認する。設定はVercelのダッシュボードで行い、GitHubにVercelのトークンを置かない。手順は[配備手順の「本番への切替条件」](deployment.md#本番への切替条件deployment-checks)にある。2026-10-10、ユーザー報告ではVercelプロジェクトを作成し、Vercel AuthenticationをAll Deploymentsに設定してプライベートウィンドウでログイン要求を確認した。Deployment Checksでは「Show All Checks」をオンにして `Quality gate` を追加した。`Quality gate` の完了まで `<project>.vercel.app` への割り当てが保留されることは未確認であり、CIがビルド後までPendingになるコード変更のPRをmainへ反映して確認する。文書変更ではCIが先に完了する場合があるため、保留状態の確認には使わない。HobbyでDeployment Checksを設定できること、および（Vercelの説明は保留の対象を独自ドメインとしているため）`<project>.vercel.app` でも保留されることを、方式採用の条件とする。この確認は本番秘密値を登録する前に行う。mainは保護ルールで失敗を受け付けないので、失敗するコミットをmainへ入れる確認はしない。それまでIssue #18はopenを維持する。CIの合成データによる検証は、本番配備や実端末の検証を意味しない。
+deployment jobは置かない。2026-10-06時点ではデプロイ先が未定で連携を保留したが、2026-10-07にVercel（`vercel.json`、[配備手順](deployment.md)）へ決まった。2026-10-09、ユーザーはVercelのDeployment Checksで `Quality gate` を必須にする方式を選んだ。同じコミットの `Quality gate` が成功するまで本番ドメインへの割り当てを保留する設定を使う。実際の保留動作は別途確認する。設定はVercelのダッシュボードで行い、GitHubにVercelのトークンを置かない。手順は[配備手順の「本番への切替条件」](deployment.md#本番への切替条件deployment-checks)にある。2026-10-10、ユーザー報告ではVercelプロジェクトを作成し、Vercel AuthenticationをAll Deploymentsに設定してプライベートウィンドウでログイン要求を確認した。Deployment Checksでは「Show All Checks」をオンにして `Quality gate` を追加した。`Quality gate` の完了まで `<project>.vercel.app` への割り当てが保留されることは未確認であり、CIがビルド後までPendingになるコード変更のPRをmainへ反映して確認する。文書変更ではCIが先に完了する場合があるため、保留状態の確認には使わない。HobbyでDeployment Checksを設定できること、および（Vercelの説明は保留の対象を独自ドメインとしているため）`<project>.vercel.app` でも保留されることを、方式採用の条件とする。この確認は本番秘密値を登録する前に行う。失敗するコミットをmainへ入れる確認はしない（mainの保護ルールは失敗を受け付けない設定だったが、2026-10-13から必須チェックを一時的に外している。外している間も意図的に失敗するコミットは入れない）。それまでIssue #18はopenを維持する。CIの合成データによる検証は、本番配備や実端末の検証を意味しない。
 
 参照: [GitHubのPostgreSQL service手順](https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers)、[setup-node](https://github.com/actions/setup-node)、[pnpm/action-setup](https://github.com/pnpm/action-setup)。公式Actionのrelease tagを実際に照会し、SHAを固定した。
 
