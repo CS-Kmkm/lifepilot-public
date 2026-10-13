@@ -13,6 +13,7 @@
 | 7 | [Issue構造](issue-structure.md) | 直接依存と採用/完成の意味 |
 | 8 | [現行参考との対応](feature-map.md) | 再利用/置換対象とPR #104 ADRの処遇 |
 | 補足 | [データ/AI方針](data-ai-foundation.md) | RDB・取得・検索・AIの責務 |
+| 実行補足 | [別セッション向け実行ガイド](execution-guide.md) | セッション単位、#82の作業票、検証と引き渡し。上記仕様の変更ではない |
 
 ## 仕様とIssueの優先関係
 
