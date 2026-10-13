@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { planChanges, planEvent, lastSuccessfulPush } from './plan.mjs';
+import { planChanges, planEvent, lastSuccessfulRun } from './plan.mjs';
 
 test('documentation and documentation images need only the planning gate', () => {
   assert.deepEqual(planChanges(['README.md', 'docs/ci.md', 'docs/diagram.svg']), {
@@ -37,9 +37,19 @@ test('scheduled, manual, missing and unknown comparisons run full verification',
   }
   assert.deepEqual(planChanges([]), planChanges([], true));
 });
+test('weekly runs skip only when main matches the last successful weekly run', () => {
+  const sha = 'a'.repeat(40);
+  assert.deepEqual(planEvent('schedule', {}, process.cwd(), sha, sha), {
+    deferred: false, checks: false, backup: false, matrix: { cache: ['cached'] },
+  });
+  for (const [baseline, head] of [['b'.repeat(40), sha], [undefined, sha], [undefined, undefined], ['', '']]) {
+    assert.deepEqual(planEvent('schedule', {}, process.cwd(), baseline, head), planChanges([], true));
+  }
+  assert.deepEqual(planEvent('workflow_dispatch', {}, process.cwd(), sha, sha), planChanges([], true));
+});
 
 test('Draft open, updates and conversion defer heavy verification without needing a diff', () => {
-  for (const action of ['opened', 'synchronize', 'reopened', 'converted_to_draft', 'edited']) {
+  for (const action of ['opened', 'synchronize', 'reopened', 'converted_to_draft']) {
     assert.deepEqual(planEvent('pull_request', { action, pull_request: { draft: true } }), {
       deferred: true, checks: false, backup: false, matrix: { cache: ['cached'] },
     });
@@ -61,7 +71,7 @@ test('Git comparisons cover PR cumulative changes, push ranges, renames and unav
     // A failed/cancelled code push must still be checked by the subsequent documentation push.
     assert.equal(planEvent('push', { before: middle, after: head }, root, base).checks, true);
     assert.equal(planEvent('pull_request', { pull_request: { base: { sha: base }, head: { sha: head } } }, root).checks, true);
-    for (const action of ['ready_for_review', 'synchronize', 'reopened', 'edited']) {
+    for (const action of ['ready_for_review', 'synchronize', 'reopened']) {
       const ready = planEvent('pull_request', { action, pull_request: { draft: false, base: { sha: base }, head: { sha: head } } }, root);
       assert.equal(ready.deferred, false);
       assert.equal(ready.checks, true);
@@ -75,21 +85,25 @@ test('Git comparisons cover PR cumulative changes, push ranges, renames and unav
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('history lookup uses successful main push runs and fails closed on unavailable history', async () => {
+test('history lookup uses successful main runs of the same event and fails closed on unavailable history', async () => {
   const sha = 'a'.repeat(40);
-  const request = async (url, options) => {
-    const query = new URL(url).searchParams;
-    assert.equal(query.get('branch'), 'main');
-    assert.equal(query.get('event'), 'push');
-    assert.equal(query.get('status'), 'success');
-    assert.equal(options.headers.Authorization, 'Bearer synthetic-token');
-    return { ok: true, json: async () => ({ workflow_runs: [{ head_sha: sha }] }) };
-  };
-  assert.equal(await lastSuccessfulPush('synthetic/repo', 'synthetic-token', request), sha);
+  for (const eventName of ['push', 'schedule']) {
+    const request = async (url, options) => {
+      const query = new URL(url).searchParams;
+      assert.equal(query.get('branch'), 'main');
+      assert.equal(query.get('event'), eventName);
+      assert.equal(query.get('status'), 'success');
+      assert.equal(options.headers.Authorization, 'Bearer synthetic-token');
+      return { ok: true, json: async () => ({ workflow_runs: [{ head_sha: sha }] }) };
+    };
+    assert.equal(await lastSuccessfulRun('synthetic/repo', 'synthetic-token', eventName, request), sha);
+    assert.equal(await lastSuccessfulRun('synthetic/repo', undefined, eventName, request), undefined);
+  }
   for (const request of [
     async () => ({ ok: false }),
     async () => ({ ok: true, json: async () => ({ workflow_runs: [] }) }),
     async () => { throw new Error('Unavailable'); },
-  ]) assert.equal(await lastSuccessfulPush('synthetic/repo', 'synthetic-token', request), undefined);
-  assert.equal(await lastSuccessfulPush('synthetic/repo', undefined, request), undefined);
+  ]) assert.equal(await lastSuccessfulRun('synthetic/repo', 'synthetic-token', 'push', request), undefined);
+  const unused = async () => assert.fail('Unsupported events must not query history');
+  assert.equal(await lastSuccessfulRun('synthetic/repo', 'synthetic-token', 'pull_request', unused), undefined);
 });

@@ -8,9 +8,11 @@ test('PR policy retains main targeting, state transitions and required gate wiri
   assert.ok(pr, 'PR trigger must be present');
   assert.match(pr, /^    branches:\s*\[main\]\s*$/m);
   const types = pr.match(/^    types:\s*\[([^\]]+)\]/m)?.[1].split(',').map(value => value.trim());
-  for (const event of ['opened', 'synchronize', 'reopened', 'ready_for_review', 'converted_to_draft', 'edited']) {
+  for (const event of ['opened', 'synchronize', 'reopened', 'ready_for_review', 'converted_to_draft']) {
     assert.ok(types?.includes(event), `Missing ${event} trigger`);
   }
+  // Title/body edits must not restart full verification.
+  assert.ok(!types?.includes('edited'), 'edited trigger reruns full verification on title/body edits');
   assert.match(workflow, /group:.*github\.event_name.*github\.ref/);
   assert.match(workflow, /cancel-in-progress:\s*true/);
   const gate = workflow.split('  quality-gate:')[1];
