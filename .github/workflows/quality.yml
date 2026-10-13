@@ -2,26 +2,55 @@ name: Quality
 
 on:
   pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '0 21 * * 0' # Monday 06:00 JST
 
 permissions:
   contents: read
 
 concurrency:
-  group: quality-${{ github.workflow }}-${{ github.ref }}
+  group: quality-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  plan:
+    name: Plan verification
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      plan: ${{ steps.changes.outputs.plan }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.18.0
+      - name: Verify planning and failure gates
+        run: node --test scripts/ci/*.test.mjs
+      - name: Select required verification
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/plan.mjs
   checks:
     name: Checks (${{ matrix.cache }})
+    needs: plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).checks
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix:
-        cache: [cached, cold]
+      matrix: ${{ fromJSON(needs.plan.outputs.plan).matrix }}
     services:
       postgres:
         image: postgres:17
@@ -80,21 +109,10 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 3
-  gate-probes:
-    name: Failure gate probes
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22.18.0
-      - name: Verify failure, cancellation and missing evidence block the gate
-        run: node --test scripts/ci/require-success.test.mjs
   windows-backup:
     name: Windows backup recovery
+    needs: plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).backup
     runs-on: windows-2022
     timeout-minutes: 25
     steps:
@@ -125,7 +143,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Backup health checks failed.' }
   quality-gate:
     name: Quality gate
-    needs: [checks, gate-probes, windows-backup]
+    needs: [plan, checks, windows-backup]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -133,9 +151,21 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Require every check to succeed
+      - name: Require all planned verification to succeed
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
-          PROBES_RESULT: ${{ needs.gate-probes.result }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          VERIFICATION_PLAN: ${{ needs.plan.outputs.plan }}
           BACKUP_RESULT: ${{ needs.windows-backup.result }}
-        run: node scripts/ci/require-success.mjs "$CHECKS_RESULT" "$PROBES_RESULT" "$BACKUP_RESULT"
+        run: |
+          node --input-type=module <<'NODE'
+          import { requirePlan } from './scripts/ci/require-plan.mjs';
+          let plan;
+          try { plan = JSON.parse(process.env.VERIFICATION_PLAN); } catch { /* missing evidence fails below */ }
+          if (plan?.deferred === true) console.error('Draft PR: verification deferred until ready for review.');
+          if (!requirePlan(process.env.PLAN_RESULT, plan, process.env.CHECKS_RESULT, process.env.BACKUP_RESULT)) {
+            console.error('Required verification did not all succeed.');
+            process.exit(1);
+          }
+          console.log('All planned verification succeeded.');
+          NODE

@@ -1,20 +1,28 @@
 # CIの検証
 
-Issue #18 の検証は `.github/workflows/quality.yml` で実行する。PRとmainへのpushが対象で、Node 22.18.0、pnpm 10.33.0、lockfileを固定したインストールを使う。
+Issue #18 の検証は `.github/workflows/quality.yml` で実行する。main宛てのPRとmainへのpush、手動実行、週1回（月曜06:00 JST、GitHub側で遅延する場合あり）が対象で、Node 22.18.0、pnpm 10.33.0、lockfileを固定したインストールを使う。
 
-キャッシュを使う場合と使わない場合を独立したrunnerで検証する。型チェック、lint、単体・SQLテスト、production build、Chromiumの主要フローのどれかが失敗すると `Quality gate` は失敗する。失敗・キャンセル・スキップ・結果欠落を成功として扱わないことは、同じゲート実行ファイルを使った負例で検証する。
+通常のコード変更はキャッシュありの1系統で、型チェック、lint、単体・SQLテスト、production build、Chromiumの主要フローを検証する。依存設定（`package.json`、`pnpm-lock.yaml`、`.npmrc`、`pnpm-workspace.yaml`、`.node-version`、`.nvmrc`）と `.github/`・`scripts/ci/` の変更、週次・手動実行では、キャッシュなしの独立runnerも追加する。
+
+最初の `Plan verification` ジョブがゲートの負例・変更判定テストを実行し、必要な検証を決める。PRはbaseとheadのmerge-baseからの累積差分、mainへのpushは、GitHub APIから取得した直近の成功したmain pushのQuality実行のコミットからafterまでの差分を使う。途中の失敗・キャンセルされた変更も次の実行で検証する。成功履歴がない、APIが失敗する、基準コミットが祖先でない場合は全検証する。APIには実行時のGitHubトークンと読み取り専用の `actions: read` 権限を使い、独自の秘密値は登録しない。renameは旧・新パスの両方、削除も対象とする。差分が空、取得不能、または想定外のイベントなら全検証を実行する。
+
+ルート直下・`docs/`・`.ai/` の `.md` と `docs/` 配下の画像（png/jpg/jpeg/svg/webp）だけの変更では、重い検証を省略する。ただし `.github/`・`scripts/ci/` の変更は文書でも全検証する。Windowsのバックアップ復元検証は、バックアップ・DB・契約・共有コード・依存・CI設定などの変更と全検証時に実行する。コード変更が `src/app/`・`src/components/`・`public/`・`tests/browser/` だけならWindows検証を省略する。未知のパスは検証対象にする。
+
+`Quality gate` は文書変更でも実行する。判定ジョブの成功と明示的な実行計画が必要で、実行が必要なジョブの失敗・キャンセル・スキップ・結果欠落は拒否する。不要と判定したジョブだけ `skipped` を認める。必須チェック名とmainのpush検証は維持し、ワークフロー全体のpathフィルタは使わない。変更判定とゲートの負例は `node --test scripts/ci/*.test.mjs` で確認できる。
+
+PR・push・週次・手動実行は別のconcurrencyグループにする。同じイベントとref内の連続実行による旧実行のキャンセルは維持するが、キャンセルまでに使ったrunner時間は戻らない。ローカル検証後にpushをまとめると消費を減らせる。Draft PRでは差分を取得せず、変更判定・ゲートの回帰テストだけを実行し、型・lint・単体/SQL・ビルド・ブラウザ・Windows復元の重い検証を保留する。`Quality gate` は保留を示す失敗として終了し、マージ可能な成功を出さない。Readyへの変更（`ready_for_review`）で通常の累積差分検証を開始し、その後のpushでも再検証する。Draftへ戻す変更（`converted_to_draft`）では旧PR実行をキャンセルし、保留のゲートを新しく出す。PRのマージ先変更も `edited` で扱うため、mainへ付け替えたPRを検証できる。`edited` はタイトル・本文編集でも発火するため、Ready後はそれらの編集でも再検証する。main以外宛てのPRはこのワークフローの対象外。mainへのpushと週次・手動検証はDraft状態に関係なく従来の条件で実行する。GitHubのRe-runは当初のイベントpayloadを使うため、Draft/Readyを切り替えた後は過去の実行を再実行せず、最新の状態変更で起動した実行を使う。
 
 各runnerは合成データ専用のPostgreSQL 17 serviceを持つ。`LIFEPILOT_TEST_DATABASE_URL` を指定したSQLテストはPGliteに置き換えず、ownerの分離、rollback、独立接続間の同時更新、Command再送、credentialsを含まない復元を実PostgreSQLで確認する。serviceとデータはjob終了時に破棄される。実ユーザーのDBやsecretは使わない。
 
 ブラウザはproduction serverを自動起動し、合成データで既存の主要フローを実行する。cookieやリクエストを収めるtrace・videoは保存しない。失敗時のartifactは合成データのJUnit結果だけで、保持期間は3日。SQL state、バックアップ、認証情報、server logはアップロード対象にしない。
 
-ローカルでは `node --test scripts/ci/require-success.test.mjs` と通常のpnpmチェックを使う。実PostgreSQLテストを実行する場合は、合成データ専用DBのURLを `LIFEPILOT_TEST_DATABASE_URL` に明示する。このテストは自身が生成した `ci-<UUID>` ownerだけを削除する。DB未指定時は実PostgreSQLの5テストをskipするので、ローカル通過を実PostgreSQLの検証済みと扱わない。
+ローカルでは `node --test scripts/ci/*.test.mjs`（旧ゲートの負例も含む） と通常のpnpmチェックを使う。実PostgreSQLテストを実行する場合は、合成データ専用DBのURLを `LIFEPILOT_TEST_DATABASE_URL` に明示する。このテストは自身が生成した `ci-<UUID>` ownerだけを削除する。DB未指定時は実PostgreSQLの5テストをskipするので、ローカル通過を実PostgreSQLの検証済みと扱わない。
 
 2026-10-06にmainの保護ルールを設定し、APIで読み戻した。必須チェックはGitHub Actions（app ID `15368`）が発行する `Quality gate`。`strict: true` で最新mainへの追従を要求し、`enforce_admins: true` で管理者にも適用する。force pushとブランチ削除は許可しない。確認方法は `gh api repos/CS-Kmkm/lifepilot/branches/main/protection`。
 
 失敗確認用の[PR #39](https://github.com/CS-Kmkm/lifepilot/pull/39)（head `a82495e`）には、意図的に失敗するunit testを1件だけ追加した。[CI実行37419710955](https://github.com/CS-Kmkm/lifepilot/actions/runs/37419710955)でキャッシュあり／なしのChecksがそれぞれ237件通過・その1件だけ失敗し、`Quality gate` も失敗した。ゲート負例ジョブは成功している。必須チェック設定と `mergeStateStatus: BLOCKED` を読み戻した後、未マージでcloseした。マージ操作や保護の迂回は行っていない。失敗テストはmainへ取り込まない。確認方法は `gh pr view 39 --json state,mergedAt,headRefOid` と、上記CI実行のログ・完了ジョブ。close後のマージ状態ではなく、close前のBLOCKED読み戻しを証拠としている。
 
-deployment jobは置かない。2026-10-06時点ではデプロイ先が未定で連携を保留したが、2026-10-07にVercel（`vercel.json`、[配備手順](deployment.md)）へ決まった。2026-10-09、ユーザーはVercelのDeployment Checksで `Quality gate` を必須にする方式を選んだ。同じコミットの `Quality gate` が成功するまで本番ドメインへの割り当てを保留する設定を使う。実際の保留動作は別途確認する。設定はVercelのダッシュボードで行い、GitHubにVercelのトークンを置かない。手順は[配備手順の「本番への切替条件」](deployment.md#本番への切替条件deployment-checks)にある。2026-10-10、ユーザー報告ではVercelプロジェクトを作成し、Vercel AuthenticationをAll Deploymentsに設定してプライベートウィンドウでログイン要求を確認した。Deployment Checksでは「Show All Checks」をオンにして `Quality gate` を追加した。`Quality gate` の完了まで `<project>.vercel.app` への割り当てが保留されることは未確認であり、次の文書変更のPRをmainへ反映して確認する。HobbyでDeployment Checksを設定できること、および（Vercelの説明は保留の対象を独自ドメインとしているため）`<project>.vercel.app` でも保留されることを、方式採用の条件とする。この確認は本番秘密値を登録する前に行う。mainは保護ルールで失敗を受け付けないので、失敗するコミットをmainへ入れる確認はしない。それまでIssue #18はopenを維持する。CIの合成データによる検証は、本番配備や実端末の検証を意味しない。
+deployment jobは置かない。2026-10-06時点ではデプロイ先が未定で連携を保留したが、2026-10-07にVercel（`vercel.json`、[配備手順](deployment.md)）へ決まった。2026-10-09、ユーザーはVercelのDeployment Checksで `Quality gate` を必須にする方式を選んだ。同じコミットの `Quality gate` が成功するまで本番ドメインへの割り当てを保留する設定を使う。実際の保留動作は別途確認する。設定はVercelのダッシュボードで行い、GitHubにVercelのトークンを置かない。手順は[配備手順の「本番への切替条件」](deployment.md#本番への切替条件deployment-checks)にある。2026-10-10、ユーザー報告ではVercelプロジェクトを作成し、Vercel AuthenticationをAll Deploymentsに設定してプライベートウィンドウでログイン要求を確認した。Deployment Checksでは「Show All Checks」をオンにして `Quality gate` を追加した。`Quality gate` の完了まで `<project>.vercel.app` への割り当てが保留されることは未確認であり、CIがビルド後までPendingになるコード変更のPRをmainへ反映して確認する。文書変更ではCIが先に完了する場合があるため、保留状態の確認には使わない。HobbyでDeployment Checksを設定できること、および（Vercelの説明は保留の対象を独自ドメインとしているため）`<project>.vercel.app` でも保留されることを、方式採用の条件とする。この確認は本番秘密値を登録する前に行う。mainは保護ルールで失敗を受け付けないので、失敗するコミットをmainへ入れる確認はしない。それまでIssue #18はopenを維持する。CIの合成データによる検証は、本番配備や実端末の検証を意味しない。
 
 参照: [GitHubのPostgreSQL service手順](https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers)、[setup-node](https://github.com/actions/setup-node)、[pnpm/action-setup](https://github.com/pnpm/action-setup)。公式Actionのrelease tagを実際に照会し、SHAを固定した。
 
