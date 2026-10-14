@@ -97,7 +97,7 @@ function databaseSuite(name: string, factory: () => Lp2Store, enabled = true) {
       expect(restored.tables.purchases[0].purchased_on).toBeNull();
       expect(restored.tables.records.find(r => r.id === ids.purchase)?.source_item_id).toBe(source);
       await expect(restoreLp2(store, target, bundle, owner)).rejects.toMatchObject({ code: "restore_target_not_empty", status: 409 });
-      await expect(restoreLp2(store, randomUUID(), { ...bundle, schema_version: 2 }, owner)).rejects.toThrow();
+      await expect(restoreLp2(store, randomUUID(), { ...bundle, schema_version: 3 }, owner)).rejects.toMatchObject({ code: "invalid_recovery_bundle", status: 422 });
       await expect(restoreLp2(store, randomUUID(), bundle, "wrong-owner")).rejects.toMatchObject({ code: "invalid_owner_mapping", status: 422 });
       await expect(restoreLp2(store, randomUUID(), { ...bundle, extra: true }, owner)).rejects.toThrow();
       const broken = structuredClone(bundle); broken.tables.purchase_lines[0].product_id = randomUUID();
@@ -182,6 +182,47 @@ function databaseSuite(name: string, factory: () => Lp2Store, enabled = true) {
         await expect(restoreLp2(store, randomUUID(), bundle, owner)).rejects.toMatchObject({ status: 422 });
       }
     });
+    it("constrains Activity time shapes, minutes, ranges, kinds and owners at the database boundary", async () => {
+      const owner = randomUUID();
+      const insert = (columns: string, sleep = columns.includes("'bed_interval'")) => store.transact(owner, async tx => {
+        const id = randomUUID(); await record(tx, owner, id, "activity");
+        await tx.query(`INSERT INTO lp2.activities(owner_id,id,title,activity_kind,time_kind,start_at,end_at,timezone,local_date,duration_minutes) VALUES($1,$2,${columns})`, [owner, id]);
+        if (sleep) await tx.query("INSERT INTO lp2.domain_assignments(owner_id,record_id,domain,basis,confirmed) VALUES($1,$2,'sleep','user',true)", [owner, id]);
+        return id;
+      });
+      const valid = await insert("'Walk','generic','interval','2026-10-14T11:00:00Z','2026-10-14T11:30:00Z','Asia/Tokyo',NULL,NULL");
+      await insert("'Sleep','bed_interval','interval','2026-10-13T14:00:00Z','2026-10-13T22:00:00Z','Asia/Tokyo',NULL,NULL");
+      await insert("'Minutes','generic','duration',NULL,NULL,NULL,'2026-10-14',20");
+      await insert("'Unknown','generic','unknown',NULL,NULL,NULL,'2026-10-14',NULL");
+      await insert("NULL,'bed_interval','interval','2026-10-12T14:00:00Z','2026-10-12T22:00:00Z','Asia/Tokyo',NULL,NULL");
+      for (const columns of [
+        "'No zone','generic','interval','2026-10-14T11:00:00Z','2026-10-14T11:30:00Z',NULL,NULL,NULL",
+        "'Mixed','generic','interval','2026-10-14T11:00:00Z','2026-10-14T11:30:00Z','Asia/Tokyo','2026-10-14',NULL",
+        "'Reversed','generic','interval','2026-10-14T11:30:00Z','2026-10-14T11:30:00Z','Asia/Tokyo',NULL,NULL",
+        "'Seconds','generic','interval','2026-10-14T11:00:30Z','2026-10-14T11:30:00Z','Asia/Tokyo',NULL,NULL",
+        "'Too long','generic','interval','2026-09-01T00:00:00Z','2026-10-02T00:01:00Z','Asia/Tokyo',NULL,NULL",
+        "'Too early','generic','interval','1979-12-31T23:00:00Z','1980-01-01T01:00:00Z','UTC',NULL,NULL",
+        "'Offset zone','generic','interval','2026-10-14T11:00:00Z','2026-10-14T11:30:00Z','+09:00',NULL,NULL",
+        "'Timed minutes','generic','duration','2026-10-14T11:00:00Z',NULL,NULL,'2026-10-14',20",
+        "'Zero','generic','duration',NULL,NULL,NULL,'2026-10-14',0",
+        "'Day overflow','generic','duration',NULL,NULL,NULL,'2026-10-14',1441",
+        "'Unknown minutes','generic','unknown',NULL,NULL,NULL,'2026-10-14',20",
+        "'Undated','generic','unknown',NULL,NULL,NULL,NULL,NULL",
+        "'Bed minutes','bed_interval','duration',NULL,NULL,NULL,'2026-10-14',480",
+        "'Other kind','sleep','interval','2026-10-14T11:00:00Z','2026-10-14T11:30:00Z','UTC',NULL,NULL",
+        "'','generic','unknown',NULL,NULL,NULL,'2026-10-14',NULL",
+        "NULL,'generic','unknown',NULL,NULL,NULL,'2026-10-14',NULL",
+      ]) await expect(insert(columns)).rejects.toThrow();
+      await expect(store.transact(owner, tx => tx.query("UPDATE lp2.records SET status='deleted' WHERE owner_id=$1 AND id=$2", [owner, valid]))).rejects.toThrow();
+      await expect(insert("'Unclassified bed','bed_interval','interval','2026-10-11T14:00:00Z','2026-10-11T22:00:00Z','Asia/Tokyo',NULL,NULL", false)).rejects.toThrow();
+      await expect(store.transact(owner, async tx => {
+        const id = randomUUID(); await record(tx, owner, id, "purchase");
+        await tx.query("INSERT INTO lp2.activities(owner_id,id,title,activity_kind,time_kind,local_date) VALUES($1,$2,'Wrong type','generic','unknown','2026-10-14')", [owner, id]);
+      })).rejects.toThrow();
+      const other = randomUUID();
+      await expect(store.transact(other, tx => tx.query("INSERT INTO lp2.domain_assignments(owner_id,record_id,domain,basis,confirmed) VALUES($1,$2,'work','user',true)", [other, valid]))).rejects.toThrow();
+      expect((await exportLp2(store, owner)).tables.activities).toHaveLength(5);
+    });
     it("restores four thousand typed synthetic rows within a generous timing bound", async () => {
       const source = randomUUID(); await purchase(store, source);
       const template = await exportLp2(store, source);
@@ -224,9 +265,19 @@ describe("LP2 physical schema version guard", () => {
     const db = new PGlite();
     try {
       await db.exec(schemaSql);
-      await db.exec("UPDATE lp2.schema_version SET version=3");
+      await db.exec("UPDATE lp2.schema_version SET version=4");
       await expect(db.exec(schemaSql)).rejects.toThrow(/version is incompatible/);
-      expect((await db.query<{ version: number }>("SELECT version FROM lp2.schema_version")).rows[0].version).toBe(3);
+      expect((await db.query<{ version: number }>("SELECT version FROM lp2.schema_version")).rows[0].version).toBe(4);
+    } finally { await db.close(); }
+  });
+  it("refuses the purchase-only version 2 layout without adding Activity tables", async () => {
+    const db = new PGlite();
+    try {
+      await db.exec(schemaSql);
+      await db.exec("DROP TABLE lp2.activities; UPDATE lp2.schema_version SET version=2");
+      await expect(db.exec(schemaSql)).rejects.toThrow(/version is incompatible/);
+      expect((await db.query<{ version: number }>("SELECT version FROM lp2.schema_version")).rows[0].version).toBe(2);
+      expect((await db.query("SELECT 1 FROM pg_tables WHERE schemaname='lp2' AND tablename='activities'")).rows).toHaveLength(0);
     } finally { await db.close(); }
   });
   it("rejects the earlier float-quantity version without silently converting data", async () => {

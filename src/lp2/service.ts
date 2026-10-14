@@ -1,19 +1,16 @@
 import { quantityToScaled } from "./schema";
-import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DomainError } from "../contracts/domain";
 import { domains, type Lp2Store, type RecordRef, type SqlConnection } from "./types";
+import { assertRevisions, compare, expectedRevisions, fail, operationKey, operationResult, parse, registerRecord, requestLabels, runCommand, text, uuid, type RequestLabel } from "./kernel";
 
 const money = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-const uuid = z.uuid().transform(v => v.toLowerCase());
-const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-const reference = z.object({ type: z.string(), id: uuid, revision: z.number().int().positive() }).strict();
-const line = z.object({ product_id: uuid.optional(), name: z.string().trim().min(1).max(500).refine(v => !v.includes("\u0000")), unit: z.string().trim().min(1).max(100).refine(v => !v.includes("\u0000")), product_kind: z.enum(["material", "prepared"]), quantity: z.number().finite().positive().refine(v => quantityToScaled(v) !== null).nullable(), amount: money, domains: z.array(z.enum(domains)).max(7).transform(v => [...new Set(v)].sort()) }).strict();
-const purchaseFields = { operation_key: z.string().min(1).max(200).refine(v => !v.includes("\u0000")), title: z.string().trim().min(1).max(500).refine(v => !v.includes("\u0000")), purchased_on: z.iso.date().nullable(), lines: z.array(line).min(1).max(200) };
+const line = z.object({ product_id: uuid.optional(), name: text(500), unit: text(100), product_kind: z.enum(["material", "prepared"]), quantity: z.number().finite().positive().refine(v => quantityToScaled(v) !== null).nullable(), amount: money, domains: z.array(z.enum(domains)).max(7).transform(v => [...new Set(v)].sort()) }).strict();
+const purchaseFields = { operation_key: operationKey, title: text(500), purchased_on: z.iso.date().nullable(), lines: z.array(line).min(1).max(200) };
 export const purchaseInputSchema = z.object(purchaseFields).strict();
-export const correctPurchaseInputSchema = z.object({ ...purchaseFields, purchase_id: uuid, expected_revisions: z.array(reference).max(2000).transform(v => [...v].sort((a, b) => compare(a.id, b.id))) }).strict();
-export const cancelPurchaseInputSchema = z.object({ operation_key: purchaseFields.operation_key, purchase_id: uuid, expected_revisions: z.array(reference).max(2000).transform(v => [...v].sort((a, b) => compare(a.id, b.id))) }).strict();
-export const refundInputSchema = z.object({ operation_key: purchaseFields.operation_key, transaction_id: uuid, amount: money.refine(v => v > 0), allocations: z.array(z.object({ allocation_id: uuid, amount: money.refine(v => v > 0) }).strict()).max(200).transform(v => [...v].sort((a, b) => compare(a.allocation_id, b.allocation_id))).optional(), expected_revisions: z.array(reference).max(2000).transform(v => [...v].sort((a, b) => compare(a.id, b.id))) }).strict();
+export const correctPurchaseInputSchema = z.object({ ...purchaseFields, purchase_id: uuid, expected_revisions: expectedRevisions }).strict();
+export const cancelPurchaseInputSchema = z.object({ operation_key: operationKey, purchase_id: uuid, expected_revisions: expectedRevisions }).strict();
+export const refundInputSchema = z.object({ operation_key: operationKey, transaction_id: uuid, amount: money.refine(v => v > 0), allocations: z.array(z.object({ allocation_id: uuid, amount: money.refine(v => v > 0) }).strict()).max(200).transform(v => [...v].sort((a, b) => compare(a.allocation_id, b.allocation_id))).optional(), expected_revisions: expectedRevisions }).strict();
 type PurchaseInput = z.infer<typeof purchaseInputSchema>;
 interface Result { purchase_id: string; transaction_id: string; refs: RecordRef[] }
 interface Metadata { id: string; record_type: string; revision: number; status: string }
@@ -21,27 +18,12 @@ interface LineFact { status: string; id: string; purchase_id: string; product_id
 interface TransactionFact { status: string; id: string; purchase_id: string; account_id: string | null; kind: string; amount: number | string; refund_of: string | null }
 interface AllocationFact { status: string; id: string; transaction_id: string; purchase_line_id: string; refund_of_allocation_id: string | null; amount: number | string }
 interface MovementFact { status: string; id: string; product_id: string; purchase_line_id: string; quantity: number | string }
-const fail = (code: string, message: string, status = 409): never => { throw new DomainError(code, message, status); };
-function parse<T>(schema: z.ZodType<T>, input: unknown): T { const result = schema.safeParse(input); if (!result.success) throw new DomainError("invalid_input", "入力内容を確認してください。", 422); return result.data; }
 function total(lines: PurchaseInput["lines"]): number { const sum = lines.reduce((n, l) => n + l.amount, 0); if (!Number.isSafeInteger(sum)) fail("invalid_amount", "合計金額が扱える範囲を超えています。", 422); return sum; }
-function canonical(value: unknown): string { if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`; if (value && typeof value === "object") return `{${Object.entries(value).sort(([a], [b]) => compare(a, b)).map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`; return JSON.stringify(value); }
 
 export class Lp2Service {
   constructor(private readonly store: Lp2Store) {}
-  private async command(owner: string, kind: string, input: { operation_key: string }, work: (tx: SqlConnection) => Promise<Result>): Promise<Result> {
-    const hash = createHash("sha256").update(canonical({ kind, input })).digest("hex");
-    return this.store.transact(owner, async tx => {
-      const prior = (await tx.query<{ request_hash: string; result: Result }>("SELECT request_hash,result FROM lp2.operations WHERE owner_id=$1 AND operation_key=$2", [owner, input.operation_key])).rows[0];
-      if (prior) { if (prior.request_hash !== hash) fail("operation_conflict", "同じ操作キーが別の内容に使われています。"); return prior.result; }
-      const result = await work(tx);
-      await tx.query("INSERT INTO lp2.operations(owner_id,operation_key,request_hash,result) VALUES($1,$2,$3,$4::jsonb)", [owner, input.operation_key, hash, JSON.stringify(result)]);
-      return result;
-    });
-  }
-  private async record(tx: SqlConnection, owner: string, type: string): Promise<string> {
-    const id = randomUUID();
-    await tx.query("INSERT INTO lp2.records(owner_id,id,record_type,revision,status,certainty) VALUES($1,$2,$3,1,'active','user_confirmed')", [owner, id, type]); return id;
-  }
+  private command(owner: string, kind: RequestLabel, input: { operation_key: string }, work: (tx: SqlConnection) => Promise<Result>): Promise<Result> { return runCommand(this.store, owner, kind, input, work); }
+  private record(tx: SqlConnection, owner: string, type: string): Promise<string> { return registerRecord(tx, owner, type); }
   private async facts(tx: SqlConnection, owner: string, id: string, includeCancelled = false) {
     const purchase = (await tx.query<{ id: string; title: string; purchased_on: string | null; status: string }>("SELECT p.id,p.title,p.purchased_on::text AS purchased_on,r.status FROM lp2.purchases p JOIN lp2.records r USING(owner_id,id) WHERE p.owner_id=$1 AND p.id=$2", [owner, id])).rows[0];
     if (!purchase) fail("not_found", "購入が見つかりません。", 404);
@@ -54,9 +36,7 @@ export class Lp2Service {
     const refs = records.filter(r => r.status === "active" || r.id === id).map(r => ({ type: r.record_type, id: r.id, revision: r.revision }));
     return { purchase, lines: lines.map(l => ({ ...l, quantity: l.quantity === null ? null : Number(l.quantity), amount: Number(l.amount) })), transactions: transactions.map(t => ({ ...t, amount: Number(t.amount) })), allocations: allocations.map(a => ({ ...a, amount: Number(a.amount) })), stock_movements: stock_movements.map(m => ({ ...m, quantity: Number(m.quantity) })), refs };
   }
-  private revisions(actual: RecordRef[], supplied: RecordRef[]) {
-    if (new Set(supplied.map(r => r.id)).size !== supplied.length || supplied.length !== actual.length || actual.some(a => !supplied.some(s => s.id === a.id && s.type === a.type && s.revision === a.revision))) fail("revision_conflict", "関連するすべての記録の最新の版を指定してください。");
-  }
+  private revisions(actual: RecordRef[], supplied: RecordRef[]) { assertRevisions(actual, supplied); }
   private async addLines(tx: SqlConnection, owner: string, purchase: string, transaction: string, lines: PurchaseInput["lines"]) {
     for (const l of lines) {
       let product = l.product_id;
@@ -75,7 +55,7 @@ export class Lp2Service {
   }
   async createPurchase(owner: string, raw: unknown): Promise<Result> {
     const input = parse(purchaseInputSchema, raw); const amount = total(input.lines);
-    return this.command(owner, "create_purchase", input, async tx => {
+    return this.command(owner, requestLabels["purchase.create"], input, async tx => {
       const purchase = await this.record(tx, owner, "purchase"); await tx.query("INSERT INTO lp2.purchases(owner_id,id,title,purchased_on) VALUES($1,$2,$3,$4)", [owner, purchase, input.title, input.purchased_on]);
       const transaction = await this.record(tx, owner, "transaction"); await tx.query("INSERT INTO lp2.transactions(owner_id,id,purchase_id,account_id,kind,amount,refund_of) VALUES($1,$2,$3,NULL,'expense',$4,NULL)", [owner, transaction, purchase, amount]);
       await this.addLines(tx, owner, purchase, transaction, input.lines);
@@ -97,7 +77,7 @@ export class Lp2Service {
   private async retire(tx: SqlConnection, owner: string, ids: string[]) { await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=ANY($2::uuid[])", [owner, ids]); }
   async correctPurchase(owner: string, raw: unknown): Promise<Result> {
     const input = parse(correctPurchaseInputSchema, raw); const amount = total(input.lines);
-    return this.command(owner, "correct_purchase", input, async tx => {
+    return this.command(owner, requestLabels["purchase.correct"], input, async tx => {
       const old = await this.editable(tx, owner, input.purchase_id, input.expected_revisions); const transaction = old.transactions[0].id;
       await this.retire(tx, owner, [...old.lines.map(l => l.id), ...old.stock_movements.map(m => m.id), ...old.allocations.map(a => a.id)]);
       await tx.query("UPDATE lp2.purchases SET title=$3,purchased_on=$4 WHERE owner_id=$1 AND id=$2", [owner, input.purchase_id, input.title, input.purchased_on]);
@@ -111,7 +91,7 @@ export class Lp2Service {
   }
   async cancelPurchase(owner: string, raw: unknown): Promise<Result> {
     const input = parse(cancelPurchaseInputSchema, raw);
-    return this.command(owner, "cancel_purchase", input, async tx => {
+    return this.command(owner, requestLabels["purchase.cancel"], input, async tx => {
       const old = await this.editable(tx, owner, input.purchase_id, input.expected_revisions);
       const ids = old.refs.filter(r => !["product", "account"].includes(r.type)).map(r => r.id); await this.retire(tx, owner, ids);
       await this.nonnegative(tx, owner, old.lines.map(l => l.product_id));
@@ -121,7 +101,7 @@ export class Lp2Service {
   }
   async refund(owner: string, raw: unknown): Promise<Result> {
     const input = parse(refundInputSchema, raw);
-    return this.command(owner, "refund", input, async tx => {
+    return this.command(owner, requestLabels["transaction.refund"], input, async tx => {
       const original = (await tx.query<TransactionFact>("SELECT t.id,t.purchase_id,t.account_id,t.kind,t.amount,t.refund_of,r.status FROM lp2.transactions t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.id=$2 AND t.kind='expense' AND r.status='active'", [owner, input.transaction_id])).rows[0];
       if (!original) fail("not_found", "元の支払いが見つかりません。", 404);
       if (!original.purchase_id) fail("unsupported_refund", "購入に関連する支払いのみ返金できます。", 422);
@@ -146,7 +126,7 @@ export class Lp2Service {
     });
   }
   async getPurchase(owner: string, id: string) { const normalized = parse(uuid, id); return this.store.transact(owner, tx => this.facts(tx, owner, normalized, true)); }
-  async operationResult(owner: string, key: string) { parse(purchaseFields.operation_key, key); const result = (await this.store.query<{ result: Result }>(owner, "SELECT result FROM lp2.operations WHERE owner_id=$1 AND operation_key=$2", [owner, key])).rows[0]; if (!result) fail("not_found", "操作が見つかりません。", 404); return result.result; }
+  async operationResult(owner: string, key: string) { return operationResult(this.store, owner, key); }
   async summary(owner: string) {
     return this.store.transact(owner, async tx => {
       const transactions = (await tx.query<TransactionFact>("SELECT t.id,t.purchase_id,t.account_id,t.kind,t.amount,t.refund_of,r.status FROM lp2.transactions t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND r.status='active' AND t.kind IN ('expense','refund')", [owner])).rows;

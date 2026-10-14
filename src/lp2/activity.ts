@@ -1,0 +1,131 @@
+import { z } from "zod";
+import { activityKinds, domains, maximumActivityTitleLength, type ActivityKind, type Domain, type Lp2Store, type RecordRef, type SqlConnection } from "./types";
+import { assertRevisions, expectedRevisions, fail, operationKey, parse, registerRecord, requestLabels, runCommand, uuid } from "./kernel";
+import { canonicalTimezone, checkLocalDate, dateToMinute, dayWindows, formatZonedMinute, maximumDurationMinutes, maximumIntervalMinutes, maximumPeriodDays, minuteMs, parseZonedMinute, summarizeTime, type TimedActivity } from "./time";
+
+const domainList = z.array(z.enum(domains)).max(7).transform(v => [...new Set(v)].sort());
+const activityKind = z.enum(activityKinds);
+// Counted in code points so the rule matches PostgreSQL length() and restore.
+const title = z.string().trim().min(1).refine(v => [...v].length <= maximumActivityTitleLength && !v.includes("\u0000"));
+const timeInput = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("interval"), start: z.string().max(40), end: z.string().max(40), timezone: z.string().max(64) }).strict(),
+  z.object({ kind: z.literal("duration"), local_date: z.string().max(10), duration_minutes: z.number().int().min(1).max(maximumDurationMinutes) }).strict(),
+  z.object({ kind: z.literal("unknown"), local_date: z.string().max(10) }).strict(),
+]);
+// A bed interval needs no title: its meaning comes from activity_kind, and no placeholder is stored.
+const activityFields = { operation_key: operationKey, title: title.nullable().default(null), time: timeInput, domains: domainList };
+export const activityInputSchema = z.object({ ...activityFields, activity_kind: activityKind.default("generic") }).strict();
+// A correction replaces every field, so the kind is explicit rather than defaulted.
+export const correctActivityInputSchema = z.object({ ...activityFields, activity_kind: activityKind, activity_id: uuid, expected_revisions: expectedRevisions }).strict();
+export const cancelActivityInputSchema = z.object({ operation_key: operationKey, activity_id: uuid, expected_revisions: expectedRevisions }).strict();
+export const timeSummaryQuerySchema = z.object({ from: z.string().max(10), to: z.string().max(10), tz: z.string().max(64), domains: z.array(z.enum(domains)).min(1).max(7).transform(v => [...new Set(v)].sort()).optional() }).strict();
+
+type TimeInput = z.infer<typeof timeInput>;
+type NormalizedTime = { kind: "interval"; start: number; end: number; timezone: string } | { kind: "duration"; local_date: string; duration_minutes: number } | { kind: "unknown"; local_date: string };
+interface ActivityContent { title: string | null; activity_kind: ActivityKind; time: NormalizedTime; domains: Domain[] }
+export interface ActivityResult { activity_id: string; refs: RecordRef[] }
+interface ActivityRow { id: string; title: string | null; activity_kind: ActivityKind; time_kind: "interval" | "duration" | "unknown"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; local_date: string | null; duration_minutes: number | null; status: string; revision: number; certainty: string; source_item_id: string | null; domains: Domain[] }
+
+const invalid = (code: string, message: string) => fail(code, message, 422);
+function normalizeTime(time: TimeInput): NormalizedTime {
+  if (time.kind === "duration") return { kind: "duration", local_date: checkLocalDate(time.local_date), duration_minutes: time.duration_minutes };
+  if (time.kind === "unknown") return { kind: "unknown", local_date: checkLocalDate(time.local_date) };
+  const timezone = canonicalTimezone(time.timezone);
+  const start = parseZonedMinute(time.start, timezone), end = parseZonedMinute(time.end, timezone);
+  if (end <= start) invalid("invalid_time_range", "終了は開始より後の時刻にしてください。");
+  if (end - start > maximumIntervalMinutes) invalid("invalid_time_range", "区間は31日以内で指定してください。");
+  return { kind: "interval", start, end, timezone };
+}
+function normalize<T extends { title: string | null; activity_kind: ActivityKind; time: TimeInput; domains: Domain[] }>(input: T): Omit<T, "time"> & { time: NormalizedTime } {
+  if (input.activity_kind === "generic" && input.title === null) invalid("invalid_input", "活動の内容を入力してください。");
+  const time = normalizeTime(input.time);
+  if (input.activity_kind === "bed_interval" && (time.kind !== "interval" || !input.domains.includes("sleep"))) invalid("invalid_activity_kind", "就床区間は時刻のある区間とsleep領域で記録してください。");
+  return { ...input, time };
+}
+const iso = (minute: number) => new Date(minute * minuteMs).toISOString();
+// One projection for every Activity read, so GET and the summary apply the same confirmed-Domain rule.
+const activityColumns = `a.id,a.title,a.activity_kind,a.time_kind,extract(epoch FROM a.start_at)::float8 AS start_epoch,extract(epoch FROM a.end_at)::float8 AS end_epoch,
+  a.timezone,a.local_date::text AS local_date,a.duration_minutes,r.status,r.revision,r.certainty,r.source_item_id,
+  ARRAY(SELECT d.domain FROM lp2.domain_assignments d WHERE d.owner_id=a.owner_id AND d.record_id=a.id AND d.confirmed ORDER BY d.domain) AS domains`;
+const minutesOf = (seconds: number | null) => seconds === null ? null : seconds / 60;
+const maximumRevision = 2147483647;
+const reference = (row: { id: string; revision: number }): RecordRef => ({ type: "activity", id: row.id, revision: row.revision });
+
+export class Lp2ActivityService {
+  constructor(private readonly store: Lp2Store) {}
+  private async load(tx: SqlConnection, owner: string, id: string): Promise<ActivityRow> {
+    const row = (await tx.query<ActivityRow>(`SELECT ${activityColumns} FROM lp2.activities a JOIN lp2.records r USING(owner_id,id) WHERE a.owner_id=$1 AND a.id=$2`, [owner, id])).rows[0];
+    if (!row) fail("not_found", "活動が見つかりません。", 404);
+    return row;
+  }
+  private async write(tx: SqlConnection, owner: string, id: string, content: ActivityContent, existing: boolean) {
+    const t = content.time;
+    const values = [owner, id, content.title, content.activity_kind, t.kind, t.kind === "interval" ? iso(t.start) : null, t.kind === "interval" ? iso(t.end) : null, t.kind === "interval" ? t.timezone : null, t.kind === "interval" ? null : t.local_date, t.kind === "duration" ? t.duration_minutes : null];
+    if (existing) await tx.query("UPDATE lp2.activities SET title=$3,activity_kind=$4,time_kind=$5,start_at=$6,end_at=$7,timezone=$8,local_date=$9,duration_minutes=$10 WHERE owner_id=$1 AND id=$2", values);
+    else await tx.query("INSERT INTO lp2.activities(owner_id,id,title,activity_kind,time_kind,start_at,end_at,timezone,local_date,duration_minutes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", values);
+    // domains is the complete confirmed set: named Domains become the person's own confirmed rows
+    // (promoting a candidate of the same Domain), other confirmed rows of any basis are removed, and
+    // unconfirmed candidates for Domains not named stay candidates.
+    await tx.query("DELETE FROM lp2.domain_assignments WHERE owner_id=$1 AND record_id=$2 AND confirmed AND NOT (domain=ANY($3::text[]))", [owner, id, content.domains]);
+    for (const domain of content.domains) await tx.query("INSERT INTO lp2.domain_assignments(owner_id,record_id,domain,basis,confirmed) VALUES($1,$2,$3,'user',true) ON CONFLICT(owner_id,record_id,domain) DO UPDATE SET basis='user',confirmed=true", [owner, id, domain]);
+  }
+  private view(row: ActivityRow) {
+    const time = row.time_kind === "interval"
+      ? { kind: "interval" as const, start: formatZonedMinute(minutesOf(row.start_epoch)!, row.timezone!), end: formatZonedMinute(minutesOf(row.end_epoch)!, row.timezone!), timezone: row.timezone!, minutes: minutesOf(row.end_epoch)! - minutesOf(row.start_epoch)! }
+      : row.time_kind === "duration" ? { kind: "duration" as const, local_date: row.local_date!, duration_minutes: row.duration_minutes! } : { kind: "unknown" as const, local_date: row.local_date! };
+    return { activity: { id: row.id, title: row.title, activity_kind: row.activity_kind, time, domains: row.domains, status: row.status, revision: row.revision, certainty: row.certainty, source_item_id: row.source_item_id }, refs: [reference(row)] };
+  }
+  async createActivity(owner: string, raw: unknown): Promise<ActivityResult> {
+    const input = normalize(parse(activityInputSchema, raw));
+    return runCommand(this.store, owner, requestLabels["activity.create"], input, async tx => {
+      const id = await registerRecord(tx, owner, "activity");
+      await this.write(tx, owner, id, input, false);
+      return { activity_id: id, refs: [{ type: "activity", id, revision: 1 }] };
+    });
+  }
+  async correctActivity(owner: string, raw: unknown): Promise<ActivityResult> {
+    const input = normalize(parse(correctActivityInputSchema, raw));
+    return runCommand(this.store, owner, requestLabels["activity.correct"], input, async tx => {
+      const current = await this.load(tx, owner, input.activity_id);
+      assertRevisions([reference(current)], input.expected_revisions);
+      if (current.status !== "active") fail("activity_conflict", "取消済みの活動は訂正できません。");
+      if (current.revision >= maximumRevision) fail("revision_exhausted", "この記録はこれ以上更新できません。");
+      await this.write(tx, owner, input.activity_id, input, true);
+      await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.activity_id]);
+      return { activity_id: input.activity_id, refs: [{ type: "activity", id: input.activity_id, revision: current.revision + 1 }] };
+    });
+  }
+  async cancelActivity(owner: string, raw: unknown): Promise<ActivityResult> {
+    const input = parse(cancelActivityInputSchema, raw);
+    return runCommand(this.store, owner, requestLabels["activity.cancel"], input, async tx => {
+      const current = await this.load(tx, owner, input.activity_id);
+      assertRevisions([reference(current)], input.expected_revisions);
+      if (current.status !== "active") fail("activity_conflict", "この活動はすでに取消されています。");
+      if (current.revision >= maximumRevision) fail("revision_exhausted", "この記録はこれ以上更新できません。");
+      await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.activity_id]);
+      return { activity_id: input.activity_id, refs: [{ type: "activity", id: input.activity_id, revision: current.revision + 1 }] };
+    });
+  }
+  async getActivity(owner: string, id: string) {
+    const normalized = parse(uuid, id);
+    return this.store.transact(owner, async tx => this.view(await this.load(tx, owner, normalized)));
+  }
+  async timeSummary(owner: string, raw: unknown) {
+    const query = parse(timeSummaryQuerySchema, raw);
+    const from = checkLocalDate(query.from), to = checkLocalDate(query.to), timezone = canonicalTimezone(query.tz);
+    if (from > to || (dateToMinute(to) - dateToMinute(from)) / 1440 + 1 > maximumPeriodDays) invalid("invalid_period", "期間は開始日から366日以内で指定してください。");
+    const windows = dayWindows(from, to, timezone);
+    const periodStart = windows[0].start, periodEnd = windows[windows.length - 1].end;
+    return this.store.transact(owner, async tx => {
+      const rows = (await tx.query<ActivityRow>(`SELECT ${activityColumns} FROM lp2.activities a JOIN lp2.records r USING(owner_id,id)
+        WHERE a.owner_id=$1 AND ((a.time_kind='interval' AND a.start_at>=$2::timestamptz AND a.start_at<$3::timestamptz AND a.end_at>$4::timestamptz)
+        OR (a.time_kind<>'interval' AND a.local_date BETWEEN $5::date AND $6::date)) ORDER BY a.id`,
+      [owner, iso(periodStart - maximumIntervalMinutes), iso(periodEnd), iso(periodStart), from, to])).rows;
+      const coverage = (await tx.query<{ connection_id: string; from_date: string; to_date: string; state: string }>(`SELECT c.connection_id,c.from_date::text AS from_date,c.to_date::text AS to_date,c.state
+        FROM lp2.coverage c JOIN lp2.records r USING(owner_id,id) WHERE c.owner_id=$1 AND c.data_type='activity' AND r.status='active' AND c.from_date<=$3::date AND c.to_date>=$2::date ORDER BY c.from_date,c.id`, [owner, from, to])).rows;
+      const activities: TimedActivity[] = rows.map(row => ({ id: row.id, revision: row.revision, status: row.status, certainty: row.certainty, activity_kind: row.activity_kind, time_kind: row.time_kind, start: minutesOf(row.start_epoch), end: minutesOf(row.end_epoch), local_date: row.local_date, duration_minutes: row.duration_minutes, domains: row.domains }));
+      const summary = summarizeTime(activities, windows, timezone, query.domains ?? null);
+      return { period: { from, to, timezone }, conditions: { status: "active", domains: "confirmed", certainty: "user_confirmed", domain_filter: query.domains ?? null }, domain_minutes_additive: false, completeness: "unknown", ...summary, coverage };
+    });
+  }
+}

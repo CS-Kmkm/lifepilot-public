@@ -1,0 +1,62 @@
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { DomainError } from "../contracts/domain";
+import type { Lp2Store, RecordRef, SqlConnection } from "./types";
+
+// Shared Command boundary: every LP2 command parses strictly, hashes the
+// normalized input with its kind, and stores the result in the same owner
+// transaction as the canonical rows it changes.
+export const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+export const uuid = z.uuid().transform(v => v.toLowerCase());
+export const text = (max: number) => z.string().trim().min(1).max(max).refine(v => !v.includes("\u0000"));
+export const operationKey = z.string().min(1).max(200).refine(v => !v.includes("\u0000"));
+export const recordRef = z.object({ type: z.string(), id: uuid, revision: z.number().int().positive() }).strict();
+export const expectedRevisions = z.array(recordRef).max(2000).transform(v => [...v].sort((a, b) => compare(a.id, b.id)));
+
+export const fail = (code: string, message: string, status = 409): never => { throw new DomainError(code, message, status); };
+export function parse<T>(schema: z.ZodType<T>, input: unknown): T {
+  const result = schema.safeParse(input);
+  if (!result.success) throw new DomainError("invalid_input", "入力内容を確認してください。", 422);
+  return result.data;
+}
+export function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.entries(value).sort(([a], [b]) => compare(a, b)).map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+
+// Persisted request-hash labels, keyed by public command kind. Stored and exported
+// operations depend on these exact strings: never change one, add new kinds only.
+export const requestLabels = {
+  "purchase.create": "create_purchase", "purchase.correct": "correct_purchase", "purchase.cancel": "cancel_purchase", "transaction.refund": "refund",
+  "activity.create": "activity.create", "activity.correct": "activity.correct", "activity.cancel": "activity.cancel",
+} as const;
+export type RequestLabel = typeof requestLabels[keyof typeof requestLabels];
+export const requestHash = (label: RequestLabel, input: unknown) => createHash("sha256").update(canonical({ kind: label, input })).digest("hex");
+
+/** Same owner/key/kind/content replays the stored result; any other reuse of the key is a conflict. */
+export function runCommand<R>(store: Lp2Store, owner: string, kind: RequestLabel, input: { operation_key: string }, work: (tx: SqlConnection) => Promise<R>): Promise<R> {
+  const hash = requestHash(kind, input);
+  return store.transact(owner, async tx => {
+    const prior = (await tx.query<{ request_hash: string; result: R }>("SELECT request_hash,result FROM lp2.operations WHERE owner_id=$1 AND operation_key=$2", [owner, input.operation_key])).rows[0];
+    if (prior) { if (prior.request_hash !== hash) fail("operation_conflict", "同じ操作キーが別の内容に使われています。"); return prior.result; }
+    const result = await work(tx);
+    await tx.query("INSERT INTO lp2.operations(owner_id,operation_key,request_hash,result) VALUES($1,$2,$3,$4::jsonb)", [owner, input.operation_key, hash, JSON.stringify(result)]);
+    return result;
+  });
+}
+export async function operationResult(store: Lp2Store, owner: string, key: string): Promise<unknown> {
+  parse(operationKey, key);
+  const result = (await store.query<{ result: unknown }>(owner, "SELECT result FROM lp2.operations WHERE owner_id=$1 AND operation_key=$2", [owner, key])).rows[0];
+  if (!result) fail("not_found", "操作が見つかりません。", 404);
+  return result.result;
+}
+export async function registerRecord(tx: SqlConnection, owner: string, type: string): Promise<string> {
+  const id = randomUUID();
+  await tx.query("INSERT INTO lp2.records(owner_id,id,record_type,revision,status,certainty) VALUES($1,$2,$3,1,'active','user_confirmed')", [owner, id, type]);
+  return id;
+}
+/** The supplied refs must equal the current affected set exactly: none missing, extra, duplicated or stale. */
+export function assertRevisions(actual: RecordRef[], supplied: RecordRef[]) {
+  if (new Set(supplied.map(r => r.id)).size !== supplied.length || supplied.length !== actual.length || actual.some(a => !supplied.some(s => s.id === a.id && s.type === a.type && s.revision === a.revision))) fail("revision_conflict", "関連するすべての記録の最新の版を指定してください。");
+}

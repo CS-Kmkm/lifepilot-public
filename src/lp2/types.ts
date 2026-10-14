@@ -1,5 +1,9 @@
 export const domains = ["food", "sleep", "exercise", "household", "wardrobe", "work", "learning"] as const;
 export type Domain = typeof domains[number];
+export const activityKinds = ["generic", "bed_interval"] as const;
+export type ActivityKind = typeof activityKinds[number];
+/** Activity titles are counted in Unicode code points, matching PostgreSQL length(). */
+export const maximumActivityTitleLength = 500;
 export interface RecordRef { type: string; id: string; revision: number; }
 export interface SqlConnection {
   query<T extends object = Record<string, unknown>>(text: string, values?: unknown[]): Promise<{ rows: T[] }>;

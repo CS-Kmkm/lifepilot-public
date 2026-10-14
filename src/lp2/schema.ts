@@ -2,7 +2,13 @@ export const detailTypes = {
   products: "product", purchases: "purchase", purchase_lines: "purchase_line",
   stock_movements: "stock_movement", accounts: "account", transactions: "transaction",
   allocations: "allocation", source_connections: "source_connection", source_items: "source_item", coverage: "coverage",
+  activities: "activity",
 } as const;
+/** Physical layout version; older versions are refused, never converted in place. */
+export const physicalSchemaVersion = 3;
+
+import { activityKinds, maximumActivityTitleLength } from "./types";
+import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
 
 export const quantityScale = 1_000_000n;
 export const maximumQuantity = 1_000_000_000;
@@ -39,9 +45,9 @@ DO $$ BEGIN
  RAISE EXCEPTION 'LP2 unversioned schema is incompatible; initialize a new database'; END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS lp2.schema_version(singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), version integer NOT NULL);
-INSERT INTO lp2.schema_version(singleton,version) VALUES(true,2) ON CONFLICT DO NOTHING;
+INSERT INTO lp2.schema_version(singleton,version) VALUES(true,${physicalSchemaVersion}) ON CONFLICT DO NOTHING;
 DO $$ BEGIN
- IF (SELECT version FROM lp2.schema_version WHERE singleton) IS DISTINCT FROM 2 THEN
+ IF (SELECT version FROM lp2.schema_version WHERE singleton) IS DISTINCT FROM ${physicalSchemaVersion} THEN
  RAISE EXCEPTION 'LP2 physical schema version is incompatible'; END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS lp2.owner_scopes(owner_id text PRIMARY KEY CHECK(length(owner_id)>0));
@@ -50,6 +56,7 @@ CREATE TABLE IF NOT EXISTS lp2.records(
  id uuid NOT NULL, record_type text NOT NULL CHECK(record_type IN (${Object.values(detailTypes).map(t => `'${t}'`).join(",")})),
  revision integer NOT NULL DEFAULT 1 CHECK(revision>0),
  status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled','deleted')),
+ CHECK(record_type<>'activity' OR status IN ('active','cancelled')),
  certainty text NOT NULL DEFAULT 'user_confirmed' CHECK(certainty IN ('unknown','estimated','observed','user_confirmed')),
  source_item_id uuid, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(owner_id,id));
@@ -87,6 +94,18 @@ ${detail("source_items", `connection_id uuid NOT NULL, external_id text, source_
 ${detail("coverage", `connection_id uuid NOT NULL, data_type text NOT NULL, from_date date NOT NULL, to_date date NOT NULL,
  state text NOT NULL CHECK(state IN ('unconnected','success','partial','failed','stopped')), CHECK(from_date<=to_date),
  FOREIGN KEY(owner_id,connection_id) REFERENCES lp2.source_connections(owner_id,id) ON DELETE RESTRICT`)}
+${detail("activities", `title text CHECK(length(title) BETWEEN 1 AND ${maximumActivityTitleLength} AND title=btrim(title)),
+ activity_kind text NOT NULL CHECK(activity_kind IN (${activityKinds.map(k => `'${k}'`).join(",")})),
+ time_kind text NOT NULL CHECK(time_kind IN ('interval','duration','unknown')),
+ start_at timestamptz, end_at timestamptz, timezone text CHECK(timezone ~ '${zoneNamePattern}'),
+ local_date date CHECK(local_date BETWEEN '${minimumLocalDate}' AND '${maximumLocalDate}'), duration_minutes integer CHECK(duration_minutes BETWEEN 1 AND ${maximumDurationMinutes}),
+ CHECK((time_kind='interval' AND start_at IS NOT NULL AND end_at IS NOT NULL AND timezone IS NOT NULL AND local_date IS NULL AND duration_minutes IS NULL)
+ OR (time_kind='duration' AND start_at IS NULL AND end_at IS NULL AND timezone IS NULL AND local_date IS NOT NULL AND duration_minutes IS NOT NULL)
+ OR (time_kind='unknown' AND start_at IS NULL AND end_at IS NULL AND timezone IS NULL AND local_date IS NOT NULL AND duration_minutes IS NULL)),
+ CHECK(start_at IS NULL OR (start_at >= timestamptz '${new Date(minimumInstant * minuteMs).toISOString()}' AND end_at <= timestamptz '${new Date(maximumInstant * minuteMs).toISOString()}' AND end_at > start_at
+ AND extract(epoch FROM start_at) % 60 = 0 AND extract(epoch FROM end_at) % 60 = 0
+ AND extract(epoch FROM end_at) - extract(epoch FROM start_at) <= ${maximumIntervalMinutes * 60})),
+ CHECK(activity_kind<>'bed_interval' OR time_kind='interval'), CHECK(activity_kind<>'generic' OR title IS NOT NULL)`)}
 DO $$ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='lp2_records_source_fk' AND conrelid='lp2.records'::regclass) THEN
  ALTER TABLE lp2.records ADD CONSTRAINT lp2_records_source_fk FOREIGN KEY(owner_id,source_item_id)
@@ -114,6 +133,8 @@ ${[
  ["allocations", "transaction_id"], ["allocations", "purchase_line_id"], ["allocations", "refund_of_allocation_id"],
  ["source_items", "connection_id"], ["coverage", "connection_id"],
 ].map(([table, column]) => `CREATE INDEX IF NOT EXISTS ${table}_${column}_idx ON lp2.${table}(owner_id,${column});`).join("\n")}
+CREATE INDEX IF NOT EXISTS activities_interval_idx ON lp2.activities(owner_id,start_at) WHERE time_kind='interval';
+CREATE INDEX IF NOT EXISTS activities_local_date_idx ON lp2.activities(owner_id,local_date) WHERE time_kind<>'interval';
 CREATE OR REPLACE FUNCTION lp2.check_transaction(scope text, key uuid) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE t lp2.transactions%ROWTYPE; active boolean; BEGIN
  SELECT * INTO t FROM lp2.transactions WHERE owner_id=scope AND id=key;
@@ -190,6 +211,25 @@ DECLARE family text; BEGIN
  END IF;
  RETURN NULL;
 END $$;
+CREATE OR REPLACE FUNCTION lp2.check_bed_sleep(scope text, key uuid) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+ IF EXISTS(SELECT 1 FROM lp2.activities a JOIN lp2.records r ON r.owner_id=a.owner_id AND r.id=a.id
+ WHERE a.owner_id=scope AND a.id=key AND a.activity_kind='bed_interval' AND r.status='active'
+ AND NOT EXISTS(SELECT 1 FROM lp2.domain_assignments d WHERE d.owner_id=a.owner_id AND d.record_id=a.id AND d.domain='sleep' AND d.confirmed)) THEN
+ RAISE EXCEPTION 'LP2 bed interval requires confirmed sleep' USING ERRCODE='23514'; END IF;
+END $$;
+CREATE OR REPLACE FUNCTION lp2.check_bed_sleep_trigger() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_TABLE_NAME='domain_assignments' THEN
+ IF TG_OP<>'DELETE' THEN PERFORM lp2.check_bed_sleep(NEW.owner_id,NEW.record_id); END IF;
+ IF TG_OP<>'INSERT' THEN PERFORM lp2.check_bed_sleep(OLD.owner_id,OLD.record_id); END IF;
+ ELSIF TG_OP<>'DELETE' THEN PERFORM lp2.check_bed_sleep(NEW.owner_id,NEW.id); END IF;
+ RETURN NULL;
+END $$;
+-- An active bed interval is a sleep record by definition, whichever writer changes it.
+${["activities", "records", "domain_assignments"].map(table => `DROP TRIGGER IF EXISTS bed_sleep ON lp2.${table};
+CREATE CONSTRAINT TRIGGER bed_sleep AFTER INSERT OR UPDATE${table === "domain_assignments" ? " OR DELETE" : ""} ON lp2.${table}
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.check_bed_sleep_trigger();`).join("\n")}
 ${["transactions", "allocations", "records", "stock_movements", "purchase_lines"].map(table => `DROP TRIGGER IF EXISTS money_totals ON lp2.${table};
 CREATE CONSTRAINT TRIGGER money_totals AFTER INSERT OR UPDATE OR DELETE ON lp2.${table}
 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.check_money_totals();`).join("\n")}

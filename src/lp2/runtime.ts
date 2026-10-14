@@ -2,8 +2,9 @@ import pg from "pg";
 import { DomainError } from "@/contracts/domain";
 import { PgLp2Store } from "./store";
 import { Lp2Service } from "./service";
+import { Lp2ActivityService } from "./activity";
 
-type Runtime = Promise<{ store: PgLp2Store; service: Lp2Service }>;
+type Runtime = Promise<{ store: PgLp2Store; service: Lp2Service; activities: Lp2ActivityService }>;
 const cache = globalThis as typeof globalThis & { lp2Runtime?: Runtime };
 export function getLp2Runtime() {
   if (!cache.lp2Runtime) {
@@ -19,7 +20,7 @@ export function getLp2Runtime() {
       const store = new PgLp2Store(new pg.Pool({ connectionString: value, max: 5 }));
       try { await store.initialize(); }
       catch (error) { await store.close(); throw error; }
-      return { store, service: new Lp2Service(store) };
+      return { store, service: new Lp2Service(store), activities: new Lp2ActivityService(store) };
     })().catch(error => { cache.lp2Runtime = undefined; throw error; });
   }
   return cache.lp2Runtime;
