@@ -58,6 +58,8 @@ ACC-04：Asia/Tokyo 18:00〜18:30の運動予定に`changes:{duration_minutes:20
 
 ## Query（D3）
 
+QueryはActivityと同じ読み取り専用snapshotで行い、予定・関連Activity・実績系列を一つのcommit済み状態から作る（[購入基盤の契約](core-contract.md#操作競合結果照会)）。
+
 `GET /api/lp2/schedules?id=UUID`（`id`以外や重複は422）：
 
 - `schedule`：題名、時間（区間は記録timezoneの現地時刻とoffset、`minutes`。日付は`local_date`と`estimated_minutes`）、`planned_minutes`（区間の分数、見積、または不明でnull）、確定領域、状態、revision、certainty、出所。

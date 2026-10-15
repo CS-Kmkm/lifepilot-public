@@ -97,7 +97,7 @@ export class Lp2ScheduleService {
   }
   async getSchedule(owner: string, id: string) {
     const normalized = parse(uuid, id);
-    return this.store.transact(owner, async tx => {
+    return this.store.read(owner, async tx => {
       const row = await loadSchedule(tx, owner, normalized), time = scheduleTime(row);
       const linked = (await tx.query<LinkedActivity>(`SELECT a.id,r.revision,r.status,r.certainty,a.time_kind,extract(epoch FROM a.start_at)::float8 AS start_epoch,extract(epoch FROM a.end_at)::float8 AS end_epoch,a.duration_minutes
         FROM lp2.schedule_activity_links l JOIN lp2.activities a ON a.owner_id=l.owner_id AND a.id=l.activity_id JOIN lp2.records r ON r.owner_id=a.owner_id AND r.id=a.id

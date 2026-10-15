@@ -151,7 +151,7 @@ export class Lp2ActivityService {
   }
   async getActivity(owner: string, id: string) {
     const normalized = parse(uuid, id);
-    return this.store.transact(owner, async tx => this.view(await this.load(tx, owner, normalized), await this.linkedSchedules(tx, owner, normalized)));
+    return this.store.read(owner, async tx => this.view(await this.load(tx, owner, normalized), await this.linkedSchedules(tx, owner, normalized)));
   }
   async timeSummary(owner: string, raw: unknown) {
     const query = parse(timeSummaryQuerySchema, raw);
@@ -159,8 +159,8 @@ export class Lp2ActivityService {
     if (from > to || (dateToMinute(to) - dateToMinute(from)) / 1440 + 1 > maximumPeriodDays) invalid("invalid_period", "期間は開始日から366日以内で指定してください。");
     const windows = dayWindows(from, to, timezone);
     const periodStart = windows[0].start, periodEnd = windows[windows.length - 1].end;
-    return this.store.transact(owner, async tx => {
-      const rows = (await tx.query<ActivityRow>(`SELECT ${activityColumns} FROM lp2.activities a JOIN lp2.records r USING(owner_id,id)
+    return this.store.read(owner, async tx => {
+      const rows =(await tx.query<ActivityRow>(`SELECT ${activityColumns} FROM lp2.activities a JOIN lp2.records r USING(owner_id,id)
         WHERE a.owner_id=$1 AND ((a.time_kind='interval' AND a.start_at>=$2::timestamptz AND a.start_at<$3::timestamptz AND a.end_at>$4::timestamptz)
         OR (a.time_kind<>'interval' AND a.local_date BETWEEN $5::date AND $6::date)) ORDER BY a.id`,
       [owner, iso(periodStart - maximumIntervalMinutes), iso(periodEnd), iso(periodStart), from, to])).rows;

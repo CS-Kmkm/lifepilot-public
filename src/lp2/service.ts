@@ -125,10 +125,10 @@ export class Lp2Service {
       return { purchase_id: original.purchase_id, transaction_id: id, refs: (await this.facts(tx, owner, original.purchase_id)).refs };
     });
   }
-  async getPurchase(owner: string, id: string) { const normalized = parse(uuid, id); return this.store.transact(owner, tx => this.facts(tx, owner, normalized, true)); }
+  async getPurchase(owner: string, id: string) { const normalized = parse(uuid, id); return this.store.read(owner, tx => this.facts(tx, owner, normalized, true)); }
   async operationResult(owner: string, key: string) { return operationResult(this.store, owner, key); }
   async summary(owner: string) {
-    return this.store.transact(owner, async tx => {
+    return this.store.read(owner, async tx => {
       const transactions = (await tx.query<TransactionFact>("SELECT t.id,t.purchase_id,t.account_id,t.kind,t.amount,t.refund_of,r.status FROM lp2.transactions t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND r.status='active' AND t.kind IN ('expense','refund')", [owner])).rows;
       const allocations = (await tx.query<AllocationFact & { domains: string[] }>("SELECT a.id,a.transaction_id,a.purchase_line_id,a.refund_of_allocation_id,a.amount,r.status,ARRAY(SELECT d.domain FROM lp2.domain_assignments d WHERE d.owner_id=a.owner_id AND d.record_id=a.id AND d.confirmed ORDER BY d.domain) AS domains FROM lp2.allocations a JOIN lp2.records r USING(owner_id,id) WHERE a.owner_id=$1 AND r.status='active'", [owner])).rows;
       const buckets = { single_domain: BigInt(0), unclassified_assigned: BigInt(0), multi_domain_unallocated: BigInt(0), amount_unallocated: BigInt(0) }; const by_domain: Record<string, bigint> = {}; let total = BigInt(0); let unknown_account_amount = BigInt(0);

@@ -18,6 +18,7 @@ const day = { from: "2026-10-14", to: "2026-10-14", tz: "Asia/Tokyo" };
 function failing(store: Lp2Store, pattern: RegExp): Lp2Store {
   return {
     initialize: () => store.initialize(), close: async () => undefined, query: (owner, sql, values) => store.query(owner, sql, values),
+    read: (owner, work) => store.read(owner, work),
     transact: (owner, work) => store.transact(owner, tx => work({ query: async (sql: string, values?: unknown[]) => { if (pattern.test(sql)) throw new Error("injected failure"); return tx.query(sql, values); } } as SqlConnection)),
   } as Lp2Store;
 }

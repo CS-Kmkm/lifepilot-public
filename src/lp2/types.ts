@@ -12,7 +12,11 @@ export interface SqlConnection {
 }
 export interface Lp2Store {
   initialize(): Promise<void>;
+  /** Mutating owner transaction: establishes the owner scope and serializes same-owner writers. */
   transact<T>(owner: string, work: (tx: SqlConnection) => Promise<T>): Promise<T>;
+  /** Read-only snapshot: every query in work sees one committed state; never creates, updates or locks the owner scope. */
+  read<T>(owner: string, work: (tx: SqlConnection) => Promise<T>): Promise<T>;
+  /** One statement through read(). */
   query<T extends object = Record<string, unknown>>(owner: string, text: string, values?: unknown[]): Promise<{ rows: T[] }>;
   close(): Promise<void>;
 }

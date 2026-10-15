@@ -42,6 +42,12 @@ describe('LP2 authenticated route to normalized database', () => {
     expect((await POST(request('commands', {kind:'purchase.create',payload:{},owner:'other'}))).status).toBe(422);
     expect((await POST(request('commands',{kind:'purchase.create',payload:{operation_key:randomUUID(),title:'invalid\u0000title',purchased_on:null,lines:[{name:'合成',unit:'個',product_kind:'material',quantity:null,amount:0,domains:[]}]}}))).status).toBe(422);
     expect((await store.query(owner, 'SELECT id FROM lp2.purchases WHERE owner_id=$1',[owner])).rows).toHaveLength(0);
+    // Reads of an owner without data answer empty through the snapshot path and never create its scope.
+    expect((await (await summary(new Request('http://localhost:3000/api/lp2/summary'))).json()).total).toBe(0);
+    expect((await (await exportRoute(new Request('http://localhost:3000/api/lp2/export'))).json()).tables.records).toEqual([]);
+    expect((await timeSummaryRoute(new Request('http://localhost:3000/api/lp2/time-summary?from=2026-10-14&to=2026-10-14&tz=UTC'))).status).toBe(200);
+    expect((await operationRoute(new Request(`http://localhost:3000/api/lp2/operations?key=${randomUUID()}`))).status).toBe(404);
+    expect((await store.query(owner, 'SELECT owner_id FROM lp2.owner_scopes WHERE owner_id=$1',[owner])).rows).toHaveLength(0);
   });
   it('creates and replays mixed purchase through HTTP then exports; rejects nonempty restore', async () => {
     const payload = { operation_key: randomUUID(), title:'合成購入', purchased_on:'2026-10-14', lines:[

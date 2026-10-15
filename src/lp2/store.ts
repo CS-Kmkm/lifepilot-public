@@ -1,5 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import type { Lp2Store, SqlConnection } from "./types";
 import { schemaSql } from "./schema";
 
@@ -14,6 +14,14 @@ async function establish(tx: SqlConnection, owner: string) {
   await tx.query("UPDATE lp2.owner_scopes SET owner_id=owner_id WHERE owner_id=$1", [owner]);
 }
 
+/** Total attempts for a transaction that fails with a serialization failure or deadlock. */
+export const maximumTransactionAttempts = 5;
+const retryBaseMs = 25, retryCapMs = 400, retryJitterMs = 25;
+/** Delay before retry n (1-based): bounded exponential backoff plus a small jitter. */
+export const retryDelayMs = (retry: number, random: () => number = Math.random) =>
+  Math.min(retryBaseMs * 2 ** (retry - 1), retryCapMs) + Math.floor(random() * retryJitterMs);
+const retryable = (error: unknown) => typeof error === "object" && error !== null && "code" in error && (error.code === "40001" || error.code === "40P01");
+
 export class EmbeddedLp2Store implements Lp2Store {
   private readonly db: PGlite;
   private tail: Promise<unknown> = Promise.resolve();
@@ -23,51 +31,77 @@ export class EmbeddedLp2Store implements Lp2Store {
     this.tail = result.catch(() => undefined);
     return result;
   }
-  initialize() { return this.serialized(async () => { await this.db.exec(schemaSql); }); }
-  transact<T>(owner: string, work: (tx: SqlConnection) => Promise<T>): Promise<T> {
+  private run<T>(prepare: (tx: SqlConnection) => Promise<void>, work: (tx: SqlConnection) => Promise<T>): Promise<T> {
     return this.serialized(() => this.db.transaction(async raw => {
       const tx: SqlConnection = { query: async <R extends object>(sql: string, values?: unknown[]) => {
         const result = await raw.query<R>(sql, values); return { rows: result.rows };
       } };
-      await establish(tx, owner);
+      await prepare(tx);
       return work(tx);
     }));
   }
+  initialize() { return this.serialized(async () => { await this.db.exec(schemaSql); }); }
+  transact<T>(owner: string, work: (tx: SqlConnection) => Promise<T>): Promise<T> {
+    return this.run(tx => establish(tx, owner), work);
+  }
+  read<T>(owner: string, work: (tx: SqlConnection) => Promise<T>): Promise<T> {
+    // Same read-only mode as PostgreSQL so a write through the read path fails in both stores.
+    return this.run(async tx => { checkOwner(owner); await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); }, work);
+  }
   query<T extends object>(owner: string, sql: string, values?: unknown[]) {
-    return this.transact(owner, tx => tx.query<T>(sql, values));
+    return this.read(owner, tx => tx.query<T>(sql, values));
   }
   close() { return this.serialized(() => this.db.close()); }
 }
 
+export interface PgLp2StoreOptions { sleep?: (ms: number) => Promise<void>; random?: () => number }
+
 export class PgLp2Store implements Lp2Store {
-  constructor(private readonly pool: Pool) {}
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly random: () => number;
+  constructor(private readonly pool: Pool, options: PgLp2StoreOptions = {}) {
+    this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
+    this.random = options.random ?? Math.random;
+  }
   async initialize() { await this.pool.query(schemaSql); }
-  async transact<T>(owner: string, work: (tx: SqlConnection) => Promise<T>): Promise<T> {
+  /**
+   * One transaction per attempt on a fresh client. A retryable failure is rolled back and the
+   * client released before the backoff wait; anything else, or the last failure, is rethrown as is.
+   */
+  private async run<T>(owner: string, begin: string, prepare: (tx: SqlConnection) => Promise<void>, work: (tx: SqlConnection) => Promise<T>): Promise<T> {
     checkOwner(owner);
-    for (let attempt = 0; ; attempt++) {
-      const client = await this.pool.connect();
+    for (let attempt = 1; ; attempt++) {
+      const client: PoolClient = await this.pool.connect();
       let discard: Error | undefined;
       try {
-        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+        await client.query(begin);
         await client.query("SET LOCAL statement_timeout='30s'");
         await client.query("SET LOCAL lock_timeout='5s'");
         const tx: SqlConnection = { query: async <R extends object>(sql: string, values?: unknown[]) => {
           const result = await client.query(sql, values); return { rows: result.rows as R[] };
         } };
-        await establish(tx, owner);
+        await prepare(tx);
         const result = await work(tx);
         await client.query("COMMIT");
         return result;
       } catch (error) {
         try { await client.query("ROLLBACK"); }
         catch { discard = error instanceof Error ? error : new Error("LP2 transaction connection failed"); }
-        if (!discard && attempt < 4 && typeof error === "object" && error !== null && "code" in error && (error.code === "40001" || error.code === "40P01")) continue;
-        throw error;
+        if (discard || attempt >= maximumTransactionAttempts || !retryable(error)) throw error;
       } finally { client.release(discard); }
+      await this.sleep(retryDelayMs(attempt, this.random));
     }
   }
+  /** Mutating owner transaction: establishes and write-locks the owner scope, serializing same-owner writers. */
+  transact<T>(owner: string, work: (tx: SqlConnection) => Promise<T>): Promise<T> {
+    return this.run(owner, "BEGIN ISOLATION LEVEL REPEATABLE READ", tx => establish(tx, owner), work);
+  }
+  /** Snapshot read: one read-only repeatable-read transaction, no owner scope write or lock. */
+  read<T>(owner: string, work: (tx: SqlConnection) => Promise<T>): Promise<T> {
+    return this.run(owner, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", async () => undefined, work);
+  }
   query<T extends object>(owner: string, sql: string, values?: unknown[]) {
-    return this.transact(owner, tx => tx.query<T>(sql, values));
+    return this.read(owner, tx => tx.query<T>(sql, values));
   }
   close() { return this.pool.end(); }
 }

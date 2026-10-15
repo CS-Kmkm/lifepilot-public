@@ -133,7 +133,8 @@ function validateFacts(bundle: Lp2Export) {
 }
 
 export async function exportLp2(store: Lp2Store, owner: string): Promise<Lp2Export> {
-  return store.transact(owner, async tx => {
+  // One read snapshot keeps every table of the bundle consistent with the others.
+  return store.read(owner, async tx => {
     const exported: Record<string, unknown> = {};
     for (const table of tables) {
       const result = await tx.query<{ row: unknown }>(`SELECT row_to_json(t) AS row FROM lp2.${table} t WHERE owner_id=$1 ORDER BY ${table === "operations" ? "operation_key" : table === "domain_assignments" ? "record_id,domain" : table === "schedule_activity_links" ? "activity_id,schedule_id" : "id"}`, [owner]);

@@ -17,15 +17,18 @@ const day = { from: "2026-10-14", to: "2026-10-14", tz: "Asia/Tokyo" };
 function failing(store: Lp2Store, pattern: RegExp): Lp2Store {
   return {
     initialize: () => store.initialize(), close: async () => undefined, query: (owner, sql, values) => store.query(owner, sql, values),
+    read: (owner, work) => store.read(owner, work),
     transact: (owner, work) => store.transact(owner, tx => work({ query: async (sql: string, values?: unknown[]) => { if (pattern.test(sql)) throw new Error("injected failure"); return tx.query(sql, values); } } as SqlConnection)),
   } as Lp2Store;
 }
 const count = async (store: Lp2Store, owner: string, table: string) => Number((await store.query<{ n: string | number }>(owner, `SELECT count(*) AS n FROM lp2.${table} WHERE owner_id=$1`, [owner])).rows[0].n);
-// Sequential on purpose: each read takes the owner lock, and parallel reads of one owner only measure retry contention.
-async function counts(store: Lp2Store, owner: string) {
-  const result: number[] = [];
-  for (const table of ["records", "activities", "schedules", "schedule_activity_links", "domain_assignments", "operations"]) result.push(await count(store, owner, table));
-  return result;
+// One snapshot read, so the counts of all tables describe the same committed state.
+function counts(store: Lp2Store, owner: string) {
+  return store.read(owner, async tx => {
+    const result: number[] = [];
+    for (const table of ["records", "activities", "schedules", "schedule_activity_links", "domain_assignments", "operations"]) result.push(Number((await tx.query<{ n: string | number }>(`SELECT count(*) AS n FROM lp2.${table} WHERE owner_id=$1`, [owner])).rows[0].n));
+    return result;
+  });
 }
 
 function suite(name: string, factory: () => Lp2Store) {
@@ -228,7 +231,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const dropped = await schedules.createSchedule(owner, exercisePlan());
       await schedules.cancelSchedule(owner, { operation_key: randomUUID(), schedule_id: dropped.schedule_id, expected_revisions: dropped.refs });
       const guessed = await schedules.createSchedule(owner, exercisePlan());
-      await store.query(owner, "UPDATE lp2.records SET certainty='estimated' WHERE owner_id=$1 AND id=$2", [owner, guessed.schedule_id]);
+      await store.transact(owner, tx => tx.query("UPDATE lp2.records SET certainty='estimated' WHERE owner_id=$1 AND id=$2", [owner, guessed.schedule_id]));
       const summary = await activities.timeSummary(owner, { from: "2026-10-13", to: "2026-10-14", tz: "Asia/Tokyo" });
       expect(summary.plan.days.map(d => [d.date, d.interval_union_minutes, d.duration_only_minutes, d.unknown_time_count])).toEqual([["2026-10-13", 60, 0, 0], ["2026-10-14", 60, 30, 1]]);
       expect(summary.plan.totals).toMatchObject({ recorded_count: 3, interval_union_minutes: 120, duration_only_domain_minutes: { learning: 30 }, unknown_time_domain_counts: { learning: 1 } });
