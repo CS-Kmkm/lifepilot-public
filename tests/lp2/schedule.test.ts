@@ -21,6 +21,17 @@ function failing(store: Lp2Store, pattern: RegExp): Lp2Store {
     transact: (owner, work) => store.transact(owner, tx => work({ query: async (sql: string, values?: unknown[]) => { if (pattern.test(sql)) throw new Error("injected failure"); return tx.query(sql, values); } } as SqlConnection)),
   } as Lp2Store;
 }
+/** Wraps a store to count snapshot reads, the statements inside them and any other store access. */
+function counting(store: Lp2Store) {
+  const calls = { reads: 0, statements: 0, other: 0 };
+  const wrapped = {
+    initialize: () => store.initialize(), close: async () => undefined,
+    query: (owner, sql, values) => { calls.other++; return store.query(owner, sql, values); },
+    transact: (owner, work) => { calls.other++; return store.transact(owner, work); },
+    read: (owner, work) => { calls.reads++; return store.read(owner, tx => work({ query: (sql: string, values?: unknown[]) => { calls.statements++; return tx.query(sql, values); } } as SqlConnection)); },
+  } as Lp2Store;
+  return { store: wrapped, calls };
+}
 const count = async (store: Lp2Store, owner: string, table: string) => Number((await store.query<{ n: string | number }>(owner, `SELECT count(*) AS n FROM lp2.${table} WHERE owner_id=$1`, [owner])).rows[0].n);
 // One snapshot read, so the counts of all tables describe the same committed state.
 function counts(store: Lp2Store, owner: string) {
@@ -88,7 +99,8 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(cancelled.refs).toEqual([{ type: "schedule", id: plan.schedule_id, revision: 3 }]);
       const after = await schedules.getSchedule(owner, plan.schedule_id);
       expect(after.schedule.status).toBe("cancelled");
-      expect(after.actual.activities).toEqual([{ type: "activity", id: actual.activity_id, revision: 1, status: "active" }]);
+      expect(after.actual.activities).toEqual([{ type: "activity", id: actual.activity_id, revision: 1, status: "active", title: "運動", activity_kind: "generic",
+        time: { kind: "interval", start: tokyo("18:00"), end: tokyo("18:30"), timezone: "Asia/Tokyo", minutes: 30 }, certainty: "user_confirmed" }]);
       expect((await activities.getActivity(owner, actual.activity_id)).activity).toMatchObject({ status: "active", schedules: [{ type: "schedule", id: plan.schedule_id, revision: 3, status: "cancelled" }] });
       await expect(schedules.correctSchedule(owner, { ...correction, operation_key: randomUUID(), expected_revisions: cancelled.refs })).rejects.toMatchObject({ code: "schedule_conflict", status: 409 });
       await expect(schedules.cancelSchedule(owner, { operation_key: randomUUID(), schedule_id: plan.schedule_id, expected_revisions: cancelled.refs })).rejects.toMatchObject({ code: "schedule_conflict", status: 409 });
@@ -110,7 +122,8 @@ function suite(name: string, factory: () => Lp2Store) {
       expect((await store.query<{ record_type: string }>(owner, "SELECT record_type FROM lp2.records WHERE owner_id=$1 ORDER BY record_type", [owner])).rows).toEqual([{ record_type: "activity" }, { record_type: "schedule" }]);
       const view = await schedules.getSchedule(owner, plan.schedule_id);
       expect(view.schedule).toMatchObject({ revision: 1, planned_minutes: 30 });
-      expect(view.actual).toEqual({ interval_union_minutes: 0, duration_only_minutes: 20, unknown_time_count: 0, recorded_count: 1, records: actual.refs, excluded: { cancelled: 0, not_user_confirmed: 0 }, activities: [{ ...actual.refs[0], status: "active" }] });
+      expect(view.actual).toEqual({ interval_union_minutes: 0, duration_only_minutes: 20, unknown_time_count: 0, recorded_count: 1, records: actual.refs, excluded: { cancelled: 0, not_user_confirmed: 0 },
+        activities: [{ ...actual.refs[0], status: "active", title: "運動", activity_kind: "generic", time: { kind: "duration", local_date: "2026-10-14", duration_minutes: 20 }, certainty: "user_confirmed" }] });
       const summary = await activities.timeSummary(owner, day);
       expect(summary.plan.totals).toMatchObject({ recorded_count: 1, interval_union_minutes: 30, interval_domain_minutes: { exercise: 30 }, duration_only_minutes: 0, bed_interval_minutes: 0 });
       expect(summary.plan.records).toEqual(plan.refs);
@@ -207,6 +220,59 @@ function suite(name: string, factory: () => Lp2Store) {
       await expect(set([], [{ type: "activity", id: unplanned.activity_id, revision: correctedActivity.refs[0].revision + 1 }])).rejects.toMatchObject({ code: "activity_conflict", status: 409 });
       await expect(activities.setSchedules(randomUUID(), { operation_key: randomUUID(), activity_id: unplanned.activity_id, expected_revisions: kept.refs, schedule_ids: [] })).rejects.toMatchObject({ code: "not_found", status: 404 });
     });
+
+    it("previews every linked Activity from the plan's one read snapshot, cancelled and unconfirmed facts included", async () => {
+      const owner = randomUUID(); const plan = await schedules.createSchedule(owner, exercisePlan());
+      const link = async (input: Record<string, unknown>) => {
+        const created = await activities.createActivity(owner, { operation_key: randomUUID(), domains: ["learning"], ...input });
+        return activities.setSchedules(owner, { operation_key: randomUUID(), activity_id: created.activity_id, expected_revisions: created.refs, schedule_ids: [plan.schedule_id] });
+      };
+      const asPlanned = await fromPlan(owner, plan.refs[0]), shortened = await fromPlan(owner, plan.refs[0], { duration_minutes: 20 });
+      const bed = await fromPlan(owner, plan.refs[0], { activity_kind: "bed_interval", title: null, domains: ["sleep"] });
+      // Offsets come from each Activity's own zone, here across a DST change, never from the plan's zone.
+      const night = await link({ title: "夜勤", time: { kind: "interval", start: "2026-03-08T01:00:00-05:00", end: "2026-03-08T04:00:00-04:00", timezone: "America/New_York" } });
+      const open = await link({ title: "読書", time: { kind: "unknown", local_date: "2026-10-13" } });
+      const original = await schedules.getSchedule(owner, plan.schedule_id);
+      // The same IDs under another owner stay that owner's facts.
+      const other = randomUUID(); await restoreLp2(store, other, await exportLp2(store, owner), owner);
+
+      const corrected = await activities.correctActivity(owner, { operation_key: randomUUID(), title: "運動（短縮）", activity_kind: "generic", domains: ["exercise"],
+        time: { kind: "interval", start: tokyo("18:05"), end: tokyo("18:25"), timezone: "Asia/Tokyo" }, activity_id: asPlanned.activity_id, expected_revisions: asPlanned.refs });
+      expect(corrected.refs).toEqual([{ type: "activity", id: asPlanned.activity_id, revision: 2 }]);
+      const cancelled = await activities.cancelActivity(owner, { operation_key: randomUUID(), activity_id: shortened.activity_id, expected_revisions: shortened.refs });
+      await store.transact(owner, tx => tx.query("UPDATE lp2.records SET certainty='estimated' WHERE owner_id=$1 AND id=$2", [owner, open.activity_id]));
+
+      const byId = (a: { id: string }, b: { id: string }) => a.id < b.id ? -1 : 1;
+      const preview = [
+        { ...corrected.refs[0], status: "active", title: "運動（短縮）", activity_kind: "generic", time: { kind: "interval", start: tokyo("18:05"), end: tokyo("18:25"), timezone: "Asia/Tokyo", minutes: 20 }, certainty: "user_confirmed" },
+        { ...cancelled.refs[0], status: "cancelled", title: "運動", activity_kind: "generic", time: { kind: "duration", local_date: "2026-10-14", duration_minutes: 20 }, certainty: "user_confirmed" },
+        { ...bed.refs[0], status: "active", title: null, activity_kind: "bed_interval", time: { kind: "interval", start: tokyo("18:00"), end: tokyo("18:30"), timezone: "Asia/Tokyo", minutes: 30 }, certainty: "user_confirmed" },
+        { ...night.refs[0], status: "active", title: "夜勤", activity_kind: "generic", time: { kind: "interval", start: "2026-03-08T01:00:00-05:00", end: "2026-03-08T04:00:00-04:00", timezone: "America/New_York", minutes: 120 }, certainty: "user_confirmed" },
+        { ...open.refs[0], status: "active", title: "読書", activity_kind: "generic", time: { kind: "unknown", local_date: "2026-10-13" }, certainty: "estimated" },
+      ].sort(byId);
+      const view = await schedules.getSchedule(owner, plan.schedule_id);
+      // Totals still count only active, user-confirmed facts; the preview keeps every linked one.
+      expect(view.actual).toEqual({ interval_union_minutes: 150, duration_only_minutes: 0, unknown_time_count: 0, recorded_count: 3,
+        records: [corrected.refs[0], bed.refs[0], night.refs[0]].sort(byId), excluded: { cancelled: 1, not_user_confirmed: 1 }, activities: preview });
+      expect(view.schedule).toEqual(original.schedule); expect(view.refs).toEqual(plan.refs);
+      // Each preview is exactly the Activity's own detail at the same revision.
+      for (const item of view.actual.activities) {
+        const { activity, refs } = await activities.getActivity(owner, item.id);
+        expect(item).toEqual({ ...refs[0], status: activity.status, title: activity.title, activity_kind: activity.activity_kind, time: activity.time, certainty: activity.certainty });
+      }
+      expect(await schedules.getSchedule(other, plan.schedule_id)).toEqual(original);
+      expect(original.actual.activities.every(a => a.status === "active" && a.certainty === "user_confirmed")).toBe(true);
+      expect(JSON.stringify(view)).not.toContain("owner_id");
+
+      // One snapshot read whose statement count does not grow with the number of linked Activities.
+      const counted = counting(store), reader = new Lp2ScheduleService(counted.store);
+      expect(await reader.getSchedule(owner, plan.schedule_id)).toEqual(view);
+      const busy = { ...counted.calls };
+      expect(busy).toMatchObject({ reads: 1, other: 0 });
+      const empty = await schedules.createSchedule(owner, exercisePlan());
+      expect((await reader.getSchedule(owner, empty.schedule_id)).actual.activities).toEqual([]);
+      expect(counted.calls).toEqual({ reads: 2, statements: busy.statements * 2, other: 0 });
+    }, 60_000);
 
     it("rolls back the Activity, link, plan and operation when a later statement fails", async () => {
       const owner = randomUUID(); const plan = await schedules.createSchedule(owner, exercisePlan());

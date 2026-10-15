@@ -63,7 +63,8 @@ QueryはActivityと同じ読み取り専用snapshotで行い、予定・関連Ac
 `GET /api/lp2/schedules?id=UUID`（`id`以外や重複は422）：
 
 - `schedule`：題名、時間（区間は記録timezoneの現地時刻とoffset、`minutes`。日付は`local_date`と`estimated_minutes`）、`planned_minutes`（区間の分数、見積、または不明でnull）、確定領域、状態、revision、certainty、出所。
-- `actual`：関連するActivityから作る実績系列。`interval_union_minutes`（区間の和集合）、`duration_only_minutes`、`unknown_time_count`、`recorded_count`、`records`（集計に含めたActivityのRecordRef）、`excluded`（`cancelled`、`not_user_confirmed`）、`activities`（関連する全Activityの参照と状態）。予定と実績を引き算した残りや達成率は出さない。
+- `actual`：関連するActivityから作る実績系列。`interval_union_minutes`（区間の和集合）、`duration_only_minutes`、`unknown_time_count`、`recorded_count`、`records`（集計に含めたActivityのRecordRef）、`excluded`（`cancelled`、`not_user_confirmed`）、`activities`（関連する全Activityの一覧、id順）。予定と実績を引き算した残りや達成率は出さない。
+- `actual.activities`の各項目は`type,id,revision,status`に加え、`title`（就床区間ではnullがありうる）、`activity_kind`、`time`、`certainty`を持つ。`time`は`GET /api/lp2/activities?id=`の`activity.time`と同じ形（区間はそのActivityのtimezoneでの現地時刻とoffset、`minutes`。所要時間型は`local_date`と`duration_minutes`、時間不明型は`local_date`）。値は集計と同じ一回の関連Activityの読み取り（同じsnapshot）から作り、Activityごとの追加照会はしない。取消済み・未確定のActivityも一覧には残し、集計からは従来どおり除く。確定領域は含めない。Query専用の追加であり、物理schema・export形式・Command・hashは変えない。
 - `refs`：予定一件（次のexpected_revisions）。owner_idは返さない。
 
 `GET /api/lp2/activities?id=`は`schedules`（関連する予定のRecordRefと状態、id順）を追加する。`refs`はActivity一件のまま。

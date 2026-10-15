@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
+import type { ActivityKind, Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
 import { assertRevisions, expectedRevisions, fail, operationKey, parse, registerRecord, requestLabels, runCommand, uuid } from "./kernel";
 import { assertRevisable, confirmedDomains, domainList, intervalInput, normalizeInterval, replaceConfirmedDomains, title, type NormalizedInterval } from "./fields";
 import { checkLocalDate, countsAsConfirmed, formatZonedMinute, localDateAt, maximumDurationMinutes, minuteMs, unionMinutes, type TimedActivity, type TimeExclusions } from "./time";
@@ -15,7 +15,7 @@ export const cancelScheduleInputSchema = z.object({ operation_key: operationKey,
 export type ScheduleTime = NormalizedInterval | { kind: "date"; local_date: string; estimated_minutes: number | null };
 export interface ScheduleRow { id: string; title: string; time_kind: "interval" | "date"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; local_date: string | null; estimated_minutes: number | null; status: string; revision: number; certainty: string; source_item_id: string | null; domains: Domain[] }
 export interface ScheduleResult { schedule_id: string; refs: RecordRef[] }
-interface LinkedActivity { id: string; revision: number; status: string; certainty: string; time_kind: "interval" | "duration" | "unknown"; start_epoch: number | null; end_epoch: number | null; duration_minutes: number | null }
+interface LinkedActivity { id: string; title: string | null; activity_kind: ActivityKind; revision: number; status: string; certainty: string; time_kind: "interval" | "duration" | "unknown"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; local_date: string | null; duration_minutes: number | null }
 
 const iso = (minute: number) => new Date(minute * minuteMs).toISOString();
 const minutesOf = (seconds: number | null) => seconds === null ? null : seconds / 60;
@@ -35,6 +35,14 @@ export function scheduleTime(row: ScheduleRow): ScheduleTime {
 export function planDate(time: ScheduleTime): string { return time.kind === "date" ? time.local_date : localDateAt(time.start, time.timezone); }
 /** Planned minutes are the reserved length or the estimate; a date plan without an estimate is unknown, never 0. */
 const plannedMinutes = (time: ScheduleTime) => time.kind === "interval" ? time.end - time.start : time.estimated_minutes;
+/** A linked Activity's time in the same shape as its own detail: offset-qualified local interval, or its local date. */
+function linkedTime(a: LinkedActivity) {
+  if (a.time_kind === "interval") {
+    const start = minutesOf(a.start_epoch)!, end = minutesOf(a.end_epoch)!;
+    return { kind: "interval" as const, start: formatZonedMinute(start, a.timezone!), end: formatZonedMinute(end, a.timezone!), timezone: a.timezone!, minutes: end - start };
+  }
+  return a.time_kind === "duration" ? { kind: "duration" as const, local_date: a.local_date!, duration_minutes: a.duration_minutes! } : { kind: "unknown" as const, local_date: a.local_date! };
+}
 
 export async function loadSchedule(tx: SqlConnection, owner: string, id: string): Promise<ScheduleRow> {
   const row = (await tx.query<ScheduleRow>(`SELECT ${scheduleColumns} FROM lp2.schedules s JOIN lp2.records r USING(owner_id,id) WHERE s.owner_id=$1 AND s.id=$2`, [owner, id])).rows[0];
@@ -99,7 +107,9 @@ export class Lp2ScheduleService {
     const normalized = parse(uuid, id);
     return this.store.read(owner, async tx => {
       const row = await loadSchedule(tx, owner, normalized), time = scheduleTime(row);
-      const linked = (await tx.query<LinkedActivity>(`SELECT a.id,r.revision,r.status,r.certainty,a.time_kind,extract(epoch FROM a.start_at)::float8 AS start_epoch,extract(epoch FROM a.end_at)::float8 AS end_epoch,a.duration_minutes
+      // One query in the same snapshot carries both the totals' inputs and each linked Activity's preview.
+      const linked = (await tx.query<LinkedActivity>(`SELECT a.id,a.title,a.activity_kind,r.revision,r.status,r.certainty,a.time_kind,extract(epoch FROM a.start_at)::float8 AS start_epoch,extract(epoch FROM a.end_at)::float8 AS end_epoch,
+        a.timezone,a.local_date::text AS local_date,a.duration_minutes
         FROM lp2.schedule_activity_links l JOIN lp2.activities a ON a.owner_id=l.owner_id AND a.id=l.activity_id JOIN lp2.records r ON r.owner_id=a.owner_id AND r.id=a.id
         WHERE l.owner_id=$1 AND l.schedule_id=$2 ORDER BY a.id`, [owner, normalized])).rows;
       // The actual series comes only from linked Activities and is never subtracted from the plan.
@@ -112,7 +122,8 @@ export class Lp2ScheduleService {
         recorded_count: counted.length,
         records: counted.map(a => ({ type: "activity", id: a.id, revision: a.revision })),
         excluded,
-        activities: linked.map(a => ({ type: "activity", id: a.id, revision: a.revision, status: a.status })),
+        // Every linked fact, cancelled or unconfirmed ones included, so a view needs no further reads.
+        activities: linked.map(a => ({ type: "activity", id: a.id, revision: a.revision, status: a.status, title: a.title, activity_kind: a.activity_kind, time: linkedTime(a), certainty: a.certainty })),
       };
       const view = time.kind === "interval"
         ? { kind: "interval" as const, start: formatZonedMinute(time.start, time.timezone), end: formatZonedMinute(time.end, time.timezone), timezone: time.timezone, minutes: time.end - time.start }

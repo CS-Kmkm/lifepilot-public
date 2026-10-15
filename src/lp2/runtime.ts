@@ -4,8 +4,9 @@ import { PgLp2Store } from "./store";
 import { Lp2Service } from "./service";
 import { Lp2ActivityService } from "./activity";
 import { Lp2ScheduleService } from "./schedule";
+import { Lp2TimelineService } from "./timeline";
 
-type Runtime = Promise<{ store: PgLp2Store; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService }>;
+type Runtime = Promise<{ store: PgLp2Store; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; timeline: Lp2TimelineService }>;
 const cache = globalThis as typeof globalThis & { lp2Runtime?: Runtime };
 export function getLp2Runtime() {
   if (!cache.lp2Runtime) {
@@ -21,7 +22,7 @@ export function getLp2Runtime() {
       const store = new PgLp2Store(new pg.Pool({ connectionString: value, max: 5 }));
       try { await store.initialize(); }
       catch (error) { await store.close(); throw error; }
-      return { store, service: new Lp2Service(store), activities: new Lp2ActivityService(store), schedules: new Lp2ScheduleService(store) };
+      return { store, service: new Lp2Service(store), activities: new Lp2ActivityService(store), schedules: new Lp2ScheduleService(store), timeline: new Lp2TimelineService(store) };
     })().catch(error => { cache.lp2Runtime = undefined; throw error; });
   }
   return cache.lp2Runtime;
