@@ -1,7 +1,8 @@
 import type { Lp2ActivityService } from "./activity";
+import type { Lp2ScheduleService } from "./schedule";
 import type { Lp2Service } from "./service";
 
-export interface Lp2Services { service: Lp2Service; activities: Lp2ActivityService }
+export interface Lp2Services { service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService }
 type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
 // Registered public command kinds. The owner always comes from the authenticated session.
 const handlers = {
@@ -12,6 +13,11 @@ const handlers = {
   "activity.create": (s, owner, payload) => s.activities.createActivity(owner, payload),
   "activity.correct": (s, owner, payload) => s.activities.correctActivity(owner, payload),
   "activity.cancel": (s, owner, payload) => s.activities.cancelActivity(owner, payload),
+  "activity.record_from_schedule": (s, owner, payload) => s.activities.recordFromSchedule(owner, payload),
+  "activity.set_schedules": (s, owner, payload) => s.activities.setSchedules(owner, payload),
+  "schedule.create": (s, owner, payload) => s.schedules.createSchedule(owner, payload),
+  "schedule.correct": (s, owner, payload) => s.schedules.correctSchedule(owner, payload),
+  "schedule.cancel": (s, owner, payload) => s.schedules.cancelSchedule(owner, payload),
 } satisfies Record<string, Handler>;
 export type CommandKind = keyof typeof handlers;
 export const commandKinds = Object.keys(handlers) as [CommandKind, ...CommandKind[]];

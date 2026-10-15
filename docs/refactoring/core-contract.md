@@ -8,7 +8,7 @@
 
 各レコードのキーはowner/id。詳細型とregistryの種別を制約で照合し、同ownerの参照を複合FKで保証する。SourceItemの出所、返金元取引、返金元Allocationも同ownerのFK。関連先の物理削除はRESTRICTとし、購入取消はレコード状態に反映する。DomainAssignmentはRecord単位で、food等の領域とProductのmaterial/preparedを分離する。確定分類だけを集計に使い、未分類保存を許す。
 
-金額はJPYの安全な整数範囲に制限する。現DDLではdouble precisionに整数・有限・上限CHECKを併用し、JSで正確に表現できる整数だけを受け付ける。小数通貨/FXは扱わない。配賦総額と累積返金の上限をDB制約で検査し、返金Allocationは元Allocationを参照する。数量・購入日は不明をnullで保持する。数量はNUMERICで小数6桁・絶対値10億以下を明示検証し、JSONを数値として受け取った後の最短往復小数表現を検査し、範囲外/桁超過は丸めず拒否する。JSON解析前の字句の精度保存は契約に含まない。復元の残量検査も固定小数点の整数演算で行い、0.1＋0.7−0.8を正確な0として扱う。物理schemaの初期版は2、export形式は1（Activity増分で物理版3・export形式2へ更新。[Activity契約](activity-contract.md)を参照）。旧検証用の物理版1/未版管理DBは再利用せず、新しい空DBで検証し、旧DBは残す。未公開の試作export形式1でも、現在の数量範囲外の値は変換せず422で拒否する。
+金額はJPYの安全な整数範囲に制限する。現DDLではdouble precisionに整数・有限・上限CHECKを併用し、JSで正確に表現できる整数だけを受け付ける。小数通貨/FXは扱わない。配賦総額と累積返金の上限をDB制約で検査し、返金Allocationは元Allocationを参照する。数量・購入日は不明をnullで保持する。数量はNUMERICで小数6桁・絶対値10億以下を明示検証し、JSONを数値として受け取った後の最短往復小数表現を検査し、範囲外/桁超過は丸めず拒否する。JSON解析前の字句の精度保存は契約に含まない。復元の残量検査も固定小数点の整数演算で行い、0.1＋0.7−0.8を正確な0として扱う。物理schemaの初期版は2、export形式は1（Activity増分で物理版3・export形式2、予定の増分で物理版4・export形式3へ更新。[Activity契約](activity-contract.md)と[予定契約](schedule-contract.md)を参照）。旧検証用の物理版1/未版管理DBは再利用せず、新しい空DBで検証し、旧DBは残す。未公開の試作export形式1でも、現在の数量範囲外の値は変換せず422で拒否する。
 
 ## 操作・競合・結果照会
 
@@ -24,11 +24,11 @@ owner単位の実更新ロックを取り、PostgreSQLではrepeatable readとse
 
 | API | 入出力・責務 |
 | --- | --- |
-| POST /api/lp2/commands | strict `{kind,payload}`。kindは登録制で、購入系はpurchase.create/correct/cancel、transaction.refund（全一覧と共通規則は[Activity契約](activity-contract.md)）。結果は購入/取引IDとrefs。入力詳細はserviceのZod契約 |
+| POST /api/lp2/commands | strict `{kind,payload}`。kindは登録制で、購入系はpurchase.create/correct/cancel、transaction.refund（共通規則は[Activity契約](activity-contract.md)、予定系のkindは[予定契約](schedule-contract.md)）。結果は購入/取引IDとrefs。入力詳細はserviceのZod契約 |
 | GET /api/lp2/purchases?id=UUID | 同ownerの購入・明細・取引・配賦・入庫と状態。取消済みの事実も返し、refsは現在の有効な影響レコードだけ |
 | GET /api/lp2/summary | 四区分・領域別支出・口座未割当 |
 | GET /api/lp2/operations?key=... | 応答消失後に保存済み結果を照会 |
-| GET /api/lp2/export | 新形式（現行はschema_version=2。形式1も復元可） |
+| GET /api/lp2/export | 新形式（現行はschema_version=3。形式1・2も復元可） |
 | POST /api/lp2/restore | strict `{bundle,confirmed_source_owner}`。認証ownerへ明示対応、一括復元 |
 
 既存の署名付きセッションとsame-origin検査を再利用する。認証なし401、外部origin403、入力不正422、版/key/非空復元先の競合409。応答はno-storeで、SQL・原文・認証秘密をエラー本文に返さない。

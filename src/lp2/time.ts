@@ -151,6 +151,16 @@ export function unionMinutes(segments: readonly Segment[]): number {
   return total;
 }
 
+export interface TimeExclusions { cancelled: number; not_user_confirmed: number }
+/**
+ * The one inclusion rule for time totals: only active, user-confirmed records count; others are
+ * tallied by reason. Estimated or observed time is never presented as confirmed time.
+ */
+export function countsAsConfirmed(row: { status: string; certainty: string }, excluded: TimeExclusions): boolean {
+  if (row.status !== "active") { excluded.cancelled++; return false; }
+  if (row.certainty !== "user_confirmed") { excluded.not_user_confirmed++; return false; }
+  return true;
+}
 export interface TimedActivity {
   id: string; revision: number; status: string; certainty: string; activity_kind: ActivityKind; time_kind: "interval" | "duration" | "unknown";
   start: number | null; end: number | null; local_date: string | null; duration_minutes: number | null; domains: Domain[];
@@ -178,19 +188,14 @@ const emptyTotals = (): TimeTotals => ({ recorded_count: 0, interval_union_minut
  * not additive), duration-only minutes and unknown-time counts stay separate.
  * Only active, user-confirmed records count; the rest are reported as excluded.
  */
-export function summarizeTime(rows: readonly TimedActivity[], windows: readonly DayWindow[], timezone: string, filter: readonly Domain[] | null) {
+export function summarizeTime(rows: readonly TimedActivity[], windows: readonly DayWindow[], timezone: string, filter: readonly Domain[] | null, recordType: "activity" | "schedule" = "activity") {
   if (!windows.length) throw new Error("LP2 summary requires at least one day window");
   const periodStart = windows[0].start, periodEnd = windows[windows.length - 1].end;
   const index = new Map(windows.map((window, position) => [window.date, position]));
   const days = windows.map(() => ({ all: [] as Segment[], unclassified: [] as Segment[], bed: [] as Segment[], domains: new Map<Domain, Segment[]>(), records: new Set<string>(), totals: emptyTotals() }));
   const included: TimedActivity[] = [], intervals: { id: string; start: number; end: number }[] = [];
-  const excluded = { cancelled: 0, not_user_confirmed: 0 };
-  // Estimated or observed time is never presented as confirmed time.
-  const counted = (row: TimedActivity) => {
-    if (row.status !== "active") { excluded.cancelled++; return false; }
-    if (row.certainty !== "user_confirmed") { excluded.not_user_confirmed++; return false; }
-    return true;
-  };
+  const excluded: TimeExclusions = { cancelled: 0, not_user_confirmed: 0 };
+  const counted = (row: TimedActivity) => countsAsConfirmed(row, excluded);
   for (const row of rows) {
     const domains = filter ? row.domains.filter(domain => filter.includes(domain)) : row.domains;
     if (filter && !domains.length) continue;
@@ -250,6 +255,6 @@ export function summarizeTime(rows: readonly TimedActivity[], windows: readonly 
     while (++position < sorted.length && sorted[position].start < end) { group.push(sorted[position]); end = Math.max(end, sorted[position].end); }
     if (group.length > 1) overlaps.push({ activity_ids: group.map(item => item.id), start: formatZonedMinute(group[0].start, timezone), end: formatZonedMinute(end, timezone), overlap_minutes: coveredTwice(group) });
   }
-  const records: RecordRef[] = included.map(row => ({ type: "activity", id: row.id, revision: row.revision })).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const records: RecordRef[] = included.map(row => ({ type: recordType, id: row.id, revision: row.revision })).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   return { totals, days: output, overlaps, excluded, records };
 }

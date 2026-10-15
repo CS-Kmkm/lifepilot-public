@@ -1,6 +1,6 @@
 # LP2 活動時間の共通契約と最初の実装
 
-[要件対応](requirements-traceability.md)のD1/D3/D4/D6のうち、共通Activityと共通Command/Query境界に必要な部分を確定する#100の契約スライス。実装は#99（Activity）、前提の共通部品は#88、DDL/復元は#101が担当する。[購入基盤の契約](core-contract.md)の上に積む増分であり、#99/#100/#101/#88全体の完了や画面の受入れを意味しない。LP2仕様本文（DATA-03/06、CROSS-TIME、ACC-03/04/07/10）は変更しない。物理版・export形式・Command kind一覧については、この文書が購入基盤の契約の記述を置き換える。
+[要件対応](requirements-traceability.md)のD1/D3/D4/D6のうち、共通Activityと共通Command/Query境界に必要な部分を確定する#100の契約スライス。実装は#99（Activity）、前提の共通部品は#88、DDL/復元は#101が担当する。[購入基盤の契約](core-contract.md)の上に積む増分であり、#99/#100/#101/#88全体の完了や画面の受入れを意味しない。LP2仕様本文（DATA-03/06、CROSS-TIME、ACC-03/04/07/10）は変更しない。物理版・export形式・Command kind一覧については、この文書が購入基盤の契約の記述を置き換え、その後の[予定契約](schedule-contract.md)が更に置き換える（現行は物理版4・export形式3）。
 
 ## この契約で決めること
 
@@ -12,7 +12,8 @@
 | D3/D4 共通Command境界 | 登録制のkind、operation_keyとhash、expected_revisions、結果・エラー、領域の置換規則 | 実装（購入と共用） |
 | D6 物理版・出力形式 | 物理schema 3、export形式2、形式1の受入れ | 実装 |
 | DATA-05の影響差分 | 訂正前後と影響する集計の提示 | 未実装（後続） |
-| 予定・観測・専門詳細・Context・照合 | 関係の候補と未決点 | 未実装（後続） |
+| 予定と実績の関係 | [予定契約](schedule-contract.md)で決定 | 実装（予定の増分） |
+| 観測・専門詳細・Context・照合 | 関係の候補と未決点 | 未実装（後続） |
 
 ## Activity正本
 
@@ -56,7 +57,7 @@
 
 ## 共通Command境界（D3/D4、#88）
 
-- 入口は`POST /api/lp2/commands`、strict `{kind,payload}`。kindは登録制で、現在は`purchase.create/correct/cancel`、`transaction.refund`、`activity.create/correct/cancel`。ownerは認証済みsessionからだけ決め、body/payloadのownerは422。
+- 入口は`POST /api/lp2/commands`、strict `{kind,payload}`。kindは登録制で、この増分では`purchase.create/correct/cancel`、`transaction.refund`、`activity.create/correct/cancel`（予定の増分で追加したkindは[予定契約](schedule-contract.md#commandd3d4)）。ownerは認証済みsessionからだけ決め、body/payloadのownerは422。
 - `operation_key`はowner内でkindを横断する一つの名前空間。同じkey・kind・正規化内容は保存済みの結果を返し正本を変えない。同じkeyで異なるkindまたは内容は409 `operation_conflict`。保持はowner消去まで。応答消失後は`GET /api/lp2/operations?key=`で同じ結果を得る。
 - request_hashは`SHA-256(canonical({kind:<内部ラベル>, input:<正規化入力>}))`で、保存データの一部として扱う。内部ラベルは購入系が既存の`create_purchase`/`correct_purchase`/`cancel_purchase`/`refund`、Activityが`activity.create`/`activity.correct`/`activity.cancel`で、変えない。canonicalはキーを整列したJSON。正規化は、Zod strictでの検証、文字列のtrim、UUIDの小文字化、expected_revisionsのid順整列、返金配分のallocation_id順整列、領域の重複除去と整列、省略値の既定値（activity_kind=generic、title=null）、timezoneの正準表記、時刻のinstant（UTC分）化。表記の揺れとして同一視するのはこれらだけ。ラベルは`src/lp2/kernel.ts`の`requestLabels`に一か所で定め、全7種のhashを固定値の試験で固定する（購入系は旧build 6cf489dと同一であることを確認済み）。ラベルや正規化を変える場合はexport形式を上げ、復元した操作の再送が保存済み結果を返すことを保つ。timezoneの正準表記は実行環境に依存するため、実行環境の更新を挟んだ同じkeyの再送が409になり得る（制約として記録）。
 - 版：訂正・取消は、Queryが返す`refs`（現在の影響集合）と完全に一致する`expected_revisions`を要求する。不足・余分・重複・古い版・種別違いは409 `revision_conflict`で全体を変えない。この増分の`activity.*`では影響集合は当該Activity一件。専門詳細を伴うCommandの影響集合は後続で決める。
@@ -74,9 +75,11 @@
 
 領域の規則（作成・訂正で共通）：`domains`は記録後の確定領域の全体である。指定した領域は根拠を問わずbasis=user・confirmed=trueの行にする（同じ領域の未確定候補や文脈由来の行はこれに置き換わる）。指定しない確定行は根拠（basis）を問わず削除する。指定しない未確定候補（confirmed=false）は候補のまま残し、集計とGETの`domains`には含めない。本人が外した文脈由来・関係由来の確定がその後どう再提示されるかはContext/型付き関係（#88）と一緒に決める。
 
-`GET /api/lp2/activities?id=UUID`（`id`以外や重複した引数は422）は内容、種類、時間（区間は記録timezoneの現地時刻とoffset、実経過分）、確定領域、状態、revision、certainty、出所、`refs`を返し、owner_idを返さない。
+`GET /api/lp2/activities?id=UUID`（`id`以外や重複した引数は422）は内容、種類、時間（区間は記録timezoneの現地時刻とoffset、実経過分）、確定領域、状態、revision、certainty、出所、`refs`を返し、owner_idを返さない。関連する予定（`schedules`）は予定の増分で追加した。
 
 ## 物理版と新形式の復元（D6、#101）
+
+この節はActivity増分時点の記述。予定の増分で物理版4・export形式3へ更新した（[予定契約](schedule-contract.md#物理版と新形式の復元d6101)）。
 
 物理schemaを3にする。版3以外（版2以前、未版管理、将来の版）のDBは変換せず起動を拒否し、新しい空のDBを使う。版3のbuildは版2のDBでは初期化を拒否し、export APIも使えないため、データの移動は次の順に行う。(1) 物理版2の旧build（このActivity増分より前、例えばcommit 6cf489d）で形式1をexportする。(2) `LIFEPILOT_LP2_DATABASE_URL`を新しい空の`lifepilot_lp2_`DBへ切り替える。(3) 物理版3のbuildでrestoreする。旧DBは変更せず残す。
 
@@ -88,7 +91,7 @@ activitiesの行は形・範囲・分単位・題名を検査し、timezoneは�
 
 | 事項 | 現時点の案と残る決定 | 担当 |
 | --- | --- | --- |
-| 予定と実績の照合 | Schedule（予約区間または実施予定日＋見積）を別正本とし、Activityとの多対多の型付き関係で短縮・分割・複数回を表す案。予定の取消で実績や関係を消さないこと、予定どおり/差分のみの入力契約、計画系列の出力が未決 | #100→#99（ACC-04の予定部分） |
+| 予定と実績の照合 | [予定契約](schedule-contract.md)で、Scheduleの正本、Activityが持つ多対多の関係、予定どおり／差分だけの記録、予定系列のQueryを決定し実装した。残る事項（期限・繰返し・Task・見送り・照合候補など）は同契約の後続事項 | #100→#99（実装済み部分）、残りは予定契約の担当 |
 | 専門詳細とActivityの関係 | 運動・睡眠・仕事・学習・食事の専門記録は型付き詳細としてActivityを参照し、時間はActivityだけで編集する案。詳細表の形と基数、内容と時間を同時に訂正する際の影響集合（詳細とActivityの両方のrevision）、参照されているActivityを取消したときの詳細の扱いが未決。#99の完了条件「複数専門画面で同じrevision/時間」はこの関係とともに検証する | #100→#99（#84/#93/#94/#97/#98） |
 | Observationとの関係 | Observation正本とActivityの関係。睡眠量とbed_intervalの対応・起床日帰属の傾向Query、ACC-03の別デバイス観測とActivityの照合候補 | #100→#99/#84/#93/#107 |
 | 訂正の影響差分（DATA-05、UX-04） | 単一Activityの訂正前後（内容・時間・種類・確定領域）と影響する暦日の集計差分の提示。サーバ側のpreview Queryの要否、多記録訂正の差分提示が未決。現時点では訂正前を`GET /api/lp2/activities`、訂正後をpayloadで表せる | #99（表示は#84/#83）、多記録は#88 |

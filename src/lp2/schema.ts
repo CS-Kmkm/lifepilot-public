@@ -2,10 +2,10 @@ export const detailTypes = {
   products: "product", purchases: "purchase", purchase_lines: "purchase_line",
   stock_movements: "stock_movement", accounts: "account", transactions: "transaction",
   allocations: "allocation", source_connections: "source_connection", source_items: "source_item", coverage: "coverage",
-  activities: "activity",
+  activities: "activity", schedules: "schedule",
 } as const;
 /** Physical layout version; older versions are refused, never converted in place. */
-export const physicalSchemaVersion = 3;
+export const physicalSchemaVersion = 4;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
@@ -34,6 +34,12 @@ export function quantityToScaled(value: number): bigint | null {
 const money = "double precision NOT NULL CHECK (amount >= 0 AND amount <= 9007199254740991 AND amount = floor(amount))";
 // Float8 represents every supported JPY integer exactly; checks reject fractions,
 // NaN and infinities while both pg and PGlite return the same JavaScript number.
+// Shared by Activity and Schedule intervals: whole minutes, supported range, end after start, at most 31 days.
+const intervalCheck = `CHECK(start_at IS NULL OR (start_at >= timestamptz '${new Date(minimumInstant * minuteMs).toISOString()}' AND end_at <= timestamptz '${new Date(maximumInstant * minuteMs).toISOString()}' AND end_at > start_at
+ AND extract(epoch FROM start_at) % 60 = 0 AND extract(epoch FROM end_at) % 60 = 0
+ AND extract(epoch FROM end_at) - extract(epoch FROM start_at) <= ${maximumIntervalMinutes * 60}))`;
+const titleCheck = `length(title) BETWEEN 1 AND ${maximumActivityTitleLength} AND title=btrim(title)`;
+const localDateCheck = `local_date date CHECK(local_date BETWEEN '${minimumLocalDate}' AND '${maximumLocalDate}')`;
 const detail = (name: string, columns: string) => `CREATE TABLE IF NOT EXISTS lp2.${name} (
  owner_id text NOT NULL, id uuid NOT NULL, ${columns}, PRIMARY KEY(owner_id,id),
  FOREIGN KEY(owner_id,id) REFERENCES lp2.records(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED);`;
@@ -56,7 +62,7 @@ CREATE TABLE IF NOT EXISTS lp2.records(
  id uuid NOT NULL, record_type text NOT NULL CHECK(record_type IN (${Object.values(detailTypes).map(t => `'${t}'`).join(",")})),
  revision integer NOT NULL DEFAULT 1 CHECK(revision>0),
  status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled','deleted')),
- CHECK(record_type<>'activity' OR status IN ('active','cancelled')),
+ CHECK(record_type NOT IN ('activity','schedule') OR status IN ('active','cancelled')),
  certainty text NOT NULL DEFAULT 'user_confirmed' CHECK(certainty IN ('unknown','estimated','observed','user_confirmed')),
  source_item_id uuid, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(owner_id,id));
@@ -94,18 +100,28 @@ ${detail("source_items", `connection_id uuid NOT NULL, external_id text, source_
 ${detail("coverage", `connection_id uuid NOT NULL, data_type text NOT NULL, from_date date NOT NULL, to_date date NOT NULL,
  state text NOT NULL CHECK(state IN ('unconnected','success','partial','failed','stopped')), CHECK(from_date<=to_date),
  FOREIGN KEY(owner_id,connection_id) REFERENCES lp2.source_connections(owner_id,id) ON DELETE RESTRICT`)}
-${detail("activities", `title text CHECK(length(title) BETWEEN 1 AND ${maximumActivityTitleLength} AND title=btrim(title)),
+${detail("activities", `title text CHECK(${titleCheck}),
  activity_kind text NOT NULL CHECK(activity_kind IN (${activityKinds.map(k => `'${k}'`).join(",")})),
  time_kind text NOT NULL CHECK(time_kind IN ('interval','duration','unknown')),
  start_at timestamptz, end_at timestamptz, timezone text CHECK(timezone ~ '${zoneNamePattern}'),
- local_date date CHECK(local_date BETWEEN '${minimumLocalDate}' AND '${maximumLocalDate}'), duration_minutes integer CHECK(duration_minutes BETWEEN 1 AND ${maximumDurationMinutes}),
+ ${localDateCheck}, duration_minutes integer CHECK(duration_minutes BETWEEN 1 AND ${maximumDurationMinutes}),
  CHECK((time_kind='interval' AND start_at IS NOT NULL AND end_at IS NOT NULL AND timezone IS NOT NULL AND local_date IS NULL AND duration_minutes IS NULL)
  OR (time_kind='duration' AND start_at IS NULL AND end_at IS NULL AND timezone IS NULL AND local_date IS NOT NULL AND duration_minutes IS NOT NULL)
  OR (time_kind='unknown' AND start_at IS NULL AND end_at IS NULL AND timezone IS NULL AND local_date IS NOT NULL AND duration_minutes IS NULL)),
- CHECK(start_at IS NULL OR (start_at >= timestamptz '${new Date(minimumInstant * minuteMs).toISOString()}' AND end_at <= timestamptz '${new Date(maximumInstant * minuteMs).toISOString()}' AND end_at > start_at
- AND extract(epoch FROM start_at) % 60 = 0 AND extract(epoch FROM end_at) % 60 = 0
- AND extract(epoch FROM end_at) - extract(epoch FROM start_at) <= ${maximumIntervalMinutes * 60})),
+ ${intervalCheck},
  CHECK(activity_kind<>'bed_interval' OR time_kind='interval'), CHECK(activity_kind<>'generic' OR title IS NOT NULL)`)}
+${detail("schedules", `title text NOT NULL CHECK(${titleCheck}),
+ time_kind text NOT NULL CHECK(time_kind IN ('interval','date')),
+ start_at timestamptz, end_at timestamptz, timezone text CHECK(timezone ~ '${zoneNamePattern}'),
+ ${localDateCheck}, estimated_minutes integer CHECK(estimated_minutes BETWEEN 1 AND ${maximumDurationMinutes}),
+ CHECK((time_kind='interval' AND start_at IS NOT NULL AND end_at IS NOT NULL AND timezone IS NOT NULL AND local_date IS NULL AND estimated_minutes IS NULL)
+ OR (time_kind='date' AND start_at IS NULL AND end_at IS NULL AND timezone IS NULL AND local_date IS NOT NULL)),
+ ${intervalCheck}`)}
+-- The link set belongs to the Activity; both ends are same-owner typed records.
+CREATE TABLE IF NOT EXISTS lp2.schedule_activity_links(owner_id text NOT NULL, activity_id uuid NOT NULL, schedule_id uuid NOT NULL,
+ PRIMARY KEY(owner_id,activity_id,schedule_id),
+ FOREIGN KEY(owner_id,activity_id) REFERENCES lp2.activities(owner_id,id) ON DELETE RESTRICT,
+ FOREIGN KEY(owner_id,schedule_id) REFERENCES lp2.schedules(owner_id,id) ON DELETE RESTRICT);
 DO $$ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='lp2_records_source_fk' AND conrelid='lp2.records'::regclass) THEN
  ALTER TABLE lp2.records ADD CONSTRAINT lp2_records_source_fk FOREIGN KEY(owner_id,source_item_id)
@@ -135,6 +151,9 @@ ${[
 ].map(([table, column]) => `CREATE INDEX IF NOT EXISTS ${table}_${column}_idx ON lp2.${table}(owner_id,${column});`).join("\n")}
 CREATE INDEX IF NOT EXISTS activities_interval_idx ON lp2.activities(owner_id,start_at) WHERE time_kind='interval';
 CREATE INDEX IF NOT EXISTS activities_local_date_idx ON lp2.activities(owner_id,local_date) WHERE time_kind<>'interval';
+CREATE INDEX IF NOT EXISTS schedules_interval_idx ON lp2.schedules(owner_id,start_at) WHERE time_kind='interval';
+CREATE INDEX IF NOT EXISTS schedules_local_date_idx ON lp2.schedules(owner_id,local_date) WHERE time_kind='date';
+CREATE INDEX IF NOT EXISTS schedule_activity_links_schedule_idx ON lp2.schedule_activity_links(owner_id,schedule_id);
 CREATE OR REPLACE FUNCTION lp2.check_transaction(scope text, key uuid) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE t lp2.transactions%ROWTYPE; active boolean; BEGIN
  SELECT * INTO t FROM lp2.transactions WHERE owner_id=scope AND id=key;

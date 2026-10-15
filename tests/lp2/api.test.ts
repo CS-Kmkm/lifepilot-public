@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EmbeddedLp2Store } from "@/lp2/store";
 import { Lp2Service } from "@/lp2/service";
 import { Lp2ActivityService } from "@/lp2/activity";
+import { Lp2ScheduleService } from "@/lp2/schedule";
 import { createSession } from "@/platform/auth/session";
 
 const context = vi.hoisted(() => ({ cookie: undefined as string | undefined, runtime: undefined as unknown }));
@@ -16,6 +17,7 @@ import { GET as purchaseRoute } from "@/app/api/lp2/purchases/route";
 import { GET as operationRoute } from "@/app/api/lp2/operations/route";
 import { GET as activityRoute } from "@/app/api/lp2/activities/route";
 import { GET as timeSummaryRoute } from "@/app/api/lp2/time-summary/route";
+import { GET as scheduleRoute } from "@/app/api/lp2/schedules/route";
 
 const store = new EmbeddedLp2Store();
 const owner = 'lifepilot-owner';
@@ -28,7 +30,7 @@ beforeEach(async () => {
   vi.stubEnv('LIFEPILOT_SESSION_SECRET', config.secret);
   context.cookie = createSession(config);
   await store.initialize();
-  context.runtime = { store, service: new Lp2Service(store), activities: new Lp2ActivityService(store) };
+  context.runtime = { store, service: new Lp2Service(store), activities: new Lp2ActivityService(store), schedules: new Lp2ScheduleService(store) };
 });
 afterAll(async () => { vi.unstubAllEnvs(); await store.close(); });
 describe('LP2 authenticated route to normalized database', () => {
@@ -57,19 +59,19 @@ describe('LP2 authenticated route to normalized database', () => {
     const aggregate = await summary(new Request('http://localhost:3000/api/lp2/summary'));
     expect(aggregate.status).toBe(200);
     const bundle = await (await exportRoute(new Request('http://localhost:3000/api/lp2/export'))).json();
-    expect(bundle.schema_version).toBe(2);
+    expect(bundle.schema_version).toBe(3);
     expect((await restoreRoute(request('restore',{bundle,confirmed_source_owner:owner}))).status).toBe(409);
     expect((await store.query(owner,'SELECT id FROM lp2.transactions WHERE owner_id=$1',[owner])).rows).toHaveLength(1);
     const target = new EmbeddedLp2Store();
     try {
-      await target.initialize(); context.runtime={store:target,service:new Lp2Service(target),activities:new Lp2ActivityService(target)};
+      await target.initialize(); context.runtime={store:target,service:new Lp2Service(target),activities:new Lp2ActivityService(target),schedules:new Lp2ScheduleService(target)};
       const restored=await restoreRoute(request('restore',{bundle,confirmed_source_owner:owner}));
       expect(restored.status).toBe(200);
       const restoredDetails=await (await purchaseRoute(new Request(`http://localhost:3000/api/lp2/purchases?id=${result.purchase_id}`))).json();
       expect(restoredDetails.purchase.id).toBe(result.purchase_id);
       expect(restoredDetails.purchase.purchased_on).toBe('2026-10-14');
       expect((await (await summary(new Request('http://localhost:3000/api/lp2/summary'))).json()).total).toBe(1000);
-    } finally { await target.close(); context.runtime={store,service:new Lp2Service(store),activities:new Lp2ActivityService(store)}; }
+    } finally { await target.close(); context.runtime={store,service:new Lp2Service(store),activities:new Lp2ActivityService(store),schedules:new Lp2ScheduleService(store)}; }
     const householdLine=details.lines.find((l:{domains:string[]})=>l.domains.includes('household'));
     const allocation=details.allocations.find((a:{purchase_line_id:string})=>a.purchase_line_id===householdLine.id);
     const refunded=await POST(request('commands',{kind:'transaction.refund',payload:{operation_key:randomUUID(),transaction_id:result.transaction_id,amount:200,expected_revisions:details.refs,allocations:[{allocation_id:allocation.id,amount:200}]}}));
@@ -117,5 +119,40 @@ describe('LP2 authenticated route to normalized database', () => {
     expect((await timeSummaryRoute(summaryUrl('from=2026-10-14&to=2026-10-14&tz=UTC'))).status).toBe(401);
     expect((await activityRoute(new Request(`http://localhost:3000/api/lp2/activities?id=${result.activity_id}`))).status).toBe(401);
     expect((await POST(request('commands', { kind: 'activity.create', payload: { ...payload, operation_key: randomUUID() } }, 'https://foreign.example'))).status).toBe(403);
+  });
+  it('records a plan and its shortened actual as separate series through authenticated HTTP', async () => {
+    const plan = { operation_key: randomUUID(), title: '運動', time: { kind: 'interval', start: '2026-10-20T18:00:00+09:00', end: '2026-10-20T18:30:00+09:00', timezone: 'Asia/Tokyo' }, domains: ['exercise'] };
+    const created = await POST(request('commands', { kind: 'schedule.create', payload: plan }));
+    expect(created.status).toBe(200);
+    const { schedule_id, refs } = await created.json();
+    const scheduleUrl = (query: string) => new Request(`http://localhost:3000/api/lp2/schedules?${query}`);
+    const fromPlan = { operation_key: randomUUID(), schedule: refs[0], changes: { duration_minutes: 20 } };
+    const recorded = await POST(request('commands', { kind: 'activity.record_from_schedule', payload: fromPlan }));
+    expect(recorded.status).toBe(200);
+    const actual = await recorded.json();
+    expect(await (await POST(request('commands', { kind: 'activity.record_from_schedule', payload: fromPlan }))).json()).toEqual(actual);
+    const detail = await scheduleRoute(scheduleUrl(`id=${schedule_id}`));
+    expect(detail.status).toBe(200);
+    const body = await detail.json();
+    expect(body.schedule).toMatchObject({ planned_minutes: 30, revision: 1 });
+    expect(body.actual).toMatchObject({ duration_only_minutes: 20, records: actual.refs });
+    expect(JSON.stringify(body)).not.toContain('owner_id');
+    const activity = await (await activityRoute(new Request(`http://localhost:3000/api/lp2/activities?id=${actual.activity_id}`))).json();
+    expect(activity.activity.schedules).toEqual([{ type: 'schedule', id: schedule_id, revision: 1, status: 'active' }]);
+    const summary = await (await timeSummaryRoute(new Request('http://localhost:3000/api/lp2/time-summary?from=2026-10-20&to=2026-10-20&tz=Asia%2FTokyo'))).json();
+    expect(summary.plan.totals.interval_union_minutes).toBe(30); expect(summary.totals.duration_only_minutes).toBe(20);
+    const unlinked = await POST(request('commands', { kind: 'activity.set_schedules', payload: { operation_key: randomUUID(), activity_id: actual.activity_id, expected_revisions: activity.refs, schedule_ids: [] } }));
+    expect(unlinked.status).toBe(200);
+    expect((await POST(request('commands', { kind: 'schedule.correct', payload: { ...plan, operation_key: randomUUID(), schedule_id, expected_revisions: [{ ...refs[0], revision: 2 }] } }))).status).toBe(409);
+    expect((await POST(request('commands', { kind: 'schedule.cancel', payload: { operation_key: randomUUID(), schedule_id, expected_revisions: refs } }))).status).toBe(200);
+    expect((await POST(request('commands', { kind: 'activity.record_from_schedule', payload: { ...fromPlan, operation_key: randomUUID() } }))).status).toBe(409);
+    for (const query of ['id=not-a-uuid', `id=${schedule_id}&id=${schedule_id}`, `id=${schedule_id}&owner=other`, '']) expect((await scheduleRoute(scheduleUrl(query))).status).toBe(422);
+    expect((await scheduleRoute(scheduleUrl(`id=${randomUUID()}`))).status).toBe(404);
+    expect((await POST(request('commands', { kind: 'schedule.create', payload: { ...plan, operation_key: randomUUID(), owner_id: 'other' } }))).status).toBe(422);
+    context.cookie = undefined;
+    expect((await scheduleRoute(scheduleUrl(`id=${schedule_id}`))).status).toBe(401);
+    expect((await POST(request('commands', { kind: 'schedule.create', payload: { ...plan, operation_key: randomUUID() } }))).status).toBe(401);
+    context.cookie = createSession(config);
+    expect((await POST(request('commands', { kind: 'schedule.create', payload: { ...plan, operation_key: randomUUID() } }, 'https://foreign.example'))).status).toBe(403);
   });
 });

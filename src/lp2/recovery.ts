@@ -3,7 +3,7 @@ import type { Lp2Store } from "./types";
 import { DomainError } from "../contracts/domain";
 import { detailTypes, quantityToScaled } from "./schema";
 import { canonicalTimezone, checkLocalDate, maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, minimumInstant, minuteMs } from "./time";
-import { activityKinds, maximumActivityTitleLength } from "./types";
+import { activityKinds, maximumActivityTitleLength, maximumLinkedSchedules } from "./types";
 
 const id = z.uuid().transform(value => value.toLowerCase());
 const owner_id = z.string().min(1);
@@ -14,21 +14,30 @@ const quantity = z.number().refine(value => quantityToScaled(value) !== null, "Q
 const base = { owner_id, id };
 type RecordType = (typeof detailTypes)[keyof typeof detailTypes];
 const recordTypes = Object.values(detailTypes) as [RecordType, ...RecordType[]];
-const formatOneRecordTypes = recordTypes.filter((type): type is Exclude<RecordType, "activity"> => type !== "activity") as [Exclude<RecordType, "activity">, ...Exclude<RecordType, "activity">[]];
+/** Record types a bundle of an older format may name: each format predates the types added after it. */
+const typesWithout = <T extends RecordType>(...later: T[]) => recordTypes.filter((type): type is Exclude<RecordType, T> => !later.includes(type as T)) as [Exclude<RecordType, T>, ...Exclude<RecordType, T>[]];
 const activityTitle = z.string().refine(v => v.length > 0 && v === v.trim() && [...v].length <= maximumActivityTitleLength);
-const activityRow = z.strictObject({ ...base, title: activityTitle.nullable(), activity_kind: z.enum(activityKinds), time_kind: z.enum(["interval", "duration", "unknown"]),
-  start_at: timestamp.nullable(), end_at: timestamp.nullable(), timezone: z.string().nullable(), local_date: date.nullable(), duration_minutes: z.number().int().min(1).max(maximumDurationMinutes).nullable() }).superRefine((row, context) => {
-  const issue = () => context.addIssue({ code: "custom", message: "Activity time shape, range or timezone is invalid" });
-  const timed = row.start_at !== null && row.end_at !== null && row.timezone !== null, untimed = row.start_at === null && row.end_at === null && row.timezone === null;
-  const shaped = row.time_kind === "interval" ? timed && row.local_date === null && row.duration_minutes === null
-    : row.time_kind === "duration" ? untimed && row.local_date !== null && row.duration_minutes !== null : untimed && row.local_date !== null && row.duration_minutes === null;
-  if (!shaped || (row.activity_kind === "bed_interval" && row.time_kind !== "interval") || (row.activity_kind === "generic" && row.title === null)) return issue();
+/** Same rules as the interval columns: whole minutes, supported range, end after start, at most 31 days, resolvable zone kept verbatim. */
+function validTime(row: { time_kind: string; start_at: string | null; end_at: string | null; timezone: string | null; local_date: string | null }) {
   try {
-    if (row.time_kind !== "interval") { checkLocalDate(row.local_date!); return; }
+    if (row.time_kind !== "interval") { checkLocalDate(row.local_date!); return true; }
     const start = Date.parse(row.start_at!) / minuteMs, end = Date.parse(row.end_at!) / minuteMs;
     canonicalTimezone(row.timezone!);
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < minimumInstant || end > maximumInstant || end <= start || end - start > maximumIntervalMinutes) issue();
-  } catch { issue(); }
+    return Number.isInteger(start) && Number.isInteger(end) && start >= minimumInstant && end <= maximumInstant && end > start && end - start <= maximumIntervalMinutes;
+  } catch { return false; }
+}
+const timedShape = (row: { start_at: string | null; end_at: string | null; timezone: string | null }) => row.start_at !== null && row.end_at !== null && row.timezone !== null;
+const untimedShape = (row: { start_at: string | null; end_at: string | null; timezone: string | null }) => row.start_at === null && row.end_at === null && row.timezone === null;
+const activityRow = z.strictObject({ ...base, title: activityTitle.nullable(), activity_kind: z.enum(activityKinds), time_kind: z.enum(["interval", "duration", "unknown"]),
+  start_at: timestamp.nullable(), end_at: timestamp.nullable(), timezone: z.string().nullable(), local_date: date.nullable(), duration_minutes: z.number().int().min(1).max(maximumDurationMinutes).nullable() }).superRefine((row, context) => {
+  const shaped = row.time_kind === "interval" ? timedShape(row) && row.local_date === null && row.duration_minutes === null
+    : row.time_kind === "duration" ? untimedShape(row) && row.local_date !== null && row.duration_minutes !== null : untimedShape(row) && row.local_date !== null && row.duration_minutes === null;
+  if (!shaped || (row.activity_kind === "bed_interval" && row.time_kind !== "interval") || (row.activity_kind === "generic" && row.title === null) || !validTime(row)) context.addIssue({ code: "custom", message: "Activity time shape, range or timezone is invalid" });
+});
+const scheduleRow = z.strictObject({ ...base, title: activityTitle, time_kind: z.enum(["interval", "date"]),
+  start_at: timestamp.nullable(), end_at: timestamp.nullable(), timezone: z.string().nullable(), local_date: date.nullable(), estimated_minutes: z.number().int().min(1).max(maximumDurationMinutes).nullable() }).superRefine((row, context) => {
+  const shaped = row.time_kind === "interval" ? timedShape(row) && row.local_date === null && row.estimated_minutes === null : untimedShape(row) && row.local_date !== null;
+  if (!shaped || !validTime(row)) context.addIssue({ code: "custom", message: "Schedule time shape, range or timezone is invalid" });
 });
 const rowSchemas = {
   records: z.strictObject({ ...base, record_type: z.enum(recordTypes), revision: z.number().int().positive().max(2147483647), status: z.enum(["active", "cancelled", "deleted"]), certainty: z.enum(["unknown", "estimated", "observed", "user_confirmed"]), source_item_id: id.nullable(), created_at: timestamp, updated_at: timestamp }),
@@ -45,24 +54,32 @@ const rowSchemas = {
   source_items: z.strictObject({ ...base, connection_id: id, external_id: z.string().nullable(), source_revision: z.string().nullable(), content_hash: z.string(), raw_text: z.string(), state: z.enum(["received", "parsed", "needs_review", "ready", "applied", "rejected", "failed"]) }),
   coverage: z.strictObject({ ...base, connection_id: id, data_type: z.string(), from_date: date, to_date: date, state: z.enum(["unconnected", "success", "partial", "failed", "stopped"]) }),
   activities: activityRow,
+  schedules: scheduleRow,
+  schedule_activity_links: z.strictObject({ owner_id, activity_id: id, schedule_id: id }),
 };
-// Format 1 predates Activities, so its registry cannot name the activity type.
+// Format 1 predates Activities and Schedules, format 2 predates Schedules: their registries cannot name the later types.
 const formatOneTables = {
-  records: rowSchemas.records.extend({ record_type: z.enum(formatOneRecordTypes) }).array(), products: rowSchemas.products.array(), purchases: rowSchemas.purchases.array(),
+  records: rowSchemas.records.extend({ record_type: z.enum(typesWithout("activity", "schedule")) }).array(), products: rowSchemas.products.array(), purchases: rowSchemas.purchases.array(),
   purchase_lines: rowSchemas.purchase_lines.array(), stock_movements: rowSchemas.stock_movements.array(),
   accounts: rowSchemas.accounts.array(), transactions: rowSchemas.transactions.array(), allocations: rowSchemas.allocations.array(),
   domain_assignments: rowSchemas.domain_assignments.array(), operations: rowSchemas.operations.array(),
   source_connections: rowSchemas.source_connections.array(), source_items: rowSchemas.source_items.array(), coverage: rowSchemas.coverage.array(),
 };
-export const exportFormatVersion = 2;
-const currentBundleSchema = z.strictObject({ schema_version: z.literal(exportFormatVersion), source_owner: owner_id, exported_at: timestamp, tables: z.strictObject({ ...formatOneTables, records: rowSchemas.records.array(), activities: rowSchemas.activities.array() }) });
-// Format 1 predates Activities; it restores as the same facts with no Activity rows. Any other version is refused.
+const formatTwoTables = { ...formatOneTables, records: rowSchemas.records.extend({ record_type: z.enum(typesWithout("schedule")) }).array(), activities: rowSchemas.activities.array() };
+export const exportFormatVersion = 3;
+const currentBundleSchema = z.strictObject({ schema_version: z.literal(exportFormatVersion), source_owner: owner_id, exported_at: timestamp,
+  tables: z.strictObject({ ...formatTwoTables, records: rowSchemas.records.array(), schedules: rowSchemas.schedules.array(), schedule_activity_links: rowSchemas.schedule_activity_links.array() }) });
+type CurrentTables = z.infer<typeof currentBundleSchema>["tables"];
+// Older formats restore as the same facts with empty later tables. Any other version is refused.
+const upgraded = <T extends { tables: object }>(bundle: T, later: Partial<CurrentTables>) => ({ ...bundle, schema_version: exportFormatVersion as typeof exportFormatVersion, tables: { ...bundle.tables, ...later } as CurrentTables });
+const formatTwoBundleSchema = z.strictObject({ schema_version: z.literal(2), source_owner: owner_id, exported_at: timestamp, tables: z.strictObject(formatTwoTables) })
+  .transform(bundle => upgraded(bundle, { schedules: [], schedule_activity_links: [] }));
 const formatOneBundleSchema = z.strictObject({ schema_version: z.literal(1), source_owner: owner_id, exported_at: timestamp, tables: z.strictObject(formatOneTables) })
-  .transform(bundle => ({ ...bundle, schema_version: exportFormatVersion as typeof exportFormatVersion, tables: { ...bundle.tables, activities: [] as z.infer<typeof activityRow>[] } }));
-export const recoveryBundleSchema = z.union([currentBundleSchema, formatOneBundleSchema]);
+  .transform(bundle => upgraded(bundle, { activities: [], schedules: [], schedule_activity_links: [] }));
+export const recoveryBundleSchema = z.union([currentBundleSchema, formatTwoBundleSchema, formatOneBundleSchema]);
 export type Lp2Export = z.infer<typeof currentBundleSchema>;
 // Dependency ordering is fixed here, never taken from untrusted export keys.
-const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities"] as const;
+const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links"] as const;
 
 function validateFacts(bundle: Lp2Export) {
   const invalid = (): never => { throw new DomainError("invalid_recovery_facts", "復元データの記録・関係・状態に不整合があります。", 422); };
@@ -103,13 +120,23 @@ function validateFacts(bundle: Lp2Export) {
   if (bundle.tables.activities.some(row => !["active", "cancelled"].includes(registry.get(row.id)?.status ?? ""))) invalid();
   const sleep = new Set(bundle.tables.domain_assignments.filter(row => row.domain === "sleep" && row.confirmed).map(row => row.record_id));
   for (const row of bundle.tables.activities) if (active(row.id) && row.activity_kind === "bed_interval" && !sleep.has(row.id)) invalid();
+  if (bundle.tables.schedules.some(row => !["active", "cancelled"].includes(registry.get(row.id)?.status ?? ""))) invalid();
+  // Links join an Activity to a Schedule of the same bundle, once per pair and at most 20 per Activity;
+  // a link to a cancelled plan or from a cancelled actual is a kept fact.
+  const pairs = new Set<string>(), perActivity = new Map<string, number>();
+  for (const row of bundle.tables.schedule_activity_links) {
+    if (registry.get(row.activity_id)?.record_type !== "activity" || registry.get(row.schedule_id)?.record_type !== "schedule" || pairs.has(`${row.activity_id}/${row.schedule_id}`)) invalid();
+    pairs.add(`${row.activity_id}/${row.schedule_id}`);
+    perActivity.set(row.activity_id, (perActivity.get(row.activity_id) ?? 0) + 1);
+  }
+  if ([...perActivity.values()].some(count => count > maximumLinkedSchedules)) invalid();
 }
 
 export async function exportLp2(store: Lp2Store, owner: string): Promise<Lp2Export> {
   return store.transact(owner, async tx => {
     const exported: Record<string, unknown> = {};
     for (const table of tables) {
-      const result = await tx.query<{ row: unknown }>(`SELECT row_to_json(t) AS row FROM lp2.${table} t WHERE owner_id=$1 ORDER BY ${table === "operations" ? "operation_key" : table === "domain_assignments" ? "record_id,domain" : "id"}`, [owner]);
+      const result = await tx.query<{ row: unknown }>(`SELECT row_to_json(t) AS row FROM lp2.${table} t WHERE owner_id=$1 ORDER BY ${table === "operations" ? "operation_key" : table === "domain_assignments" ? "record_id,domain" : table === "schedule_activity_links" ? "activity_id,schedule_id" : "id"}`, [owner]);
       exported[table] = result.rows.map(value => value.row);
     }
     return currentBundleSchema.parse({ schema_version: exportFormatVersion, source_owner: owner, exported_at: new Date().toISOString(), tables: exported });

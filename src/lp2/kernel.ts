@@ -30,6 +30,8 @@ export function canonical(value: unknown): string {
 export const requestLabels = {
   "purchase.create": "create_purchase", "purchase.correct": "correct_purchase", "purchase.cancel": "cancel_purchase", "transaction.refund": "refund",
   "activity.create": "activity.create", "activity.correct": "activity.correct", "activity.cancel": "activity.cancel",
+  "activity.record_from_schedule": "activity.record_from_schedule", "activity.set_schedules": "activity.set_schedules",
+  "schedule.create": "schedule.create", "schedule.correct": "schedule.correct", "schedule.cancel": "schedule.cancel",
 } as const;
 export type RequestLabel = typeof requestLabels[keyof typeof requestLabels];
 export const requestHash = (label: RequestLabel, input: unknown) => createHash("sha256").update(canonical({ kind: label, input })).digest("hex");

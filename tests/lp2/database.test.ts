@@ -97,7 +97,7 @@ function databaseSuite(name: string, factory: () => Lp2Store, enabled = true) {
       expect(restored.tables.purchases[0].purchased_on).toBeNull();
       expect(restored.tables.records.find(r => r.id === ids.purchase)?.source_item_id).toBe(source);
       await expect(restoreLp2(store, target, bundle, owner)).rejects.toMatchObject({ code: "restore_target_not_empty", status: 409 });
-      await expect(restoreLp2(store, randomUUID(), { ...bundle, schema_version: 3 }, owner)).rejects.toMatchObject({ code: "invalid_recovery_bundle", status: 422 });
+      await expect(restoreLp2(store, randomUUID(), { ...bundle, schema_version: 4 }, owner)).rejects.toMatchObject({ code: "invalid_recovery_bundle", status: 422 });
       await expect(restoreLp2(store, randomUUID(), bundle, "wrong-owner")).rejects.toMatchObject({ code: "invalid_owner_mapping", status: 422 });
       await expect(restoreLp2(store, randomUUID(), { ...bundle, extra: true }, owner)).rejects.toThrow();
       const broken = structuredClone(bundle); broken.tables.purchase_lines[0].product_id = randomUUID();
@@ -265,19 +265,29 @@ describe("LP2 physical schema version guard", () => {
     const db = new PGlite();
     try {
       await db.exec(schemaSql);
-      await db.exec("UPDATE lp2.schema_version SET version=4");
+      await db.exec("UPDATE lp2.schema_version SET version=5");
       await expect(db.exec(schemaSql)).rejects.toThrow(/version is incompatible/);
-      expect((await db.query<{ version: number }>("SELECT version FROM lp2.schema_version")).rows[0].version).toBe(4);
+      expect((await db.query<{ version: number }>("SELECT version FROM lp2.schema_version")).rows[0].version).toBe(5);
     } finally { await db.close(); }
   });
   it("refuses the purchase-only version 2 layout without adding Activity tables", async () => {
     const db = new PGlite();
     try {
       await db.exec(schemaSql);
-      await db.exec("DROP TABLE lp2.activities; UPDATE lp2.schema_version SET version=2");
+      await db.exec("DROP TABLE lp2.schedule_activity_links; DROP TABLE lp2.schedules; DROP TABLE lp2.activities; UPDATE lp2.schema_version SET version=2");
       await expect(db.exec(schemaSql)).rejects.toThrow(/version is incompatible/);
       expect((await db.query<{ version: number }>("SELECT version FROM lp2.schema_version")).rows[0].version).toBe(2);
       expect((await db.query("SELECT 1 FROM pg_tables WHERE schemaname='lp2' AND tablename='activities'")).rows).toHaveLength(0);
+    } finally { await db.close(); }
+  });
+  it("refuses the Activity-only version 3 layout without adding Schedule tables", async () => {
+    const db = new PGlite();
+    try {
+      await db.exec(schemaSql);
+      await db.exec("DROP TABLE lp2.schedule_activity_links; DROP TABLE lp2.schedules; UPDATE lp2.schema_version SET version=3");
+      await expect(db.exec(schemaSql)).rejects.toThrow(/version is incompatible/);
+      expect((await db.query<{ version: number }>("SELECT version FROM lp2.schema_version")).rows[0].version).toBe(3);
+      expect((await db.query("SELECT 1 FROM pg_tables WHERE schemaname='lp2' AND tablename IN ('schedules','schedule_activity_links')")).rows).toHaveLength(0);
     } finally { await db.close(); }
   });
   it("rejects the earlier float-quantity version without silently converting data", async () => {
