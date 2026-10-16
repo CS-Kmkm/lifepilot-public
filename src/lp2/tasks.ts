@@ -1,0 +1,254 @@
+import { z } from "zod";
+import { completeTaskInput, correctRoutineInput, correctTaskInput, createRoutineInput, createTaskInput, materializeRoutineInput, pauseRoutineInput, planningDate, planningListInput, postponeTaskInput, resumeRoutineInput, routineActionInput, skipTaskInput, taskActionInput, taskActivitiesInput, taskDependenciesInput, taskSchedulesInput, type PlanningDeadline, type PlanningPage, type RoutineDto, type TaskDetailDto, type TaskListItem } from "../contracts/lp2-planning";
+import { assertRevisable, confirmedDomains, replaceConfirmedDomains } from "./fields";
+import { assertRevisions, fail, parse, registerRecord, runCommand, uuid } from "./kernel";
+import { checkLocalDate, formatZonedMinute } from "./time";
+import { bumpPlanning, decodePlanningCursor, encodePlanningCursor, planningQueryFingerprint, planningRecord, planningRef, uniquePlanningRefs, type PlanningRecord } from "./contexts";
+import type { Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
+
+interface TaskRow extends PlanningRecord { title: string; note: string; state: "todo" | "completed" | "skipped"; intended_on: string | null; estimated_minutes: number | null; completed_on: string | null; skipped_on: string | null; routine_id: string | null; occurrence_on: string | null; domains: Domain[] }
+interface RoutineRow extends PlanningRecord { title: string; note: string; state: "running" | "paused"; rule_kind: "weekly" | "after_completion"; timezone: string; interval_days: number | null; anchor_on: string; resume_from: string; paused_on: string | null; domains: Domain[]; weekdays: number[] }
+interface Dependency extends PlanningRecord { waived: boolean; waiver_note: string | null; state: TaskRow["state"]; title: string }
+const taskColumns = `t.id,'task' AS type,t.title,t.note,t.state,to_char(t.intended_on,'YYYY-MM-DD') AS intended_on,t.estimated_minutes,to_char(t.completed_on,'YYYY-MM-DD') AS completed_on,to_char(t.skipped_on,'YYYY-MM-DD') AS skipped_on,t.routine_id,to_char(t.occurrence_on,'YYYY-MM-DD') AS occurrence_on,r.revision,r.status,r.certainty,r.source_item_id,${confirmedDomains("t")} AS domains`;
+const routineColumns = `t.id,'routine' AS type,t.title,t.note,t.state,t.rule_kind,t.timezone,t.interval_days,to_char(t.anchor_on,'YYYY-MM-DD') AS anchor_on,to_char(COALESCE(t.resume_from,t.anchor_on),'YYYY-MM-DD') AS resume_from,to_char(t.paused_on,'YYYY-MM-DD') AS paused_on,r.revision,r.status,r.certainty,r.source_item_id,${confirmedDomains("t")} AS domains,ARRAY(SELECT weekday FROM lp2.routine_weekdays w WHERE w.owner_id=t.owner_id AND w.routine_id=t.id ORDER BY weekday) AS weekdays`;
+const plusDays = (day: string, n: number) => checkLocalDate(new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10));
+const later = (...days: string[]) => days.sort().at(-1)!;
+type TaskFields = z.infer<typeof createTaskInput>;
+type RoutineFields = z.infer<typeof createRoutineInput>;
+
+export class Lp2TaskService {
+  constructor(private readonly store: Lp2Store) {}
+  private async task(tx: SqlConnection, owner: string, id: string): Promise<TaskRow> {
+    const row = (await tx.query<TaskRow>(`SELECT ${taskColumns} FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.id=$2`, [owner, id])).rows[0];
+    if (!row) fail("not_found", "タスクが見つかりません。", 404);
+    return row;
+  }
+  private async routine(tx: SqlConnection, owner: string, id: string): Promise<RoutineRow> {
+    const row = (await tx.query<RoutineRow>(`SELECT ${routineColumns} FROM lp2.routines t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.id=$2`, [owner, id])).rows[0];
+    if (!row) fail("not_found", "繰返しが見つかりません。", 404);
+    return row;
+  }
+  private async dependencies(tx: SqlConnection, owner: string, id: string) {
+    return (await tx.query<Dependency>("SELECT t.id,'task' AS type,t.title,t.state,r.revision,r.status,r.certainty,r.source_item_id,d.waived,d.waiver_note FROM lp2.task_dependencies d JOIN lp2.tasks t ON t.owner_id=d.owner_id AND t.id=d.prerequisite_id JOIN lp2.records r ON r.owner_id=t.owner_id AND r.id=t.id WHERE d.owner_id=$1 AND d.task_id=$2 ORDER BY t.id", [owner, id])).rows;
+  }
+  private async taskRefs(tx: SqlConnection, owner: string, row: TaskRow) {
+    const refs = [planningRef(row), ...(await this.dependencies(tx, owner, row.id)).map(planningRef)];
+    if (row.routine_id) refs.push(planningRef(await this.routine(tx, owner, row.routine_id)));
+    return uniquePlanningRefs(refs);
+  }
+  private async editableTask(tx: SqlConnection, owner: string, id: string, expected: RecordRef[], additional: RecordRef[] = []) {
+    const row = await this.task(tx, owner, id);
+    assertRevisions(uniquePlanningRefs([...(await this.taskRefs(tx, owner, row)), ...additional]), expected);
+    if (row.status !== "active") fail("planning_conflict", "取消済みのタスクは変更できません。");
+    assertRevisable(row.revision);
+    return row;
+  }
+  private async bumpTask(tx: SqlConnection, owner: string, row: TaskRow) {
+    const refs = [await bumpPlanning(tx, owner, row)];
+    if (row.routine_id) refs.push(await bumpPlanning(tx, owner, await this.routine(tx, owner, row.routine_id)));
+    return refs;
+  }
+  private async deadline(tx: SqlConnection, owner: string, id: string, value: PlanningDeadline) {
+    await tx.query("DELETE FROM lp2.task_deadlines WHERE owner_id=$1 AND task_id=$2", [owner, id]);
+    if (value.kind !== "none") await tx.query("INSERT INTO lp2.task_deadlines(owner_id,task_id,kind,due_on,due_at,timezone) VALUES($1,$2,$3,$4,$5,$6)", [owner, id, value.kind, value.kind === "date" ? value.due_on : null, value.kind === "instant" ? value.due_at : null, value.kind === "instant" ? value.timezone : null]);
+  }
+  private async writeTask(tx: SqlConnection, owner: string, id: string, input: TaskFields, existing: boolean) {
+    const values = [owner, id, input.title, input.note, input.intended_on, input.estimated_minutes];
+    if (existing) await tx.query("UPDATE lp2.tasks SET title=$3,note=$4,intended_on=$5,estimated_minutes=$6 WHERE owner_id=$1 AND id=$2", values);
+    else await tx.query("INSERT INTO lp2.tasks(owner_id,id,title,note,intended_on,estimated_minutes,state) VALUES($1,$2,$3,$4,$5,$6,'todo')", values);
+    await this.deadline(tx, owner, id, input.deadline);
+    await replaceConfirmedDomains(tx, owner, id, input.domains);
+  }
+  async createTask(owner: string, raw: unknown) {
+    const input = parse(createTaskInput, raw);
+    return runCommand(this.store, owner, "task.create", input, async tx => {
+      const id = await registerRecord(tx, owner, "task");
+      await this.writeTask(tx, owner, id, input, false);
+      return { task_id: id, refs: [{ type: "task", id, revision: 1 }] };
+    });
+  }
+  async correctTask(owner: string, raw: unknown) {
+    const input = parse(correctTaskInput, raw);
+    return runCommand(this.store, owner, "task.correct", input, async tx => {
+      const row = await this.editableTask(tx, owner, input.task_id, input.expected_revisions);
+      if ((input.completed_on !== undefined && row.state !== "completed") || (input.skipped_on !== undefined && row.state !== "skipped")) fail("invalid_input", "完了日・見送り日はその状態の記録だけを訂正できます。", 422);
+      await this.writeTask(tx, owner, row.id, input, true);
+      if (input.completed_on !== undefined) await tx.query("UPDATE lp2.tasks SET completed_on=$3 WHERE owner_id=$1 AND id=$2", [owner, row.id, input.completed_on]);
+      if (input.skipped_on !== undefined) await tx.query("UPDATE lp2.tasks SET skipped_on=$3 WHERE owner_id=$1 AND id=$2", [owner, row.id, input.skipped_on]);
+      return { task_id: row.id, refs: await this.bumpTask(tx, owner, row) };
+    });
+  }
+  async completeTask(owner: string, raw: unknown) {
+    const input = parse(completeTaskInput, raw);
+    return runCommand(this.store, owner, "task.complete", input, async tx => {
+      const row = await this.editableTask(tx, owner, input.task_id, input.expected_revisions);
+      if (row.state !== "todo") fail("planning_conflict", "未完了のタスクだけを完了できます。");
+      if ((await this.dependencies(tx, owner, row.id)).some(dep => !dep.waived && (dep.status !== "active" || dep.state !== "completed"))) fail("prerequisite_unmet", "前提タスクの完了または明示的な免除が必要です。");
+      await tx.query("UPDATE lp2.tasks SET state='completed',completed_on=$3,skipped_on=NULL WHERE owner_id=$1 AND id=$2", [owner, row.id, input.completed_on]);
+      return { task_id: row.id, refs: await this.bumpTask(tx, owner, row) };
+    });
+  }
+  async skipTask(owner: string, raw: unknown) {
+    const input = parse(skipTaskInput, raw);
+    return runCommand(this.store, owner, "task.skip", input, async tx => {
+      const row = await this.editableTask(tx, owner, input.task_id, input.expected_revisions);
+      if (row.state !== "todo") fail("planning_conflict", "未完了のタスクだけを見送れます。");
+      await tx.query("UPDATE lp2.tasks SET state='skipped',completed_on=NULL,skipped_on=$3 WHERE owner_id=$1 AND id=$2", [owner, row.id, input.skipped_on]);
+      return { task_id: row.id, refs: await this.bumpTask(tx, owner, row) };
+    });
+  }
+  async reopenTask(owner: string, raw: unknown) {
+    const input = parse(taskActionInput, raw);
+    return runCommand(this.store, owner, "task.reopen", input, async tx => {
+      const row = await this.editableTask(tx, owner, input.task_id, input.expected_revisions);
+      if (row.state === "todo") fail("planning_conflict", "このタスクはすでに未完了です。");
+      if (row.routine_id && (await this.pendingTask(tx, owner, row.routine_id))) fail("routine_pending", "この繰返しには別の未完了タスクがあります。");
+      await tx.query("UPDATE lp2.tasks SET state='todo',completed_on=NULL,skipped_on=NULL WHERE owner_id=$1 AND id=$2", [owner, row.id]);
+      return { task_id: row.id, refs: await this.bumpTask(tx, owner, row) };
+    });
+  }
+  async cancelTask(owner: string, raw: unknown) {
+    const input = parse(taskActionInput, raw);
+    return runCommand(this.store, owner, "task.cancel", input, async tx => {
+      const row = await this.editableTask(tx, owner, input.task_id, input.expected_revisions);
+      const refs = await this.bumpTask(tx, owner, row);
+      await tx.query("UPDATE lp2.records SET status='cancelled' WHERE owner_id=$1 AND id=$2", [owner, row.id]);
+      return { task_id: row.id, refs };
+    });
+  }
+  async postponeTask(owner: string, raw: unknown) {
+    const input = parse(postponeTaskInput, raw);
+    return runCommand(this.store, owner, "task.postpone", input, async tx => {
+      const row = await this.editableTask(tx, owner, input.task_id, input.expected_revisions);
+      if (row.state !== "todo") fail("planning_conflict", "未完了のタスクだけを延期できます。");
+      await tx.query("UPDATE lp2.tasks SET intended_on=$3 WHERE owner_id=$1 AND id=$2", [owner, row.id, input.intended_on]);
+      return { task_id: row.id, refs: await this.bumpTask(tx, owner, row) };
+    });
+  }
+  async setTaskDependencies(owner: string, raw: unknown) {
+    const input = parse(taskDependenciesInput, raw);
+    return runCommand(this.store, owner, "task.set_dependencies", input, async tx => {
+      if (new Set(input.dependencies.map(dep => dep.task.id)).size !== input.dependencies.length || input.dependencies.some(dep => dep.task.id === input.task_id)) fail("invalid_dependencies", "前提タスクの重複・自己参照はできません。", 422);
+      const targets: RecordRef[] = [];
+      const previous = await this.dependencies(tx, owner, input.task_id);
+      for (const dep of input.dependencies) { const target = await planningRecord(tx, owner, dep.task.id, "task"); if (target.status !== "active" && !previous.some(row => row.id === target.id)) fail("planning_conflict", "取消済みの前提を新しく追加できません。"); assertRevisions([planningRef(target)], [dep.task]); targets.push(planningRef(target)); }
+      const row = await this.editableTask(tx, owner, input.task_id, input.expected_revisions, targets);
+      await tx.query("DELETE FROM lp2.task_dependencies WHERE owner_id=$1 AND task_id=$2", [owner, row.id]);
+      for (const dep of input.dependencies) await tx.query("INSERT INTO lp2.task_dependencies(owner_id,task_id,prerequisite_id,waived,waiver_note) VALUES($1,$2,$3,$4,$5)", [owner, row.id, dep.task.id, dep.waived, dep.waiver_note]);
+      const cycle = (await tx.query<{ found: boolean }>("WITH RECURSIVE reachable(id) AS (SELECT prerequisite_id FROM lp2.task_dependencies WHERE owner_id=$1 AND task_id=$2 UNION SELECT d.prerequisite_id FROM lp2.task_dependencies d JOIN reachable r ON r.id=d.task_id WHERE d.owner_id=$1) SELECT EXISTS(SELECT 1 FROM reachable WHERE id=$2) AS found", [owner, row.id])).rows[0].found;
+      if (cycle) fail("dependency_cycle", "循環する前提は設定できません。");
+      return { task_id: row.id, refs: await this.bumpTask(tx, owner, row) };
+    });
+  }
+  private async setLinks(tx: SqlConnection, owner: string, taskId: string, refs: RecordRef[], expected: RecordRef[], kind: "activity" | "schedule") {
+    if (new Set(refs.map(ref => ref.id)).size !== refs.length) fail("invalid_input", "関連先が重複しています。", 422);
+    const prior = (await tx.query<{ id: string }>(`SELECT ${kind}_id AS id FROM lp2.task_${kind}_links WHERE owner_id=$1 AND task_id=$2`, [owner, taskId])).rows;
+    const targets: RecordRef[] = [];
+    for (const ref of refs) { const target = await planningRecord(tx, owner, ref.id, kind); assertRevisions([planningRef(target)], [ref]); if (target.status !== "active" && !prior.some(p => p.id === ref.id)) fail("planning_conflict", "取消済みの記録は新しく関連付けられません。"); targets.push(planningRef(target)); }
+    const row = await this.editableTask(tx, owner, taskId, expected, targets);
+    await tx.query(`DELETE FROM lp2.task_${kind}_links WHERE owner_id=$1 AND task_id=$2`, [owner, row.id]);
+    for (const ref of refs) await tx.query(`INSERT INTO lp2.task_${kind}_links(owner_id,task_id,${kind}_id) VALUES($1,$2,$3)`, [owner, row.id, ref.id]);
+    return { task_id: row.id, refs: await this.bumpTask(tx, owner, row) };
+  }
+  async setTaskActivities(owner: string, raw: unknown) { const input = parse(taskActivitiesInput, raw); return runCommand(this.store, owner, "task.set_activities", input, tx => this.setLinks(tx, owner, input.task_id, input.activities, input.expected_revisions, "activity")); }
+  async setTaskSchedules(owner: string, raw: unknown) { const input = parse(taskSchedulesInput, raw); return runCommand(this.store, owner, "task.set_schedules", input, tx => this.setLinks(tx, owner, input.task_id, input.schedules, input.expected_revisions, "schedule")); }
+  private async writeRoutine(tx: SqlConnection, owner: string, id: string, input: RoutineFields, existing: boolean) {
+    const rule = input.rule, values = [owner, id, input.title, input.note, rule.kind, rule.timezone, rule.kind === "after_completion" ? rule.interval_days : null, rule.anchor_on];
+    if (existing) await tx.query("UPDATE lp2.routines SET title=$3,note=$4,rule_kind=$5,timezone=$6,interval_days=$7,anchor_on=$8 WHERE owner_id=$1 AND id=$2", values);
+    else await tx.query("INSERT INTO lp2.routines(owner_id,id,title,note,rule_kind,timezone,interval_days,anchor_on,resume_from,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,'running')", values);
+    await tx.query("DELETE FROM lp2.routine_weekdays WHERE owner_id=$1 AND routine_id=$2", [owner, id]);
+    if (rule.kind === "weekly") for (const day of rule.weekdays) await tx.query("INSERT INTO lp2.routine_weekdays(owner_id,routine_id,weekday) VALUES($1,$2,$3)", [owner, id, day]);
+    await replaceConfirmedDomains(tx, owner, id, input.domains);
+  }
+  async createRoutine(owner: string, raw: unknown) {
+    const input = parse(createRoutineInput, raw);
+    return runCommand(this.store, owner, "routine.create", input, async tx => { const id = await registerRecord(tx, owner, "routine"); await this.writeRoutine(tx, owner, id, input, false); return { routine_id: id, refs: [{ type: "routine", id, revision: 1 }] }; });
+  }
+  private async editableRoutine(tx: SqlConnection, owner: string, id: string, expected: RecordRef[]) {
+    const row = await this.routine(tx, owner, id); assertRevisions([planningRef(row)], expected);
+    if (row.status !== "active") fail("planning_conflict", "使用終了した繰返しは変更できません。"); assertRevisable(row.revision); return row;
+  }
+  async correctRoutine(owner: string, raw: unknown) {
+    const input = parse(correctRoutineInput, raw);
+    return runCommand(this.store, owner, "routine.correct", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); await this.writeRoutine(tx, owner, row.id, input, true); return { routine_id: row.id, refs: [await bumpPlanning(tx, owner, row)] }; });
+  }
+  async pauseRoutine(owner: string, raw: unknown) {
+    const input = parse(pauseRoutineInput, raw);
+    return runCommand(this.store, owner, "routine.pause", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); if (row.state === "paused") fail("planning_conflict", "すでに休止しています。"); await tx.query("UPDATE lp2.routines SET state='paused',paused_on=$3 WHERE owner_id=$1 AND id=$2", [owner, row.id, input.paused_on]); return { routine_id: row.id, refs: [await bumpPlanning(tx, owner, row)] }; });
+  }
+  async resumeRoutine(owner: string, raw: unknown) {
+    const input = parse(resumeRoutineInput, raw);
+    return runCommand(this.store, owner, "routine.resume", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); if (row.state !== "paused") fail("planning_conflict", "休止中の繰返しだけを再開できます。"); if (input.resume_from < row.paused_on!) fail("invalid_resume_date", "再開日は休止日より前にはできません。", 422); await tx.query("UPDATE lp2.routines SET state='running',paused_on=NULL,resume_from=$3 WHERE owner_id=$1 AND id=$2", [owner, row.id, input.resume_from]); return { routine_id: row.id, refs: [await bumpPlanning(tx, owner, row)] }; });
+  }
+  async retireRoutine(owner: string, raw: unknown) {
+    const input = parse(routineActionInput, raw);
+    return runCommand(this.store, owner, "routine.retire", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); const ref = await bumpPlanning(tx, owner, row); await tx.query("UPDATE lp2.records SET status='cancelled' WHERE owner_id=$1 AND id=$2", [owner, row.id]); return { routine_id: row.id, refs: [ref] }; });
+  }
+  private async pendingTask(tx: SqlConnection, owner: string, routineId: string) {
+    return (await tx.query<TaskRow>(`SELECT ${taskColumns} FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.routine_id=$2 AND t.state='todo' AND r.status='active' ORDER BY t.id LIMIT 1`, [owner, routineId])).rows[0] ?? null;
+  }
+  private async nextCandidate(tx: SqlConnection, owner: string, row: RoutineRow, asOf: string) {
+    if (row.status !== "active" || row.state !== "running") return null;
+    const pending = await this.pendingTask(tx, owner, row.id); if (pending) return null;
+    const history = (await tx.query<{ last_completed: string | null; last_occurrence: string | null }>("SELECT to_char(max(t.completed_on) FILTER(WHERE t.state='completed' AND r.status='active'),'YYYY-MM-DD') AS last_completed,to_char(max(t.occurrence_on),'YYYY-MM-DD') AS last_occurrence FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.routine_id=$2", [owner, row.id])).rows[0];
+    let from = later(asOf, row.anchor_on, row.resume_from, ...(history.last_occurrence ? [plusDays(history.last_occurrence, 1)] : []));
+    if (row.rule_kind === "after_completion") return later(from, ...(history.last_completed ? [plusDays(history.last_completed, row.interval_days!)] : []));
+    for (let n = 0; n < 7; n++) { if (row.weekdays.includes(new Date(`${from}T00:00:00Z`).getUTCDay())) return from; from = plusDays(from, 1); }
+    fail("invalid_routine", "繰返しの曜日を確認してください。", 422);
+  }
+  async materializeNext(owner: string, raw: unknown) {
+    const input = parse(materializeRoutineInput, raw);
+    return runCommand(this.store, owner, "routine.materialize_next", input, async tx => {
+      const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions);
+      if (row.state !== "running") fail("routine_paused", "休止中は次のタスクを作りません。");
+      const pending = await this.pendingTask(tx, owner, row.id); if (pending) fail("routine_pending", "未完了の回を完了・見送り・取消するか、そのまま残してください。");
+      const on = await this.nextCandidate(tx, owner, row, input.as_of); if (!on) fail("invalid_routine", "次の候補がありません。");
+      const id = await registerRecord(tx, owner, "task");
+      await tx.query("INSERT INTO lp2.tasks(owner_id,id,title,note,state,intended_on,routine_id,occurrence_on) VALUES($1,$2,$3,$4,'todo',$5,$6,$5)", [owner, id, row.title, row.note, on, row.id]);
+      await replaceConfirmedDomains(tx, owner, id, row.domains);
+      return { routine_id: row.id, task_id: id, occurrence_on: on, refs: [await bumpPlanning(tx, owner, row), { type: "task", id, revision: 1 }] };
+    });
+  }
+  async getTask(owner: string, rawId: string): Promise<TaskDetailDto> {
+    const id = parse(uuid, rawId);
+    return this.store.read(owner, async tx => {
+      const task = await this.task(tx, owner, id), dependencies = await this.dependencies(tx, owner, id);
+      const deadlineRow = (await tx.query<{ kind: "date" | "instant" | "unknown"; due_on: string | null; due_minute: number | string | null; timezone: string | null }>("SELECT kind,to_char(due_on,'YYYY-MM-DD') AS due_on,(extract(epoch FROM due_at)/60)::bigint AS due_minute,timezone FROM lp2.task_deadlines WHERE owner_id=$1 AND task_id=$2", [owner, id])).rows[0];
+      const deadline: PlanningDeadline = !deadlineRow ? { kind: "none" } : deadlineRow.kind === "date" ? { kind: "date", due_on: deadlineRow.due_on! } : deadlineRow.kind === "instant" ? { kind: "instant", due_at: formatZonedMinute(Number(deadlineRow.due_minute), deadlineRow.timezone!), timezone: deadlineRow.timezone! } : { kind: "unknown" };
+      const links = async (kind: "activity" | "schedule") => (await tx.query<PlanningRecord>(`SELECT r.id,r.record_type AS type,r.revision,r.status,r.certainty,r.source_item_id FROM lp2.task_${kind}_links l JOIN lp2.records r ON r.owner_id=l.owner_id AND r.id=l.${kind}_id WHERE l.owner_id=$1 AND l.task_id=$2 ORDER BY r.id`, [owner, id])).rows;
+      const contexts = (await tx.query<{ id: string; name: string; revision: number; status: string }>("SELECT c.id,c.name,r.revision,r.status FROM lp2.context_record_links l JOIN lp2.contexts c ON c.owner_id=l.owner_id AND c.id=l.context_id JOIN lp2.records r ON r.owner_id=c.owner_id AND r.id=c.id WHERE l.owner_id=$1 AND l.record_id=$2 ORDER BY c.id", [owner, id])).rows;
+      return { task: { ...task, deadline }, dependencies, activities: await links("activity"), schedules: await links("schedule"), contexts, refs: await this.taskRefs(tx, owner, task) };
+    });
+  }
+  async getRoutine(owner: string, rawId: string, rawAsOf: string) {
+    const id = parse(uuid, rawId), asOf = parse(planningDate, rawAsOf);
+    return this.store.read(owner, async tx => {
+      const routine = await this.routine(tx, owner, id), pending = await this.pendingTask(tx, owner, id);
+      const last = (await tx.query<TaskRow>(`SELECT ${taskColumns} FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.routine_id=$2 AND t.state='completed' AND r.status='active' ORDER BY t.completed_on DESC,t.id DESC LIMIT 1`, [owner, id])).rows[0] ?? null;
+      return { routine, pending_task: pending, last_completion: last, next_candidate: await this.nextCandidate(tx, owner, routine, asOf), as_of: asOf, refs: [planningRef(routine)] };
+    });
+  }
+  private list(owner: string, raw: unknown, family: "task"): Promise<PlanningPage<TaskListItem>>;
+  private list(owner: string, raw: unknown, family: "routine"): Promise<PlanningPage<RoutineDto>>;
+  private async list(owner: string, raw: unknown, family: "task" | "routine") {
+    const input = parse(planningListInput, raw);
+    if (input.state && !(family === "task" ? ["todo", "completed", "skipped"] : ["running", "paused"]).includes(input.state)) fail("invalid_input", "状態を確認してください。", 422);
+    if (family === "routine" && (input.from || input.to || input.undated !== undefined)) fail("invalid_input", "繰返し一覧にはタスクの日付条件を指定できません。", 422);
+    const fingerprint = planningQueryFingerprint({ owner, family, status: input.status, state: input.state ?? null, domain: input.domain ?? null, context: input.context ?? null, from: input.from ?? null, to: input.to ?? null, undated: input.undated ?? null });
+    const after = decodePlanningCursor(input.cursor, fingerprint);
+    return this.store.read(owner, async tx => {
+      const values: unknown[] = [owner], where = ["t.owner_id=$1"], add = (sql: string, value: unknown) => { values.push(value); where.push(sql.replaceAll("?", `$${values.length}`)); };
+      if (input.status !== "all") add("r.status=?", input.status);
+      if (input.state) add("t.state=?", input.state);
+      if (input.domain) add("EXISTS(SELECT 1 FROM lp2.domain_assignments d WHERE d.owner_id=t.owner_id AND d.record_id=t.id AND d.confirmed AND d.domain=?)", input.domain);
+      if (input.context) add("EXISTS(SELECT 1 FROM lp2.context_record_links c WHERE c.owner_id=t.owner_id AND c.record_id=t.id AND c.context_id=?)", input.context);
+      if (family === "task") { if (input.undated === true) where.push("t.intended_on IS NULL"); else { if (input.undated === false) where.push("t.intended_on IS NOT NULL"); if (input.from) add("t.intended_on>=?::date", input.from); if (input.to) add("t.intended_on<=?::date", input.to); } }
+      const total = Number((await tx.query<{ count: string }>(`SELECT count(*) FROM lp2.${family}s t JOIN lp2.records r USING(owner_id,id) WHERE ${where.join(" AND ")}`, values)).rows[0].count);
+      if (after) add("t.id>?::uuid", after); values.push(input.limit + 1);
+      const rows = (await tx.query<TaskRow | RoutineRow>(`SELECT ${family === "task" ? taskColumns : routineColumns} FROM lp2.${family}s t JOIN lp2.records r USING(owner_id,id) WHERE ${where.join(" AND ")} ORDER BY t.id LIMIT $${values.length}`, values)).rows;
+      return { items: rows.slice(0, input.limit), total_count: total, has_more: rows.length > input.limit, next_cursor: rows.length > input.limit ? encodePlanningCursor(fingerprint, rows[input.limit - 1].id) : null };
+    });
+  }
+  listTasks(owner: string, raw: unknown = {}) { return this.list(owner, raw, "task"); }
+  listRoutines(owner: string, raw: unknown = {}) { return this.list(owner, raw, "routine"); }
+}

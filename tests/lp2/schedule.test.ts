@@ -312,7 +312,7 @@ function suite(name: string, factory: () => Lp2Store) {
       expect((await activities.timeSummary(newYork, { from: "2026-03-08", to: "2026-03-08", tz: "America/New_York" })).plan.totals.interval_union_minutes).toBe(120);
     });
 
-    it("round trips plans and links through export format 4 and rejects malformed rows atomically", async () => {
+    it("round trips plans and links through export format 5 and rejects malformed rows atomically", async () => {
       const owner = randomUUID();
       const plan = await schedules.createSchedule(owner, exercisePlan()), dated = await schedules.createSchedule(owner, datePlan(30));
       const request = { operation_key: randomUUID(), schedule: plan.refs[0], changes: { duration_minutes: 20 } };
@@ -321,7 +321,7 @@ function suite(name: string, factory: () => Lp2Store) {
       await activities.cancelActivity(owner, { operation_key: randomUUID(), activity_id: asPlanned.activity_id, expected_revisions: asPlanned.refs });
       await schedules.cancelSchedule(owner, { operation_key: randomUUID(), schedule_id: plan.schedule_id, expected_revisions: plan.refs });
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(4);
+      expect(bundle.schema_version).toBe(9);
       expect(bundle.tables.schedules).toHaveLength(2); expect(bundle.tables.schedule_activity_links).toHaveLength(2);
       const target = randomUUID(); await restoreLp2(store, target, bundle, owner);
       for (const id of [plan.schedule_id, dated.schedule_id]) expect(await schedules.getSchedule(target, id)).toEqual(await schedules.getSchedule(owner, id));

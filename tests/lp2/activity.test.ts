@@ -244,7 +244,7 @@ function suite(name: string, factory: () => Lp2Store) {
       await expect(activities.timeSummary(owner, { from: "2010-11-07", to: "2010-11-07", tz: "America/St_Johns" })).rejects.toMatchObject({ code: "unsupported_timezone", status: 422 });
     });
 
-    it("round trips Activities through export format 4 and rejects obsolete bundles", async () => {
+    it("round trips Activities through the current export format and rejects obsolete bundles", async () => {
       const owner = randomUUID();
       const keptRequest = walk(); const kept = await activities.createActivity(owner, keptRequest);
       const correctRequest = { ...walk(), activity_kind: "generic", title: "訂正後", activity_id: kept.activity_id, expected_revisions: kept.refs };
@@ -253,7 +253,7 @@ function suite(name: string, factory: () => Lp2Store) {
       await activities.cancelActivity(owner, { operation_key: randomUUID(), activity_id: removed.activity_id, expected_revisions: removed.refs });
       const sleeping = await activities.createActivity(owner, bed()); const later = await activities.createActivity(owner, minutes());
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(4); expect(bundle.tables.activities).toHaveLength(4);
+      expect(bundle.schema_version).toBe(9); expect(bundle.tables.activities).toHaveLength(4);
       const target = randomUUID(); await restoreLp2(store, target, bundle, owner);
       // Restored Activity operations replay their stored results without new rows.
       const restoredCounts = await Promise.all(["records", "activities", "domain_assignments", "operations"].map(table => count(store, target, table)));
@@ -265,12 +265,14 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(await purchases.operationResult(target, (await exportLp2(store, owner)).tables.operations[0].operation_key)).toBeDefined();
       expect((await activities.getActivity(target, kept.activity_id)).refs).toEqual(corrected.refs);
 
-      for (const version of [1, 2, 3, 5]) {
+      for (const version of [1, 2, 3, 4, 6]) {
         await expect(restoreLp2(store, randomUUID(), { ...bundle, schema_version: version }, owner)).rejects.toMatchObject({ code: "invalid_recovery_bundle", status: 422 });
       }
-      const { sleep_observations: omittedHealth, ...missingFamily } = bundle.tables;
-      expect(omittedHealth).toEqual([]);
-      await expect(restoreLp2(store, randomUUID(), { ...bundle, tables: missingFamily }, owner)).rejects.toMatchObject({ code: "invalid_recovery_bundle", status: 422 });
+      for (const family of ["contexts", "sleep_observations"] as const) {
+        const { [family]: omitted, ...missingFamily } = bundle.tables;
+        expect(omitted).toEqual([]);
+        await expect(restoreLp2(store, randomUUID(), { ...bundle, tables: missingFamily }, owner)).rejects.toMatchObject({ code: "invalid_recovery_bundle", status: 422 });
+      }
 
       const sleepRow = bundle.tables.activities.find(row => row.id === sleeping.activity_id)!;
       const variants: ((b: typeof bundle) => void)[] = [
