@@ -75,8 +75,8 @@ export function zoneQuery(state: ViewState): string {
 export const hrefWith =(path: string, state: ViewState, extra?: Record<string, string | undefined>) => `${path}?${viewQuery(state, extra)}`;
 
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep`
-  + `|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern})$`);
+const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep`
+  + `|/records/task/${uuidPattern}|/records/routine/${uuidPattern}|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern})$`);
 export const isUuid = (value: string) => new RegExp(`^${uuidPattern}$`).test(value);
 const monthPath = new RegExp(`^(/records|/records/purchase/new|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/records/purchase/${uuidPattern})$`);
 /** Whether a URL of this path without from/to opens on the month up to today (the resource pages) rather than on today. */
@@ -109,7 +109,8 @@ export function safeReturn(raw: string | null | undefined, now: Date = new Date(
   if (url.origin !== "http://lp2.invalid" || !returnablePath.test(url.pathname)) return null;
   const { state } = readPageState(url.pathname, key => url.searchParams.get(key), now);
   const mode = url.pathname === "/records/new" && url.searchParams.get("mode") === "plan" ? "plan" : undefined;
-  return hrefWith(url.pathname, state, { mode });
+  const tab = url.pathname === "/manage/tasks" && url.searchParams.get("tab") === "routines" ? "routines" : undefined;
+  return hrefWith(url.pathname, state, { mode, tab });
 }
 
 /**
@@ -121,7 +122,8 @@ export function viewIdentity(url: URL, now: Date = new Date()): string {
   const get = (key: string) => url.searchParams.get(key);
   const { state } = readPageState(url.pathname, get, now);
   const mode = url.pathname === "/records/new" && get("mode") === "plan" ? "plan" : undefined;
-  return hrefWith(url.pathname, state, { mode, return: safeReturn(get("return"), now) ?? undefined });
+  const tab = url.pathname === "/manage/tasks" && get("tab") === "routines" ? "routines" : undefined;
+  return hrefWith(url.pathname, state, { mode, tab, return: safeReturn(get("return"), now) ?? undefined });
 }
 
 /**
@@ -141,11 +143,12 @@ export function clockFor(shown: ShownClock | null, candidate: ShownClock | null,
 }
 
 const destinations: [RegExp, string][] = [
+  [/^\/domains\/sleep$/, "睡眠・体調"], [/^\/records\/sleep\//, "睡眠の詳細"], [/^\/records\/measurement\//, "計測の詳細"],
+  [/^\/manage\/tasks$/, "タスク・習慣"], [/^\/records\/task\//, "タスクの詳細"], [/^\/records\/routine\//, "繰返しの詳細"],
   [/^\/home$/, "ホーム"], [/^\/records$/, "記録"], [/^\/records\/new$/, "記録の入力"], [/^\/records\/purchase\/new$/, "購入の記録"],
   [/^\/records\/purchase\//, "購入の詳細"], [/^\/records\/activity\//, "活動の詳細"], [/^\/records\/schedule\//, "予定の詳細"],
   [/^\/manage\/calendar$/, "予定"], [/^\/manage\/time$/, "時間"], [/^\/manage\/money$/, "お金"], [/^\/manage\/inventory$/, "在庫"],
   [/^\/domains\/food$/, "食材"], [/^\/domains\/household$/, "日用品"],
-  [/^\/domains\/sleep$/, "睡眠・体調"], [/^\/records\/sleep\//, "睡眠の詳細"], [/^\/records\/measurement\//, "計測の詳細"],
 ];
 /** Short name of an LP2 page, for "moving to …" and the top bar. */
 export const destinationLabel = (pathname: string) => destinations.find(([pattern]) => pattern.test(pathname))?.[1] ?? "次の画面";

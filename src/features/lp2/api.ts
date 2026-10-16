@@ -78,10 +78,10 @@ export function classify<T>(status: number, body: unknown): Outcome<T> {
  */
 const commandRefusals: Readonly<Record<number, readonly string[]>> = {
   404: ["not_found"],
-  409: ["operation_conflict", "revision_conflict", "revision_exhausted", "activity_conflict", "schedule_conflict",
-    "purchase_conflict", "stock_conflict", "product_conflict", "refund_exceeds_original", "refund_allocation_exceeded", "health_conflict"],
-  422: ["invalid_input", "invalid_time", "invalid_time_range", "invalid_date", "invalid_timezone", "unsupported_timezone", "inconsistent_offset", "invalid_activity_kind",
-    "invalid_amount", "unsupported_refund", "invalid_refund_allocation", "invalid_sleep_date", "invalid_measurement_date"],
+  409: ["health_conflict", "exercise_conflict", "invalid_routine", "planning_conflict", "prerequisite_unmet", "routine_pending", "routine_paused", "dependency_cycle", "operation_conflict", "revision_conflict", "revision_exhausted", "activity_conflict", "schedule_conflict",
+    "purchase_conflict", "stock_conflict", "product_conflict", "refund_exceeds_original", "refund_allocation_exceeded"],
+  422: ["invalid_sleep_date", "invalid_measurement_date", "invalid_exercise_domain", "unit_conflict", "invalid_dependencies", "invalid_routine", "invalid_resume_date", "invalid_input", "invalid_time", "invalid_time_range", "invalid_date", "invalid_timezone", "unsupported_timezone", "inconsistent_offset", "invalid_activity_kind",
+    "invalid_amount", "unsupported_refund", "invalid_refund_allocation"],
 };
 export const isDomainRefusal = (outcome: Outcome<unknown>) =>
   outcome.kind === "not_found" || (outcome.kind === "rejected" && (commandRefusals[outcome.status]?.includes(outcome.code) ?? false));
