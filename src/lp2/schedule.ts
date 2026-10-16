@@ -15,6 +15,9 @@ export const cancelScheduleInputSchema = z.object({ operation_key: operationKey,
 export type ScheduleTime = NormalizedInterval | { kind: "date"; local_date: string; estimated_minutes: number | null };
 export interface ScheduleRow { id: string; title: string; time_kind: "interval" | "date"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; local_date: string | null; estimated_minutes: number | null; status: string; revision: number; certainty: string; source_item_id: string | null; domains: Domain[] }
 export interface ScheduleResult { schedule_id: string; refs: RecordRef[] }
+type ScheduleContent = { title: string; time: ScheduleTime; domains: Domain[] };
+type CorrectScheduleContent = ScheduleContent & Pick<z.infer<typeof correctScheduleInputSchema>, "schedule_id" | "expected_revisions">;
+type CancelScheduleContent = Pick<z.infer<typeof cancelScheduleInputSchema>, "schedule_id" | "expected_revisions">;
 interface LinkedActivity { id: string; title: string | null; activity_kind: ActivityKind; revision: number; status: string; certainty: string; time_kind: "interval" | "duration" | "unknown"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; local_date: string | null; duration_minutes: number | null }
 
 const iso = (minute: number) => new Date(minute * minuteMs).toISOString();
@@ -61,7 +64,7 @@ export async function plansInPeriod(tx: SqlConnection, owner: string, lookback: 
 
 export class Lp2ScheduleService {
   constructor(private readonly store: Lp2Store) {}
-  private async write(tx: SqlConnection, owner: string, id: string, content: { title: string; time: ScheduleTime; domains: Domain[] }, existing: boolean) {
+  private async write(tx: SqlConnection, owner: string, id: string, content: ScheduleContent, existing: boolean) {
     const t = content.time;
     const values = [owner, id, content.title, t.kind, t.kind === "interval" ? iso(t.start) : null, t.kind === "interval" ? iso(t.end) : null, t.kind === "interval" ? t.timezone : null, t.kind === "date" ? t.local_date : null, t.kind === "date" ? t.estimated_minutes : null];
     if (existing) await tx.query("UPDATE lp2.schedules SET title=$3,time_kind=$4,start_at=$5,end_at=$6,timezone=$7,local_date=$8,estimated_minutes=$9 WHERE owner_id=$1 AND id=$2", values);
@@ -76,59 +79,79 @@ export class Lp2ScheduleService {
     assertRevisable(current.revision);
     return current;
   }
+  private async applyCreate(tx: SqlConnection, owner: string, input: ScheduleContent): Promise<ScheduleResult> {
+    const id = await registerRecord(tx, owner, "schedule");
+    await this.write(tx, owner, id, input, false);
+    return { schedule_id: id, refs: [{ type: "schedule", id, revision: 1 }] };
+  }
+  private async applyCorrect(tx: SqlConnection, owner: string, input: CorrectScheduleContent): Promise<ScheduleResult> {
+    const current = await this.editable(tx, owner, input.schedule_id, input.expected_revisions, "取消済みの予定は訂正できません。");
+    // Linked Activities are separate facts: correcting the plan never changes them.
+    await this.write(tx, owner, input.schedule_id, input, true);
+    await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.schedule_id]);
+    return { schedule_id: input.schedule_id, refs: [{ type: "schedule", id: input.schedule_id, revision: current.revision + 1 }] };
+  }
+  private async applyCancel(tx: SqlConnection, owner: string, input: CancelScheduleContent): Promise<ScheduleResult> {
+    const current = await this.editable(tx, owner, input.schedule_id, input.expected_revisions, "この予定はすでに取消されています。");
+    // Cancelling a plan keeps its actuals and their links.
+    await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.schedule_id]);
+    return { schedule_id: input.schedule_id, refs: [{ type: "schedule", id: input.schedule_id, revision: current.revision + 1 }] };
+  }
+  /**
+   * Compose a canonical write under the caller's single operation journal.
+   * tx must come from store.transact(owner, ...) for this same owner.
+   * SQL errors abort that transaction and must propagate to its outer boundary.
+   */
+  async createInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown): Promise<ScheduleResult> {
+    const parsed = parse(scheduleInputSchema.omit({ operation_key: true }), rawWithoutOperationKey);
+    return this.applyCreate(tx, owner, { ...parsed, time: normalizeTime(parsed.time) });
+  }
+  async correctInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown): Promise<ScheduleResult> {
+    const parsed = parse(correctScheduleInputSchema.omit({ operation_key: true }), rawWithoutOperationKey);
+    return this.applyCorrect(tx, owner, { ...parsed, time: normalizeTime(parsed.time) });
+  }
+  async cancelInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown): Promise<ScheduleResult> {
+    return this.applyCancel(tx, owner, parse(cancelScheduleInputSchema.omit({ operation_key: true }), rawWithoutOperationKey));
+  }
   async createSchedule(owner: string, raw: unknown): Promise<ScheduleResult> {
     const parsed = parse(scheduleInputSchema, raw); const input = { ...parsed, time: normalizeTime(parsed.time) };
-    return runCommand(this.store, owner, requestLabels["schedule.create"], input, async tx => {
-      const id = await registerRecord(tx, owner, "schedule");
-      await this.write(tx, owner, id, input, false);
-      return { schedule_id: id, refs: [{ type: "schedule", id, revision: 1 }] };
-    });
+    return runCommand(this.store, owner, requestLabels["schedule.create"], input, tx => this.applyCreate(tx, owner, input));
   }
   async correctSchedule(owner: string, raw: unknown): Promise<ScheduleResult> {
     const parsed = parse(correctScheduleInputSchema, raw); const input = { ...parsed, time: normalizeTime(parsed.time) };
-    return runCommand(this.store, owner, requestLabels["schedule.correct"], input, async tx => {
-      const current = await this.editable(tx, owner, input.schedule_id, input.expected_revisions, "取消済みの予定は訂正できません。");
-      // Linked Activities are separate facts: correcting the plan never changes them.
-      await this.write(tx, owner, input.schedule_id, input, true);
-      await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.schedule_id]);
-      return { schedule_id: input.schedule_id, refs: [{ type: "schedule", id: input.schedule_id, revision: current.revision + 1 }] };
-    });
+    return runCommand(this.store, owner, requestLabels["schedule.correct"], input, tx => this.applyCorrect(tx, owner, input));
   }
   async cancelSchedule(owner: string, raw: unknown): Promise<ScheduleResult> {
     const input = parse(cancelScheduleInputSchema, raw);
-    return runCommand(this.store, owner, requestLabels["schedule.cancel"], input, async tx => {
-      const current = await this.editable(tx, owner, input.schedule_id, input.expected_revisions, "この予定はすでに取消されています。");
-      // Cancelling a plan keeps its actuals and their links.
-      await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.schedule_id]);
-      return { schedule_id: input.schedule_id, refs: [{ type: "schedule", id: input.schedule_id, revision: current.revision + 1 }] };
-    });
+    return runCommand(this.store, owner, requestLabels["schedule.cancel"], input, tx => this.applyCancel(tx, owner, input));
   }
   async getSchedule(owner: string, id: string) {
+    return this.store.read(owner, tx => this.getInTransaction(tx, owner, id));
+  }
+  async getInTransaction(tx: SqlConnection, owner: string, id: string) {
     const normalized = parse(uuid, id);
-    return this.store.read(owner, async tx => {
-      const row = await loadSchedule(tx, owner, normalized), time = scheduleTime(row);
-      // One query in the same snapshot carries both the totals' inputs and each linked Activity's preview.
-      const linked = (await tx.query<LinkedActivity>(`SELECT a.id,a.title,a.activity_kind,r.revision,r.status,r.certainty,a.time_kind,extract(epoch FROM a.start_at)::float8 AS start_epoch,extract(epoch FROM a.end_at)::float8 AS end_epoch,
-        a.timezone,a.local_date::text AS local_date,a.duration_minutes
-        FROM lp2.schedule_activity_links l JOIN lp2.activities a ON a.owner_id=l.owner_id AND a.id=l.activity_id JOIN lp2.records r ON r.owner_id=a.owner_id AND r.id=a.id
-        WHERE l.owner_id=$1 AND l.schedule_id=$2 ORDER BY a.id`, [owner, normalized])).rows;
-      // The actual series comes only from linked Activities and is never subtracted from the plan.
-      const excluded: TimeExclusions = { cancelled: 0, not_user_confirmed: 0 };
-      const counted = linked.filter(a => countsAsConfirmed(a, excluded));
-      const actual = {
-        interval_union_minutes: unionMinutes(counted.filter(a => a.time_kind === "interval").map(a => [minutesOf(a.start_epoch)!, minutesOf(a.end_epoch)!] as const)),
-        duration_only_minutes: counted.reduce((sum, a) => sum + (a.time_kind === "duration" ? a.duration_minutes ?? 0 : 0), 0),
-        unknown_time_count: counted.filter(a => a.time_kind === "unknown").length,
-        recorded_count: counted.length,
-        records: counted.map(a => ({ type: "activity", id: a.id, revision: a.revision })),
-        excluded,
-        // Every linked fact, cancelled or unconfirmed ones included, so a view needs no further reads.
-        activities: linked.map(a => ({ type: "activity", id: a.id, revision: a.revision, status: a.status, title: a.title, activity_kind: a.activity_kind, time: linkedTime(a), certainty: a.certainty })),
-      };
-      const view = time.kind === "interval"
-        ? { kind: "interval" as const, start: formatZonedMinute(time.start, time.timezone), end: formatZonedMinute(time.end, time.timezone), timezone: time.timezone, minutes: time.end - time.start }
-        : time;
-      return { schedule: { id: row.id, title: row.title, time: view, planned_minutes: plannedMinutes(time), domains: row.domains, status: row.status, revision: row.revision, certainty: row.certainty, source_item_id: row.source_item_id }, actual, refs: [scheduleRef(row)] };
-    });
+    const row = await loadSchedule(tx, owner, normalized), time = scheduleTime(row);
+    // One query in the same snapshot carries both the totals' inputs and each linked Activity's preview.
+    const linked = (await tx.query<LinkedActivity>(`SELECT a.id,a.title,a.activity_kind,r.revision,r.status,r.certainty,a.time_kind,extract(epoch FROM a.start_at)::float8 AS start_epoch,extract(epoch FROM a.end_at)::float8 AS end_epoch,
+      a.timezone,a.local_date::text AS local_date,a.duration_minutes
+      FROM lp2.schedule_activity_links l JOIN lp2.activities a ON a.owner_id=l.owner_id AND a.id=l.activity_id JOIN lp2.records r ON r.owner_id=a.owner_id AND r.id=a.id
+      WHERE l.owner_id=$1 AND l.schedule_id=$2 ORDER BY a.id`, [owner, normalized])).rows;
+    // The actual series comes only from linked Activities and is never subtracted from the plan.
+    const excluded: TimeExclusions = { cancelled: 0, not_user_confirmed: 0 };
+    const counted = linked.filter(a => countsAsConfirmed(a, excluded));
+    const actual = {
+      interval_union_minutes: unionMinutes(counted.filter(a => a.time_kind === "interval").map(a => [minutesOf(a.start_epoch)!, minutesOf(a.end_epoch)!] as const)),
+      duration_only_minutes: counted.reduce((sum, a) => sum + (a.time_kind === "duration" ? a.duration_minutes ?? 0 : 0), 0),
+      unknown_time_count: counted.filter(a => a.time_kind === "unknown").length,
+      recorded_count: counted.length,
+      records: counted.map(a => ({ type: "activity", id: a.id, revision: a.revision })),
+      excluded,
+      // Every linked fact, cancelled or unconfirmed ones included, so a view needs no further reads.
+      activities: linked.map(a => ({ type: "activity", id: a.id, revision: a.revision, status: a.status, title: a.title, activity_kind: a.activity_kind, time: linkedTime(a), certainty: a.certainty })),
+    };
+    const view = time.kind === "interval"
+      ? { kind: "interval" as const, start: formatZonedMinute(time.start, time.timezone), end: formatZonedMinute(time.end, time.timezone), timezone: time.timezone, minutes: time.end - time.start }
+      : time;
+    return { schedule: { id: row.id, title: row.title, time: view, planned_minutes: plannedMinutes(time), domains: row.domains, status: row.status, revision: row.revision, certainty: row.certainty, source_item_id: row.source_item_id }, actual, refs: [scheduleRef(row)] };
   }
 }

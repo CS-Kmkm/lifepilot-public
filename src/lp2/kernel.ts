@@ -32,6 +32,12 @@ export const requestLabels = {
   "activity.create": "activity.create", "activity.correct": "activity.correct", "activity.cancel": "activity.cancel",
   "activity.record_from_schedule": "activity.record_from_schedule", "activity.set_schedules": "activity.set_schedules",
   "schedule.create": "schedule.create", "schedule.correct": "schedule.correct", "schedule.cancel": "schedule.cancel",
+  "sleep.create": "sleep.create", "sleep.correct": "sleep.correct", "sleep.cancel": "sleep.cancel",
+  "health.measurement.create": "health.measurement.create", "health.measurement.correct": "health.measurement.correct", "health.measurement.cancel": "health.measurement.cancel",
+  "context.create": "context.create", "context.correct": "context.correct", "context.retire": "context.retire", "context.set_records": "context.set_records",
+  "task.create": "task.create", "task.correct": "task.correct", "task.complete": "task.complete", "task.reopen": "task.reopen", "task.skip": "task.skip", "task.cancel": "task.cancel",
+  "task.postpone": "task.postpone", "task.set_dependencies": "task.set_dependencies", "task.set_activities": "task.set_activities", "task.set_schedules": "task.set_schedules",
+  "routine.create": "routine.create", "routine.correct": "routine.correct", "routine.pause": "routine.pause", "routine.resume": "routine.resume", "routine.retire": "routine.retire", "routine.materialize_next": "routine.materialize_next",
 } as const;
 export type RequestLabel = typeof requestLabels[keyof typeof requestLabels];
 export const requestHash = (label: RequestLabel, input: unknown) => createHash("sha256").update(canonical({ kind: label, input })).digest("hex");

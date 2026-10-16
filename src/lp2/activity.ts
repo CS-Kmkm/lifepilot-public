@@ -28,6 +28,9 @@ export const timeSummaryQuerySchema = z.object({ from: z.string().max(10), to: z
 type TimeInput = z.infer<typeof timeInput>;
 type NormalizedTime = NormalizedInterval | { kind: "duration"; local_date: string; duration_minutes: number } | { kind: "unknown"; local_date: string };
 interface ActivityContent { title: string | null; activity_kind: ActivityKind; time: NormalizedTime; domains: Domain[] }
+type CorrectActivityContent = ActivityContent & Pick<z.infer<typeof correctActivityInputSchema>, "activity_id" | "expected_revisions">;
+type CancelActivityContent = Pick<z.infer<typeof cancelActivityInputSchema>, "activity_id" | "expected_revisions">;
+type RecordFromScheduleContent = Pick<z.infer<typeof recordFromScheduleInputSchema>, "schedule"> & { changes: Omit<z.infer<typeof changes>, "time"> & { time?: NormalizedTime } };
 export interface ActivityResult { activity_id: string; refs: RecordRef[] }
 interface LinkedSchedule { type: "schedule"; id: string; revision: number; status: string }
 interface ActivityRow { id: string; title: string | null; activity_kind: ActivityKind; time_kind: "interval" | "duration" | "unknown"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; local_date: string | null; duration_minutes: number | null; status: string; revision: number; certainty: string; source_item_id: string | null; domains: Domain[] }
@@ -45,6 +48,10 @@ function normalize<T extends { title: string | null; activity_kind: ActivityKind
   const normalized = { ...input, time: normalizeTime(input.time) };
   checkKind(normalized);
   return normalized;
+}
+function normalizeRecordFromSchedule<T extends { changes: z.infer<typeof changes> }>(parsed: T): Omit<T, "changes"> & { changes: RecordFromScheduleContent["changes"] } {
+  const { time, ...rest } = parsed.changes;
+  return { ...parsed, changes: { ...rest, ...(time === undefined ? {} : { time: normalizeTime(time) }) } };
 }
 const iso = (minute: number) => new Date(minute * minuteMs).toISOString();
 // One projection for every Activity read, so GET and the summary apply the same confirmed-Domain rule.
@@ -84,54 +91,77 @@ export class Lp2ActivityService {
       : row.time_kind === "duration" ? { kind: "duration" as const, local_date: row.local_date!, duration_minutes: row.duration_minutes! } : { kind: "unknown" as const, local_date: row.local_date! };
     return { activity: { id: row.id, title: row.title, activity_kind: row.activity_kind, time, domains: row.domains, schedules, status: row.status, revision: row.revision, certainty: row.certainty, source_item_id: row.source_item_id }, refs: [reference(row)] };
   }
+  private async applyCreate(tx: SqlConnection, owner: string, input: ActivityContent): Promise<ActivityResult> {
+    const id = await registerRecord(tx, owner, "activity");
+    await this.write(tx, owner, id, input, false);
+    return { activity_id: id, refs: [{ type: "activity", id, revision: 1 }] };
+  }
+  private async applyCorrect(tx: SqlConnection, owner: string, input: CorrectActivityContent): Promise<ActivityResult> {
+    const current = await this.editable(tx, owner, input.activity_id, input.expected_revisions, "取消済みの活動は訂正できません。");
+    // Plan links are kept: they change only through activity.set_schedules.
+    await this.write(tx, owner, input.activity_id, input, true);
+    await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.activity_id]);
+    return { activity_id: input.activity_id, refs: [{ type: "activity", id: input.activity_id, revision: current.revision + 1 }] };
+  }
+  private async applyCancel(tx: SqlConnection, owner: string, input: CancelActivityContent): Promise<ActivityResult> {
+    const current = await this.editable(tx, owner, input.activity_id, input.expected_revisions, "この活動はすでに取消されています。");
+    await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.activity_id]);
+    return { activity_id: input.activity_id, refs: [{ type: "activity", id: input.activity_id, revision: current.revision + 1 }] };
+  }
+  private async applyRecordFromSchedule(tx: SqlConnection, owner: string, input: RecordFromScheduleContent): Promise<ActivityResult> {
+    const plan = await loadSchedule(tx, owner, input.schedule.id);
+    assertRevisions([scheduleRef(plan)], [input.schedule]);
+    if (plan.status !== "active") fail("schedule_conflict", "取消済みの予定から実績は記録できません。");
+    const planned = scheduleTime(plan), c = input.changes;
+    const base: NormalizedTime = planned.kind === "interval" ? planned
+      : planned.estimated_minutes === null ? { kind: "unknown", local_date: planned.local_date } : { kind: "duration", local_date: planned.local_date, duration_minutes: planned.estimated_minutes };
+    const content: ActivityContent = {
+      title: c.title === undefined ? plan.title : c.title, activity_kind: c.activity_kind ?? "generic", domains: c.domains ?? plan.domains,
+      time: c.time ?? (c.duration_minutes === undefined ? base : { kind: "duration", local_date: checkLocalDate(planDate(planned)), duration_minutes: c.duration_minutes }),
+    };
+    requireTitle(content); checkKind(content);
+    const id = await registerRecord(tx, owner, "activity");
+    await this.write(tx, owner, id, content, false);
+    await tx.query("INSERT INTO lp2.schedule_activity_links(owner_id,activity_id,schedule_id) VALUES($1,$2,$3)", [owner, id, plan.id]);
+    return { activity_id: id, refs: [{ type: "activity", id, revision: 1 }] };
+  }
+  /**
+   * Compose a canonical write under the caller's single operation journal.
+   * tx must come from store.transact(owner, ...) for this same owner.
+   * SQL errors abort that transaction and must propagate to its outer boundary.
+   */
+  async createInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown): Promise<ActivityResult> {
+    return this.applyCreate(tx, owner, normalize(parse(activityInputSchema.omit({ operation_key: true }), rawWithoutOperationKey)));
+  }
+  async correctInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown): Promise<ActivityResult> {
+    return this.applyCorrect(tx, owner, normalize(parse(correctActivityInputSchema.omit({ operation_key: true }), rawWithoutOperationKey)));
+  }
+  async cancelInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown): Promise<ActivityResult> {
+    return this.applyCancel(tx, owner, parse(cancelActivityInputSchema.omit({ operation_key: true }), rawWithoutOperationKey));
+  }
+  async recordFromScheduleInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown): Promise<ActivityResult> {
+    return this.applyRecordFromSchedule(tx, owner, normalizeRecordFromSchedule(parse(recordFromScheduleInputSchema.omit({ operation_key: true }), rawWithoutOperationKey)));
+  }
+  async getInTransaction(tx: SqlConnection, owner: string, id: string) {
+    const normalized = parse(uuid, id);
+    return this.view(await this.load(tx, owner, normalized), await this.linkedSchedules(tx, owner, normalized));
+  }
   async createActivity(owner: string, raw: unknown): Promise<ActivityResult> {
     const input = normalize(parse(activityInputSchema, raw));
-    return runCommand(this.store, owner, requestLabels["activity.create"], input, async tx => {
-      const id = await registerRecord(tx, owner, "activity");
-      await this.write(tx, owner, id, input, false);
-      return { activity_id: id, refs: [{ type: "activity", id, revision: 1 }] };
-    });
+    return runCommand(this.store, owner, requestLabels["activity.create"], input, tx => this.applyCreate(tx, owner, input));
   }
   async correctActivity(owner: string, raw: unknown): Promise<ActivityResult> {
     const input = normalize(parse(correctActivityInputSchema, raw));
-    return runCommand(this.store, owner, requestLabels["activity.correct"], input, async tx => {
-      const current = await this.editable(tx, owner, input.activity_id, input.expected_revisions, "取消済みの活動は訂正できません。");
-      // Plan links are kept: they change only through activity.set_schedules.
-      await this.write(tx, owner, input.activity_id, input, true);
-      await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.activity_id]);
-      return { activity_id: input.activity_id, refs: [{ type: "activity", id: input.activity_id, revision: current.revision + 1 }] };
-    });
+    return runCommand(this.store, owner, requestLabels["activity.correct"], input, tx => this.applyCorrect(tx, owner, input));
   }
   async cancelActivity(owner: string, raw: unknown): Promise<ActivityResult> {
     const input = parse(cancelActivityInputSchema, raw);
-    return runCommand(this.store, owner, requestLabels["activity.cancel"], input, async tx => {
-      const current = await this.editable(tx, owner, input.activity_id, input.expected_revisions, "この活動はすでに取消されています。");
-      await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.activity_id]);
-      return { activity_id: input.activity_id, refs: [{ type: "activity", id: input.activity_id, revision: current.revision + 1 }] };
-    });
+    return runCommand(this.store, owner, requestLabels["activity.cancel"], input, tx => this.applyCancel(tx, owner, input));
   }
   /** Record one actual from a plan as seen at the given revision, as planned or with only the changed fields, and link it. */
   async recordFromSchedule(owner: string, raw: unknown): Promise<ActivityResult> {
-    const parsed = parse(recordFromScheduleInputSchema, raw);
-    const { time, ...rest } = parsed.changes;
-    const input = { ...parsed, changes: { ...rest, ...(time === undefined ? {} : { time: normalizeTime(time) }) } };
-    return runCommand(this.store, owner, requestLabels["activity.record_from_schedule"], input, async tx => {
-      const plan = await loadSchedule(tx, owner, input.schedule.id);
-      assertRevisions([scheduleRef(plan)], [input.schedule]);
-      if (plan.status !== "active") fail("schedule_conflict", "取消済みの予定から実績は記録できません。");
-      const planned = scheduleTime(plan), c = input.changes;
-      const base: NormalizedTime = planned.kind === "interval" ? planned
-        : planned.estimated_minutes === null ? { kind: "unknown", local_date: planned.local_date } : { kind: "duration", local_date: planned.local_date, duration_minutes: planned.estimated_minutes };
-      const content: ActivityContent = {
-        title: c.title === undefined ? plan.title : c.title, activity_kind: c.activity_kind ?? "generic", domains: c.domains ?? plan.domains,
-        time: c.time ?? (c.duration_minutes === undefined ? base : { kind: "duration", local_date: checkLocalDate(planDate(planned)), duration_minutes: c.duration_minutes }),
-      };
-      requireTitle(content); checkKind(content);
-      const id = await registerRecord(tx, owner, "activity");
-      await this.write(tx, owner, id, content, false);
-      await tx.query("INSERT INTO lp2.schedule_activity_links(owner_id,activity_id,schedule_id) VALUES($1,$2,$3)", [owner, id, plan.id]);
-      return { activity_id: id, refs: [{ type: "activity", id, revision: 1 }] };
-    });
+    const input = normalizeRecordFromSchedule(parse(recordFromScheduleInputSchema, raw));
+    return runCommand(this.store, owner, requestLabels["activity.record_from_schedule"], input, tx => this.applyRecordFromSchedule(tx, owner, input));
   }
   /** Replace the complete set of plans an Activity fulfils; only newly linked plans must be active. */
   async setSchedules(owner: string, raw: unknown): Promise<ActivityResult> {
@@ -150,8 +180,7 @@ export class Lp2ActivityService {
     });
   }
   async getActivity(owner: string, id: string) {
-    const normalized = parse(uuid, id);
-    return this.store.read(owner, async tx => this.view(await this.load(tx, owner, normalized), await this.linkedSchedules(tx, owner, normalized)));
+    return this.store.read(owner, tx => this.getInTransaction(tx, owner, id));
   }
   async timeSummary(owner: string, raw: unknown) {
     const query = parse(timeSummaryQuerySchema, raw);
