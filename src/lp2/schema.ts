@@ -1,3 +1,4 @@
+import { exerciseDetailTypes, exerciseSchemaSql } from "./exercise-schema";
 import { healthDetailTypes, healthSchemaSql } from "./health-schema";
 import { advancedPlanningDetailTypes, advancedPlanningSchemaSql } from "./advanced-planning-schema";
 import { planningDetailTypes, planningSchemaSql } from "./planning-schema";
@@ -7,10 +8,10 @@ export const detailTypes = {
   stock_movements: "stock_movement", accounts: "account", transactions: "transaction",
   allocations: "allocation", source_connections: "source_connection", source_items: "source_item", coverage: "coverage",
   activities: "activity", schedules: "schedule",
-  ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes,
+  ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes,
 } as const;
 /** Physical layout version; older versions are refused, never converted in place. */
-export const physicalSchemaVersion = 11;
+export const physicalSchemaVersion = 12;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
@@ -67,7 +68,7 @@ CREATE TABLE IF NOT EXISTS lp2.records(
  id uuid NOT NULL, record_type text NOT NULL CHECK(record_type IN (${Object.values(detailTypes).map(t => `'${t}'`).join(",")})),
  revision integer NOT NULL DEFAULT 1 CHECK(revision>0),
  status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled','deleted')),
- CHECK(record_type NOT IN ('activity','schedule','context','task','routine','goal','goal_progress','goal_milestone','procedure','procedure_step','sleep_observation','health_measurement') OR status IN ('active','cancelled')),
+ CHECK(record_type NOT IN ('activity','schedule','context','task','routine','goal','goal_progress','goal_milestone','procedure','procedure_step','sleep_observation','health_measurement','exercise_menu','exercise_entry') OR status IN ('active','cancelled')),
  certainty text NOT NULL DEFAULT 'user_confirmed' CHECK(certainty IN ('unknown','estimated','observed','user_confirmed')),
  source_item_id uuid, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(owner_id,id));
@@ -135,6 +136,7 @@ END $$;
 ${planningSchemaSql}
 ${advancedPlanningSchemaSql}
 ${healthSchemaSql}
+${exerciseSchemaSql}
 CREATE OR REPLACE FUNCTION lp2.check_detail_type() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM lp2.records WHERE owner_id=NEW.owner_id AND id=NEW.id AND record_type=TG_ARGV[0]) THEN

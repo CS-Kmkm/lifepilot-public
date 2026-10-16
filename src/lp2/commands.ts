@@ -1,3 +1,4 @@
+import type { Lp2ExerciseService } from "./exercise";
 import type { Lp2HealthService } from "./health";
 import type { Lp2GoalService } from "./goals";
 import type { Lp2ProcedureService } from "./procedures";
@@ -7,7 +8,7 @@ import type { Lp2Service } from "./service";
 import type { Lp2ContextService } from "./contexts";
 import type { Lp2TaskService } from "./tasks";
 
-export interface Lp2Services { service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService }
+export interface Lp2Services { service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService }
 type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
 // Registered public command kinds. The owner always comes from the authenticated session.
 const handlers = {
@@ -69,6 +70,15 @@ const handlers = {
   "health.measurement.create": (s, owner, payload) => s.health.createMeasurement(owner, payload),
   "health.measurement.correct": (s, owner, payload) => s.health.correctMeasurement(owner, payload),
   "health.measurement.cancel": (s, owner, payload) => s.health.cancelMeasurement(owner, payload),
+  "exercise.menu.create": (s, owner, payload) => s.exercise.createMenu(owner, payload),
+  "exercise.menu.correct": (s, owner, payload) => s.exercise.correctMenu(owner, payload),
+  "exercise.menu.retire": (s, owner, payload) => s.exercise.retireMenu(owner, payload),
+  "exercise.plan.create": (s, owner, payload) => s.exercise.createPlan(owner, payload),
+  "exercise.session.create": (s, owner, payload) => s.exercise.createSession(owner, payload),
+  "exercise.record_from_plan": (s, owner, payload) => s.exercise.recordFromPlan(owner, payload),
+  "exercise.entry.correct": (s, owner, payload) => s.exercise.correctEntry(owner, payload),
+  "exercise.entry.cancel": (s, owner, payload) => s.exercise.cancelEntry(owner, payload),
+  "exercise.plan.set_outcome": (s, owner, payload) => s.exercise.setPlanOutcome(owner, payload),
 } satisfies Record<string, Handler>;
 export type CommandKind = keyof typeof handlers;
 export const commandKinds = Object.keys(handlers) as [CommandKind, ...CommandKind[]];
