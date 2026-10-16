@@ -18,6 +18,7 @@
 | 実装契約 | [活動・予定・時間の最初の画面](time-ui-contract.md) | 新APIにつながる最初の画面と時間軸一覧Query。採用済みLP2全体の一部 |
 | 品質改善 | [コンセプトと製品品質の立て直し](concept-quality-plan.md) | 添付図と旧デザインを基準にした改善範囲、Issue対応、検証基準。全領域の完成ではない |
 | 残機能レビュー | [個別機能とIssueの再点検](feature-backlog-review-20261016.md) | open28件と新実装の照合、専門/横断機能の未実装、実装単位と並行順の提案。Issue更新済みの意味ではない |
+| 実装進捗 | [機能実装・ブランチ・Issueの進捗](feature-delivery-status-20261016.md) | 2026-10-16以降の機能単位、worktree/branch、対応Issue、実装・試験・監査・統合の実態 |
 | 実装契約 | [購入・金銭・在庫のQuery](resource-view-contract.md) | 購入日による金額、全期間の記録上の在庫、未知と領域の集計条件 |
 | 実装契約 | [購入・金銭・在庫の画面](resource-ui-contract.md) | 一度の購入入力と訂正・取消・返金、領域と横断画面の接続。検証状況は品質改善記録を参照 |
 
