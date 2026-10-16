@@ -75,10 +75,10 @@ export function zoneQuery(state: ViewState): string {
 export const hrefWith =(path: string, state: ViewState, extra?: Record<string, string | undefined>) => `${path}?${viewQuery(state, extra)}`;
 
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household`
-  + `|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern})$`);
+const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep`
+  + `|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern})$`);
 export const isUuid = (value: string) => new RegExp(`^${uuidPattern}$`).test(value);
-const monthPath = new RegExp(`^(/records|/records/purchase/new|/manage/money|/manage/inventory|/domains/food|/domains/household|/records/purchase/${uuidPattern})$`);
+const monthPath = new RegExp(`^(/records|/records/purchase/new|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/records/purchase/${uuidPattern})$`);
 /** Whether a URL of this path without from/to opens on the month up to today (the resource pages) rather than on today. */
 export const opensOnMonth = (pathname: string) => monthPath.test(pathname);
 /** One period default for resource pages, their links and their navigation identity. */
@@ -145,6 +145,7 @@ const destinations: [RegExp, string][] = [
   [/^\/records\/purchase\//, "購入の詳細"], [/^\/records\/activity\//, "活動の詳細"], [/^\/records\/schedule\//, "予定の詳細"],
   [/^\/manage\/calendar$/, "予定"], [/^\/manage\/time$/, "時間"], [/^\/manage\/money$/, "お金"], [/^\/manage\/inventory$/, "在庫"],
   [/^\/domains\/food$/, "食材"], [/^\/domains\/household$/, "日用品"],
+  [/^\/domains\/sleep$/, "睡眠・体調"], [/^\/records\/sleep\//, "睡眠の詳細"], [/^\/records\/measurement\//, "計測の詳細"],
 ];
 /** Short name of an LP2 page, for "moving to …" and the top bar. */
 export const destinationLabel = (pathname: string) => destinations.find(([pattern]) => pattern.test(pathname))?.[1] ?? "次の画面";

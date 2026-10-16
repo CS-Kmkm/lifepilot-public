@@ -111,6 +111,7 @@ const groups: { label: string | null; items: NavItem[] }[] = [
   { label: null, items: [home, records] },
   { label: "生活領域", items: [
     { path: "/domains/food", label: "食材", icon: "food", carry: "period", match: p => p === "/domains/food" },
+    { path: "/domains/sleep", label: "睡眠・体調", icon: "sleep", carry: "period", match: p => p === "/domains/sleep" || p.startsWith("/records/sleep/") || p.startsWith("/records/measurement/") },
     { path: "/domains/household", label: "日用品", icon: "household", carry: "period", match: p => p === "/domains/household" },
   ] },
   { label: "全体管理", items: [
@@ -450,7 +451,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
               <nav className="lp2-nav" aria-label="メニュー">
                 <Suspense fallback={<MenuList pathname="" state={null} />}><CarriedMenu onPick={closeMenu} /></Suspense>
               </nav>
-              <p className="lp2-sidebar-note">睡眠・運動・仕事・学習・衣服は「活動を記録」で領域を選んで残せます。これらの専用の管理画面はまだありません。</p>
+              <p className="lp2-sidebar-note">睡眠と体調は専用画面で。運動・仕事・学習・衣服は「活動を記録」で領域を選んで残せます。</p>
             </div>
           )}
           {signed && menuOpen && <div className="lp2-scrim" aria-hidden="true" onClick={closeMenu} />}
