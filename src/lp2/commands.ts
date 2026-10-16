@@ -1,11 +1,13 @@
 import type { Lp2HealthService } from "./health";
+import type { Lp2GoalService } from "./goals";
+import type { Lp2ProcedureService } from "./procedures";
 import type { Lp2ActivityService } from "./activity";
 import type { Lp2ScheduleService } from "./schedule";
 import type { Lp2Service } from "./service";
 import type { Lp2ContextService } from "./contexts";
 import type { Lp2TaskService } from "./tasks";
 
-export interface Lp2Services { service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; health: Lp2HealthService }
+export interface Lp2Services { service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService }
 type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
 // Registered public command kinds. The owner always comes from the authenticated session.
 const handlers = {
@@ -41,6 +43,26 @@ const handlers = {
   "routine.resume": (s, owner, payload) => s.tasks.resumeRoutine(owner, payload),
   "routine.retire": (s, owner, payload) => s.tasks.retireRoutine(owner, payload),
   "routine.materialize_next": (s, owner, payload) => s.tasks.materializeNext(owner, payload),
+  "goal.create": (s, owner, payload) => s.goals.createGoal(owner, payload),
+  "goal.correct": (s, owner, payload) => s.goals.correctGoal(owner, payload),
+  "goal.set_state": (s, owner, payload) => s.goals.setGoalState(owner, payload),
+  "goal.retire": (s, owner, payload) => s.goals.retireGoal(owner, payload),
+  "goal.set_tasks": (s, owner, payload) => s.goals.setGoalTasks(owner, payload),
+  "goal.progress.create": (s, owner, payload) => s.goals.createGoalProgress(owner, payload),
+  "goal.progress.correct": (s, owner, payload) => s.goals.correctGoalProgress(owner, payload),
+  "goal.progress.cancel": (s, owner, payload) => s.goals.cancelGoalProgress(owner, payload),
+  "goal.milestone.create": (s, owner, payload) => s.goals.createGoalMilestone(owner, payload),
+  "goal.milestone.correct": (s, owner, payload) => s.goals.correctGoalMilestone(owner, payload),
+  "goal.milestone.set_state": (s, owner, payload) => s.goals.setGoalMilestoneState(owner, payload),
+  "goal.milestone.cancel": (s, owner, payload) => s.goals.cancelGoalMilestone(owner, payload),
+  "procedure.create": (s, owner, payload) => s.procedures.createProcedure(owner, payload),
+  "procedure.correct": (s, owner, payload) => s.procedures.correctProcedure(owner, payload),
+  "procedure.set_state": (s, owner, payload) => s.procedures.setProcedureState(owner, payload),
+  "procedure.cancel": (s, owner, payload) => s.procedures.cancelProcedure(owner, payload),
+  "procedure.step.create": (s, owner, payload) => s.procedures.createProcedureStep(owner, payload),
+  "procedure.step.correct": (s, owner, payload) => s.procedures.correctProcedureStep(owner, payload),
+  "procedure.step.set_state": (s, owner, payload) => s.procedures.setProcedureStepState(owner, payload),
+  "procedure.step.cancel": (s, owner, payload) => s.procedures.cancelProcedureStep(owner, payload),
   "sleep.create": (s, owner, payload) => s.health.createSleep(owner, payload),
   "sleep.correct": (s, owner, payload) => s.health.correctSleep(owner, payload),
   "sleep.cancel": (s, owner, payload) => s.health.cancelSleep(owner, payload),
