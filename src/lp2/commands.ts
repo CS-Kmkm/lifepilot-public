@@ -1,8 +1,9 @@
 import type { Lp2ActivityService } from "./activity";
 import type { Lp2ScheduleService } from "./schedule";
 import type { Lp2Service } from "./service";
+import type { Lp2HealthService } from "./health";
 
-export interface Lp2Services { service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService }
+export interface Lp2Services { service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; health: Lp2HealthService }
 type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
 // Registered public command kinds. The owner always comes from the authenticated session.
 const handlers = {
@@ -18,6 +19,12 @@ const handlers = {
   "schedule.create": (s, owner, payload) => s.schedules.createSchedule(owner, payload),
   "schedule.correct": (s, owner, payload) => s.schedules.correctSchedule(owner, payload),
   "schedule.cancel": (s, owner, payload) => s.schedules.cancelSchedule(owner, payload),
+  "sleep.create": (s, owner, payload) => s.health.createSleep(owner, payload),
+  "sleep.correct": (s, owner, payload) => s.health.correctSleep(owner, payload),
+  "sleep.cancel": (s, owner, payload) => s.health.cancelSleep(owner, payload),
+  "health.measurement.create": (s, owner, payload) => s.health.createMeasurement(owner, payload),
+  "health.measurement.correct": (s, owner, payload) => s.health.correctMeasurement(owner, payload),
+  "health.measurement.cancel": (s, owner, payload) => s.health.cancelMeasurement(owner, payload),
 } satisfies Record<string, Handler>;
 export type CommandKind = keyof typeof handlers;
 export const commandKinds = Object.keys(handlers) as [CommandKind, ...CommandKind[]];

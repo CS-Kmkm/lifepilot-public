@@ -51,6 +51,14 @@ export function runCommand<R>(store: Lp2Store, owner: string, kind: RequestLabel
     const result = await work(tx);
     await tx.query("INSERT INTO lp2.operations(owner_id,operation_key,request_hash,result) VALUES($1,$2,$3,$4::jsonb)", [owner, input.operation_key, hash, JSON.stringify(result)]);
     return result;
+  }).catch((error: unknown) => {
+    // These deferred constraints run at COMMIT. PostgreSQL has rolled the entire
+    // owner transaction back, so their refusal is a settled domain outcome.
+    if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error
+      && (error.message === "LP2 sleep bed invariant" || error.message === "LP2 measurement date invariant")) {
+      fail("health_conflict", "関連する睡眠・計測の記録と一致しません。睡眠・体調の詳細から訂正してください。");
+    }
+    throw error;
   });
 }
 export async function operationResult(store: Lp2Store, owner: string, key: string): Promise<unknown> {

@@ -4,6 +4,7 @@ import { DomainError } from "../contracts/domain";
 import { detailTypes, quantityToScaled } from "./schema";
 import { canonicalTimezone, checkLocalDate, maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, minimumInstant, minuteMs } from "./time";
 import { activityKinds, maximumActivityTitleLength, maximumLinkedSchedules } from "./types";
+import { healthRecoveryRows, healthRecoveryTables, validateHealthRecovery } from "./health-schema";
 
 const id = z.uuid().transform(value => value.toLowerCase());
 const owner_id = z.string().min(1);
@@ -14,8 +15,6 @@ const quantity = z.number().refine(value => quantityToScaled(value) !== null, "Q
 const base = { owner_id, id };
 type RecordType = (typeof detailTypes)[keyof typeof detailTypes];
 const recordTypes = Object.values(detailTypes) as [RecordType, ...RecordType[]];
-/** Record types a bundle of an older format may name: each format predates the types added after it. */
-const typesWithout = <T extends RecordType>(...later: T[]) => recordTypes.filter((type): type is Exclude<RecordType, T> => !later.includes(type as T)) as [Exclude<RecordType, T>, ...Exclude<RecordType, T>[]];
 const activityTitle = z.string().refine(v => v.length > 0 && v === v.trim() && [...v].length <= maximumActivityTitleLength);
 /** Same rules as the interval columns: whole minutes, supported range, end after start, at most 31 days, resolvable zone kept verbatim. */
 function validTime(row: { time_kind: string; start_at: string | null; end_at: string | null; timezone: string | null; local_date: string | null }) {
@@ -56,30 +55,25 @@ const rowSchemas = {
   activities: activityRow,
   schedules: scheduleRow,
   schedule_activity_links: z.strictObject({ owner_id, activity_id: id, schedule_id: id }),
+  ...healthRecoveryRows,
 };
-// Format 1 predates Activities and Schedules, format 2 predates Schedules: their registries cannot name the later types.
-const formatOneTables = {
-  records: rowSchemas.records.extend({ record_type: z.enum(typesWithout("activity", "schedule")) }).array(), products: rowSchemas.products.array(), purchases: rowSchemas.purchases.array(),
+const currentTables = {
+  records: rowSchemas.records.array(), products: rowSchemas.products.array(), purchases: rowSchemas.purchases.array(),
   purchase_lines: rowSchemas.purchase_lines.array(), stock_movements: rowSchemas.stock_movements.array(),
   accounts: rowSchemas.accounts.array(), transactions: rowSchemas.transactions.array(), allocations: rowSchemas.allocations.array(),
   domain_assignments: rowSchemas.domain_assignments.array(), operations: rowSchemas.operations.array(),
   source_connections: rowSchemas.source_connections.array(), source_items: rowSchemas.source_items.array(), coverage: rowSchemas.coverage.array(),
+  activities: rowSchemas.activities.array(), schedules: rowSchemas.schedules.array(), schedule_activity_links: rowSchemas.schedule_activity_links.array(),
+  sleep_observations: rowSchemas.sleep_observations.array(), health_measurements: rowSchemas.health_measurements.array(),
 };
-const formatTwoTables = { ...formatOneTables, records: rowSchemas.records.extend({ record_type: z.enum(typesWithout("schedule")) }).array(), activities: rowSchemas.activities.array() };
-export const exportFormatVersion = 3;
+export const exportFormatVersion = 4;
 const currentBundleSchema = z.strictObject({ schema_version: z.literal(exportFormatVersion), source_owner: owner_id, exported_at: timestamp,
-  tables: z.strictObject({ ...formatTwoTables, records: rowSchemas.records.array(), schedules: rowSchemas.schedules.array(), schedule_activity_links: rowSchemas.schedule_activity_links.array() }) });
-type CurrentTables = z.infer<typeof currentBundleSchema>["tables"];
-// Older formats restore as the same facts with empty later tables. Any other version is refused.
-const upgraded = <T extends { tables: object }>(bundle: T, later: Partial<CurrentTables>) => ({ ...bundle, schema_version: exportFormatVersion as typeof exportFormatVersion, tables: { ...bundle.tables, ...later } as CurrentTables });
-const formatTwoBundleSchema = z.strictObject({ schema_version: z.literal(2), source_owner: owner_id, exported_at: timestamp, tables: z.strictObject(formatTwoTables) })
-  .transform(bundle => upgraded(bundle, { schedules: [], schedule_activity_links: [] }));
-const formatOneBundleSchema = z.strictObject({ schema_version: z.literal(1), source_owner: owner_id, exported_at: timestamp, tables: z.strictObject(formatOneTables) })
-  .transform(bundle => upgraded(bundle, { activities: [], schedules: [], schedule_activity_links: [] }));
-export const recoveryBundleSchema = z.union([currentBundleSchema, formatTwoBundleSchema, formatOneBundleSchema]);
+  tables: z.strictObject(currentTables) });
+// Fresh schema only: never silently drop specialist facts from an earlier bundle.
+export const recoveryBundleSchema = currentBundleSchema;
 export type Lp2Export = z.infer<typeof currentBundleSchema>;
 // Dependency ordering is fixed here, never taken from untrusted export keys.
-const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links"] as const;
+const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links", ...healthRecoveryTables] as const;
 
 function validateFacts(bundle: Lp2Export) {
   const invalid = (): never => { throw new DomainError("invalid_recovery_facts", "復元データの記録・関係・状態に不整合があります。", 422); };
@@ -130,6 +124,7 @@ function validateFacts(bundle: Lp2Export) {
     perActivity.set(row.activity_id, (perActivity.get(row.activity_id) ?? 0) + 1);
   }
   if ([...perActivity.values()].some(count => count > maximumLinkedSchedules)) invalid();
+  validateHealthRecovery(bundle.tables);
 }
 
 export async function exportLp2(store: Lp2Store, owner: string): Promise<Lp2Export> {
