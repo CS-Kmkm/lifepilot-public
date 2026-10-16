@@ -1,15 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { getJson, type TimelineItem, type TimelineView } from "./api";
+import type { TimelineView } from "./api";
 import { LoadState } from "./detail";
 import { Notices } from "./fields";
 import { FilterBar } from "./FilterBar";
-import { useLoad, useView } from "./hooks";
+import { useLoad, useTimelinePages, useView } from "./hooks";
 import { hrefWith, viewQuery, type ViewState } from "./model";
-import { mergeTimelinePages } from "./pages";
-import { useShell } from "./Shell";
 import { TimelineDays } from "./Timeline";
 
 const pageSize = 50;
@@ -39,20 +36,7 @@ export function CalendarView() {
 }
 
 function Pages({ first, state, here }: { first: TimelineView; state: ViewState; here: string }) {
-  const { expire } = useShell();
-  const [items, setItems] = useState<TimelineItem[]>(first.items);
-  const [cursor, setCursor] = useState(first.has_more ? first.next_cursor : null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const more = async () => {
-    if (!cursor || busy) return;
-    setBusy(true); setError("");
-    const outcome = await getJson<TimelineView>(timelineUrl(state, pageSize, cursor));
-    setBusy(false);
-    if (outcome.kind === "ok") { setItems(current => mergeTimelinePages(current, outcome.data.items)); setCursor(outcome.data.has_more ? outcome.data.next_cursor : null); return; }
-    if (outcome.kind === "unauthenticated") expire();
-    setError(outcome.kind === "rejected" ? outcome.message : "続きを読み込めませんでした。もう一度お試しください。");
-  };
+  const { items, cursor, busy, error, more } = useTimelinePages(first, timelineUrl(state, pageSize));
   if (!items.length) return <p className="lp2-empty" data-testid="calendar-empty">この期間・条件の予定と記録はありません。</p>;
   return (
     <div className="lp2-stack">

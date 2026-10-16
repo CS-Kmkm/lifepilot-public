@@ -1,0 +1,483 @@
+import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+
+// LP2 purchase/money/inventory slice against a fresh synthetic server (LIFEPILOT_TEST_ORIGIN) whose
+// LP2 database is a dedicated synthetic test database. Every story writes to its own far-future
+// purchase date with a run tag and asserts values read back from the canonical APIs, so period
+// totals are isolated per run. Inventory and date-unknown purchases are all-time: those stories
+// find their own Product ids/titles instead of asserting list sizes, which assumes the synthetic
+// database holds fewer matching Products/purchases than the Query's list cap (100).
+// The login limiter admits 10 attempts a minute: one story signs in through the UI, the others
+// share one session kept in memory.
+const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
+const tag = Math.random().toString(36).slice(2, 8);
+const base = Date.UTC(2041, 0, 1) + Math.floor(Math.random() * 18_000) * 86_400_000;
+const dayAt = (n: number) => new Date(base + n * 86_400_000).toISOString().slice(0, 10);
+const zone = "Asia/Tokyo";
+const view = (from: string, to = from, extra = "") => `from=${from}&to=${to}&tz=${encodeURIComponent(zone)}${extra}`;
+const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+
+async function signIn(page: Page) {
+  const field = page.getByLabel("パスワード", { exact: true });
+  await expect(field).toBeVisible({ timeout: 30_000 });
+  await field.fill(password);
+  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  const limited = page.getByRole("alert").filter({ hasText: "少し待って" });
+  await expect(field.or(limited)).toBeHidden({ timeout: 30_000 }).catch(async () => {
+    throw new Error(await limited.isVisible() ? "login is rate limited: run this spec on a fresh synthetic server" : "login did not complete");
+  });
+}
+const origin = () => new URL(test.info().project.use.baseURL!).origin;
+let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
+/** Signs this page's context in with the session shared by the stories that are not about signing in. */
+async function useSession(page: Page) {
+  if (session) return page.context().addCookies(session);
+  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
+  expect(response.status(), "login for the shared session").toBe(200);
+  session = await page.context().cookies();
+}
+
+type Fields = Record<string, unknown>;
+interface List<T> { items: T[]; total: number; has_more: boolean }
+interface Facts {
+  purchase: Fields & { id: string; status: string };
+  lines: (Fields & { id: string; status: string; product_id: string; name: string })[];
+  transactions: (Fields & { status: string; kind: string; amount: number })[];
+  allocations: (Fields & { status: string })[];
+  stock_movements: (Fields & { status: string })[];
+}
+interface Totals { total: number; all_domains_total: number; named: { multi_domain_unallocated: number; by_domain: Fields }; unresolved: { total: number; unclassified_assigned: number } }
+interface Resources {
+  purchases: List<{ id: string; title: string }>; undated_purchases: List<{ id: string; title: string }>;
+  money: { dated: { totals: Totals; transactions: List<{ purchase_id: string }> }; undated: { totals: Totals; transactions: List<{ purchase_id: string }> } };
+  inventory: List<{ product_id: string; name: string; known_quantity: string | null; unknown_quantity_count: number }>;
+}
+interface Created { purchase_id: string; transaction_id: string }
+async function api<T>(page: Page, path: string): Promise<T> {
+  const response = await page.request.get(path);
+  expect(response.status(), path).toBe(200);
+  return response.json();
+}
+const resources = (page: Page, from: string, extra = "") => api<Resources>(page, `/api/lp2/resources?${view(from, from, extra)}&limit=100`);
+const facts = (page: Page, id: string) => api<Facts>(page, `/api/lp2/purchases?id=${id}`);
+const active = <T extends { status: string }>(items: T[]) => items.filter(item => item.status === "active");
+/** Setup through the same authenticated Command endpoint the UI uses. */
+async function command(page: Page, kind: string, payload: Fields): Promise<Created> {
+  const response = await page.request.post("/api/lp2/commands", { data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } }, headers: { origin: origin() } });
+  expect(response.status(), kind).toBe(200);
+  return response.json();
+}
+const line = (name: string, unit: string, quantity: number | null, amount: number, domains: string[]) => ({ name, unit, product_kind: "material", quantity, amount, domains });
+const idFrom = (page: Page) => uuid.exec(new URL(page.url()).pathname)![0];
+async function expectNoHorizontalOverflow(page: Page) {
+  const size = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, width: document.documentElement.clientWidth }));
+  expect(size.scroll, `horizontal overflow at ${page.url()}`).toBeLessThanOrEqual(size.width);
+}
+/** Replaces a field's text with the keyboard only. */
+async function typeInto(page: Page, field: Locator, value: string) {
+  await field.focus();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("Delete");
+  if (value) await page.keyboard.type(value);
+}
+async function press(page: Page, target: Locator, key: "Enter" | "Space") {
+  await target.focus();
+  await page.keyboard.press(key);
+}
+const lineGroup = (page: Page, n: number) => page.getByRole("group", { name: `明細${n}`, exact: true });
+const quantityField = (group: Locator) => group.getByRole("textbox", { name: /^数量/ });
+/** A correction line by its chosen Product's text (the select options of every line list every Product). */
+const lineWithProduct = (page: Page, name: string) => page.getByTestId("purchase-line").filter({ has: page.getByTestId("line-product").filter({ hasText: name }) });
+const inventoryItem = (page: Page, productId: string) => page.locator(`[data-testid="inventory-item"][data-product-id="${productId}"]`);
+
+test("a direct purchase URL asks for the password, stays on that URL and shows a missing purchase explicitly", async ({ page }) => {
+  const day = dayAt(0);
+  const target = `/records/purchase/${crypto.randomUUID()}?${view(day, day, "&domains=food")}`;
+  await page.goto(target);
+  await expect(page.getByRole("heading", { name: "ログイン" })).toBeVisible({ timeout: 30_000 });
+  await signIn(page);
+  await expect(page).toHaveURL(new URL(target, page.url()).href);
+  await expect(page.getByRole("heading", { name: "購入が見つかりません" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "← 一覧に戻る" })).toHaveAttribute("href", `/records?${view(day, day, "&domains=food")}`);
+  await page.goto(`/records/purchase/not-a-purchase?${view(day)}`);
+  await expect(page.getByRole("heading", { name: "購入が見つかりません" })).toBeVisible();
+});
+
+for (const width of [1440, 390, 360]) {
+  test(`at ${width}px, one mixed purchase from the food workspace is entered by keyboard once and every view reads the same facts`, async ({ page }) => {
+    const day = dayAt(width === 1440 ? 1 : width === 390 ? 2 : 3);
+    const title = `まとめ買い ${tag} ${width}`, food = `トマト ${tag} ${width}`, supply = `洗剤 ${tag} ${width}`;
+    await page.setViewportSize({ width, height: 900 });
+    await useSession(page);
+    await page.goto(`/domains/food?${view(day)}`);
+    await expect(page.getByRole("heading", { name: "食材と食費", level: 1 })).toBeVisible();
+    await expect(page.getByTestId("workspace-spend")).toHaveText("0円");
+    await expectNoHorizontalOverflow(page);
+
+    await press(page, page.getByRole("link", { name: "食材の購入を記録" }), "Enter");
+    await expect(page.getByRole("heading", { name: "買った物と金額を記録" })).toBeVisible();
+    await expect(page).toHaveURL(/\/records\/purchase\/new\?.*domains=food/);
+    const first = lineGroup(page, 1);
+    // The workspace's Domain starts the line; the person can still change it.
+    await expect(first.getByTestId("line-domains-toggle")).toContainText("食事");
+    await press(page, first.getByTestId("line-domains-toggle"), "Enter");
+    await expect(first.getByRole("checkbox", { name: "食事" })).toBeChecked();
+
+    const titleField = page.getByLabel("購入の名前（店名など）");
+    await typeInto(page, titleField, title);
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("radio", { name: "日付が分かる" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    const date = page.getByLabel("日付", { exact: true });
+    await expect(date).toBeFocused();
+    await date.fill(day);
+    await typeInto(page, first.getByLabel("品名", { exact: true }), food);
+    await expect(first.getByLabel("単位", { exact: true })).toHaveValue("個");
+    await typeInto(page, quantityField(first), "2");
+    await typeInto(page, first.getByLabel("金額（円）"), "800");
+
+    await press(page, page.getByRole("button", { name: "明細を追加" }), "Enter");
+    const second = lineGroup(page, 2);
+    await expect(second.getByLabel("品目", { exact: true })).toBeFocused();
+    await typeInto(page, second.getByLabel("品名", { exact: true }), supply);
+    await typeInto(page, second.getByLabel("単位", { exact: true }), "本");
+    await typeInto(page, quantityField(second), "1");
+    await typeInto(page, second.getByLabel("金額（円）"), "200");
+    await press(page, second.getByTestId("line-domains-toggle"), "Enter");
+    await press(page, second.getByRole("checkbox", { name: "食事" }), "Space");
+    await press(page, second.getByRole("checkbox", { name: "家事" }), "Space");
+    await expect(second.getByRole("checkbox", { name: "食事" })).not.toBeChecked();
+    await expect(second.getByRole("checkbox", { name: "家事" })).toBeChecked();
+    await expect(page.getByTestId("purchase-total-preview")).toHaveText("入力した金額の合計: 1,000円");
+    await expectNoHorizontalOverflow(page);
+    const save = page.getByRole("button", { name: "購入を保存" });
+    expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await press(page, save, "Enter");
+
+    await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+    const id = idFrom(page);
+    await expect(page.getByTestId("purchase-expense")).toHaveText("1,000円");
+    await expect(page.getByTestId("purchase-line-row")).toHaveCount(2);
+    await expectNoHorizontalOverflow(page);
+
+    // One purchase, one expense, one allocation and one stock movement per line.
+    const stored = await facts(page, id);
+    expect(stored.purchase).toMatchObject({ title, purchased_on: day, status: "active" });
+    expect(stored.transactions).toEqual([expect.objectContaining({ kind: "expense", amount: 1000, status: "active" })]);
+    expect(active(stored.lines)).toHaveLength(2);
+    expect(active(stored.allocations)).toHaveLength(2);
+    expect(active(stored.stock_movements)).toHaveLength(2);
+    const foodProduct = stored.lines.find(item => item.name === food)!.product_id, supplyProduct = stored.lines.find(item => item.name === supply)!.product_id;
+    const read = await resources(page, day);
+    expect(read.purchases.items.map(item => item.id)).toEqual([id]);
+    expect(read.money.dated.totals).toMatchObject({ total: 1000, all_domains_total: 1000, named: { by_domain: { food: 800, household: 200 } } });
+
+    await page.goto(`/manage/money?${view(day)}`);
+    await expect(page.getByTestId("money-dated-total")).toHaveText("1,000円");
+    await expect(page.getByTestId("money-dated-domain-food")).toHaveText("800円");
+    await expect(page.getByTestId("money-dated-domain-household")).toHaveText("200円");
+    await expect(page.getByTestId("money-dated-entries").getByTestId("transaction-row")).toHaveCount(1);
+    await expect(page.getByTestId("money-dated-entries").getByRole("link", { name: title })).toHaveAttribute("href", new RegExp(`^/records/purchase/${id}\\?`));
+    await expectNoHorizontalOverflow(page);
+
+    await page.goto(`/manage/inventory?${view(day)}`);
+    await expect(inventoryItem(page, foodProduct).getByTestId("inventory-quantity")).toHaveText(/^2(\.0+)?個$/);
+    await expect(inventoryItem(page, supplyProduct).getByTestId("inventory-quantity")).toHaveText(/^1(\.0+)?本$/);
+    await expectNoHorizontalOverflow(page);
+
+    await page.goto(`/domains/food?${view(day)}`);
+    await expect(page.getByTestId("workspace-spend")).toHaveText("800円");
+    await expect(inventoryItem(page, foodProduct)).toBeVisible();
+    await expect(inventoryItem(page, supplyProduct)).toHaveCount(0);
+    await expect(page.getByTestId("workspace-purchases").getByRole("link", { name: title })).toBeVisible();
+    await page.goto(`/domains/household?${view(day)}`);
+    await expect(page.getByRole("heading", { name: "日用品と買い物", level: 1 })).toBeVisible();
+    await expect(page.getByTestId("workspace-spend")).toHaveText("200円");
+    await expect(inventoryItem(page, supplyProduct)).toBeVisible();
+    await expect(inventoryItem(page, foodProduct)).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+
+    await page.goto(`/records?${view(day)}`);
+    await expect(page.getByTestId("records-purchases").getByRole("link", { name: title })).toBeVisible();
+    await expect(page.getByTestId("records-undated").getByRole("link", { name: title })).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+  });
+}
+
+test("a correction keeps the purchase id and replaces amounts and stock everywhere; a cancellation removes them everywhere", async ({ page }) => {
+  const day = dayAt(4);
+  const title = `訂正 ${tag}`, food = `玉ねぎ ${tag}`, supply = `スポンジ ${tag}`;
+  await useSession(page);
+  const created = await command(page, "purchase.create", { title, purchased_on: day, lines: [line(food, "個", 2, 800, ["food"]), line(supply, "個", 1, 200, ["household"])] });
+  const before = await facts(page, created.purchase_id);
+  const foodProduct = before.lines.find(item => item.name === food)!.product_id;
+  await page.goto(`/records/purchase/${created.purchase_id}?${view(day)}`);
+  await expect(page.getByTestId("purchase-expense")).toHaveText("1,000円");
+
+  await page.getByRole("button", { name: "訂正する" }).click();
+  const edited = lineWithProduct(page, food);
+  await expect(edited).toHaveCount(1);
+  await quantityField(edited).fill("3");
+  await edited.getByLabel("金額（円）").fill("900");
+  await page.getByRole("button", { name: "変更内容を確認" }).click();
+  const paid = page.getByRole("row", { name: /支払い/ });
+  await expect(paid).toContainText("1,000円");
+  await expect(paid).toContainText("1,100円");
+  await expect(page.getByRole("row", { name: new RegExp(food) })).toContainText("900円");
+  await page.getByRole("button", { name: "この内容で訂正" }).click();
+  await expect(page.getByText("訂正しました。", { exact: false })).toBeVisible();
+  await expect(page.getByTestId("purchase-expense")).toHaveText("1,100円");
+  expect(idFrom(page)).toBe(created.purchase_id);
+
+  const corrected = await facts(page, created.purchase_id);
+  expect(corrected.purchase.id).toBe(created.purchase_id);
+  expect(active(corrected.transactions)).toEqual([expect.objectContaining({ kind: "expense", amount: 1100 })]);
+  expect(active(corrected.lines)).toHaveLength(2);
+  expect(corrected.lines.filter(item => item.status === "cancelled")).toHaveLength(2);
+  // The kept Product was reused by id, not re-created by name.
+  expect(active(corrected.lines).find(item => item.name === food)!.product_id).toBe(foodProduct);
+  let read = await resources(page, day);
+  expect(read.money.dated.totals).toMatchObject({ total: 1100, named: { by_domain: { food: 900, household: 200 } } });
+  expect(Number(read.inventory.items.find(item => item.product_id === foodProduct)?.known_quantity)).toBe(3);
+  await page.goto(`/manage/money?${view(day)}`);
+  await expect(page.getByTestId("money-dated-total")).toHaveText("1,100円");
+  await page.goto(`/manage/inventory?${view(day)}`);
+  await expect(inventoryItem(page, foodProduct).getByTestId("inventory-quantity")).toHaveText(/^3(\.0+)?個$/);
+  await page.goto(`/records/purchase/${created.purchase_id}?${view(day)}`);
+  await expect(page.getByTestId("purchase-history")).toContainText("以前の明細");
+
+  await page.getByRole("button", { name: "取消する" }).click();
+  await expect(page.getByRole("heading", { name: "この購入を取消しますか？" })).toBeVisible();
+  await page.getByRole("button", { name: "購入を取消する" }).click();
+  await expect(page.getByTestId("purchase-status")).toContainText("取消済み");
+  await expect(page.getByRole("button", { name: "訂正する" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "取消する" })).toHaveCount(0);
+  read = await resources(page, day);
+  expect(read.purchases.total).toBe(0);
+  expect(read.money.dated.totals.total).toBe(0);
+  expect(read.inventory.items.some(item => item.product_id === foodProduct)).toBe(false);
+  await page.goto(`/manage/money?${view(day)}`);
+  await expect(page.getByTestId("money-dated-total")).toHaveText("0円");
+  await expect(page.getByTestId("money-dated-entries").getByTestId("transaction-row")).toHaveCount(0);
+  await page.goto(`/manage/inventory?${view(day)}`);
+  await expect(inventoryItem(page, foodProduct)).toHaveCount(0);
+});
+
+test("a lost answer locks the input and the same-key resend stores the purchase exactly once", async ({ page }) => {
+  const day = dayAt(5);
+  const title = `再送 ${tag}`;
+  await useSession(page);
+  await page.goto(`/records/purchase/new?${view(day)}`);
+  await page.getByLabel("購入の名前（店名など）").fill(title);
+  await page.getByLabel("日付", { exact: true }).fill(day);
+  const first = lineGroup(page, 1);
+  await first.getByLabel("品名", { exact: true }).fill(`牛乳 ${tag}`);
+  await quantityField(first).fill("1");
+  await first.getByLabel("金額（円）").fill("250");
+  const bodies: string[] = [];
+  page.on("request", request => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/lp2/commands") bodies.push(request.postData() ?? ""); });
+  // The Command commits; only its answer is lost on the way back.
+  await page.route("**/api/lp2/commands", async route => { await route.fetch(); await route.abort("connectionreset"); }, { times: 1 });
+  await page.getByRole("button", { name: "購入を保存" }).click();
+  const retry = page.getByRole("button", { name: "同じ操作で再試行" });
+  await expect(retry).toBeVisible();
+  await expect(page.getByLabel("購入の名前（店名など）")).toBeDisabled();
+  await expect(page.getByLabel("購入の名前（店名など）")).toHaveValue(title);
+  await retry.click();
+  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toBe(bodies[0]);
+  const read = await resources(page, day);
+  expect(read.purchases.items.filter(item => item.title === title)).toHaveLength(1);
+  expect(read.money.dated.totals.total).toBe(250);
+});
+
+test("an unknown date and an unknown quantity stay unknown: separate lists, no zero stock, no dated spend", async ({ page }) => {
+  const day = dayAt(6);
+  // Learning is used only by this story, so the all-time lists stay small enough to find this run's rows.
+  const title = `日付不明 ${tag}`, item = `ノート ${tag}`;
+  await useSession(page);
+  await page.goto(`/records/purchase/new?${view(day, day, "&domains=learning")}`);
+  await page.getByLabel("購入の名前（店名など）").fill(title);
+  await page.getByRole("radio", { name: "購入日が分からない" }).check();
+  await expect(page.getByLabel("日付", { exact: true })).toHaveCount(0);
+  const first = lineGroup(page, 1);
+  await expect(first.getByTestId("line-domains-toggle")).toContainText("学習");
+  await press(page, first.getByTestId("line-domains-toggle"), "Enter");
+  await expect(first.getByRole("checkbox", { name: "学習" })).toBeChecked();
+  await first.getByLabel("品名", { exact: true }).fill(item);
+  await first.getByLabel("単位", { exact: true }).fill("冊");
+  await first.getByRole("checkbox", { name: "数量が分からない" }).check();
+  await expect(quantityField(first)).toBeDisabled();
+  await first.getByLabel("金額（円）").fill("300");
+  await page.getByRole("button", { name: "購入を保存" }).click();
+  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  const id = idFrom(page);
+  await expect(page.getByTestId("purchase-date")).toHaveText("購入日不明");
+  await expect(page.getByTestId("purchase-line-row")).toContainText("数量不明");
+
+  const stored = await facts(page, id);
+  expect(stored.purchase).toMatchObject({ purchased_on: null });
+  expect(active(stored.lines)).toEqual([expect.objectContaining({ quantity: null, amount: 300 })]);
+  expect(active(stored.stock_movements)).toHaveLength(0);
+  const productId = stored.lines[0].product_id;
+  const read = await resources(page, day, "&domains=learning");
+  expect(read.purchases.items.some(entry => entry.id === id)).toBe(false);
+  expect(read.undated_purchases.items.some(entry => entry.id === id)).toBe(true);
+  expect(read.money.dated.totals.total).toBe(0);
+  expect(read.inventory.items.find(entry => entry.product_id === productId)).toMatchObject({ known_quantity: null, unknown_quantity_count: 1 });
+
+  await page.goto(`/records?${view(day, day, "&domains=learning")}`);
+  await expect(page.getByTestId("records-undated").getByRole("link", { name: title })).toBeVisible();
+  await expect(page.getByTestId("records-purchases").getByRole("link", { name: title })).toHaveCount(0);
+  await page.goto(`/manage/money?${view(day, day, "&domains=learning")}`);
+  await expect(page.getByTestId("money-dated-total")).toHaveText("0円");
+  await expect(page.locator(`[data-testid="money-undated-entries"] [data-purchase-id="${id}"]`)).toHaveCount(1);
+  await expect(page.locator(`[data-testid="money-dated-entries"] [data-purchase-id="${id}"]`)).toHaveCount(0);
+  await page.goto(`/manage/inventory?${view(day, day, "&domains=learning")}`);
+  await expect(inventoryItem(page, productId).getByTestId("inventory-quantity")).toHaveText("数量の記録なし");
+  await expect(inventoryItem(page, productId).getByTestId("inventory-unknown")).toContainText("数量不明の購入 1件");
+});
+
+test("a line in two Domains is counted once, and amounts without a Domain stay outside a filtered total", async ({ page }) => {
+  const day = dayAt(7);
+  const title = `共用 ${tag}`;
+  await useSession(page);
+  await command(page, "purchase.create", { title, purchased_on: day, lines: [line(`米 ${tag}`, "袋", 1, 600, ["food", "household"]), line(`電池 ${tag}`, "個", 4, 100, [])] });
+  await page.goto(`/manage/money?${view(day)}`);
+  await expect(page.getByTestId("money-dated-total")).toHaveText("700円");
+  await expect(page.getByTestId("money-dated-multi")).toContainText("600円");
+  await expect(page.getByTestId("money-dated-unclassified")).toHaveText("100円");
+  // by_domain carries single-Domain allocations only: the shared line is not split into food and household.
+  const unfiltered = await resources(page, day);
+  expect(unfiltered.money.dated.totals.named.by_domain.food ?? 0).toBe(0);
+  expect(unfiltered.money.dated.totals.named.by_domain.household ?? 0).toBe(0);
+  await page.goto(`/manage/money?${view(day, day, "&domains=food")}`);
+  await expect(page.getByTestId("money-dated-total")).toHaveText("600円");
+  await expect(page.getByTestId("money-dated-all")).toHaveText("700円");
+  await expect(page.getByTestId("money-dated-unresolved")).toHaveText("100円");
+  await page.goto(`/manage/money?${view(day, day, "&domains=food,household")}`);
+  await expect(page.getByTestId("money-dated-total")).toHaveText("600円");
+  await page.goto(`/domains/food?${view(day)}`);
+  await expect(page.getByTestId("workspace-spend")).toHaveText("600円");
+  await expect(page.getByTestId("workspace-unresolved")).toHaveText("100円");
+  const read = await resources(page, day, "&domains=food,household");
+  expect(read.money.dated.totals).toMatchObject({ total: 600, all_domains_total: 700, unresolved: { total: 100 } });
+});
+
+test("filters push their conditions, and a source purchase opened from money returns to the same filtered view", async ({ page }) => {
+  const day = dayAt(8), next = dayAt(9);
+  const title = `戻り ${tag}`;
+  await useSession(page);
+  const created = await command(page, "purchase.create", { title, purchased_on: day, lines: [line(`パン ${tag}`, "個", 1, 180, ["food"])] });
+  await page.goto(`/manage/money?${view(day, day, "&domains=food")}`);
+  await page.getByText("条件を変える").click();
+  await page.getByLabel("終了日").fill(next);
+  await page.getByRole("checkbox", { name: "家事" }).check();
+  await page.getByRole("button", { name: "この条件で表示" }).click();
+  const filtered = `/manage/money?${view(day, next, "&domains=food%2Chousehold")}`;
+  await expect(page).toHaveURL(new URL(filtered, page.url()).href);
+  await expect(page.getByTestId("view-conditions")).toContainText("食事・家事");
+  await expect(page.getByTestId("money-dated-total")).toHaveText("180円");
+  await page.getByTestId("money-dated-entries").getByRole("link", { name: title }).click();
+  await expect(page).toHaveURL(new RegExp(`/records/purchase/${created.purchase_id}\\?`));
+  const back = page.getByRole("link", { name: "← 戻る" });
+  await expect(back).toHaveAttribute("href", filtered);
+  await back.click();
+  await expect(page).toHaveURL(new URL(filtered, page.url()).href);
+  await expect(page.getByTestId("money-dated-total")).toHaveText("180円");
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/records/purchase/${created.purchase_id}\\?`));
+  await expect(page.getByTestId("purchase-expense")).toHaveText("180円");
+});
+
+test("Home reads the same purchase facts as the resource views", async ({ page }) => {
+  // Dated today so the integrated Home shows it; the run tag keeps it distinguishable from other runs.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const title = `ホーム ${tag}`;
+  await useSession(page);
+  const created = await command(page, "purchase.create", { title, purchased_on: today, lines: [line(`卵 ${tag}`, "パック", 1, 260, ["food"])] });
+  await page.goto(`/home?tz=${encodeURIComponent(zone)}`);
+  await expect(page.locator(`a[href^="/records/purchase/${created.purchase_id}"]`).first()).toBeVisible();
+});
+
+test("a bare new purchase open across Tokyo month-end keeps its input, date, period and identity; an equivalent URL neither asks nor discards", async ({ page }) => {
+  // 23:59:30 on 31 October in Tokyo, then 00:00:30 on 1 November: the bare URL's default day and month both change.
+  const before = new Date("2026-10-31T14:59:30Z"), after = new Date("2026-10-31T15:00:30Z");
+  const october = `/records?${view("2026-10-01", "2026-10-31")}`;
+  const octoberForm = `/records/purchase/new?${view("2026-10-01", "2026-10-31")}`;
+  // The sidebar holds the explicit-month menu link this story follows.
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const title = `月末 ${tag}`, item = `味噌 ${tag}`;
+  const dialogs: string[] = [];
+  page.on("dialog", dialog => { dialogs.push(dialog.message()); void dialog.dismiss(); });
+  const catalogReads: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/lp2/resources") catalogReads.push(`${url.searchParams.get("from")}/${url.searchParams.get("to")}`);
+  });
+  await useSession(page);
+  // Date only; timers keep running, so the page renders and answers as usual.
+  await page.clock.setFixedTime(before);
+  await page.goto("/records/purchase/new");
+  await expect(page.getByRole("heading", { name: "買った物と金額を記録" })).toBeVisible();
+  const back = page.getByRole("link", { name: "← 戻る" });
+  const date = page.getByLabel("日付", { exact: true });
+  const titleField = page.getByLabel("購入の名前（店名など）");
+  const first = lineGroup(page, 1);
+  await expect(back).toHaveAttribute("href", october);
+  await expect(date).toHaveValue("2026-10-31");
+  await expect(page.getByTestId("catalog-note")).toBeVisible();
+  await titleField.fill(title);
+  await first.getByLabel("品名", { exact: true }).fill(item);
+  await first.getByLabel("金額（円）").fill("400");
+
+  await page.clock.setFixedTime(after);
+  // A rerender of the form, then of the whole view under another spelling of the same view (its default zone written out).
+  await page.getByRole("button", { name: "明細を追加" }).click();
+  await expect(lineGroup(page, 2)).toBeVisible();
+  await page.evaluate(() => window.history.pushState(null, "", "/records/purchase/new?tz=Asia%2FTokyo"));
+  await expect(page).toHaveURL(/\/records\/purchase\/new\?tz=Asia%2FTokyo$/);
+  // The menu carries the period the bare resource page shows (its month up to the shown day), never the new month or the day alone.
+  const recordsTab = page.getByRole("navigation", { name: "メニュー" }).getByRole("link", { name: "記録", exact: true });
+  const purchaseEntry = page.getByRole("navigation", { name: "メニュー" }).getByRole("link", { name: "購入を記録" });
+  await expect(recordsTab).toHaveAttribute("href", october);
+  await expect(purchaseEntry).toHaveAttribute("href", octoberForm);
+  const unchanged = async () => {
+    await expect(titleField).toHaveValue(title);
+    await expect(first.getByLabel("品名", { exact: true })).toHaveValue(item);
+    await expect(first.getByLabel("金額（円）")).toHaveValue("400");
+    await expect(lineGroup(page, 2)).toBeVisible();
+    await expect(date).toHaveValue("2026-10-31");
+    await expect(back).toHaveAttribute("href", october);
+    await expect(page.getByTestId("catalog-note")).toBeVisible();
+  };
+  await unchanged();
+
+  // The menu's explicit October URL of this form is the same view: the link moves without asking, and the form keeps its input.
+  await purchaseEntry.click();
+  await expect(page).toHaveURL(new URL(octoberForm, page.url()).href);
+  await expect(page.getByTestId("lp2-moving")).toHaveCount(0);
+  await expect(recordsTab).toHaveAttribute("href", october);
+  await unchanged();
+  expect(dialogs).toEqual([]);
+
+  // Back through both entries to the bare one is the same view under the shown clock: nothing is asked or lost.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/records\/purchase\/new\?tz=Asia%2FTokyo$/);
+  await unchanged();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/records\/purchase\/new$/);
+  await unchanged();
+  await expect(recordsTab).toHaveAttribute("href", october);
+  expect(dialogs).toEqual([]);
+  // The catalog was read for the shown day only, never refetched for the new one.
+  expect(catalogReads.length).toBeGreaterThan(0);
+  expect(new Set(catalogReads)).toEqual(new Set(["2026-10-31/2026-10-31"]));
+
+  // The draft is still registered: another view still asks, and dismissing keeps the page and its input.
+  await back.click();
+  await expect.poll(() => dialogs.length).toBe(1);
+  expect(dialogs[0]).toContain("入力中の内容はまだ保存されていません");
+  await expect(page).toHaveURL(/\/records\/purchase\/new$/);
+  await unchanged();
+});

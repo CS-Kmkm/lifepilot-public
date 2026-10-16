@@ -38,7 +38,8 @@ export interface TimeSummary {
   plan: { totals: Totals; days: (Totals & { date: string })[]; excluded: { cancelled: number; not_user_confirmed: number }; records: RecordRef[] };
   coverage: { connection_id: string; from_date: string; to_date: string; state: string }[];
 }
-export interface CommandResult { activity_id?: string; schedule_id?: string; refs: RecordRef[] }
+/** What any LP2 Command returns: the IDs its kind creates or changes, and the refs it leaves. */
+export interface CommandResult { activity_id?: string; schedule_id?: string; purchase_id?: string; transaction_id?: string; refs: RecordRef[] }
 
 export type Outcome<T> =
   | { kind: "ok"; data: T }
@@ -64,19 +65,23 @@ export function classify<T>(status: number, body: unknown): Outcome<T> {
   return { kind: "unknown", message: unknownMessage };
 }
 /**
- * The refusals the Activity and Schedule Commands themselves give, by status: the strict parse and
- * normalization of the payload (src/lp2/kernel.ts parse, fields.ts, time.ts, activity.ts) and, inside
- * the owner transaction after the operation key was checked, a key used for other content, a missing
- * record, stale refs, a cancelled record or an exhausted revision (kernel.ts, fields.ts, activity.ts,
- * schedule.ts). Each is decided by the identical request body and the stored facts, so the same
- * operation sent earlier cannot have been stored either. Anything else, including the route's
- * own refusals (origin, content type, size, JSON) and any proxy or infrastructure 4xx, refuses only
- * that request and says nothing about an earlier send.
+ * The refusals the LP2 Commands themselves give, by status: the strict parse and normalization of
+ * the payload (src/lp2/kernel.ts parse, fields.ts, time.ts, activity.ts; service.ts total for a
+ * purchase sum beyond a safe integer) and, inside the owner transaction after the operation key was
+ * checked, a key used for other content, a missing record, stale refs, a cancelled record or an
+ * exhausted revision (kernel.ts, fields.ts, activity.ts, schedule.ts), and for purchases a product
+ * whose name/unit/kind differ, a cancelled or refunded purchase, stock already consumed or adjusted,
+ * or a refund beyond its original (service.ts). Each is decided by the identical request body and
+ * the stored facts, so the same operation sent earlier cannot have been stored either. Anything
+ * else, including the route's own refusals (origin, content type, size, JSON) and any proxy or
+ * infrastructure 4xx, refuses only that request and says nothing about an earlier send.
  */
 const commandRefusals: Readonly<Record<number, readonly string[]>> = {
   404: ["not_found"],
-  409: ["operation_conflict", "revision_conflict", "revision_exhausted", "activity_conflict", "schedule_conflict"],
-  422: ["invalid_input", "invalid_time", "invalid_time_range", "invalid_date", "invalid_timezone", "unsupported_timezone", "inconsistent_offset", "invalid_activity_kind"],
+  409: ["operation_conflict", "revision_conflict", "revision_exhausted", "activity_conflict", "schedule_conflict",
+    "purchase_conflict", "stock_conflict", "product_conflict", "refund_exceeds_original", "refund_allocation_exceeded"],
+  422: ["invalid_input", "invalid_time", "invalid_time_range", "invalid_date", "invalid_timezone", "unsupported_timezone", "inconsistent_offset", "invalid_activity_kind",
+    "invalid_amount", "unsupported_refund", "invalid_refund_allocation"],
 };
 export const isDomainRefusal = (outcome: Outcome<unknown>) =>
   outcome.kind === "not_found" || (outcome.kind === "rejected" && (commandRefusals[outcome.status]?.includes(outcome.code) ?? false));

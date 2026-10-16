@@ -1,3 +1,4 @@
+import type { ResourceMoneyTotals, ResourceView } from "@/contracts/lp2-resources";
 import { domains, type Domain } from "@/lp2/types";
 import { isValidTimezone, localDateOf } from "./zoned";
 
@@ -74,18 +75,39 @@ export function zoneQuery(state: ViewState): string {
 export const hrefWith =(path: string, state: ViewState, extra?: Record<string, string | undefined>) => `${path}?${viewQuery(state, extra)}`;
 
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const returnablePath = new RegExp(`^(/home|/manage/time|/manage/calendar|/records/new|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern})$`);
+const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household`
+  + `|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern})$`);
 export const isUuid = (value: string) => new RegExp(`^${uuidPattern}$`).test(value);
+const monthPath = new RegExp(`^(/records|/records/purchase/new|/manage/money|/manage/inventory|/domains/food|/domains/household|/records/purchase/${uuidPattern})$`);
+/** Whether a URL of this path without from/to opens on the month up to today (the resource pages) rather than on today. */
+export const opensOnMonth = (pathname: string) => monthPath.test(pathname);
+/** One period default for resource pages, their links and their navigation identity. */
+export function resourceState(state: ViewState, params: { has(key: string): boolean }, now: Date): ViewState {
+  if (params.has("from") || params.has("to")) return state;
+  const today = todayIn(state.tz, now);
+  return { ...state, from: `${today.slice(0, 8)}01`, to: today };
+}
 /**
- * A return target is accepted only as one of the LP2 paths of this slice; its query is
- * rebuilt from validated view state, so no external origin, scheme or unknown parameter survives.
+ * The view state the page at pathname shows: readViewState, with a resource page's bare period
+ * taken from resourceState. useView, viewIdentity, safeReturn and the menu all read a page's view
+ * here, so a bare resource URL and its period written out are one view and carry one period.
+ */
+export function readPageState(pathname: string, get: (key: string) => string | null, now: Date = new Date()): { state: ViewState; notices: string[] } {
+  const read = readViewState(get, now);
+  if (!opensOnMonth(pathname)) return read;
+  return { state: resourceState(read.state, { has: key => get(key) !== null }, now), notices: read.notices };
+}
+/**
+ * A return target is accepted only as one of the implemented LP2 paths (detail paths with a strict
+ * UUID); its query is rebuilt from validated view state, so no external origin, scheme or unknown
+ * parameter survives.
  */
 export function safeReturn(raw: string | null | undefined, now: Date = new Date()): string | null {
   if (typeof raw !== "string" || raw.length > 1000 || !raw.startsWith("/") || raw.startsWith("//") || /[\\\s]/.test(raw)) return null;
   let url: URL;
   try { url = new URL(raw, "http://lp2.invalid"); } catch { return null; }
   if (url.origin !== "http://lp2.invalid" || !returnablePath.test(url.pathname)) return null;
-  const { state } = readViewState(key => url.searchParams.get(key), now);
+  const { state } = readPageState(url.pathname, key => url.searchParams.get(key), now);
   const mode = url.pathname === "/records/new" && url.searchParams.get("mode") === "plan" ? "plan" : undefined;
   return hrefWith(url.pathname, state, { mode });
 }
@@ -97,9 +119,68 @@ export function safeReturn(raw: string | null | undefined, now: Date = new Date(
  */
 export function viewIdentity(url: URL, now: Date = new Date()): string {
   const get = (key: string) => url.searchParams.get(key);
-  const { state } = readViewState(get, now);
+  const { state } = readPageState(url.pathname, get, now);
   const mode = url.pathname === "/records/new" && get("mode") === "plan" ? "plan" : undefined;
   return hrefWith(url.pathname, state, { mode, return: safeReturn(get("return"), now) ?? undefined });
+}
+
+/**
+ * The moment whose date fills the defaults of a shown page (a bare URL opens on "today"), with the
+ * identity it gave that page. One page keeps one moment: a link, history entry or form compares and
+ * renders under it, so passing midnight never turns the same open form into "another" one.
+ */
+export interface ShownClock { readonly now: Date; readonly identity: string }
+/**
+ * The clock a URL is shown under: the shown page's clock when the URL is the same view under it,
+ * else the clock already taken for that URL while it was being rendered, else a fresh one. Pure.
+ */
+export function clockFor(shown: ShownClock | null, candidate: ShownClock | null, url: URL, fresh: () => Date): ShownClock {
+  for (const clock of [shown, candidate]) if (clock && viewIdentity(url, clock.now) === clock.identity) return clock;
+  const now = fresh();
+  return { now, identity: viewIdentity(url, now) };
+}
+
+const destinations: [RegExp, string][] = [
+  [/^\/home$/, "ホーム"], [/^\/records$/, "記録"], [/^\/records\/new$/, "記録の入力"], [/^\/records\/purchase\/new$/, "購入の記録"],
+  [/^\/records\/purchase\//, "購入の詳細"], [/^\/records\/activity\//, "活動の詳細"], [/^\/records\/schedule\//, "予定の詳細"],
+  [/^\/manage\/calendar$/, "予定"], [/^\/manage\/time$/, "時間"], [/^\/manage\/money$/, "お金"], [/^\/manage\/inventory$/, "在庫"],
+  [/^\/domains\/food$/, "食材"], [/^\/domains\/household$/, "日用品"],
+];
+/** Short name of an LP2 page, for "moving to …" and the top bar. */
+export const destinationLabel = (pathname: string) => destinations.find(([pattern]) => pattern.test(pathname))?.[1] ?? "次の画面";
+
+const yen = new Intl.NumberFormat("ja-JP");
+/** A safe-integer JPY amount as the API gives it; a negative net (refunds) keeps its sign. */
+export const formatYen = (amount: number) => `${amount < 0 ? "−" : ""}${yen.format(Math.abs(amount))}円`;
+/** An exact decimal quantity string without rounding; only trailing fractional zeros are dropped. */
+export function formatQuantity(text: string): string {
+  return /^-?\d+\.\d+$/.test(text) ? text.replace(/\.?0+$/, "") : text;
+}
+
+type Unresolved = ResourceMoneyTotals["unresolved"];
+/** Whether money without a Domain exists: a net zero can still hold offsetting unclassified and unallocated amounts. */
+export const hasUnresolved = (unresolved: Unresolved) => unresolved.total !== 0 || unresolved.unclassified_assigned !== 0 || unresolved.amount_unallocated !== 0;
+/** The unresolved net, with its two parts whenever both are present (they may offset each other). */
+export const unresolvedText = (unresolved: Unresolved) => unresolved.unclassified_assigned !== 0 && unresolved.amount_unallocated !== 0
+  ? `${formatYen(unresolved.total)}（未分類の明細${formatYen(unresolved.unclassified_assigned)}・明細に配分していない金額${formatYen(unresolved.amount_unallocated)}）`
+  : formatYen(unresolved.total);
+export interface ResourceCheck { key: string; text: string; target: "money" | "inventory" }
+/**
+ * Unknown or unclassified values one resources read reports, each with the page to check it on.
+ * Money totals and the undated purchase count cover the whole read (with a Domain filter, its
+ * Domains; amounts without a Domain stay visible either way). Stock quantities are known only for
+ * the inventory rows read, so stock beyond them is named as not checked here, never as clear.
+ */
+export function resourceChecks(view: ResourceView): ResourceCheck[] {
+  const checks: ResourceCheck[] = [];
+  const dated = view.money.dated.totals.unresolved, undated = view.money.undated.totals.unresolved;
+  if (view.undated_purchases.total > 0) checks.push({ key: "undated", text: `購入日が分からない購入 ${view.undated_purchases.total}件（期間の金額には含めていません）`, target: "money" });
+  if (hasUnresolved(dated)) checks.push({ key: "unresolved", text: `領域が決まっていない支出 ${unresolvedText(dated)}`, target: "money" });
+  if (hasUnresolved(undated)) checks.push({ key: "unresolved-undated", text: `購入日が分からない購入のうち、領域が決まっていない金額 ${unresolvedText(undated)}`, target: "money" });
+  const read = view.inventory.items, unknownStock = read.filter(item => item.unknown_quantity_count > 0).length;
+  if (unknownStock > 0) checks.push({ key: "stock", text: `数量が分からない購入を含む在庫（読み込んだ${read.length}品目のうち${unknownStock}品目）`, target: "inventory" });
+  if (view.inventory.total > read.length) checks.push({ key: "stock-unchecked", text: `在庫${view.inventory.total}品目のうち${view.inventory.total - read.length}品目は、ここでは数量不明かを確かめていません`, target: "inventory" });
+  return checks;
 }
 
 /** Detail URL carrying the current view and where its back link leads. */

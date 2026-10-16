@@ -1,15 +1,25 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { commandBody, getJson, newOperationKey, sendCommandBody, settles, type CommandResult, type Outcome } from "./api";
-import { readViewState } from "./model";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { commandBody, getJson, newOperationKey, sendCommandBody, settles, type CommandResult, type Outcome, type TimelineView } from "./api";
+import { readPageState } from "./model";
+import { mergeTimelinePages } from "./pages";
 import { useShell, useUnsaved } from "./Shell";
 
-/** Validated view state of the current URL; reload and history navigation re-read it. */
+/**
+ * Validated view state of the current URL (readPageState: a bare resource page shows its month up
+ * to today); reload and history navigation re-read it. now is the
+ * moment the shown page takes "today" from (see ShownClock): pass it to safeReturn, viewIdentity
+ * and todayIn so a page open across midnight stays one page with one date.
+ */
 export function useView() {
   const params = useSearchParams();
-  return useMemo(() => ({ ...readViewState(key => params.get(key)), params }), [params]);
+  const pathname = usePathname();
+  const { shownAt } = useShell();
+  const query = params.toString();
+  const now = shownAt(query ? `${pathname}?${query}` : pathname);
+  return useMemo(() => ({ ...readPageState(pathname, key => params.get(key), now), params, now }), [pathname, params, now]);
 }
 
 /**
@@ -23,7 +33,7 @@ export function useLoad<T>(url: string | null) {
   const { expire, authVersion } = useShell();
   const [nonce, setNonce] = useState(0);
   const [entry, setEntry] = useState<{ key: string; outcome: Outcome<T> } | null>(null);
-  const [kept, setKept] = useState<{ url: string; outcome: Outcome<T> & { kind: "ok" } } | null>(null);
+  const [kept, setKept] = useState<{ url: string; key: string; outcome: Outcome<T> & { kind: "ok" } } | null>(null);
   const key = `${url}#${nonce}#${authVersion}`;
   useEffect(() => {
     if (url === null) return;
@@ -32,7 +42,7 @@ export function useLoad<T>(url: string | null) {
       if (!live) return;
       if (outcome.kind === "unauthenticated") expire();
       setEntry({ key, outcome });
-      if (outcome.kind === "ok") setKept({ url, outcome });
+      if (outcome.kind === "ok") setKept({ url, key, outcome });
     });
     return () => { live = false; };
   }, [url, key, expire]);
@@ -41,7 +51,42 @@ export function useLoad<T>(url: string | null) {
   const last = kept && kept.url === url ? kept.outcome : null;
   const current = outcome?.kind === "ok" ? outcome : last ?? outcome;
   const problem = outcome && outcome.kind !== "ok" && last ? outcome : null;
-  return { outcome, current, problem, reload };
+  // Consumers with local pagination remount only when a fresh successful first page replaces it.
+  const dataKey = outcome?.kind === "ok" ? key : kept?.url === url ? kept.key : null;
+  return { outcome, current, problem, reload, dataKey };
+}
+
+/** A timeline continuation belongs to one first-page read, shown view and login. */
+export function useTimelinePages(first: TimelineView, url: string) {
+  const { expire, authVersion, leaves, onLeave } = useShell();
+  const [items, setItems] = useState(first.items);
+  const [cursor, setCursor] = useState(first.has_more ? first.next_cursor : null);
+  const [pending, setPending] = useState<{ token: object; session: number; leave: number } | null>(null);
+  const [error, setError] = useState("");
+  const alive = useRef(false);
+  const request = useRef<object | null>(null);
+  const session = useRef(authVersion);
+  useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; request.current = null; }; }, []);
+  useLayoutEffect(() => { session.current = authVersion; request.current = null; }, [authVersion]);
+  useEffect(() => onLeave(() => { request.current = null; setPending(null); }), [onLeave]);
+  const busy = pending !== null && pending.session === authVersion && pending.leave === leaves();
+  const more = async () => {
+    if (!cursor || busy || request.current) return;
+    const sentUnder = authVersion, since = leaves(), token = {};
+    request.current = token;
+    setPending({ token, session: sentUnder, leave: since }); setError("");
+    const outcome = await getJson<TimelineView>(`${url}&cursor=${encodeURIComponent(cursor)}`);
+    if (!alive.current || request.current !== token || session.current !== sentUnder || leaves() !== since) return;
+    request.current = null; setPending(null);
+    if (outcome.kind === "ok") {
+      setItems(current => mergeTimelinePages(current, outcome.data.items));
+      setCursor(outcome.data.has_more ? outcome.data.next_cursor : null);
+      return;
+    }
+    if (outcome.kind === "unauthenticated") expire();
+    setError(outcome.kind === "rejected" ? outcome.message : "続きを読み込めませんでした。もう一度お試しください。");
+  };
+  return { items, cursor, busy, error, more };
 }
 
 export type Phase =
@@ -83,7 +128,9 @@ const leftMessage = "この画面を離れる操作を受け付けたため、�
  * Command as it would; nothing is aborted. At the accepted leave itself, a send or lookup still
  * waiting for its answer makes its attempt pending with an unknown outcome (not checking), so a
  * page that stays (a logout that failed) offers the same-key retry and lookup; those begin under
- * the new count and settle the attempt as usual.
+ * the new count and settle the attempt as usual. While an accepted link or Back/Forward move is
+ * still loading, the shell keeps the old page inert, so that retry cannot be pressed and push this
+ * action's own result page over the chosen destination; it is offered only if the person stays.
  */
 export function useCommand() {
   const { expire, authVersion, leaves, onLeave } = useShell();
@@ -92,6 +139,8 @@ export function useCommand() {
   const last = useRef<Attempt | null>(null);
   /** An attempt whose outcome is unknown. Cleared only by a settling answer for its key. */
   const pending = useRef<Attempt | null>(null);
+  /** A successful action is terminal until its owner explicitly starts another action with reset. */
+  const completed = useRef(false);
   /** Whether the action that owns this hook is still shown. Checked after every await. */
   const alive = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -114,6 +163,7 @@ export function useCommand() {
   const locked = phase.kind === "unknown" || phase.kind === "sending";
   useUnsaved(locked, "sent");
   const succeed = useCallback((attempt: Attempt, result: CommandResult) => {
+    completed.current = true;
     pending.current = null; last.current = null;
     setPhase({ kind: "done", result });
     attempt.onDone?.(result);
@@ -141,7 +191,7 @@ export function useCommand() {
   /** build receives the operation key; the same content after a refusal or expiry reuses the previous key. */
   const send = useCallback((kind: string, build: (key: string) => object, onDone?: (result: CommandResult) => void) => {
     // A pending attempt is never replaced, by other content or by a new key.
-    if (pending.current) return Promise.resolve(null);
+    if (pending.current || waiting.current || completed.current) return Promise.resolve(null);
     const content = JSON.stringify({ kind, payload: build("") });
     const previous = last.current;
     const key = previous && previous.content === content ? previous.key : newOperationKey();
@@ -175,6 +225,7 @@ export function useCommand() {
   /** Clears a finished or refused attempt. A pending attempt stays until it is settled. */
   const reset = useCallback(() => {
     if (pending.current) return;
+    completed.current = false;
     last.current = null;
     setPhase({ kind: "idle" });
   }, []);

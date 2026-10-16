@@ -1,0 +1,67 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// Real canonical Commands and reads against the configured synthetic LP2 server; no mocked DTOs.
+// A dedicated run date and wardrobe filter isolate this density case from other browser stories.
+const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
+const tag = Math.random().toString(36).slice(2, 9);
+const start = Date.UTC(2100, 0, 1) + Math.floor(Math.random() * 30_000) * 86_400_000;
+const from = new Date(start).toISOString().slice(0, 10);
+const to = new Date(start + 86_400_000).toISOString().slice(0, 10);
+const params = new URLSearchParams({ from, to, tz: "Asia/Tokyo", domains: "wardrobe" }).toString();
+const origin = () => new URL(test.info().project.use.baseURL!).origin;
+
+async function command(page: Page, kind: string, payload: Record<string, unknown>) {
+  const response = await page.request.post("/api/lp2/commands", {
+    data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } },
+    headers: { origin: origin() },
+  });
+  expect(response.status(), kind).toBe(200);
+  return response.json();
+}
+
+test("Home does not claim there are no plans when its first 100 mixed records omit a later real plan", async ({ page }) => {
+  test.setTimeout(180_000);
+  const login = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
+  expect(login.status(), "synthetic shared-session login").toBe(200);
+  // Fixed-date actuals sort at the start of from; the plan is on the following date.
+  // Sequential writes exercise the real owner transaction without overwhelming its lock queue.
+  for (let index = 0; index < 101; index++) await command(page, "activity.create", {
+    title: `密集日の衣服記録 ${tag} ${index}`, domains: ["wardrobe"], time: { kind: "unknown", local_date: from },
+  });
+  const title = `次の日の衣服予定 ${tag}`;
+  const created = await command(page, "schedule.create", {
+    title, domains: ["wardrobe"], time: { kind: "date", local_date: to, estimated_minutes: 10 },
+  });
+  const response = await page.request.get(`/api/lp2/timeline?${params}&limit=100`);
+  expect(response.status()).toBe(200);
+  const first = await response.json();
+  expect(first.items).toHaveLength(100);
+  expect(first.has_more).toBe(true);
+  expect(first.items.every((item: { type: string }) => item.type === "activity")).toBe(true);
+  expect(first.items.some((item: { id: string }) => item.id === created.schedule_id)).toBe(false);
+
+  await page.goto(`/home?${params}`);
+  const partial = page.getByTestId("home-plans-partial");
+  await expect(partial).toContainText("最初の100件に予定は見つかりませんでした。続きの記録があります。");
+  await expect(page.locator(".lp2-hero-plans")).not.toContainText("この期間の予定はありません。");
+  const continuation = partial.getByRole("link", { name: "予定の一覧で続きを見る" });
+  await expect(continuation).toHaveAttribute("href", `/manage/calendar?${params}`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(continuation).toBeVisible();
+  const size = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, width: document.documentElement.clientWidth }));
+  expect(size.scroll, "dense Home horizontal overflow").toBeLessThanOrEqual(size.width);
+  await page.screenshot({ path: test.info().outputPath("home-dense-partial-390-viewport.png") });
+  await page.screenshot({ path: test.info().outputPath("home-dense-partial-390.png"), fullPage: true });
+  await continuation.click();
+  await expect(page).toHaveURL(/\/manage\/calendar\?/);
+  await expect(page.getByRole("heading", { name: "予定と記録", exact: true, level: 1 })).toBeVisible();
+  // Calendar pages hold 50 rows, so two continuations expose the schedule omitted by Home.
+  for (let index = 0; index < 2; index++) {
+    const more = page.getByRole("button", { name: "さらに表示", exact: true });
+    await expect(more).toBeEnabled();
+    await more.click();
+  }
+  const plan = page.getByRole("link", { name: title, exact: true });
+  await expect(plan).toBeVisible();
+  await expect(plan).toHaveAttribute("href", new RegExp(`/records/schedule/${created.schedule_id}\\?`));
+});

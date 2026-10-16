@@ -1,7 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { classify, commandBody, commandOutcome, getJson, isDomainRefusal, sendCommand, settles, type Outcome, type TimelineItem } from "../../src/features/lp2/api";
 import { activityCorrectPayload, activityCreatePayload, buildContent, buildTime, describeTime, diffRows, draftFromTime, emptyTimeDraft, parseMinutes, recordFromPlanPayload, scheduleCreatePayload, type Content, type TimeDraft } from "../../src/features/lp2/drafts";
-import { certaintyLabel, coverageLines, detailHref, exclusionNotes, formatMinutes, inclusionOf, inclusionText, readViewState, safeReturn, unconfirmedBadge, viewIdentity, viewQuery } from "../../src/features/lp2/model";
+import { certaintyLabel, clockFor, coverageLines, destinationLabel, detailHref, exclusionNotes, formatMinutes, formatQuantity, formatYen, hasUnresolved, inclusionOf, inclusionText, readPageState, readViewState, resourceChecks, safeReturn, unconfirmedBadge, viewIdentity, viewQuery, type ShownClock } from "../../src/features/lp2/model";
+import type { ResourceInventory, ResourceMoneyTotals, ResourceView } from "../../src/contracts/lp2-resources";
+import { Lp2Service } from "../../src/lp2/service";
+import { EmbeddedLp2Store } from "../../src/lp2/store";
 import { mergeTimelinePages } from "../../src/features/lp2/pages";
 import { resolveLocalTime } from "../../src/features/lp2/zoned";
 // Server rules, used only to check that what the client builds is exactly what the server accepts.
@@ -213,13 +218,19 @@ describe("URL view state and return targets", () => {
     expect(viewQuery(state)).toBe("from=2026-10-13&to=2026-10-14&tz=UTC&domains=exercise%2Clearning&status=all");
     expect(viewQuery({ ...state, status: "active", domains: [] }, { mode: "plan", return: undefined })).toBe("from=2026-10-13&to=2026-10-14&tz=UTC&mode=plan");
   });
-  it("accepts only LP2 paths of this slice as return targets and rebuilds their query", () => {
+  it("accepts only implemented LP2 paths as return targets and rebuilds their query", () => {
     expect(safeReturn("/manage/calendar?from=2026-10-14&to=2026-10-14&tz=Asia%2FTokyo&domains=exercise", now)).toBe("/manage/calendar?from=2026-10-14&to=2026-10-14&tz=Asia%2FTokyo&domains=exercise");
     expect(safeReturn("/home?tz=UTC&from=2026-10-14&evil=1#frag", now)).toBe("/home?from=2026-10-14&to=2026-10-14&tz=UTC");
     expect(safeReturn("/records/new?mode=plan&tz=UTC&from=2026-10-14", now)).toBe("/records/new?from=2026-10-14&to=2026-10-14&tz=UTC&mode=plan");
     expect(safeReturn(`/records/schedule/${id}?from=2026-10-14`, now)).toBe(`/records/schedule/${id}?from=2026-10-14&to=2026-10-14&tz=Asia%2FTokyo`);
+    // Records, purchases, money, inventory and the food/household workspaces: the same validated rebuild, no mode outside /records/new.
+    const tail = "?from=2026-10-14&to=2026-10-14&tz=UTC&domains=food";
+    for (const path of ["/records", "/records/purchase/new", `/records/purchase/${id}`, `/records/purchase/${id.toUpperCase()}`, "/manage/money", "/manage/inventory", "/domains/food", "/domains/household"]) {
+      expect(safeReturn(`${path}?domains=food&tz=UTC&from=2026-10-14&mode=plan&x=1`, now), path).toBe(`${path}${tail}`);
+    }
     for (const raw of [null, "", "home", "https://evil.example/home", "//evil.example/home", "/\\evil.example/home", "javascript:alert(1)", "/home\n", " /home", "/api/lp2/commands",
-      "/records/activity/not-a-uuid", "/records/purchase/" + id, "/legacy", "/home/../api/state", "/%2F%2Fevil.example", "/" + "a".repeat(1001)]) {
+      "/records/activity/not-a-uuid", "/records/purchase/not-a-uuid", `/records/purchase/${id}x`, `/records/purchase/${id}/edit`, "/records/purchase", "/records/",
+      "/domains/sleep", "/domains", "/manage/money/x", "/manage/inventory/", "/legacy", "/home/../api/state", "/%2F%2Fevil.example", "/" + "a".repeat(1001)]) {
       expect(safeReturn(raw, now), String(raw)).toBeNull();
     }
   });
@@ -257,6 +268,114 @@ describe("URL view state and return targets", () => {
       `${base}&return=${back}`, `${base}&domains=work`, "/manage/time?from=2026-10-14&to=2026-10-14&tz=UTC"]) {
       expect(identity(other), other).not.toBe(identity(base));
     }
+  });
+  it("keeps one shown-date clock for a page open across midnight: its spelled-out URL, bare URL and return target compare under it", () => {
+    const url = (href: string) => new URL(href, "http://lp2.invalid");
+    const before = new Date("2026-10-14T14:58:00Z"), after = new Date("2026-10-14T15:02:00Z"); // 23:58 and 00:02 in Tokyo
+    const fresh = vi.fn(() => after);
+    // The bare form was shown before midnight: it is the 2026-10-14 form.
+    const shown: ShownClock = { now: before, identity: viewIdentity(url("/records/new"), before) };
+    expect(shown.identity).toBe("/records/new?from=2026-10-14&to=2026-10-14&tz=Asia%2FTokyo");
+    // After midnight a fresh clock would call the bare URL another form: the defect the shown clock removes.
+    expect(viewIdentity(url("/records/new"), after)).not.toBe(shown.identity);
+    const homeBack = encodeURIComponent("/home?tz=Asia%2FTokyo");
+    for (const same of ["/records/new", "/records/new?from=2026-10-14&to=2026-10-14&tz=Asia%2FTokyo", "/records/new?tz=Asia%2FTokyo&to=2026-10-14&from=2026-10-14&mode=activity"]) {
+      expect(clockFor(shown, null, url(same), fresh), same).toBe(shown);
+    }
+    expect(fresh).not.toHaveBeenCalled();
+    // The bare return target is rebuilt under the same clock, so a form carrying it keeps its identity too.
+    const withBack = clockFor(null, null, url(`/records/new?return=${homeBack}`), () => before);
+    expect(clockFor(withBack, null, url(`/records/new?from=2026-10-14&to=2026-10-14&tz=Asia%2FTokyo&return=${encodeURIComponent("/home?from=2026-10-14&to=2026-10-14&tz=Asia%2FTokyo")}`), fresh)).toBe(withBack);
+    // Another view gets a fresh clock once; while it renders, the same candidate is reused rather than re-taken.
+    const next = clockFor(shown, null, url("/records/new?from=2026-10-15&to=2026-10-15&tz=Asia%2FTokyo"), fresh);
+    expect(next).not.toBe(shown);
+    expect(next).toEqual({ now: after, identity: "/records/new?from=2026-10-15&to=2026-10-15&tz=Asia%2FTokyo" });
+    expect(clockFor(shown, next, url("/records/new?to=2026-10-15&from=2026-10-15"), () => new Date(0))).toBe(next);
+    expect(fresh).toHaveBeenCalledTimes(1);
+    // A first page has no shown clock: it takes a fresh one.
+    expect(clockFor(null, null, url("/home"), () => before)).toEqual({ now: before, identity: "/home?from=2026-10-14&to=2026-10-14&tz=Asia%2FTokyo" });
+  });
+  it("reads a bare resource page as its month up to today, so that period written out is the same view; other pages and explicit dates keep their meaning", () => {
+    const url = (href: string) => new URL(href, "http://lp2.invalid");
+    const before = new Date("2026-10-31T14:59:30Z"), after = new Date("2026-10-31T15:00:30Z"); // 23:59:30 on 31 October and 00:00:30 on 1 November in Tokyo
+    const october = "from=2026-10-01&to=2026-10-31&tz=Asia%2FTokyo";
+    for (const path of ["/records", "/records/purchase/new", `/records/purchase/${id}`, "/manage/money", "/manage/inventory", "/domains/food", "/domains/household"]) {
+      expect(readPageState(path, params(""), now), path).toEqual({ state: { from: "2026-10-01", to: "2026-10-15", tz: "Asia/Tokyo", domains: [], status: "active" }, notices: [] });
+      expect(readPageState(path, params("tz=America/New_York"), now).state, path).toMatchObject({ from: "2026-10-01", to: "2026-10-14" });
+      // Bare, zone written out and month written out are one view; the shown day alone is another.
+      for (const same of [`${path}?tz=Asia%2FTokyo`, `${path}?${october}`]) expect(viewIdentity(url(same), before), same).toBe(viewIdentity(url(path), before));
+      expect(viewIdentity(url(`${path}?from=2026-10-31&to=2026-10-31&tz=Asia%2FTokyo`), before), path).not.toBe(viewIdentity(url(path), before));
+      expect(safeReturn(path, before), path).toBe(`${path}?${october}`);
+      // Explicit dates keep the core semantics: one written date is that day, an invalid period falls back to today with a notice.
+      expect(readPageState(path, params("from=2026-10-10"), now).state, path).toMatchObject({ from: "2026-10-10", to: "2026-10-10" });
+      expect(readPageState(path, params("from=2026-10-20&to=2026-10-10"), now), path).toMatchObject({ state: { from: "2026-10-15", to: "2026-10-15" }, notices: [expect.any(String)] });
+    }
+    // Across month-end the shown page keeps its October; a fresh clock would make the bare URL another view.
+    const shown: ShownClock = { now: before, identity: viewIdentity(url("/records/purchase/new"), before) };
+    expect(shown.identity).toBe(`/records/purchase/new?${october}`);
+    expect(clockFor(shown, null, url(`/records/purchase/new?${october}`), () => after)).toBe(shown);
+    expect(viewIdentity(url("/records/purchase/new"), after)).toBe("/records/purchase/new?from=2026-11-01&to=2026-11-01&tz=Asia%2FTokyo");
+    // Home, the time views, the Activity form, plan details and anything not a resource path keep today.
+    for (const path of ["/home", "/records/new", "/manage/time", "/manage/calendar", `/records/schedule/${id}`, `/records/activity/${id}`, "/records/purchase/not-a-uuid"]) {
+      expect(readPageState(path, params(""), now), path).toEqual(readViewState(params(""), now));
+    }
+  });
+});
+
+describe("Home checks of the resources read", () => {
+  const list = <T,>(items: T[], total = items.length) => ({ items, total, has_more: total > items.length });
+  const totals = (unresolved: ResourceMoneyTotals["unresolved"] = { total: 0, unclassified_assigned: 0, amount_unallocated: 0 }): ResourceMoneyTotals =>
+    ({ all_domains_total: 0, total: 0, named: { total: 0, single_domain: 0, multi_domain_unallocated: 0, by_domain: {} }, unresolved, unknown_account_amount: 0 });
+  const stock = (n: number, unknown = 0): ResourceInventory => ({ product_id: `p${n}`, name: `品${n}`, unit: "個", product_kind: "material", domains: ["food"], known_quantity: unknown ? null : "1",
+    unknown_quantity_count: unknown, ref: { type: "product", id: `p${n}`, revision: 1 }, sources: list([]) });
+  const view = (patch: Partial<ResourceView> = {}): ResourceView => ({
+    period: { from: "2026-10-15", to: "2026-10-15", timezone: "Asia/Tokyo" },
+    scope: { domains: [], limit: 6, currency: "JPY", money_date_basis: "purchase_date", inventory: "current_all_time_recorded" },
+    purchases: list([]), undated_purchases: list([]),
+    money: { dated: { totals: totals(), transactions: list([]) }, undated: { totals: totals(), transactions: list([]) } },
+    inventory: list([stock(1)]), ...patch,
+  });
+  const keys = (resources: ResourceView) => resourceChecks(resources).map(check => check.key);
+  it("finds nothing only when every reported total is clear and every stock row was read", () => {
+    expect(resourceChecks(view())).toEqual([]);
+  });
+  it("reports offsetting unresolved parts whose net is zero, with both parts", () => {
+    const offsetting = { total: 0, unclassified_assigned: 300, amount_unallocated: -300 };
+    expect(hasUnresolved(offsetting)).toBe(true);
+    const checks = resourceChecks(view({ money: { dated: { totals: totals(offsetting), transactions: list([]) }, undated: { totals: totals(), transactions: list([]) } } }));
+    expect(checks.map(check => check.key)).toEqual(["unresolved"]);
+    expect(checks[0].text).toContain("未分類の明細300円");
+    expect(checks[0].text).toContain("明細に配分していない金額−300円");
+  });
+  it("keeps undated unresolved money visible when a Domain filter leaves no undated purchase", () => {
+    const filtered = view({ scope: { ...view().scope, domains: ["food"] }, undated_purchases: list([], 0),
+      money: { dated: { totals: totals(), transactions: list([]) }, undated: { totals: totals({ total: 500, unclassified_assigned: 500, amount_unallocated: 0 }), transactions: list([]) } } });
+    expect(keys(filtered)).toEqual(["unresolved-undated"]);
+    expect(resourceChecks(filtered)[0]).toMatchObject({ target: "money", text: expect.stringContaining("500円") });
+  });
+  it("never reads stock beyond the inventory rows as clear", () => {
+    const capped = view({ inventory: list([stock(1), stock(2)], 9) });
+    expect(keys(capped)).toEqual(["stock-unchecked"]);
+    expect(resourceChecks(capped)[0]).toMatchObject({ target: "inventory", text: expect.stringContaining("9品目のうち7品目") });
+    expect(keys(view({ inventory: list([stock(1), stock(2, 1)], 9) }))).toEqual(["stock", "stock-unchecked"]);
+  });
+});
+
+describe("display helpers", () => {
+  it("formats exact amounts and decimal quantities without rounding, and names every implemented destination", () => {
+    expect(formatYen(1000)).toBe("1,000円");
+    expect(formatYen(0)).toBe("0円");
+    expect(formatYen(-200)).toBe("−200円");
+    expect(formatYen(Number.MAX_SAFE_INTEGER)).toBe("9,007,199,254,740,991円");
+    for (const [raw, shown] of [["2.000000", "2"], ["2.500000", "2.5"], ["0.000001", "0.000001"], ["0.000000", "0"], ["10", "10"], ["100.000000", "100"], ["1.234567", "1.234567"]]) {
+      expect(formatQuantity(raw), raw).toBe(shown);
+    }
+    // Anything not a plain decimal is shown as given, never parsed into a number.
+    expect(formatQuantity("1e3")).toBe("1e3");
+    const labels = ["/home", "/records", "/records/new", "/records/purchase/new", `/records/purchase/${id}`, `/records/activity/${id}`, `/records/schedule/${id}`,
+      "/manage/calendar", "/manage/time", "/manage/money", "/manage/inventory", "/domains/food", "/domains/household"].map(destinationLabel);
+    expect(labels).toEqual(["ホーム", "記録", "記録の入力", "購入の記録", "購入の詳細", "活動の詳細", "予定の詳細", "予定", "時間", "お金", "在庫", "食材", "日用品"]);
+    expect(destinationLabel("/somewhere")).toBe("次の画面");
   });
 });
 
@@ -404,6 +523,23 @@ describe("response classification", () => {
       expect(commandOutcome(outcome).kind, JSON.stringify(outcome)).toBe("unknown");
     }
   });
+  it("lets every refusal the purchase service throws settle a key, read from its source; the read-only summary's refusal is not a Command's", () => {
+    const source = readFileSync(new URL("../../src/lp2/service.ts", import.meta.url), "utf8");
+    const thrown = [...source.matchAll(/(fail|new DomainError)\("([a-z_]+)",\s*"[^"]*"(?:,\s*(\d{3}))?\)/g)]
+      .map(([, how, code, status]) => ({ code, status: Number(status ?? (how === "fail" ? 409 : 422)) }));
+    expect(thrown.map(entry => entry.code)).toEqual(expect.arrayContaining(["invalid_amount", "not_found", "product_conflict", "purchase_conflict", "stock_conflict",
+      "unsupported_refund", "refund_exceeds_original", "invalid_refund_allocation", "refund_allocation_exceeded", "summary_overflow"]));
+    for (const { code, status } of thrown) {
+      const outcome = classify(status, { code, message: "" });
+      expect(isDomainRefusal(outcome), `${status} ${code}`).toBe(code !== "summary_overflow");
+    }
+    // The same codes under another status, and the summary's own refusal, say nothing about an earlier send.
+    for (const outcome of [classify(422, { code: "purchase_conflict", message: "" }), classify(422, { code: "stock_conflict", message: "" }), classify(409, { code: "invalid_amount", message: "" }),
+      classify(409, { code: "unsupported_refund", message: "" }), classify(422, { code: "summary_overflow", message: "" }), classify(503, { code: "LP2_SETUP_REQUIRED", message: "" })]) {
+      expect(settles(outcome), JSON.stringify(outcome)).toBe(false);
+      expect(commandOutcome(outcome).kind).toBe("unknown");
+    }
+  });
   it("treats a failed network request as an unknown outcome, not a refusal", async () => {
     vi.stubGlobal("fetch", async () => { throw new TypeError("network down"); });
     expect((await sendCommand("activity.create", {})).kind).toBe("unknown");
@@ -446,4 +582,62 @@ describe("response classification", () => {
     expect(settles({ kind: "unauthenticated" })).toBe(false);
     expect(settles({ kind: "unknown", message: "" })).toBe(false);
   });
+});
+
+describe("purchase Command refusals from the real service (embedded database)", () => {
+  let store: EmbeddedLp2Store;
+  let service: Lp2Service;
+  beforeAll(async () => { store = new EmbeddedLp2Store(); await store.initialize(); service = new Lp2Service(store); }, 60_000);
+  afterAll(async () => { await store?.close(); });
+  const purchase = (operationKey = randomUUID()) => ({ operation_key: operationKey, title: "混在した購入", purchased_on: "2026-10-14", lines: [
+    { name: "米", unit: "袋", product_kind: "material" as const, quantity: 1, amount: 800, domains: ["food" as const] },
+    { name: "洗剤", unit: "本", product_kind: "prepared" as const, quantity: 1, amount: 200, domains: ["household" as const] },
+  ] });
+  /** What the Command route answers for a refusal the purchase rules really throw. */
+  const refused = async (work: () => Promise<unknown>) => {
+    try { await work(); } catch (error) { if (error instanceof DomainError) return classify(error.status, { code: error.code, message: error.message }); throw error; }
+    throw new Error("expected a refusal");
+  };
+  it("classifies each real refusal of purchase create/cancel/refund as settling, with the code the allow-list names", async () => {
+    const owner = randomUUID();
+    const request = purchase();
+    const created = await service.createPurchase(owner, request);
+    const facts = await service.getPurchase(owner, created.purchase_id);
+    const rice = facts.lines.find(line => line.amount === 800)!;
+    const riceAllocation = facts.allocations.find(allocation => allocation.purchase_line_id === rice.id)!;
+    // A purchase whose recorded stock was later consumed outside it.
+    const consumed = await service.createPurchase(owner, purchase());
+    const consumedLine = (await service.getPurchase(owner, consumed.purchase_id)).lines[0];
+    const movement = randomUUID();
+    await store.transact(owner, async tx => {
+      await tx.query("INSERT INTO lp2.records(owner_id,id,record_type) VALUES($1,$2,'stock_movement')", [owner, movement]);
+      await tx.query("INSERT INTO lp2.stock_movements(owner_id,id,product_id,quantity) VALUES($1,$2,$3,-1)", [owner, movement, consumedLine.product_id]);
+    });
+    // A purchase already cancelled.
+    const gone = await service.createPurchase(owner, purchase());
+    const cancelled = await service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: gone.purchase_id, expected_revisions: gone.refs });
+    const max = Number.MAX_SAFE_INTEGER;
+    const outcomes: [string, Outcome<unknown>][] = [
+      ["invalid_input", await refused(() => service.createPurchase(owner, { ...purchase(), lines: [] }))],
+      ["invalid_amount", await refused(() => service.createPurchase(owner, { ...purchase(), lines: request.lines.map(line => ({ ...line, amount: max })) }))],
+      ["operation_conflict", await refused(() => service.createPurchase(owner, { ...request, title: "別の内容" }))],
+      ["product_conflict", await refused(() => service.createPurchase(owner, { ...purchase(), lines: [{ ...request.lines[0], product_id: rice.product_id, name: "別の米" }] }))],
+      ["not_found", await refused(() => service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: randomUUID(), expected_revisions: [] }))],
+      ["revision_conflict", await refused(() => service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: created.purchase_id, expected_revisions: created.refs.slice(1) }))],
+      ["stock_conflict", await refused(() => service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: consumed.purchase_id, expected_revisions: consumed.refs }))],
+      ["purchase_conflict", await refused(() => service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: gone.purchase_id, expected_revisions: cancelled.refs.filter(ref => ref.id === gone.purchase_id) }))],
+      ["refund_exceeds_original", await refused(() => service.refund(owner, { operation_key: randomUUID(), transaction_id: created.transaction_id, amount: 1001, expected_revisions: created.refs }))],
+      ["invalid_refund_allocation", await refused(() => service.refund(owner, { operation_key: randomUUID(), transaction_id: created.transaction_id, amount: 100, allocations: [{ allocation_id: riceAllocation.id, amount: 50 }], expected_revisions: created.refs }))],
+      ["refund_allocation_exceeded", await refused(() => service.refund(owner, { operation_key: randomUUID(), transaction_id: created.transaction_id, amount: 900, allocations: [{ allocation_id: riceAllocation.id, amount: 900 }], expected_revisions: created.refs }))],
+    ];
+    for (const [code, outcome] of outcomes) {
+      expect(outcome, code).toMatchObject(code === "not_found" ? { kind: "not_found" } : { kind: "rejected", code });
+      expect(isDomainRefusal(outcome), code).toBe(true);
+      expect(settles(outcome), code).toBe(true);
+      expect(commandOutcome(outcome), code).toBe(outcome);
+    }
+    // None of the refused operations stored anything: the first purchase is unchanged and its key still replays it.
+    expect(await service.getPurchase(owner, created.purchase_id)).toEqual(facts);
+    expect(await service.createPurchase(owner, request)).toEqual(created);
+  }, 60_000);
 });
