@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { contextActionInput, contextListInput, contextRecordsInput, contextRecordsListInput, correctContextInput, createContextInput } from "../contracts/lp2-planning";
+import { contextActionInput, contextListInput, contextRecordsInput, contextRecordsListInput, contextTargetTypes, correctContextInput, createContextInput } from "../contracts/lp2-planning";
 import { assertRevisable, confirmedDomains, replaceConfirmedDomains } from "./fields";
-import { assertRevisions, canonical, fail, parse, runCommand, registerRecord, uuid } from "./kernel";
+import { assertRevisions, canonical, fail, parse, recordRef, runCommand, registerRecord, uuid } from "./kernel";
 import type { Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
 
 export interface PlanningRecord extends RecordRef { status: string; certainty: string; source_item_id: string | null }
@@ -35,6 +35,27 @@ export async function bumpPlanning(tx: SqlConnection, owner: string, row: Record
   await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, row.id]);
   return { ...planningRef(row), revision: row.revision + 1 };
 }
+/** One optional explicit typed Context link; canonical specialist Context FKs are not duplicated here. */
+export async function changeContextLinkInTransaction(tx: SqlConnection, owner: string, raw: unknown) {
+  const input = parse(z.object({ context: recordRef.safeExtend({ type: z.literal("context") }), target: recordRef, action: z.enum(["add", "remove"]) }).strict(), raw);
+  if (!contextTargetTypes.some(type => type === input.target.type)) fail("invalid_input", "関連先の型を確認してください。", 422);
+  const context = await planningRecord(tx, owner, input.context.id, "context"), target = await planningRecord(tx, owner, input.target.id, input.target.type);
+  assertRevisions([planningRef(context), planningRef(target)], [input.context, input.target]);
+  const exists = (await tx.query("SELECT 1 FROM lp2.context_record_links WHERE owner_id=$1 AND context_id=$2 AND record_id=$3", [owner, context.id, target.id])).rows.length > 0;
+  if (input.action === "add" && !exists) {
+    if (context.status !== "active" || target.status !== "active") fail("planning_conflict", "使用終了・取消済みの記録は新しく関連付けられません。");
+    await tx.query("INSERT INTO lp2.context_record_links(owner_id,context_id,record_id,record_type) VALUES($1,$2,$3,$4)", [owner, context.id, target.id, target.type]);
+  } else if (input.action === "remove" && exists) await tx.query("DELETE FROM lp2.context_record_links WHERE owner_id=$1 AND context_id=$2 AND record_id=$3", [owner, context.id, target.id]);
+  else return planningRef(context);
+  return bumpPlanning(tx, owner, context);
+}
+/** Read-only union: generic extras and canonical specialist ownership share one deduplicated projection. */
+const contextMembers = `WITH members AS (
+ SELECT record_id AS id FROM lp2.context_record_links WHERE owner_id=$1 AND context_id=$2
+ UNION SELECT id FROM lp2.work_sessions WHERE owner_id=$1 AND project_id=$2
+ UNION SELECT id FROM lp2.learning_sessions WHERE owner_id=$1 AND context_id=$2
+)`;
+const contextMemberColumns = "r.id,r.record_type AS type,r.revision,r.status,r.certainty,r.source_item_id";
 export class Lp2ContextService {
   constructor(private readonly store: Lp2Store) {}
   async createContext(owner: string, raw: unknown) {
@@ -92,8 +113,9 @@ export class Lp2ContextService {
     return this.store.read(owner, async tx => {
       const record = await planningRecord(tx, owner, id, "context");
       const context = (await tx.query<{ name: string; context_kind: "project" | "topic" | "exam" | "other"; note: string; domains: Domain[] }>(`SELECT c.name,c.context_kind,c.note,${confirmedDomains("c")} AS domains FROM lp2.contexts c WHERE c.owner_id=$1 AND c.id=$2`, [owner, id])).rows[0];
-      const records = (await tx.query<PlanningRecord>("SELECT r.id,r.record_type AS type,r.revision,r.status,r.certainty,r.source_item_id FROM lp2.context_record_links l JOIN lp2.records r ON r.owner_id=l.owner_id AND r.id=l.record_id WHERE l.owner_id=$1 AND l.context_id=$2 ORDER BY r.id LIMIT 201", [owner, id])).rows;
-      return { context: { ...record, ...context }, records: records.slice(0, 200), records_has_more: records.length > 200, records_next_cursor: records.length > 200 ? encodePlanningCursor(planningQueryFingerprint({ owner, family: "context_records", context_id: id }), records[199].id) : null, refs: [planningRef(record)] };
+      const records = (await tx.query<PlanningRecord>(`${contextMembers} SELECT ${contextMemberColumns} FROM members m JOIN lp2.records r ON r.owner_id=$1 AND r.id=m.id ORDER BY r.id LIMIT 201`, [owner, id])).rows;
+      const total = Number((await tx.query<{ count: string }>(`${contextMembers} SELECT count(*) FROM members`, [owner, id])).rows[0].count);
+      return { context: { ...record, ...context }, records: records.slice(0, 200), records_total_count: total, records_has_more: records.length > 200, records_next_cursor: records.length > 200 ? encodePlanningCursor(planningQueryFingerprint({ owner, family: "context_records", context_id: id }), records[199].id) : null, refs: [planningRef(record)] };
     });
   }
   async listContexts(owner: string, raw: unknown = {}) {
@@ -120,8 +142,8 @@ export class Lp2ContextService {
     const after = decodePlanningCursor(input.cursor, fingerprint);
     return this.store.read(owner, async tx => {
       const context = await planningRecord(tx, owner, id, "context");
-      const total = Number((await tx.query<{ count: string }>("SELECT count(*) FROM lp2.context_record_links WHERE owner_id=$1 AND context_id=$2", [owner, id])).rows[0].count);
-      const rows = (await tx.query<PlanningRecord>("SELECT r.id,r.record_type AS type,r.revision,r.status,r.certainty,r.source_item_id FROM lp2.context_record_links l JOIN lp2.records r ON r.owner_id=l.owner_id AND r.id=l.record_id WHERE l.owner_id=$1 AND l.context_id=$2 AND ($3::uuid IS NULL OR r.id>$3) ORDER BY r.id LIMIT $4", [owner, id, after, input.limit + 1])).rows;
+      const total = Number((await tx.query<{ count: string }>(`${contextMembers} SELECT count(*) FROM members`, [owner, id])).rows[0].count);
+      const rows = (await tx.query<PlanningRecord>(`${contextMembers} SELECT ${contextMemberColumns} FROM members m JOIN lp2.records r ON r.owner_id=$1 AND r.id=m.id WHERE ($3::uuid IS NULL OR r.id>$3) ORDER BY r.id LIMIT $4`, [owner, id, after, input.limit + 1])).rows;
       return { items: rows.slice(0, input.limit), total_count: total, has_more: rows.length > input.limit, next_cursor: rows.length > input.limit ? encodePlanningCursor(fingerprint, rows[input.limit - 1].id) : null, refs: [planningRef(context)] };
     });
   }

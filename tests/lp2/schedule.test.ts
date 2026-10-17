@@ -321,7 +321,7 @@ function suite(name: string, factory: () => Lp2Store) {
       await activities.cancelActivity(owner, { operation_key: randomUUID(), activity_id: asPlanned.activity_id, expected_revisions: asPlanned.refs });
       await schedules.cancelSchedule(owner, { operation_key: randomUUID(), schedule_id: plan.schedule_id, expected_revisions: plan.refs });
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(11);
+      expect(bundle.schema_version).toBe(12);
       expect(bundle.tables.schedules).toHaveLength(2); expect(bundle.tables.schedule_activity_links).toHaveLength(2);
       const target = randomUUID(); await restoreLp2(store, target, bundle, owner);
       for (const id of [plan.schedule_id, dated.schedule_id]) expect(await schedules.getSchedule(target, id)).toEqual(await schedules.getSchedule(owner, id));

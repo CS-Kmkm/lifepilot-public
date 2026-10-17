@@ -1,3 +1,4 @@
+import { workLearningRecoveryRows, workLearningRecoveryTables, validateWorkLearningRecovery } from "./work-learning-schema";
 import { exerciseRecoveryRows, exerciseRecoveryTables, validateExerciseRecovery } from "./exercise-schema";
 import { healthRecoveryRows, healthRecoveryTables, validateHealthRecovery } from "./health-schema";
 import { advancedPlanningRecoveryRows, advancedPlanningRecoveryTables, validateAdvancedPlanningRecovery } from "./advanced-planning-schema";
@@ -58,9 +59,10 @@ const rowSchemas = {
   activities: activityRow,
   schedules: scheduleRow,
   schedule_activity_links: z.strictObject({ owner_id, activity_id: id, schedule_id: id }),
-  ...planningRecoveryRows, ...advancedPlanningRecoveryRows, ...healthRecoveryRows, ...exerciseRecoveryRows,
+  ...planningRecoveryRows, ...advancedPlanningRecoveryRows, ...healthRecoveryRows, ...exerciseRecoveryRows, ...workLearningRecoveryRows,
 };
 const currentTables = {
+  work_sessions: rowSchemas.work_sessions.array(), learning_materials: rowSchemas.learning_materials.array(), material_purchase_links: rowSchemas.material_purchase_links.array(), learning_sessions: rowSchemas.learning_sessions.array(),
   records: rowSchemas.records.array(), products: rowSchemas.products.array(), purchases: rowSchemas.purchases.array(),
   purchase_lines: rowSchemas.purchase_lines.array(), stock_movements: rowSchemas.stock_movements.array(),
   accounts: rowSchemas.accounts.array(), transactions: rowSchemas.transactions.array(), allocations: rowSchemas.allocations.array(),
@@ -89,14 +91,14 @@ const currentTables = {
   task_schedule_links: rowSchemas.task_schedule_links.array(),
   context_record_links: rowSchemas.context_record_links.array(),
 };
-export const exportFormatVersion = 11;
+export const exportFormatVersion = 12;
 const currentBundleSchema = z.strictObject({ schema_version: z.literal(exportFormatVersion), source_owner: owner_id, exported_at: timestamp,
   tables: z.strictObject(currentTables) });
 // Fresh schema only: never silently drop specialist facts from an earlier bundle.
 export const recoveryBundleSchema = currentBundleSchema;
 export type Lp2Export = z.infer<typeof currentBundleSchema>;
 // Dependency ordering is fixed here, never taken from untrusted export keys.
-const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links", ...planningRecoveryTables, ...advancedPlanningRecoveryTables, ...healthRecoveryTables, ...exerciseRecoveryTables] as const;
+const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links", ...planningRecoveryTables, ...advancedPlanningRecoveryTables, ...healthRecoveryTables, ...exerciseRecoveryTables, ...workLearningRecoveryTables] as const;
 
 function validateFacts(bundle: Lp2Export) {
   const invalid = (): never => { throw new DomainError("invalid_recovery_facts", "復元データの記録・関係・状態に不整合があります。", 422); };
@@ -151,6 +153,7 @@ function validateFacts(bundle: Lp2Export) {
   validateAdvancedPlanningRecovery(bundle.tables);
   validateHealthRecovery(bundle.tables);
   validateExerciseRecovery(bundle.tables);
+  validateWorkLearningRecovery(bundle.tables);
 }
 
 export async function exportLp2(store: Lp2Store, owner: string): Promise<Lp2Export> {

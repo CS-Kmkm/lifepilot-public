@@ -8,13 +8,14 @@ export interface PlanningRecordDto extends RecordRef { status: string; certainty
 export interface ContextDto extends PlanningRecordDto { name: string; context_kind: "project" | "topic" | "exam" | "other"; note: string; domains: Domain[] }
 export interface TaskListItem extends PlanningRecordDto { title: string; note: string; state: "todo" | "completed" | "skipped"; intended_on: string | null; estimated_minutes: number | null; completed_on: string | null; skipped_on: string | null; routine_id: string | null; occurrence_on: string | null; domains: Domain[] }
 export type TaskDto = TaskListItem & { deadline: PlanningDeadline };
-export interface TaskDetailDto { task: TaskDto; dependencies: (PlanningRecordDto & { title: string; state: TaskListItem["state"]; waived: boolean; waiver_note: string | null })[]; activities: PlanningRecordDto[]; schedules: PlanningRecordDto[]; contexts: { id: string; name: string; revision: number; status: string }[]; refs: RecordRef[] }
+export interface TaskRelatedSession { session: PlanningRecordDto & { content: string }; activity: PlanningRecordDto & { title: string | null } }
+export interface TaskDetailDto { task: TaskDto; dependencies: (PlanningRecordDto & { title: string; state: TaskListItem["state"]; waived: boolean; waiver_note: string | null })[]; activities: PlanningRecordDto[]; schedules: PlanningRecordDto[]; contexts: { id: string; name: string; revision: number; status: string }[]; related_sessions: PlanningPage<TaskRelatedSession>; refs: RecordRef[] }
 export interface RoutineDto extends PlanningRecordDto { title: string; note: string; state: "running" | "paused"; rule_kind: "weekly" | "after_completion"; timezone: string; interval_days: number | null; anchor_on: string; resume_from: string; paused_on: string | null; domains: Domain[]; weekdays: number[] }
 export interface PlanningPage<T> { items: T[]; total_count: number; has_more: boolean; next_cursor: string | null }
 
 export const planningKinds = ["context", "task", "routine"] as const;
 export const contextKinds = ["project", "topic", "exam", "other"] as const;
-export const contextTargetTypes = ["activity", "schedule", "purchase", "purchase_line", "transaction", "task", "routine"] as const;
+export const contextTargetTypes = ["activity", "schedule", "purchase", "purchase_line", "transaction", "task", "routine", "goal", "procedure", "work_session", "learning_material", "learning_session"] as const;
 export const planningDate = z.string().max(10).transform(value => checkLocalDate(value));
 export const planningZone = z.string().max(64).transform(value => canonicalTimezone(value));
 export const planningNote = z.string().max(10000).refine(value => !value.includes("\0"));

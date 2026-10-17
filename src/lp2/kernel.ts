@@ -28,6 +28,17 @@ export function canonical(value: unknown): string {
 // Persisted request-hash labels, keyed by public command kind. Stored and exported
 // operations depend on these exact strings: never change one, add new kinds only.
 export const requestLabels = {
+  "learning.material.create": "learning.material.create",
+  "learning.material.correct": "learning.material.correct",
+  "learning.material.retire": "learning.material.retire",
+  "learning.record": "learning.record",
+  "learning.attach": "learning.attach",
+  "learning.correct": "learning.correct",
+  "learning.cancel": "learning.cancel",
+  "work.record": "work.record",
+  "work.attach": "work.attach",
+  "work.correct": "work.correct",
+  "work.cancel": "work.cancel",
   "purchase.create": "create_purchase", "purchase.correct": "correct_purchase", "purchase.cancel": "cancel_purchase", "transaction.refund": "refund",
   "activity.create": "activity.create", "activity.correct": "activity.correct", "activity.cancel": "activity.cancel",
   "activity.record_from_schedule": "activity.record_from_schedule", "activity.set_schedules": "activity.set_schedules",
@@ -85,6 +96,7 @@ export function runCommand<R>(store: Lp2Store, owner: string, kind: RequestLabel
       && typeof error.message === "string" && error.message.startsWith("LP2 exercise invariant:")) {
       fail("exercise_conflict", "関連する運動の記録と一致しません。運動の詳細から訂正してください。");
     }
+    if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 work learning invariant")) fail("work_learning_conflict", "関連する仕事・学習の記録と一致しません。記録の詳細から訂正してください。");
     throw error;
   });
 }

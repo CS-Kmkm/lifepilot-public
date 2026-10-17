@@ -1,3 +1,4 @@
+import { physicalSchemaVersion } from "../../src/lp2/schema";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { PGlite } from "@electric-sql/pglite";
@@ -286,6 +287,15 @@ describe("LP2 physical schema version guard", () => {
       await expect(db.exec(schemaSql)).rejects.toThrow(/version is incompatible/);
       expect((await db.query<{ version: number }>("SELECT version FROM lp2.schema_version")).rows[0].version).toBe(3);
       expect((await db.query("SELECT 1 FROM pg_tables WHERE schemaname='lp2' AND tablename IN ('schedules','schedule_activity_links')")).rows).toHaveLength(0);
+    } finally { await db.close(); }
+  });
+  it("refuses an unreleased draft with permanent session uniqueness without changing its data", async () => {
+    const db = new PGlite();
+    try {
+      await db.exec(`CREATE SCHEMA lp2; CREATE TABLE lp2.schema_version(singleton boolean PRIMARY KEY,version integer); INSERT INTO lp2.schema_version VALUES(true,${physicalSchemaVersion}); CREATE TABLE lp2.work_sessions(owner_id text, id uuid, activity_id uuid, UNIQUE(owner_id,activity_id));`);
+      await expect(db.exec(schemaSql)).rejects.toThrow(/draft permanent session uniqueness is incompatible/);
+      expect((await db.query("SELECT 1 FROM pg_tables WHERE schemaname='lp2' AND tablename='owner_scopes'")).rows).toHaveLength(0);
+      expect((await db.query("SELECT 1 FROM pg_constraint WHERE conrelid='lp2.work_sessions'::regclass AND contype='u'")).rows).toHaveLength(1);
     } finally { await db.close(); }
   });
   it("rejects the earlier float-quantity version without silently converting data", async () => {

@@ -1,3 +1,4 @@
+import { taskSessionPage, taskSessionsInput } from "./task-sessions";
 import { z } from "zod";
 import { completeTaskInput, correctRoutineInput, correctTaskInput, createRoutineInput, createTaskInput, materializeRoutineInput, pauseRoutineInput, planningDate, planningListInput, postponeTaskInput, resumeRoutineInput, routineActionInput, skipTaskInput, taskActionInput, taskActivitiesInput, taskDependenciesInput, taskSchedulesInput, type PlanningDeadline, type PlanningPage, type RoutineDto, type TaskDetailDto, type TaskListItem } from "../contracts/lp2-planning";
 import { assertRevisable, confirmedDomains, replaceConfirmedDomains } from "./fields";
@@ -209,6 +210,10 @@ export class Lp2TaskService {
       return { routine_id: row.id, task_id: id, occurrence_on: on, refs: [await bumpPlanning(tx, owner, row), { type: "task", id, revision: 1 }] };
     });
   }
+  async listTaskSessions(owner: string, raw: unknown) {
+    const input = parse(taskSessionsInput, raw);
+    return this.store.read(owner, tx => taskSessionPage(tx, owner, input));
+  }
   async getTask(owner: string, rawId: string): Promise<TaskDetailDto> {
     const id = parse(uuid, rawId);
     return this.store.read(owner, async tx => {
@@ -217,7 +222,7 @@ export class Lp2TaskService {
       const deadline: PlanningDeadline = !deadlineRow ? { kind: "none" } : deadlineRow.kind === "date" ? { kind: "date", due_on: deadlineRow.due_on! } : deadlineRow.kind === "instant" ? { kind: "instant", due_at: formatZonedMinute(Number(deadlineRow.due_minute), deadlineRow.timezone!), timezone: deadlineRow.timezone! } : { kind: "unknown" };
       const links = async (kind: "activity" | "schedule") => (await tx.query<PlanningRecord>(`SELECT r.id,r.record_type AS type,r.revision,r.status,r.certainty,r.source_item_id FROM lp2.task_${kind}_links l JOIN lp2.records r ON r.owner_id=l.owner_id AND r.id=l.${kind}_id WHERE l.owner_id=$1 AND l.task_id=$2 ORDER BY r.id`, [owner, id])).rows;
       const contexts = (await tx.query<{ id: string; name: string; revision: number; status: string }>("SELECT c.id,c.name,r.revision,r.status FROM lp2.context_record_links l JOIN lp2.contexts c ON c.owner_id=l.owner_id AND c.id=l.context_id JOIN lp2.records r ON r.owner_id=c.owner_id AND r.id=c.id WHERE l.owner_id=$1 AND l.record_id=$2 ORDER BY c.id", [owner, id])).rows;
-      return { task: { ...task, deadline }, dependencies, activities: await links("activity"), schedules: await links("schedule"), contexts, refs: await this.taskRefs(tx, owner, task) };
+      return { related_sessions: await taskSessionPage(tx, owner, parse(taskSessionsInput, { task_id: id })), task: { ...task, deadline }, dependencies, activities: await links("activity"), schedules: await links("schedule"), contexts, refs: await this.taskRefs(tx, owner, task) };
     });
   }
   async getRoutine(owner: string, rawId: string, rawAsOf: string) {

@@ -1,3 +1,5 @@
+import type { Lp2LearningService } from "./learning";
+import type { Lp2WorkService } from "./work";
 import type { Lp2ExerciseService } from "./exercise";
 import type { Lp2HealthService } from "./health";
 import type { Lp2GoalService } from "./goals";
@@ -8,10 +10,21 @@ import type { Lp2Service } from "./service";
 import type { Lp2ContextService } from "./contexts";
 import type { Lp2TaskService } from "./tasks";
 
-export interface Lp2Services { service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService }
+export interface Lp2Services { learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService }
 type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
 // Registered public command kinds. The owner always comes from the authenticated session.
 const handlers = {
+  "learning.material.create": (s, owner, payload) => s.learning.createMaterial(owner, payload),
+  "learning.material.correct": (s, owner, payload) => s.learning.correctMaterial(owner, payload),
+  "learning.material.retire": (s, owner, payload) => s.learning.retireMaterial(owner, payload),
+  "learning.record": (s, owner, payload) => s.learning.record(owner, payload),
+  "learning.attach": (s, owner, payload) => s.learning.attach(owner, payload),
+  "learning.correct": (s, owner, payload) => s.learning.correct(owner, payload),
+  "learning.cancel": (s, owner, payload) => s.learning.cancel(owner, payload),
+  "work.record": (s, owner, payload) => s.work.record(owner, payload),
+  "work.attach": (s, owner, payload) => s.work.attach(owner, payload),
+  "work.correct": (s, owner, payload) => s.work.correct(owner, payload),
+  "work.cancel": (s, owner, payload) => s.work.cancel(owner, payload),
   "purchase.create": (s, owner, payload) => s.service.createPurchase(owner, payload),
   "purchase.correct": (s, owner, payload) => s.service.correctPurchase(owner, payload),
   "purchase.cancel": (s, owner, payload) => s.service.cancelPurchase(owner, payload),

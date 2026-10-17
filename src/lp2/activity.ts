@@ -56,7 +56,7 @@ function normalizeRecordFromSchedule<T extends { changes: z.infer<typeof changes
 const iso = (minute: number) => new Date(minute * minuteMs).toISOString();
 // One projection for every Activity read, so GET and the summary apply the same confirmed-Domain rule.
 const activityColumns = `a.id,a.title,a.activity_kind,a.time_kind,extract(epoch FROM a.start_at)::float8 AS start_epoch,extract(epoch FROM a.end_at)::float8 AS end_epoch,
-  a.timezone,a.local_date::text AS local_date,a.duration_minutes,r.status,r.revision,r.certainty,r.source_item_id,${confirmedDomains("a")} AS domains`;
+  a.timezone,to_char(a.local_date,'YYYY-MM-DD') AS local_date,a.duration_minutes,r.status,r.revision,r.certainty,r.source_item_id,${confirmedDomains("a")} AS domains`;
 const minutesOf = (seconds: number | null) => seconds === null ? null : seconds / 60;
 const reference = (row: { id: string; revision: number }): RecordRef => ({ type: "activity", id: row.id, revision: row.revision });
 
@@ -193,7 +193,7 @@ export class Lp2ActivityService {
         WHERE a.owner_id=$1 AND ((a.time_kind='interval' AND a.start_at>=$2::timestamptz AND a.start_at<$3::timestamptz AND a.end_at>$4::timestamptz)
         OR (a.time_kind<>'interval' AND a.local_date BETWEEN $5::date AND $6::date)) ORDER BY a.id`,
       [owner, iso(periodStart - maximumIntervalMinutes), iso(periodEnd), iso(periodStart), from, to])).rows;
-      const coverage = (await tx.query<{ connection_id: string; from_date: string; to_date: string; state: string }>(`SELECT c.connection_id,c.from_date::text AS from_date,c.to_date::text AS to_date,c.state
+      const coverage = (await tx.query<{ connection_id: string; from_date: string; to_date: string; state: string }>(`SELECT c.connection_id,to_char(c.from_date,'YYYY-MM-DD') AS from_date,to_char(c.to_date,'YYYY-MM-DD') AS to_date,c.state
         FROM lp2.coverage c JOIN lp2.records r USING(owner_id,id) WHERE c.owner_id=$1 AND c.data_type='activity' AND r.status='active' AND c.from_date<=$3::date AND c.to_date>=$2::date ORDER BY c.from_date,c.id`, [owner, from, to])).rows;
       const activities: TimedActivity[] = rows.map(row => ({ id: row.id, revision: row.revision, status: row.status, certainty: row.certainty, activity_kind: row.activity_kind, time_kind: row.time_kind, start: minutesOf(row.start_epoch), end: minutesOf(row.end_epoch), local_date: row.local_date, duration_minutes: row.duration_minutes, domains: row.domains }));
       const summary = summarizeTime(activities, windows, timezone, query.domains ?? null);
