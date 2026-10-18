@@ -14,8 +14,11 @@ const taskColumns = `t.id,'task' AS type,t.title,t.note,t.state,to_char(t.intend
 const routineColumns = `t.id,'routine' AS type,t.title,t.note,t.state,t.rule_kind,t.timezone,t.interval_days,to_char(t.anchor_on,'YYYY-MM-DD') AS anchor_on,to_char(COALESCE(t.resume_from,t.anchor_on),'YYYY-MM-DD') AS resume_from,to_char(t.paused_on,'YYYY-MM-DD') AS paused_on,r.revision,r.status,r.certainty,r.source_item_id,${confirmedDomains("t")} AS domains,ARRAY(SELECT weekday FROM lp2.routine_weekdays w WHERE w.owner_id=t.owner_id AND w.routine_id=t.id ORDER BY weekday) AS weekdays`;
 const plusDays = (day: string, n: number) => checkLocalDate(new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10));
 const later = (...days: string[]) => days.sort().at(-1)!;
-type TaskFields = z.infer<typeof createTaskInput>;
-type RoutineFields = z.infer<typeof createRoutineInput>;
+type TaskFields = Omit<z.infer<typeof createTaskInput>, "operation_key">;
+type CompleteTaskFields = Omit<z.infer<typeof completeTaskInput>, "operation_key">;
+type RoutineFields = Omit<z.infer<typeof createRoutineInput>, "operation_key">;
+type CorrectRoutineFields = Omit<z.infer<typeof correctRoutineInput>, "operation_key">;
+type MaterializeRoutineFields = Omit<z.infer<typeof materializeRoutineInput>, "operation_key">;
 
 export class Lp2TaskService {
   constructor(private readonly store: Lp2Store) {}
@@ -60,13 +63,27 @@ export class Lp2TaskService {
     await this.deadline(tx, owner, id, input.deadline);
     await replaceConfirmedDomains(tx, owner, id, input.domains);
   }
+  private async applyCreateTask(tx: SqlConnection, owner: string, input: TaskFields) {
+    const id = await registerRecord(tx, owner, "task");
+    await this.writeTask(tx, owner, id, input, false);
+    return { task_id: id, refs: [{ type: "task" as const, id, revision: 1 }] };
+  }
+  private async applyCompleteTask(tx: SqlConnection, owner: string, input: CompleteTaskFields) {
+    const row = await this.editableTask(tx, owner, input.task_id, input.expected_revisions);
+    if (row.state !== "todo") fail("planning_conflict", "未完了のタスクだけを完了できます。");
+    if ((await this.dependencies(tx, owner, row.id)).some(dep => !dep.waived && (dep.status !== "active" || dep.state !== "completed"))) fail("prerequisite_unmet", "前提タスクの完了または明示的な免除が必要です。");
+    await tx.query("UPDATE lp2.tasks SET state='completed',completed_on=$3,skipped_on=NULL WHERE owner_id=$1 AND id=$2", [owner, row.id, input.completed_on]);
+    return { task_id: row.id, refs: await this.bumpTask(tx, owner, row) };
+  }
+  async createTaskInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown) {
+    return this.applyCreateTask(tx, owner, parse(createTaskInput.omit({ operation_key: true }), rawWithoutOperationKey));
+  }
+  async completeTaskInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown) {
+    return this.applyCompleteTask(tx, owner, parse(completeTaskInput.omit({ operation_key: true }), rawWithoutOperationKey));
+  }
   async createTask(owner: string, raw: unknown) {
     const input = parse(createTaskInput, raw);
-    return runCommand(this.store, owner, "task.create", input, async tx => {
-      const id = await registerRecord(tx, owner, "task");
-      await this.writeTask(tx, owner, id, input, false);
-      return { task_id: id, refs: [{ type: "task", id, revision: 1 }] };
-    });
+    return runCommand(this.store, owner, "task.create", input, tx => this.applyCreateTask(tx, owner, input));
   }
   async correctTask(owner: string, raw: unknown) {
     const input = parse(correctTaskInput, raw);
@@ -81,13 +98,7 @@ export class Lp2TaskService {
   }
   async completeTask(owner: string, raw: unknown) {
     const input = parse(completeTaskInput, raw);
-    return runCommand(this.store, owner, "task.complete", input, async tx => {
-      const row = await this.editableTask(tx, owner, input.task_id, input.expected_revisions);
-      if (row.state !== "todo") fail("planning_conflict", "未完了のタスクだけを完了できます。");
-      if ((await this.dependencies(tx, owner, row.id)).some(dep => !dep.waived && (dep.status !== "active" || dep.state !== "completed"))) fail("prerequisite_unmet", "前提タスクの完了または明示的な免除が必要です。");
-      await tx.query("UPDATE lp2.tasks SET state='completed',completed_on=$3,skipped_on=NULL WHERE owner_id=$1 AND id=$2", [owner, row.id, input.completed_on]);
-      return { task_id: row.id, refs: await this.bumpTask(tx, owner, row) };
-    });
+    return runCommand(this.store, owner, "task.complete", input, tx => this.applyCompleteTask(tx, owner, input));
   }
   async skipTask(owner: string, raw: unknown) {
     const input = parse(skipTaskInput, raw);
@@ -151,6 +162,10 @@ export class Lp2TaskService {
     for (const ref of refs) await tx.query(`INSERT INTO lp2.task_${kind}_links(owner_id,task_id,${kind}_id) VALUES($1,$2,$3)`, [owner, row.id, ref.id]);
     return { task_id: row.id, refs: await this.bumpTask(tx, owner, row) };
   }
+  async setTaskActivitiesInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown) {
+    const input = parse(taskActivitiesInput.omit({ operation_key: true }), rawWithoutOperationKey);
+    return this.setLinks(tx, owner, input.task_id, input.activities, input.expected_revisions, "activity");
+  }
   async setTaskActivities(owner: string, raw: unknown) { const input = parse(taskActivitiesInput, raw); return runCommand(this.store, owner, "task.set_activities", input, tx => this.setLinks(tx, owner, input.task_id, input.activities, input.expected_revisions, "activity")); }
   async setTaskSchedules(owner: string, raw: unknown) { const input = parse(taskSchedulesInput, raw); return runCommand(this.store, owner, "task.set_schedules", input, tx => this.setLinks(tx, owner, input.task_id, input.schedules, input.expected_revisions, "schedule")); }
   private async writeRoutine(tx: SqlConnection, owner: string, id: string, input: RoutineFields, existing: boolean) {
@@ -161,9 +176,25 @@ export class Lp2TaskService {
     if (rule.kind === "weekly") for (const day of rule.weekdays) await tx.query("INSERT INTO lp2.routine_weekdays(owner_id,routine_id,weekday) VALUES($1,$2,$3)", [owner, id, day]);
     await replaceConfirmedDomains(tx, owner, id, input.domains);
   }
+  private async applyCreateRoutine(tx: SqlConnection, owner: string, input: RoutineFields) {
+    const id = await registerRecord(tx, owner, "routine");
+    await this.writeRoutine(tx, owner, id, input, false);
+    return { routine_id: id, refs: [{ type: "routine" as const, id, revision: 1 }] };
+  }
+  private async applyCorrectRoutine(tx: SqlConnection, owner: string, input: CorrectRoutineFields) {
+    const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions);
+    await this.writeRoutine(tx, owner, row.id, input, true);
+    return { routine_id: row.id, refs: [await bumpPlanning(tx, owner, row)] };
+  }
+  async createRoutineInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown) {
+    return this.applyCreateRoutine(tx, owner, parse(createRoutineInput.omit({ operation_key: true }), rawWithoutOperationKey));
+  }
+  async correctRoutineInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown) {
+    return this.applyCorrectRoutine(tx, owner, parse(correctRoutineInput.omit({ operation_key: true }), rawWithoutOperationKey));
+  }
   async createRoutine(owner: string, raw: unknown) {
     const input = parse(createRoutineInput, raw);
-    return runCommand(this.store, owner, "routine.create", input, async tx => { const id = await registerRecord(tx, owner, "routine"); await this.writeRoutine(tx, owner, id, input, false); return { routine_id: id, refs: [{ type: "routine", id, revision: 1 }] }; });
+    return runCommand(this.store, owner, "routine.create", input, tx => this.applyCreateRoutine(tx, owner, input));
   }
   private async editableRoutine(tx: SqlConnection, owner: string, id: string, expected: RecordRef[]) {
     const row = await this.routine(tx, owner, id); assertRevisions([planningRef(row)], expected);
@@ -171,7 +202,7 @@ export class Lp2TaskService {
   }
   async correctRoutine(owner: string, raw: unknown) {
     const input = parse(correctRoutineInput, raw);
-    return runCommand(this.store, owner, "routine.correct", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); await this.writeRoutine(tx, owner, row.id, input, true); return { routine_id: row.id, refs: [await bumpPlanning(tx, owner, row)] }; });
+    return runCommand(this.store, owner, "routine.correct", input, tx => this.applyCorrectRoutine(tx, owner, input));
   }
   async pauseRoutine(owner: string, raw: unknown) {
     const input = parse(pauseRoutineInput, raw);
@@ -199,39 +230,47 @@ export class Lp2TaskService {
   }
   async materializeNext(owner: string, raw: unknown) {
     const input = parse(materializeRoutineInput, raw);
-    return runCommand(this.store, owner, "routine.materialize_next", input, async tx => {
-      const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions);
-      if (row.state !== "running") fail("routine_paused", "休止中は次のタスクを作りません。");
-      const pending = await this.pendingTask(tx, owner, row.id); if (pending) fail("routine_pending", "未完了の回を完了・見送り・取消するか、そのまま残してください。");
-      const on = await this.nextCandidate(tx, owner, row, input.as_of); if (!on) fail("invalid_routine", "次の候補がありません。");
-      const id = await registerRecord(tx, owner, "task");
-      await tx.query("INSERT INTO lp2.tasks(owner_id,id,title,note,state,intended_on,routine_id,occurrence_on) VALUES($1,$2,$3,$4,'todo',$5,$6,$5)", [owner, id, row.title, row.note, on, row.id]);
-      await replaceConfirmedDomains(tx, owner, id, row.domains);
-      return { routine_id: row.id, task_id: id, occurrence_on: on, refs: [await bumpPlanning(tx, owner, row), { type: "task", id, revision: 1 }] };
-    });
+    return runCommand(this.store, owner, "routine.materialize_next", input, tx => this.applyMaterializeNext(tx, owner, input));
+  }
+  private async applyMaterializeNext(tx: SqlConnection, owner: string, input: MaterializeRoutineFields) {
+    const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions);
+    if (row.state !== "running") fail("routine_paused", "休止中は次のタスクを作りません。");
+    const pending = await this.pendingTask(tx, owner, row.id); if (pending) fail("routine_pending", "未完了の回を完了・見送り・取消するか、そのまま残してください。");
+    const on = await this.nextCandidate(tx, owner, row, input.as_of); if (!on) fail("invalid_routine", "次の候補がありません。");
+    const id = await registerRecord(tx, owner, "task");
+    await tx.query("INSERT INTO lp2.tasks(owner_id,id,title,note,state,intended_on,routine_id,occurrence_on) VALUES($1,$2,$3,$4,'todo',$5,$6,$5)", [owner, id, row.title, row.note, on, row.id]);
+    await replaceConfirmedDomains(tx, owner, id, row.domains);
+    return { routine_id: row.id, task_id: id, occurrence_on: on, refs: [await bumpPlanning(tx, owner, row), { type: "task", id, revision: 1 }] };
+  }
+  async materializeNextInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown) {
+    return this.applyMaterializeNext(tx, owner, parse(materializeRoutineInput.omit({ operation_key: true }), rawWithoutOperationKey));
   }
   async listTaskSessions(owner: string, raw: unknown) {
     const input = parse(taskSessionsInput, raw);
     return this.store.read(owner, tx => taskSessionPage(tx, owner, input));
   }
+  async getTaskInTransaction(tx: SqlConnection, owner: string, rawId: string): Promise<TaskDetailDto> {
+    const id = parse(uuid, rawId);
+    const task = await this.task(tx, owner, id), dependencies = await this.dependencies(tx, owner, id);
+    const deadlineRow = (await tx.query<{ kind: "date" | "instant" | "unknown"; due_on: string | null; due_minute: number | string | null; timezone: string | null }>("SELECT kind,to_char(due_on,'YYYY-MM-DD') AS due_on,(extract(epoch FROM due_at)/60)::bigint AS due_minute,timezone FROM lp2.task_deadlines WHERE owner_id=$1 AND task_id=$2", [owner, id])).rows[0];
+    const deadline: PlanningDeadline = !deadlineRow ? { kind: "none" } : deadlineRow.kind === "date" ? { kind: "date", due_on: deadlineRow.due_on! } : deadlineRow.kind === "instant" ? { kind: "instant", due_at: formatZonedMinute(Number(deadlineRow.due_minute), deadlineRow.timezone!), timezone: deadlineRow.timezone! } : { kind: "unknown" };
+    const links = async (kind: "activity" | "schedule") => (await tx.query<PlanningRecord>(`SELECT r.id,r.record_type AS type,r.revision,r.status,r.certainty,r.source_item_id FROM lp2.task_${kind}_links l JOIN lp2.records r ON r.owner_id=l.owner_id AND r.id=l.${kind}_id WHERE l.owner_id=$1 AND l.task_id=$2 ORDER BY r.id`, [owner, id])).rows;
+    const contexts = (await tx.query<{ id: string; name: string; revision: number; status: string }>("SELECT c.id,c.name,r.revision,r.status FROM lp2.context_record_links l JOIN lp2.contexts c ON c.owner_id=l.owner_id AND c.id=l.context_id JOIN lp2.records r ON r.owner_id=c.owner_id AND r.id=c.id WHERE l.owner_id=$1 AND l.record_id=$2 ORDER BY c.id", [owner, id])).rows;
+    return { related_sessions: await taskSessionPage(tx, owner, parse(taskSessionsInput, { task_id: id })), task: { ...task, deadline }, dependencies, activities: await links("activity"), schedules: await links("schedule"), contexts, refs: await this.taskRefs(tx, owner, task) };
+  }
   async getTask(owner: string, rawId: string): Promise<TaskDetailDto> {
     const id = parse(uuid, rawId);
-    return this.store.read(owner, async tx => {
-      const task = await this.task(tx, owner, id), dependencies = await this.dependencies(tx, owner, id);
-      const deadlineRow = (await tx.query<{ kind: "date" | "instant" | "unknown"; due_on: string | null; due_minute: number | string | null; timezone: string | null }>("SELECT kind,to_char(due_on,'YYYY-MM-DD') AS due_on,(extract(epoch FROM due_at)/60)::bigint AS due_minute,timezone FROM lp2.task_deadlines WHERE owner_id=$1 AND task_id=$2", [owner, id])).rows[0];
-      const deadline: PlanningDeadline = !deadlineRow ? { kind: "none" } : deadlineRow.kind === "date" ? { kind: "date", due_on: deadlineRow.due_on! } : deadlineRow.kind === "instant" ? { kind: "instant", due_at: formatZonedMinute(Number(deadlineRow.due_minute), deadlineRow.timezone!), timezone: deadlineRow.timezone! } : { kind: "unknown" };
-      const links = async (kind: "activity" | "schedule") => (await tx.query<PlanningRecord>(`SELECT r.id,r.record_type AS type,r.revision,r.status,r.certainty,r.source_item_id FROM lp2.task_${kind}_links l JOIN lp2.records r ON r.owner_id=l.owner_id AND r.id=l.${kind}_id WHERE l.owner_id=$1 AND l.task_id=$2 ORDER BY r.id`, [owner, id])).rows;
-      const contexts = (await tx.query<{ id: string; name: string; revision: number; status: string }>("SELECT c.id,c.name,r.revision,r.status FROM lp2.context_record_links l JOIN lp2.contexts c ON c.owner_id=l.owner_id AND c.id=l.context_id JOIN lp2.records r ON r.owner_id=c.owner_id AND r.id=c.id WHERE l.owner_id=$1 AND l.record_id=$2 ORDER BY c.id", [owner, id])).rows;
-      return { related_sessions: await taskSessionPage(tx, owner, parse(taskSessionsInput, { task_id: id })), task: { ...task, deadline }, dependencies, activities: await links("activity"), schedules: await links("schedule"), contexts, refs: await this.taskRefs(tx, owner, task) };
-    });
+    return this.store.read(owner, tx => this.getTaskInTransaction(tx, owner, id));
+  }
+  async getRoutineInTransaction(tx: SqlConnection, owner: string, rawId: string, rawAsOf: string) {
+    const id = parse(uuid, rawId), asOf = parse(planningDate, rawAsOf);
+    const routine = await this.routine(tx, owner, id), pending = await this.pendingTask(tx, owner, id);
+    const last = (await tx.query<TaskRow>(`SELECT ${taskColumns} FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.routine_id=$2 AND t.state='completed' AND r.status='active' ORDER BY t.completed_on DESC,t.id DESC LIMIT 1`, [owner, id])).rows[0] ?? null;
+    return { routine, pending_task: pending, last_completion: last, next_candidate: await this.nextCandidate(tx, owner, routine, asOf), as_of: asOf, refs: [planningRef(routine)] };
   }
   async getRoutine(owner: string, rawId: string, rawAsOf: string) {
     const id = parse(uuid, rawId), asOf = parse(planningDate, rawAsOf);
-    return this.store.read(owner, async tx => {
-      const routine = await this.routine(tx, owner, id), pending = await this.pendingTask(tx, owner, id);
-      const last = (await tx.query<TaskRow>(`SELECT ${taskColumns} FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.routine_id=$2 AND t.state='completed' AND r.status='active' ORDER BY t.completed_on DESC,t.id DESC LIMIT 1`, [owner, id])).rows[0] ?? null;
-      return { routine, pending_task: pending, last_completion: last, next_candidate: await this.nextCandidate(tx, owner, routine, asOf), as_of: asOf, refs: [planningRef(routine)] };
-    });
+    return this.store.read(owner, tx => this.getRoutineInTransaction(tx, owner, id, asOf));
   }
   private list(owner: string, raw: unknown, family: "task"): Promise<PlanningPage<TaskListItem>>;
   private list(owner: string, raw: unknown, family: "routine"): Promise<PlanningPage<RoutineDto>>;
