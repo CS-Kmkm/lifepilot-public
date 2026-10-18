@@ -8,11 +8,13 @@ import { Lp2GoalService } from "../../src/lp2/goals";
 import { Lp2HealthService } from "../../src/lp2/health";
 import { registerRecord } from "../../src/lp2/kernel";
 import { Lp2LearningService } from "../../src/lp2/learning";
+import { Lp2OwnedItemService } from "../../src/lp2/owned-items";
 import { exportLp2, restoreLp2 } from "../../src/lp2/recovery";
 import { EmbeddedLp2Store, PgLp2Store } from "../../src/lp2/store";
 import { Lp2TaskService } from "../../src/lp2/tasks";
 import type { Lp2Store, RecordRef } from "../../src/lp2/types";
 import { Lp2WorkService } from "../../src/lp2/work";
+import { Lp2WardrobeService } from "../../src/lp2/wardrobe";
 
 const key = () => randomUUID(), date = "2026-10-16", timezone = "Asia/Tokyo";
 const period = { from: "2026-10-15", to: date, tz: timezone };
@@ -33,7 +35,8 @@ function suite(name: string, factory: () => Lp2Store) {
       for (const table of ["records", "activities", "exercise_entries", "work_sessions", "learning_sessions", "learning_materials", "sleep_observations", "health_measurements", "contexts", "tasks", "goals", "goal_progress", "transactions", "operations", "domain_assignments"]) result[table] = Number((await tx.query<{ n: string }>(`SELECT count(*) AS n FROM lp2.${table} WHERE owner_id=$1`, [owner])).rows[0].n);
       return result;
     });
-    // Public services cannot create an imported source file. Only provenance fixture rows use SQL writes.
+    // Public services cannot create an imported source file. SQL writes below seed provenance;
+    // the separate status probes deliberately attempt invalid writes to verify deferred guards.
     const sourceFixture = (owner: string, ids: string[]) => store.transact(owner, async tx => {
       const connection = await registerRecord(tx, owner, "source_connection"), source = await registerRecord(tx, owner, "source_item");
       await tx.query("INSERT INTO lp2.source_connections(owner_id,id,name) VALUES($1,$2,'Synthetic combined-family file')", [owner, connection]);
@@ -90,6 +93,42 @@ function suite(name: string, factory: () => Lp2Store) {
       expect((await goals.getGoal(owner, f.goal.goal_id)).goal.state).toBe("active");
       const final = await counts(owner); expect(final.activities).toBe(1); expect(final.work_sessions).toBe(1); expect(final.learning_sessions).toBe(1); expect(final.transactions).toBe(0);
     });
+
+    it("links wear and care to the same specialist Activity without creating time or completing Tasks, and restores their typed histories", async () => {
+      const owner = key(), f = await sharedSession(owner, "duration"), owned = new Lp2OwnedItemService(store), wardrobe = new Lp2WardrobeService(store);
+      const item = await owned.createOwnedItem(owner, { operation_key: key(), name: "Movement jacket" });
+      const itemRef = planningRef((await owned.getOwnedItem(owner, item.owned_item_id)).item);
+      const outfit = await wardrobe.createOutfit(owner, { operation_key: key(), name: "Movement clothes", items: [itemRef], expected_revisions: [itemRef] });
+      const outfitRef = planningRef((await wardrobe.getOutfit(owner, outfit.outfit_id)).outfit);
+      const activity = await activities.getActivity(owner, f.activityId), task = await tasks.getTask(owner, f.task.task_id), before = await counts(owner);
+      const wearInput = { operation_key: key(), worn_on: date, timezone, selection: { kind: "outfit", outfit: outfitRef, items: [itemRef] }, activity: activity.refs[0], expected_revisions: [outfitRef, itemRef, activity.refs[0]] };
+      const wear = await wardrobe.createWear(owner, wearInput);
+      const care = await wardrobe.createCare(owner, { operation_key: key(), owned_item: itemRef, kind: "wash", timezone, performed_on: null, activity: activity.refs[0], task: planningRef(task.task), expected_revisions: [itemRef, activity.refs[0], planningRef(task.task)] });
+      expect(await activities.getActivity(owner, f.activityId)).toEqual(activity); expect(await tasks.getTask(owner, f.task.task_id)).toEqual(task);
+      expect(await counts(owner)).toMatchObject({ activities: before.activities, transactions: before.transactions, operations: before.operations + 2 });
+      expect((await activities.timeSummary(owner, period)).totals).toMatchObject({ recorded_count: 1, duration_only_minutes: 20 });
+      const beforeStatusProbe = (await exportLp2(store, owner)).tables;
+      for (const id of [item.owned_item_id, outfit.outfit_id, wear.wear_id, care.care_id]) {
+        await expect(store.transact(owner, tx => tx.query("UPDATE lp2.records SET status='deleted' WHERE owner_id=$1 AND id=$2", [owner, id]))).rejects.toThrow(/wardrobe status invalid/);
+      }
+      expect((await exportLp2(store, owner)).tables).toEqual(beforeStatusProbe);
+      const savedCare = await wardrobe.getCare(owner, care.care_id);
+      const cancelInput = { operation_key: key(), care_id: care.care_id, expected_revisions: savedCare.refs };
+      const cancelled = await wardrobe.cancelCare(owner, cancelInput);
+      expect(await wardrobe.cancelCare(owner, cancelInput)).toEqual(cancelled);
+      expect(await activities.getActivity(owner, f.activityId)).toEqual(activity); expect(await tasks.getTask(owner, f.task.task_id)).toEqual(task);
+      const bundle = await exportLp2(store, owner), target = key();
+      await restoreLp2(store, target, bundle, owner);
+      expect(await owned.getOwnedItem(target, item.owned_item_id)).toEqual(await owned.getOwnedItem(owner, item.owned_item_id));
+      expect(await wardrobe.getOutfit(target, outfit.outfit_id)).toEqual(await wardrobe.getOutfit(owner, outfit.outfit_id));
+      expect(await wardrobe.getWear(target, wear.wear_id)).toEqual(await wardrobe.getWear(owner, wear.wear_id));
+      expect(await wardrobe.getCare(target, care.care_id)).toEqual(await wardrobe.getCare(owner, care.care_id));
+      expect(await work.getWork(target, f.w.work_id)).toEqual(await work.getWork(owner, f.w.work_id));
+      expect(await learning.getLearning(target, f.l.learning_id)).toEqual(await learning.getLearning(owner, f.l.learning_id));
+      expect(await exercise.getEntry(target, f.session.entry_id)).toEqual(await exercise.getEntry(owner, f.session.entry_id));
+      expect(await activities.timeSummary(target, period)).toEqual(await activities.timeSummary(owner, period));
+      expect(await wardrobe.createWear(target, wearInput)).toEqual(wear);
+    }, 60000);
 
     it("keeps bed480/sleep420 separate from generic family time and round-trips all families, current refs and operation history", async () => {
       const owner = key(), f = await sharedSession(owner, "interval"), sleep = sleepInput(), s = await health.createSleep(owner, sleep);

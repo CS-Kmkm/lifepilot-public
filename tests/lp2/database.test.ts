@@ -270,7 +270,7 @@ describe("LP2 physical schema version guard", () => {
       await expect(db.exec(schemaSql)).rejects.toThrow(/version is incompatible/);
       expect((await db.query<{ version: number }>("SELECT version FROM lp2.schema_version")).rows[0].version).toBe(999);
     } finally { await db.close(); }
-  });
+  }, 20000); // Full integrated DDL initialization is included in this guard check.
   it("refuses the purchase-only version 2 layout without adding Activity tables", async () => {
     const db = new PGlite();
     try {

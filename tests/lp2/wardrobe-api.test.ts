@@ -21,6 +21,7 @@ import type { Lp2Services } from "@/lp2/commands";
 import type { RecordRef } from "@/lp2/types";
 import type { CareDto, OwnedItemDto, WardrobePage, WearDto } from "@/contracts/lp2-wardrobe";
 import type { ProductDto, ProductPage } from "@/contracts/lp2-products";
+import { classify, commandOutcome } from "@/features/lp2/api";
 
 const context = vi.hoisted(() => ({ cookie: undefined as string | undefined, runtime: undefined as unknown }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => context.cookie ? { value: context.cookie } : undefined }) }));
@@ -169,6 +170,30 @@ describe("wardrobe authenticated HTTP stories against the actual typed store", (
     expect((await POST(request("care.create", { operation_key: key(), owned_item: ar, kind: "wash", timezone, expected_revisions: [ar] }))).status).toBe(409);
     expect(await counts()).toEqual(saved);
   });
+
+  it("settles real wardrobe selection and acquisition refusals without converting them to unknown outcomes", async () => {
+    const refusal = async (kind: string, payload: object, code: string) => {
+      const before = (await exportLp2(store, owner)).tables;
+      const response = await POST(request(kind, payload)), body = await response.json();
+      expect(response.status).toBe(409); expect(body).toMatchObject({ code });
+      expect(commandOutcome(classify(response.status, body))).toMatchObject({ kind: "rejected", status: 409, code });
+      expect((await exportLp2(store, owner)).tables).toEqual(before);
+    };
+    const a = await command<ItemResult>("owned_item.create", { operation_key: key(), name: "選択A" }), b = await command<ItemResult>("owned_item.create", { operation_key: key(), name: "選択B" });
+    let av = await item(a.owned_item_id); const br = ref((await item(b.owned_item_id)).item);
+    const o = await command<OutfitResult>("outfit.create", { operation_key: key(), name: "現在の組合せ", items: [ref(av.item), br], expected_revisions: [ref(av.item), br] }), ov = await outfit(o.outfit_id);
+    await refusal("owned_item.correct", { operation_key: key(), owned_item_id: av.item.id, ...itemFields(av.item), item_kind: "durable", clothing: null, expected_revisions: av.refs }, "active_outfit_item");
+    await refusal("wear.create", { operation_key: key(), worn_on: day, timezone, selection: { kind: "outfit", outfit: ref(ov.outfit), items: [ref(av.item)] }, expected_revisions: [ref(ov.outfit), ref(av.item)] }, "outfit_selection_conflict");
+    await command<ItemResult>("owned_item.correct", { operation_key: key(), owned_item_id: av.item.id, ...itemFields(av.item), possession: "lent", expected_revisions: av.refs });
+    av = await item(a.owned_item_id);
+    await refusal("wear.create", { operation_key: key(), worn_on: day, timezone, selection: { kind: "items", items: [ref(av.item)] }, expected_revisions: [ref(av.item)] }, "unavailable_item");
+    const bv = await item(b.owned_item_id); await command<ItemResult>("owned_item.cancel", { operation_key: key(), owned_item_id: b.owned_item_id, expected_revisions: bv.refs });
+    const cancelled = ref((await item(b.owned_item_id)).item);
+    await refusal("care.create", { operation_key: key(), owned_item: cancelled, kind: "wash", timezone, expected_revisions: [cancelled] }, "wardrobe_conflict");
+    const purchase = await command<Awaited<ReturnType<Lp2Service["createPurchase"]>>>("purchase.create", { operation_key: key(), title: "消耗品", purchased_on: day, lines: [{ name: "洗剤", product_kind: "material", unit: "本", quantity: 1, amount: 300, domains: [] }] });
+    const line = purchase.refs.find(value => value.type === "purchase_line")!;
+    await refusal("owned_item.create", { operation_key: key(), name: "誤った取得元", purchase_line: line, expected_revisions: [line] }, "invalid_acquisition_proof");
+  }, 60000);
 
   it("settles a proof-protecting purchase correction refusal without changing the item, purchase or journal", async () => {
     const lines = [{ name: "取得元付きのコート", product_kind: "durable", unit: "点", quantity: 1, amount: 6000, domains: ["wardrobe"] }];

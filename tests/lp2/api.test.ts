@@ -85,7 +85,7 @@ describe('LP2 authenticated route to normalized database', () => {
     const afterRefund=await (await summary(new Request('http://localhost:3000/api/lp2/summary'))).json();
     expect(afterRefund.total).toBe(800); expect(afterRefund.by_domain.food).toBe(800); expect(afterRefund.by_domain.household).toBe(0);
     expect((await POST(request('commands',{kind:'purchase.cancel',payload:{operation_key:randomUUID(),purchase_id:result.purchase_id,expected_revisions:details.refs}}))).status).toBe(409);
-  });
+  }, 20000); // Includes initializing a second full-family embedded store for HTTP restore.
   it('records, summarizes, corrects and cancels an Activity through authenticated HTTP', async () => {
     const summaryUrl = (query: string) => new Request(`http://localhost:3000/api/lp2/time-summary?${query}`);
     const payload = { operation_key: randomUUID(), title: '散歩しながら学習', time: { kind: 'interval', start: '2026-10-14T20:00:00+09:00', end: '2026-10-14T20:30:00+09:00', timezone: 'Asia/Tokyo' }, domains: ['exercise', 'learning'] };

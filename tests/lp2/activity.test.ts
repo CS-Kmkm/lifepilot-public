@@ -268,7 +268,7 @@ function suite(name: string, factory: () => Lp2Store) {
       for (const version of [1, 2, 3, 4, 6]) {
         await expect(restoreLp2(store, randomUUID(), { ...bundle, schema_version: version }, owner)).rejects.toMatchObject({ code: "invalid_recovery_bundle", status: 422 });
       }
-      for (const family of ["contexts", "sleep_observations", "exercise_menus", "work_sessions"] as const) {
+      for (const family of ["contexts", "sleep_observations", "exercise_menus", "work_sessions", "owned_items"] as const) {
         const { [family]: omitted, ...missingFamily } = bundle.tables;
         expect(omitted).toEqual([]);
         await expect(restoreLp2(store, randomUUID(), { ...bundle, tables: missingFamily }, owner)).rejects.toMatchObject({ code: "invalid_recovery_bundle", status: 422 });
