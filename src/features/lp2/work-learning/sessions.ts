@@ -604,6 +604,7 @@ export const materialHref = (id: string, tz: string, returnTo: string) => withTz
 export const contextHref = (id: string, tz: string, returnTo: string) => withTz(`/records/context/${id}`, tz, { return: returnTo });
 export const activityHref = (id: string, tz: string, returnTo: string) => withTz(`/records/activity/${id}`, tz, { return: returnTo });
 export const taskHref = (id: string, tz: string, returnTo: string) => withTz(`/records/task/${id}`, tz, { return: returnTo });
+export const goalHref = (id: string, tz: string, returnTo: string) => withTz(`/records/goal/${id}`, tz, { return: returnTo });
 /** These pages themselves, without their own return target, for the return of a page opened from them. */
 export const selfHref = (path: string, tz: string) => withTz(path, tz);
 /** The session detail a record type opens on; null for types without a page here. */
@@ -614,6 +615,8 @@ export function memberHref(member: { type: string; id: string }, tz: string, ret
     case "learning_material": return materialHref(member.id, tz, returnTo);
     case "activity": return activityHref(member.id, tz, returnTo);
     case "task": return taskHref(member.id, tz, returnTo);
+    case "goal": return goalHref(member.id, tz, returnTo);
+    case "procedure": return withTz(`/records/procedure/${member.id}`, tz, { return: returnTo });
     case "schedule": return withTz(`/records/schedule/${member.id}`, tz, { return: returnTo });
     case "routine": return withTz(`/records/routine/${member.id}`, tz, { return: returnTo });
     case "purchase": return withTz(`/records/purchase/${member.id}`, tz, { return: returnTo });

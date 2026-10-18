@@ -10,7 +10,7 @@ import { GoalMilestones } from "./GoalMilestones";
 import { GoalProgress } from "./GoalProgress";
 import { GoalTasks } from "./GoalTasks";
 import { useFocusReturn } from "./parts";
-import { amountText, formatAmount, goalKindLabels, goalsPath, goalStateLabels, goalUrl, workspaceReturn, type GoalDetailDto } from "./planningApi";
+import { amountText, detailReturn, formatAmount, goalKindLabels, goalsPath, goalStateLabels, goalUrl, type GoalDetailDto } from "./planningApi";
 import { dateText } from "./values";
 import "./advanced.css";
 
@@ -28,13 +28,13 @@ export interface GoalPage {
 /** /records/goal/[id]: one Goal, its comparison, and independent progress, milestones and Tasks. */
 export function GoalDetailView({ id }: { id: string }) {
   const { params, state, now } = useView();
-  const back = workspaceReturn(params.get("return"), goalsPath);
+  const back = detailReturn(params.get("return"), goalsPath, now);
   const valid = isUuid(id);
   const { outcome, current, problem, reload } = useLoad<GoalDetailDto>(valid ? goalUrl(id) : null);
   if (!valid) return <Missing noun="目標" back={back} />;
   return (
     <div className="lp2-stack">
-      <BackLink href={back} label="← 目標の一覧に戻る" />
+      <BackLink href={back} label={back.startsWith(goalsPath) ? "← 目標の一覧に戻る" : "← 戻る"} />
       <RefreshProblem problem={problem} noun="目標" onReload={reload} />
       <LoadState outcome={current} noun="目標" back={back} onReload={reload}>
         {view => <GoalBody key={view.goal.id} view={view} fresh={outcome?.kind === "ok"} reload={reload} today={todayIn(state.tz, now)} />}

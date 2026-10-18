@@ -89,7 +89,7 @@ function measured() {
 }
 const record = (name: string, counts: object) => test.info().annotations.push({ type: "interaction-count", description: `${name}: ${JSON.stringify(counts)}` });
 /** The desktop menu, in order: record actions, Home/Records, the Domain workspaces, the whole-life views (plans first). */
-const menuLabels = ["活動を記録", "購入を記録", "ホーム", "記録", "食材", "睡眠・体調", "運動", "日用品", "予定", "目標", "手続き", "タスク・習慣", "時間", "お金", "在庫"];
+const menuLabels = ["活動を記録", "購入を記録", "ホーム", "記録", "食材", "睡眠・体調", "運動", "仕事", "学習", "日用品", "予定", "目標", "手続き", "プロジェクト・文脈", "タスク・習慣", "時間", "お金", "在庫"];
 /** The page area an accepted move leaves: inert, with no recovery control outside it. */
 const pageArea = (page: Page) => page.locator(".lp2-page");
 const movingNotice = (page: Page) => page.getByTestId("lp2-moving");

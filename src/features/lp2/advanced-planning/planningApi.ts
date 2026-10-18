@@ -2,7 +2,7 @@ import type { GoalDetailDto, GoalDto, GoalMilestoneDto, GoalProgressDto } from "
 import type { PlanningDeadline, PlanningPage, PlanningRecordDto, TaskDetailDto, TaskListItem } from "@/contracts/lp2-planning";
 import type { ProcedureDetailDto, ProcedureListItem, ProcedureStepDto } from "@/contracts/lp2-procedures";
 import type { RecordRef } from "../api";
-import { domains, type Domain } from "../model";
+import { domains, safeReturn, type Domain } from "../model";
 
 // Read DTOs, Query URLs and labels of the Goal and Procedure screens. Pure: no fetch, no DOM.
 // Server contracts are imported type-only, so no server module reaches the browser bundle.
@@ -102,6 +102,20 @@ export function workspaceReturn(raw: string | null, path: typeof goalsPath | typ
   if (url.origin !== "http://lp2.invalid" || url.pathname !== path) return path;
   const get = (key: string) => url.searchParams.get(key);
   return path === goalsPath ? goalsHref(readGoalFilter(get).filter) : proceduresHref(readProcedureFilter(get).filter);
+}
+const relatedSources: Record<typeof goalsPath | typeof proceduresPath, readonly string[]> = {
+  [goalsPath]: ["learning", "context"], [proceduresPath]: ["context"],
+};
+/** Keep the own-list filter codec; actual related detail producers carry only their validated zone. */
+export function detailReturn(raw: string | null, path: typeof goalsPath | typeof proceduresPath, now: Date = new Date()): string {
+  const workspace = workspaceReturn(raw, path);
+  if (workspace !== path) return workspace;
+  const accepted = safeReturn(raw, now);
+  if (!accepted) return workspace;
+  const url = new URL(accepted, "http://lp2.invalid");
+  const parts = url.pathname.split("/");
+  if (parts.length !== 4 || parts[1] !== "records" || !relatedSources[path].includes(parts[2]) || !isRecordId(parts[3])) return workspace;
+  return `${url.pathname}?${query({ tz: url.searchParams.get("tz") })}`;
 }
 export const goalHref = (goalId: string, returnTo: string) => `/records/goal/${goalId}?${query({ return: returnTo })}`;
 export const procedureHref = (procedureId: string, returnTo: string) => `/records/procedure/${procedureId}?${query({ return: returnTo })}`;

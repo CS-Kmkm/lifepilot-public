@@ -12,7 +12,7 @@ import { confirmDiscard, GuardedLink as Link, useUnsaved } from "../Shell";
 import { ActivityChangeFields, focusInvalid, LearningFieldsEditor, RefreshFields, WorkFieldsEditor } from "./forms";
 import { focusLater, FreshPicksNotice, freshBlocked, MovedOnWith, SessionStatus, useFreshPicks } from "./parts";
 import {
-  activityHref, activityTitle, adoptPicks, buildActivityChange, buildLearningFields, buildWorkFields, contextHref, familyNames, learningChangeRows, learningCorrectPayload, learningDiffRows,
+  activityHref, activityTitle, adoptPicks, buildActivityChange, buildLearningFields, buildWorkFields, contextHref, familyNames, goalHref, learningChangeRows, learningCorrectPayload, learningDiffRows,
   learningDraftFrom, materialHref, noteText, orderedDomainText, ownReturn, percentText, progressBasis, rebaseDraft, resetProgressForBasis, recordOf, relatedText, selfHref, sessionCancelPayload, sessionUrl, snapshotText, taskHref,
   totalText, workChangeRows, workCorrectPayload, workDiffRows, workDraftFrom, workspaceHref, amountText, sessionDisplayTitle,
   type ActivityChange, type ActivityDraft, type AnyView, type Family, type LearningContent, type LearningDraft, type LearningView, type Picked, type SessionErrors, type WorkContent, type WorkDraft, type WorkView,
@@ -337,7 +337,7 @@ function SessionFacts({ family, view, tz, self }: { family: Family; view: AnyVie
       )}
       <div><dt>文脈</dt><dd data-testid="session-context">{context(learning.context) || "なし"}</dd></div>
       <div><dt>タスク</dt><dd data-testid="session-task">{task || "なし"}</dd></div>
-      <div><dt>目標</dt><dd data-testid="session-goal">{learning.goal ? relatedText(learning.goal) : "なし"}</dd></div>
+      <div><dt>目標</dt><dd data-testid="session-goal">{learning.goal ? <Link href={goalHref(learning.goal.id, tz, self)}>{relatedText(learning.goal)}</Link> : "なし"}</dd></div>
       {record.certainty !== "user_confirmed" && <div><dt>確かさ</dt><dd>{certaintyLabel(record.certainty)}</dd></div>}
     </dl>
   );

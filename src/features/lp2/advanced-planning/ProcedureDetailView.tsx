@@ -6,7 +6,7 @@ import { useLoad, useView } from "../hooks";
 import { domainText, isUuid, todayIn } from "../model";
 import { describeDeadline } from "./deadline";
 import { useFocusReturn } from "./parts";
-import { procedureStateLabels, proceduresPath, procedureUrl, stepListUrl, workspaceReturn, type PlanningPage, type ProcedureDetailDto, type ProcedureStepDto } from "./planningApi";
+import { detailReturn, procedureStateLabels, proceduresPath, procedureUrl, stepListUrl, type PlanningPage, type ProcedureDetailDto, type ProcedureStepDto } from "./planningApi";
 import { ProcedureCancelPanel, ProcedureCorrectPanel, ProcedureStatePanel } from "./ProcedurePanels";
 import { completedText, submittedText } from "./procedureDrafts";
 import { ProcedureSteps } from "./ProcedureSteps";
@@ -24,13 +24,13 @@ export interface ProcedurePage {
 /** /records/procedure/[id]: the external state and deadline of one Procedure and its own ordered steps. */
 export function ProcedureDetailView({ id }: { id: string }) {
   const { params, state, now } = useView();
-  const back = workspaceReturn(params.get("return"), proceduresPath);
+  const back = detailReturn(params.get("return"), proceduresPath, now);
   const valid = isUuid(id);
   const { outcome, current, problem, reload } = useLoad<ProcedureDetailDto>(valid ? procedureUrl(id) : null);
   if (!valid) return <Missing noun="手続き" back={back} />;
   return (
     <div className="lp2-stack">
-      <BackLink href={back} label="← 手続きの一覧に戻る" />
+      <BackLink href={back} label={back.startsWith(proceduresPath) ? "← 手続きの一覧に戻る" : "← 戻る"} />
       <RefreshProblem problem={problem} noun="手続き" onReload={reload} />
       <LoadState outcome={current} noun="手続き" back={back} onReload={reload}>
         {view => <ProcedureBody key={view.procedure.id} view={view} fresh={outcome?.kind === "ok"} reload={reload} today={todayIn(state.tz, now)} />}

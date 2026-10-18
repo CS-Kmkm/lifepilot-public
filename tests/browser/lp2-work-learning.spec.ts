@@ -734,6 +734,50 @@ test("Contexts are created, corrected and retired by name; the link editor keeps
   await expect(page.getByRole("button", { name: "関連を追加・外す" })).toHaveCount(0);
 });
 
+test("integrated Goal and Procedure links return to their Learning or Context source with the same timezone", async ({ page }) => {
+  await useSession(page);
+  const linkZone = "America/New_York", linkTz = `tz=${encodeURIComponent(linkZone)}`;
+  const goalTitle = `学習から確かめる目標 ${tag}`, procedureTitle = `文脈から確かめる手続き ${tag}`;
+  const goal = await command<{ goal_id: string; refs: Ref[] }>(page, "goal.create", { title: goalTitle, goal_kind: "achievement" });
+  const procedure = await command<{ procedure_id: string; refs: Ref[] }>(page, "procedure.create", { title: procedureTitle });
+  const goalRef = goal.refs.find(ref => ref.id === goal.goal_id)!;
+  const studied = await newLearning(page, { content: `目標に結び付いた学習 ${tag}`, goal: goalRef,
+    activity: { title: `目標を持つ学習 ${tag}`, time: minutes(dayAt(35), 20), domains: [] } });
+  const learningPath = `/records/learning/${studied.learning_id}`, learningReturn = `${learningPath}?${linkTz}`;
+  // The incoming return is untrusted; outgoing related links must point back to this local record.
+  await page.goto(`${learningReturn}&return=${encodeURIComponent("https://example.invalid/leave")}`);
+  const relatedGoal = page.getByTestId("session-goal").getByRole("link", { name: goalTitle, exact: true });
+  const goalFromLearning = `/records/goal/${goal.goal_id}?${new URLSearchParams({ tz: linkZone, return: learningReturn })}`;
+  await expect(relatedGoal).toHaveAttribute("href", goalFromLearning);
+  await relatedGoal.click();
+  await expect(page).toHaveURL(url => url.pathname === `/records/goal/${goal.goal_id}` && url.searchParams.get("tz") === linkZone && url.searchParams.get("return") === learningReturn);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(goalTitle);
+  const back = page.locator("main a.lp2-back");
+  await expect(back).toHaveAttribute("href", learningReturn);
+  await back.click();
+  await expect(page).toHaveURL(url => url.pathname === learningPath && url.searchParams.get("tz") === linkZone && !url.searchParams.has("return"));
+  await expect(page.getByTestId("session-goal")).toContainText(goalTitle);
+
+  const contextId = await newContext(page, `目標と手続きの文脈 ${tag}`, "topic");
+  const procedureRef = procedure.refs.find(ref => ref.id === procedure.procedure_id)!;
+  await command(page, "context.set_records", { context_id: contextId, records: [goalRef, procedureRef],
+    expected_revisions: [await contextRef(page, contextId), goalRef, procedureRef] });
+  const contextPath = `/records/context/${contextId}`, contextReturn = `${contextPath}?${linkTz}`;
+  await page.goto(contextReturn);
+  await expect(page.getByTestId("context-total")).toHaveText("2件");
+  for (const [type, id, title] of [["goal", goal.goal_id, goalTitle], ["procedure", procedure.procedure_id, procedureTitle]] as const) {
+    const link = page.locator(`[data-testid="member-row"][data-member-id="${id}"]`).getByRole("link", { name: title, exact: true });
+    await expect(link).toHaveAttribute("href", `/records/${type}/${id}?${new URLSearchParams({ tz: linkZone, return: contextReturn })}`);
+    await link.click();
+    await expect(page).toHaveURL(url => url.pathname === `/records/${type}/${id}` && url.searchParams.get("tz") === linkZone && url.searchParams.get("return") === contextReturn);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(title);
+    await expect(back).toHaveAttribute("href", contextReturn);
+    await back.click();
+    await expect(page).toHaveURL(url => url.pathname === contextPath && url.searchParams.get("tz") === linkZone && !url.searchParams.has("return"));
+    await expect(page.getByTestId("context-total")).toHaveText("2件");
+  }
+});
+
 test("keyboard and narrow screens: focus moves into and back out of a correction, ids are unique, and nothing overflows at 1440/390/360", async ({ page }) => {
   test.setTimeout(180_000);
   const day = dayAt(40), long = "あ".repeat(80);
