@@ -2,44 +2,13 @@
 
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { DomainPicker, Field } from "../fields";
-import { useLoad } from "../hooks";
-import { domainText, todayIn, type Domain } from "../model";
+import { domainText, type Domain } from "../model";
 import { confirmDiscard, useUnsaved } from "../Shell";
 import { buildPurchase, emptyLine, enteredTotal, maximumLines, type LineDraft, type ProductChoice, type PurchaseContent, type PurchaseDraft, type PurchaseErrors } from "./purchase";
-import { formatYen, productKindLabels, productKinds, resourceLimit, resourcesUrl, type ProductKind, type ResourceView } from "./resourceApi";
+import { formatYen, productKindLabels, productKinds, type ProductKind } from "./resourceApi";
 import "./resources.css";
 
-/**
- * Existing Products a line may reuse, from the current recorded stock (bounded by the Query's
- * limit, disclosed in the note). extra adds Products the form already uses, so a correction keeps
- * each line's own Product even when it is beyond the listed cap. A failed read only hides the
- * choice; new items can still be entered. now is the shown page's clock (useView): the read stays
- * one URL across midnight, so the kept list (and the Products chosen from it) never drops out.
- */
-export function useProductCatalog(tz: string, now: Date, extra: readonly ProductChoice[], enabled = true) {
-  const today = todayIn(tz, now);
-  const { outcome, current, reload } = useLoad<ResourceView>(enabled ? resourcesUrl({ from: today, to: today, tz, domains: [] }, resourceLimit) : null);
-  const listed = useMemo(() => current?.kind === "ok" ? current.data.inventory : null, [current]);
-  const choices = useMemo(() => {
-    const byId = new Map<string, ProductChoice>();
-    for (const item of listed?.items ?? []) byId.set(item.product_id, { id: item.product_id, name: item.name, unit: item.unit, kind: item.product_kind });
-    for (const item of extra) if (!byId.has(item.id)) byId.set(item.id, item);
-    return [...byId.values()];
-  }, [listed, extra]);
-  let note: ReactNode;
-  if (!enabled) note = null;
-  else if (listed) note = <p className="lp2-hint" data-testid="catalog-note">{listed.has_more
-    ? `記録した品目${listed.total}件のうち${listed.items.length}件から選べます。一覧にない品目は、新しい品目として登録されます。`
-    : `記録した品目${listed.total}件から選べます。`}</p>;
-  else if (outcome === null) note = <p role="status" className="lp2-hint">記録した品目を読み込んでいます…</p>;
-  else note = (
-    <div role="alert" className="lp2-notice lp2-warn">
-      <p>記録した品目を読み込めませんでした。新しい品目としては入力できます。既存の品目を使う場合は、読み込み直してください。</p>
-      <button type="button" className="lp2-button" onClick={reload}>もう一度読み込む</button>
-    </div>
-  );
-  return { choices, note };
-}
+export { useProductCatalog } from "./ProductCatalog";
 
 /** Option text that tells same-name Products apart: they are separate items, never merged by name. */
 function optionText(product: ProductChoice, all: readonly ProductChoice[]) {
@@ -62,6 +31,7 @@ function LineFields({ index, line, count, prefix, catalog, errors, locked, onCha
   const id = `${prefix}-${line.uid}`;
   const set = (patch: Partial<LineDraft>) => onChange({ ...line, ...patch });
   const chosen = line.productId ? catalog.find(item => item.id === line.productId) ?? null : null;
+  const durable = (chosen?.kind ?? line.kind) === "durable";
   const choose = (productId: string) => {
     const product = catalog.find(item => item.id === productId);
     set(product ? { productId, name: product.name, unit: product.unit, kind: product.kind } : { productId: "" });
@@ -91,7 +61,7 @@ function LineFields({ index, line, count, prefix, catalog, errors, locked, onCha
       <div className="lp2-line-figures">
         <Field id={`${id}-quantity`} label={`数量${chosen ? `（${chosen.unit}）` : line.unit.trim() ? `（${line.unit.trim()}）` : ""}`} error={error("quantity")}>
           <input id={`${id}-quantity`} type="text" inputMode="decimal" autoComplete="off" value={line.quantity} disabled={line.quantityUnknown} onChange={event => set({ quantity: event.target.value })}
-            aria-invalid={!!error("quantity")} aria-describedby={describedBy(error("quantity") && `${id}-quantity-error`, line.quantityUnknown && `${id}-unknown-hint`)} />
+            aria-invalid={!!error("quantity")} aria-describedby={describedBy(error("quantity") && `${id}-quantity-error`, (line.quantityUnknown || durable) && `${id}-unknown-hint`)} />
         </Field>
         {!chosen && (
           <Field id={`${id}-unit`} label="単位" error={error("unit")}>
@@ -104,17 +74,18 @@ function LineFields({ index, line, count, prefix, catalog, errors, locked, onCha
             <input id={`${id}-unknown`} type="checkbox" checked={line.quantityUnknown} onChange={event => set({ quantityUnknown: event.target.checked })} />
             <span>数量が分からない</span>
           </label>
-          {line.quantityUnknown && <p id={`${id}-unknown-hint`} className="lp2-hint">0ではなく「不明」として残し、在庫の数量には足しません。</p>}
+          {durable ? <p id={`${id}-unknown-hint`} className="lp2-hint">{line.quantityUnknown ? "購入数量は0ではなく「不明」として残します。" : "所有物の購入数量として残します。"}衣服・耐久品は消耗品の在庫数量には足しません。</p>
+            : line.quantityUnknown && <p id={`${id}-unknown-hint`} className="lp2-hint">0ではなく「不明」として残し、在庫の数量には足しません。</p>}
         </div>
-        <Field id={`${id}-amount`} label="金額（円）" error={error("amount")}>
+        <Field id={`${id}-amount`} label="金額（円）" hint="この明細全体の金額です。1個あたりの単価ではありません。" error={error("amount")}>
           <input id={`${id}-amount`} type="text" inputMode="numeric" autoComplete="off" value={line.amount} onChange={event => set({ amount: event.target.value })}
-            aria-invalid={!!error("amount")} aria-describedby={describedBy(error("amount") && `${id}-amount-error`)} />
+            aria-invalid={!!error("amount")} aria-describedby={describedBy(`${id}-amount-hint`, error("amount") && `${id}-amount-error`)} />
         </Field>
       </div>
       {!chosen && (
         <details className="lp2-disclosure">
           <summary data-testid="line-kind-toggle">種類: <span className="lp2-disclosure-value">{productKindLabels[line.kind]}</span></summary>
-          <Field id={`${id}-kind`} label="種類" hint="調理済みの料理・惣菜は、食材とは別の品目として扱います。">
+          <Field id={`${id}-kind`} label="種類" hint="調理済みの料理・惣菜は食材と分け、衣服・耐久品は所有物として扱います。">
             <select id={`${id}-kind`} value={line.kind} onChange={event => set({ kind: event.target.value as ProductKind })} aria-describedby={`${id}-kind-hint`}>
               {productKinds.map(kind => <option key={kind} value={kind}>{productKindLabels[kind]}</option>)}
             </select>

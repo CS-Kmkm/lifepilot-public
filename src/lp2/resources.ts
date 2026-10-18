@@ -80,6 +80,7 @@ const inventoryBase = `WITH ${queryScope} active_lines AS (
  ARRAY(SELECT DISTINCT unnest(l.domains) FROM active_lines l WHERE l.product_id=p.id ORDER BY 1) AS domains
  FROM lp2.products p JOIN lp2.records r ON r.owner_id=p.owner_id AND r.id=p.id
  WHERE p.owner_id=$1 AND r.status='active'
+ AND p.product_kind<>'durable'
  AND (EXISTS(SELECT 1 FROM active_lines l WHERE l.product_id=p.id) OR EXISTS(SELECT 1 FROM active_movements m WHERE m.product_id=p.id))
  AND ($4::text[] IS NULL OR EXISTS(SELECT 1 FROM active_lines l WHERE l.product_id=p.id AND l.domains && $4::text[]))
 )`;

@@ -1,3 +1,4 @@
+import { wardrobeRecoveryRows, wardrobeRecoveryTables, validateWardrobeRecovery } from "./wardrobe-schema";
 import { workLearningRecoveryRows, workLearningRecoveryTables, validateWorkLearningRecovery } from "./work-learning-schema";
 import { exerciseRecoveryRows, exerciseRecoveryTables, validateExerciseRecovery } from "./exercise-schema";
 import { healthRecoveryRows, healthRecoveryTables, validateHealthRecovery } from "./health-schema";
@@ -44,7 +45,7 @@ const scheduleRow = z.strictObject({ ...base, title: activityTitle, time_kind: z
 });
 const rowSchemas = {
   records: z.strictObject({ ...base, record_type: z.enum(recordTypes), revision: z.number().int().positive().max(2147483647), status: z.enum(["active", "cancelled", "deleted"]), certainty: z.enum(["unknown", "estimated", "observed", "user_confirmed"]), source_item_id: id.nullable(), created_at: timestamp, updated_at: timestamp }),
-  products: z.strictObject({ ...base, name: z.string(), unit: z.string(), product_kind: z.enum(["material", "prepared"]) }),
+  products: z.strictObject({ ...base, name: z.string(), unit: z.string(), product_kind: z.enum(["material", "prepared", "durable"]) }),
   purchases: z.strictObject({ ...base, title: z.string(), purchased_on: date.nullable() }),
   purchase_lines: z.strictObject({ ...base, purchase_id: id, product_id: id, quantity: quantity.refine(value => value > 0).nullable(), amount }),
   stock_movements: z.strictObject({ ...base, product_id: id, purchase_line_id: id.nullable(), quantity: quantity.refine(value => value !== 0) }),
@@ -59,9 +60,10 @@ const rowSchemas = {
   activities: activityRow,
   schedules: scheduleRow,
   schedule_activity_links: z.strictObject({ owner_id, activity_id: id, schedule_id: id }),
-  ...planningRecoveryRows, ...advancedPlanningRecoveryRows, ...healthRecoveryRows, ...exerciseRecoveryRows, ...workLearningRecoveryRows,
+  ...planningRecoveryRows, ...advancedPlanningRecoveryRows, ...healthRecoveryRows, ...exerciseRecoveryRows, ...workLearningRecoveryRows, ...wardrobeRecoveryRows,
 };
 const currentTables = {
+  ...Object.fromEntries(Object.entries(wardrobeRecoveryRows).map(([key, schema]) => [key, schema.array()])) as { [K in keyof typeof wardrobeRecoveryRows]: z.ZodArray<(typeof wardrobeRecoveryRows)[K]> },
   work_sessions: rowSchemas.work_sessions.array(), learning_materials: rowSchemas.learning_materials.array(), material_purchase_links: rowSchemas.material_purchase_links.array(), learning_sessions: rowSchemas.learning_sessions.array(),
   records: rowSchemas.records.array(), products: rowSchemas.products.array(), purchases: rowSchemas.purchases.array(),
   purchase_lines: rowSchemas.purchase_lines.array(), stock_movements: rowSchemas.stock_movements.array(),
@@ -91,14 +93,14 @@ const currentTables = {
   task_schedule_links: rowSchemas.task_schedule_links.array(),
   context_record_links: rowSchemas.context_record_links.array(),
 };
-export const exportFormatVersion = 12;
+export const exportFormatVersion = 14;
 const currentBundleSchema = z.strictObject({ schema_version: z.literal(exportFormatVersion), source_owner: owner_id, exported_at: timestamp,
   tables: z.strictObject(currentTables) });
 // Fresh schema only: never silently drop specialist facts from an earlier bundle.
 export const recoveryBundleSchema = currentBundleSchema;
 export type Lp2Export = z.infer<typeof currentBundleSchema>;
 // Dependency ordering is fixed here, never taken from untrusted export keys.
-const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links", ...planningRecoveryTables, ...advancedPlanningRecoveryTables, ...healthRecoveryTables, ...exerciseRecoveryTables, ...workLearningRecoveryTables] as const;
+const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links", ...planningRecoveryTables, ...advancedPlanningRecoveryTables, ...healthRecoveryTables, ...exerciseRecoveryTables, ...workLearningRecoveryTables, ...wardrobeRecoveryTables] as const;
 
 function validateFacts(bundle: Lp2Export) {
   const invalid = (): never => { throw new DomainError("invalid_recovery_facts", "復元データの記録・関係・状態に不整合があります。", 422); };
@@ -122,9 +124,11 @@ function validateFacts(bundle: Lp2Export) {
   const parent = (child: string, key: string | null) => { if (active(child) && key !== null && !active(key)) invalid(); };
   const transactions = new Map(bundle.tables.transactions.map(row => [row.id, row]));
   for (const row of bundle.tables.purchase_lines) { parent(row.id, row.purchase_id); parent(row.id, row.product_id); }
+  const products = new Map(bundle.tables.products.map(row => [row.id, row]));
   const balances = new Map<string, bigint>();
   for (const row of bundle.tables.stock_movements) {
     parent(row.id, row.product_id); parent(row.id, row.purchase_line_id);
+    if (products.get(row.product_id)?.product_kind === "durable") invalid();
     if (active(row.id)) balances.set(row.product_id, (balances.get(row.product_id) ?? 0n) + quantityToScaled(row.quantity)!);
   }
   if ([...balances.values()].some(value => value < 0n)) invalid();
@@ -154,6 +158,7 @@ function validateFacts(bundle: Lp2Export) {
   validateHealthRecovery(bundle.tables);
   validateExerciseRecovery(bundle.tables);
   validateWorkLearningRecovery(bundle.tables);
+  validateWardrobeRecovery(bundle.tables);
 }
 
 export async function exportLp2(store: Lp2Store, owner: string): Promise<Lp2Export> {
@@ -161,7 +166,7 @@ export async function exportLp2(store: Lp2Store, owner: string): Promise<Lp2Expo
   return store.read(owner, async tx => {
     const exported: Record<string, unknown> = {};
     for (const table of tables) {
-      const result = await tx.query<{ row: unknown }>(`SELECT row_to_json(t) AS row FROM lp2.${table} t WHERE owner_id=$1 ORDER BY ${table === "operations" ? "operation_key" : table === "domain_assignments" ? "record_id,domain" : table === "schedule_activity_links" ? "activity_id,schedule_id" : Object.keys(rowSchemas[table].shape).filter(column => column !== "owner_id").join(",")}`, [owner]);
+      const result = await tx.query<{ row: unknown }>(`SELECT row_to_json(t) AS row FROM lp2.${table} t WHERE owner_id=$1 ORDER BY ${table === "operations" ? "operation_key" : table === "domain_assignments" ? "record_id,domain" : table === "schedule_activity_links" ? "activity_id,schedule_id" : table === "owned_items" ? "id" : Object.keys(rowSchemas[table].shape).filter(column => column !== "owner_id").join(",")}`, [owner]);
       exported[table] = result.rows.map(value => value.row);
     }
     return currentBundleSchema.parse({ schema_version: exportFormatVersion, source_owner: owner, exported_at: new Date().toISOString(), tables: exported });

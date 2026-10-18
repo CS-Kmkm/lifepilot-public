@@ -5,7 +5,7 @@ import { domains, type Lp2Store, type RecordRef, type SqlConnection } from "./ty
 import { assertRevisions, compare, expectedRevisions, fail, operationKey, operationResult, parse, registerRecord, requestLabels, runCommand, text, uuid, type RequestLabel } from "./kernel";
 
 const money = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-const line = z.object({ product_id: uuid.optional(), name: text(500), unit: text(100), product_kind: z.enum(["material", "prepared"]), quantity: z.number().finite().positive().refine(v => quantityToScaled(v) !== null).nullable(), amount: money, domains: z.array(z.enum(domains)).max(7).transform(v => [...new Set(v)].sort()) }).strict();
+const line = z.object({ product_id: uuid.optional(), name: text(500), unit: text(100), product_kind: z.enum(["material", "prepared", "durable"]), quantity: z.number().finite().positive().refine(v => quantityToScaled(v) !== null).nullable(), amount: money, domains: z.array(z.enum(domains)).max(7).transform(v => [...new Set(v)].sort()) }).strict();
 const purchaseFields = { operation_key: operationKey, title: text(500), purchased_on: z.iso.date().nullable(), lines: z.array(line).min(1).max(200) };
 export const purchaseInputSchema = z.object(purchaseFields).strict();
 export const correctPurchaseInputSchema = z.object({ ...purchaseFields, purchase_id: uuid, expected_revisions: expectedRevisions }).strict();
@@ -50,7 +50,7 @@ export class Lp2Service {
       const allocation = await this.record(tx, owner, "allocation");
       await tx.query("INSERT INTO lp2.allocations(owner_id,id,transaction_id,purchase_line_id,amount) VALUES($1,$2,$3,$4,$5)", [owner, allocation, transaction, lineId, l.amount]);
       for (const domain of l.domains) for (const record of [lineId, allocation]) await tx.query("INSERT INTO lp2.domain_assignments(owner_id,record_id,domain,basis,confirmed) VALUES($1,$2,$3,'user',true)", [owner, record, domain]);
-      if (l.quantity !== null) { const movement = await this.record(tx, owner, "stock_movement"); await tx.query("INSERT INTO lp2.stock_movements(owner_id,id,product_id,purchase_line_id,quantity) VALUES($1,$2,$3,$4,$5)", [owner, movement, product, lineId, l.quantity]); }
+      if (l.quantity !== null && l.product_kind !== "durable") { const movement = await this.record(tx, owner, "stock_movement"); await tx.query("INSERT INTO lp2.stock_movements(owner_id,id,product_id,purchase_line_id,quantity) VALUES($1,$2,$3,$4,$5)", [owner, movement, product, lineId, l.quantity]); }
     }
   }
   async createPurchase(owner: string, raw: unknown): Promise<Result> {
@@ -79,6 +79,8 @@ export class Lp2Service {
     const input = parse(correctPurchaseInputSchema, raw); const amount = total(input.lines);
     return this.command(owner, requestLabels["purchase.correct"], input, async tx => {
       const old = await this.editable(tx, owner, input.purchase_id, input.expected_revisions); const transaction = old.transactions[0].id;
+      const proof = await tx.query("SELECT 1 FROM lp2.owned_items t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.purchase_line_id=ANY($2::uuid[]) AND r.status='active' LIMIT 1", [owner, old.lines.map(line => line.id)]);
+      if (proof.rows.length) fail("acquisition_proof_conflict", "この購入明細は所有物の取得元です。所有物の取得元を確認・解除してから購入を訂正してください。購入の取消は取得元の履歴を保持します。");
       await this.retire(tx, owner, [...old.lines.map(l => l.id), ...old.stock_movements.map(m => m.id), ...old.allocations.map(a => a.id)]);
       await tx.query("UPDATE lp2.purchases SET title=$3,purchased_on=$4 WHERE owner_id=$1 AND id=$2", [owner, input.purchase_id, input.title, input.purchased_on]);
       await tx.query("UPDATE lp2.transactions SET amount=$3 WHERE owner_id=$1 AND id=$2", [owner, transaction, amount]);

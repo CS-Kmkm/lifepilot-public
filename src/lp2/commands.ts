@@ -1,3 +1,5 @@
+import type { Lp2WardrobeService } from "./wardrobe";
+import type { Lp2OwnedItemService } from "./owned-items";
 import type { Lp2LearningService } from "./learning";
 import type { Lp2WorkService } from "./work";
 import type { Lp2ExerciseService } from "./exercise";
@@ -10,10 +12,23 @@ import type { Lp2Service } from "./service";
 import type { Lp2ContextService } from "./contexts";
 import type { Lp2TaskService } from "./tasks";
 
-export interface Lp2Services { learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService }
+export interface Lp2Services { wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService }
 type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
 // Registered public command kinds. The owner always comes from the authenticated session.
 const handlers = {
+  "outfit.create": (s, owner, payload) => s.wardrobe.createOutfit(owner, payload),
+  "outfit.correct": (s, owner, payload) => s.wardrobe.correctOutfit(owner, payload),
+  "outfit.set_items": (s, owner, payload) => s.wardrobe.setOutfitItems(owner, payload),
+  "outfit.cancel": (s, owner, payload) => s.wardrobe.cancelOutfit(owner, payload),
+  "wear.create": (s, owner, payload) => s.wardrobe.createWear(owner, payload),
+  "wear.correct": (s, owner, payload) => s.wardrobe.correctWear(owner, payload),
+  "wear.cancel": (s, owner, payload) => s.wardrobe.cancelWear(owner, payload),
+  "care.create": (s, owner, payload) => s.wardrobe.createCare(owner, payload),
+  "care.correct": (s, owner, payload) => s.wardrobe.correctCare(owner, payload),
+  "care.cancel": (s, owner, payload) => s.wardrobe.cancelCare(owner, payload),
+  "owned_item.create": (s, owner, payload) => s.ownedItems.createOwnedItem(owner, payload),
+  "owned_item.correct": (s, owner, payload) => s.ownedItems.correctOwnedItem(owner, payload),
+  "owned_item.cancel": (s, owner, payload) => s.ownedItems.cancelOwnedItem(owner, payload),
   "learning.material.create": (s, owner, payload) => s.learning.createMaterial(owner, payload),
   "learning.material.correct": (s, owner, payload) => s.learning.correctMaterial(owner, payload),
   "learning.material.retire": (s, owner, payload) => s.learning.retireMaterial(owner, payload),

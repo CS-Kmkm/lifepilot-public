@@ -61,9 +61,10 @@ export function purchaseIdOf(result: CommandResult): string | null {
 const yen = new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 0 });
 /** Integer JPY with its sign; a refund-reduced negative value reads as negative, never as a positive spend. */
 export const formatYen = (value: number) => `${value < 0 ? "−" : ""}${yen.format(Math.abs(value))}円`;
-export const productKinds = ["material", "prepared"] as const;
-export type ProductKind = typeof productKinds[number];
-export const productKindLabels: Record<ProductKind, string> = { material: "そのまま使う物（食材・日用品）", prepared: "調理済みの料理・惣菜" };
+export { productKinds } from "@/contracts/lp2-products";
+import type { ProductKind } from "@/contracts/lp2-products";
+export type { ProductKind } from "@/contracts/lp2-products";
+export const productKindLabels: Record<ProductKind, string> = { material: "そのまま使う物（食材・日用品）", prepared: "調理済みの料理・惣菜", durable: "所有物（衣服・耐久品）" };
 export const productKindLabel = (kind: string) => productKindLabels[kind as ProductKind] ?? "種類不明";
 /** A quantity read as a number from the purchase read; quantities are at most 6 decimals, so this text is exact. */
 export const quantityText = (quantity: number | null, unit: string) => quantity === null ? "数量不明" : `${String(quantity)}${unit}`;

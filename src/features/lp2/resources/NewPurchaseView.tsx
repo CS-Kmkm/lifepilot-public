@@ -26,7 +26,7 @@ export function NewPurchaseView() {
       <header className="lp2-stack">
         <p className="lp2-kicker">購入を記録</p>
         <h1>買った物と金額を記録</h1>
-        <p className="lp2-muted">一度の保存で、購入・支出・記録上の在庫をまとめて作ります。金銭や在庫の画面で別に入力する必要はありません。{state.domains.length ? `明細の領域は「${domainText(state.domains)}」から始めます。` : ""}</p>
+        <p className="lp2-muted">一度の保存で購入と支出を記録し、食材・日用品は数量が分かれば在庫にも加えます。衣服・耐久品は消耗品在庫に加えず、所有物の取得元として利用できます。{state.domains.length ? `明細の領域は「${domainText(state.domains)}」から始めます。` : ""}</p>
       </header>
       <Notices notices={notices} />
       <section className="lp2-card">

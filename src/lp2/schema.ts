@@ -1,3 +1,4 @@
+import { wardrobeDetailTypes, wardrobeSchemaSql } from "./wardrobe-schema";
 import { workLearningDetailTypes, workLearningSchemaSql } from "./work-learning-schema";
 import { exerciseDetailTypes, exerciseSchemaSql } from "./exercise-schema";
 import { healthDetailTypes, healthSchemaSql } from "./health-schema";
@@ -9,10 +10,10 @@ export const detailTypes = {
   stock_movements: "stock_movement", accounts: "account", transactions: "transaction",
   allocations: "allocation", source_connections: "source_connection", source_items: "source_item", coverage: "coverage",
   activities: "activity", schedules: "schedule",
-  ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes,
+  ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes, ...wardrobeDetailTypes,
 } as const;
 /** Physical layout version; older versions are refused, never converted in place. */
-export const physicalSchemaVersion = 13;
+export const physicalSchemaVersion = 16;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
@@ -80,7 +81,7 @@ CREATE TABLE IF NOT EXISTS lp2.records(
  certainty text NOT NULL DEFAULT 'user_confirmed' CHECK(certainty IN ('unknown','estimated','observed','user_confirmed')),
  source_item_id uuid, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(owner_id,id));
-${detail("products", "name text NOT NULL, unit text NOT NULL, product_kind text NOT NULL CHECK(product_kind IN ('material','prepared'))")}
+${detail("products", "name text NOT NULL, unit text NOT NULL, product_kind text NOT NULL CHECK(product_kind IN ('material','prepared','durable'))")}
 ${detail("purchases", "title text NOT NULL, purchased_on date")}
 ${detail("purchase_lines", `purchase_id uuid NOT NULL, product_id uuid NOT NULL,
  quantity numeric CHECK(quantity>0 AND quantity<=1000000000 AND quantity=round(quantity,6)), amount ${money},
@@ -146,6 +147,30 @@ ${advancedPlanningSchemaSql}
 ${healthSchemaSql}
 ${exerciseSchemaSql}
 ${workLearningSchemaSql}
+${wardrobeSchemaSql}
+-- Durable purchases are acquisition evidence, never consumable stock. Check only affected products.
+CREATE OR REPLACE FUNCTION lp2.check_durable_stock(scope text,target uuid) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+ IF EXISTS(SELECT 1 FROM lp2.products p JOIN lp2.stock_movements m ON m.owner_id=p.owner_id AND m.product_id=p.id
+ WHERE p.owner_id=scope AND p.id=target AND p.product_kind='durable') THEN
+ RAISE EXCEPTION 'LP2 durable products cannot have consumable stock movements' USING ERRCODE='23514'; END IF;
+END $$;
+CREATE OR REPLACE FUNCTION lp2.check_durable_stock_trigger() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_TABLE_NAME='products' THEN
+  IF TG_OP<>'DELETE' THEN
+   PERFORM lp2.check_durable_stock(NEW.owner_id,NEW.id);
+   PERFORM lp2.check_wardrobe_item(t.owner_id,t.id) FROM lp2.owned_items t JOIN lp2.purchase_lines l ON l.owner_id=t.owner_id AND l.id=t.purchase_line_id
+    WHERE l.owner_id=NEW.owner_id AND l.product_id=NEW.id;
+  END IF;
+ ELSE
+  IF TG_OP<>'DELETE' THEN PERFORM lp2.check_durable_stock(NEW.owner_id,NEW.product_id); END IF;
+  IF TG_OP<>'INSERT' THEN PERFORM lp2.check_durable_stock(OLD.owner_id,OLD.product_id); END IF;
+ END IF; RETURN NULL;
+END $$;
+${["products", "stock_movements"].map(table => `DROP TRIGGER IF EXISTS durable_stock ON lp2.${table};
+CREATE CONSTRAINT TRIGGER durable_stock AFTER INSERT OR UPDATE OR DELETE ON lp2.${table}
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.check_durable_stock_trigger();`).join("\n")}
 CREATE OR REPLACE FUNCTION lp2.check_detail_type() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM lp2.records WHERE owner_id=NEW.owner_id AND id=NEW.id AND record_type=TG_ARGV[0]) THEN

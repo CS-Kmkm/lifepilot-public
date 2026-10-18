@@ -164,7 +164,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
           <div><dt>支払い</dt><dd data-testid="purchase-expense">{expense ? formatYen(expense.amount) : "有効な支払いはありません"}</dd></div>
           {refundEntries.map(entry => <div key={entry.id}><dt>返金</dt><dd data-testid="purchase-refund">{formatYen(-entry.amount)}</dd></div>)}
           <div><dt>領域</dt><dd data-testid="purchase-domains">{lines.length ? domainText(lineDomains) : "有効な明細はありません"}</dd></div>
-          <div><dt>状態</dt><dd data-testid="purchase-status">{purchase.status === "active" ? "有効（金銭と在庫の集計に含めます）" : "取消済み（金銭と在庫の集計に含めません）"}</dd></div>
+          <div><dt>状態</dt><dd data-testid="purchase-status">{purchase.status === "active" ? "有効（購入内容を集計に含めます）" : "取消済み（購入内容を集計に含めません）"}</dd></div>
         </dl>
         {purchase.status !== "active" && <p className="lp2-notice lp2-warn" data-testid="purchase-cancelled">この購入は取消済みです。訂正や返金はできません。以前の明細は下の履歴で確認できます。</p>}
         {purchase.status === "active" && !editable && <p className="lp2-notice" data-testid="purchase-locked">返金を記録した購入のため、訂正・取消はできません。</p>}
@@ -201,7 +201,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
                   <li key={line.id} data-testid="purchase-line-row" data-product-id={line.product_id}>
                     <p><strong>{line.name}</strong> <span className="lp2-badge">{productKindLabel(line.product_kind)}</span></p>
                     <p>{quantityText(line.quantity, line.unit)}・{formatYen(line.amount)}・{domainText(line.domains)}</p>
-                    <p className="lp2-muted">{movement ? `在庫に${String(movement.quantity)}${line.unit}を記録` : "数量が分からないため、在庫の数量には足していません"}</p>
+                    <p className="lp2-muted">{line.product_kind === "durable" ? "衣服・耐久品の購入です。消耗品在庫には加えていません" : movement ? `在庫に${String(movement.quantity)}${line.unit}を記録` : "数量が分からないため、在庫の数量には足していません"}</p>
                   </li>
                 );
               })}
@@ -260,7 +260,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
             { label: "支出", before: expense ? formatYen(expense.amount) : "なし", after: "集計に含めない", changed: true },
             ...activeLines(target).map((line, index) => ({
               label: `明細${index + 1}「${line.name}」`, before: `${quantityText(line.quantity, line.unit)}・${formatYen(line.amount)}`,
-              after: line.quantity === null ? "取消（在庫の数量は元から足していません）" : "取消（記録上の在庫から外す）", changed: true,
+              after: line.product_kind === "durable" ? "取消（消耗品在庫への加算はありません。所有物は保持します）" : line.quantity === null ? "取消（在庫の数量は元から足していません）" : "取消（記録上の在庫から外す）", changed: true,
             })),
           ]} />
           <p>購入と明細は取消済みとして残ります。品目そのものは消しません。この操作は元に戻せないため、必要なら新しく記録し直してください。</p>

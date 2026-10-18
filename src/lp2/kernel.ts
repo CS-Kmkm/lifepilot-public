@@ -28,6 +28,19 @@ export function canonical(value: unknown): string {
 // Persisted request-hash labels, keyed by public command kind. Stored and exported
 // operations depend on these exact strings: never change one, add new kinds only.
 export const requestLabels = {
+  "outfit.create": "outfit.create",
+  "outfit.correct": "outfit.correct",
+  "outfit.set_items": "outfit.set_items",
+  "outfit.cancel": "outfit.cancel",
+  "wear.create": "wear.create",
+  "wear.correct": "wear.correct",
+  "wear.cancel": "wear.cancel",
+  "care.create": "care.create",
+  "care.correct": "care.correct",
+  "care.cancel": "care.cancel",
+  "owned_item.create": "owned_item.create",
+  "owned_item.correct": "owned_item.correct",
+  "owned_item.cancel": "owned_item.cancel",
   "learning.material.create": "learning.material.create",
   "learning.material.correct": "learning.material.correct",
   "learning.material.retire": "learning.material.retire",
@@ -97,6 +110,10 @@ export function runCommand<R>(store: Lp2Store, owner: string, kind: RequestLabel
       fail("exercise_conflict", "関連する運動の記録と一致しません。運動の詳細から訂正してください。");
     }
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 work learning invariant")) fail("work_learning_conflict", "関連する仕事・学習の記録と一致しません。記録の詳細から訂正してください。");
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "23514" && "message" in error
+      && typeof error.message === "string" && /^LP2 (clothing|active clothing|active outfit|owned item|image order|wardrobe|wear snapshot|durable products)/.test(error.message)) {
+      fail("wardrobe_conflict", "所有物・衣服・購入の関連や状態が変わっています。最新の内容を確認してください。");
+    }
     throw error;
   });
 }
