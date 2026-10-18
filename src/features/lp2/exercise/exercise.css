@@ -1,0 +1,51 @@
+/* Exercise specialist screens (src/features/lp2/exercise) only. Every rule is scoped to an .lp2 exercise
+   class and uses the tokens of lp2.css; nothing here styles a bare element. */
+
+/* ---------- Headings that take focus when a step opens ---------- */
+.lp2 .lp2-exercise-focus { scroll-margin-top: 90px; }
+.lp2 .lp2-exercise-focus:focus { outline: none; }
+.lp2 .lp2-exercise-focus:focus-visible { outline: 3px solid var(--lp2-focus); outline-offset: 4px; border-radius: 4px; }
+
+/* ---------- Item editor ---------- */
+.lp2 .lp2-exercise-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.lp2 .lp2-exercise-item { display: flex; flex-direction: column; gap: 12px; background: var(--lp2-paper); }
+.lp2 .lp2-exercise-figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; align-items: end; }
+@media (min-width: 900px) {
+  .lp2 .lp2-exercise-figures { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+/* ---------- Stored item snapshot ---------- */
+.lp2 .lp2-exercise-snapshot { margin: 0; padding-left: 1.6em; display: flex; flex-direction: column; gap: 8px; }
+.lp2 .lp2-exercise-snapshot > li { padding-left: 2px; }
+.lp2 .lp2-exercise-figure-text { margin-left: .6em; font-variant-numeric: tabular-nums; color: var(--lp2-text-2); }
+
+/* ---------- Menu choice ---------- */
+.lp2 .lp2-exercise-options { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lp2 .lp2-exercise-option { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--lp2-line-strong);
+  border-radius: var(--lp2-radius-sm); background: var(--lp2-paper); cursor: pointer; }
+.lp2 .lp2-exercise-option input { margin-top: 2px; }
+.lp2 .lp2-exercise-option:hover { border-color: var(--lp2-forest); }
+.lp2 .lp2-exercise-option:has(input:checked) { border-color: var(--lp2-forest); background: var(--lp2-sage); }
+.lp2 .lp2-exercise-option:has(input:focus-visible) { outline: 3px solid var(--lp2-focus); outline-offset: 2px; }
+.lp2 .lp2-exercise-option-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lp2 .lp2-exercise-fixed { cursor: default; border-color: var(--lp2-forest); background: var(--lp2-sage); color: var(--lp2-forest-dark); }
+.lp2 .lp2-exercise-fixed:hover { border-color: var(--lp2-forest); }
+
+/* ---------- Optional changes when recording a plan ---------- */
+.lp2 .lp2-exercise-disclosure { border-top: 1px solid var(--lp2-line); padding-top: 2px; min-width: 0; }
+.lp2 .lp2-exercise-disclosure > summary { display: flex; align-items: center; gap: 10px; min-height: 44px; list-style: none; font-weight: 700; color: var(--lp2-forest); }
+.lp2 .lp2-exercise-disclosure > summary::-webkit-details-marker { display: none; }
+.lp2 .lp2-exercise-disclosure > summary::before { content: ""; flex: none; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg); transition: transform .15s ease; }
+.lp2 .lp2-exercise-disclosure[open] > summary { margin-bottom: 10px; }
+.lp2 .lp2-exercise-disclosure[open] > summary::before { transform: rotate(45deg); }
+
+/* ---------- Lists, actions, related views ---------- */
+.lp2 .lp2-exercise-row-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.lp2 .lp2-exercise-row-title > a { font-weight: 700; }
+.lp2 .lp2-exercise-row-title .lp2-badge { margin-left: 0; }
+.lp2 .lp2-exercise-kind { background: var(--lp2-tint); box-shadow: inset 0 0 0 1px var(--lp2-line-strong); }
+.lp2 .lp2-exercise-danger { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-top: 12px; border-top: 1px dashed var(--lp2-line-strong); }
+.lp2 .lp2-exercise-related { display: flex; flex-wrap: wrap; gap: 0 18px; padding-top: 4px; border-top: 1px solid var(--lp2-line); }
+.lp2 .lp2-exercise-related a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
+.lp2 .lp2-exercise-notes { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 6px; }

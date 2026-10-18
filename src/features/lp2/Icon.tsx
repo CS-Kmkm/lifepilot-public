@@ -1,6 +1,7 @@
 // Restrained line icons for the LP2 shell. Decorative only: every use sits next to visible text,
 // so each icon is hidden from assistive technology. No icon font, image or network request.
 const paths = {
+  exercise: "M6 5v14M3 8v8M18 5v14M21 8v8M6 12h12",
   home: "M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z",
   records: "M7 4h10a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM9 9h6M9 13h6M9 17h3",
   calendar: "M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM4 10h16M8 4v4M16 4v4",
