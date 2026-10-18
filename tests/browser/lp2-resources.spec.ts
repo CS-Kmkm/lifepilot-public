@@ -413,7 +413,7 @@ test("a bare new purchase open across Tokyo month-end keeps its input, date, per
   const catalogReads: string[] = [];
   page.on("request", request => {
     const url = new URL(request.url());
-    if (url.pathname === "/api/lp2/resources") catalogReads.push(`${url.searchParams.get("from")}/${url.searchParams.get("to")}`);
+    if (url.pathname === "/api/lp2/products") catalogReads.push(url.search);
   });
   await useSession(page);
   // Date only; timers keep running, so the page renders and answers as usual.
@@ -430,6 +430,8 @@ test("a bare new purchase open across Tokyo month-end keeps its input, date, per
   await titleField.fill(title);
   await first.getByLabel("品名", { exact: true }).fill(item);
   await first.getByLabel("金額（円）").fill("400");
+  await expect.poll(() => catalogReads.length).toBeGreaterThan(0);
+  const initialCatalogReads = [...catalogReads];
 
   await page.clock.setFixedTime(after);
   // A rerender of the form, then of the whole view under another spelling of the same view (its default zone written out).
@@ -470,9 +472,13 @@ test("a bare new purchase open across Tokyo month-end keeps its input, date, per
   await unchanged();
   await expect(recordsTab).toHaveAttribute("href", october);
   expect(dialogs).toEqual([]);
-  // The catalog was read for the shown day only, never refetched for the new one.
-  expect(catalogReads.length).toBeGreaterThan(0);
-  expect(new Set(catalogReads)).toEqual(new Set(["2026-10-31/2026-10-31"]));
+  // Reusable Products are independent of purchase dates. Equivalent URL spellings and a
+  // changed clock must neither restart this catalog nor change the mounted purchase draft.
+  expect(catalogReads).toEqual(initialCatalogReads);
+  for (const query of catalogReads) {
+    const params = new URLSearchParams(query);
+    expect(params.has("from")).toBe(false); expect(params.has("to")).toBe(false);
+  }
 
   // The draft is still registered: another view still asks, and dismissing keeps the page and its input.
   await back.click();
