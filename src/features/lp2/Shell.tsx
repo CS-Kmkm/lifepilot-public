@@ -117,6 +117,8 @@ const groups: { label: string | null; items: NavItem[] }[] = [
   ] },
   { label: "全体管理", items: [
     calendar,
+    { path: "/manage/goals", label: "目標", icon: "leaf", carry: "zone", match: p => p === "/manage/goals" || p.startsWith("/records/goal/") },
+    { path: "/manage/procedures", label: "手続き", icon: "records", carry: "zone", match: p => p === "/manage/procedures" || p.startsWith("/records/procedure/") },
     { path: "/manage/tasks", label: "タスク・習慣", icon: "records", carry: "zone", match: p => p === "/manage/tasks" || p.startsWith("/records/task/") || p.startsWith("/records/routine/") },
     { path: "/manage/time", label: "時間", icon: "time", carry: "view", match: p => p === "/manage/time" },
     { path: "/manage/money", label: "お金", icon: "money", carry: "filters", match: p => p === "/manage/money" },

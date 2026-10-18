@@ -75,8 +75,8 @@ export function zoneQuery(state: ViewState): string {
 export const hrefWith =(path: string, state: ViewState, extra?: Record<string, string | undefined>) => `${path}?${viewQuery(state, extra)}`;
 
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise`
-  + `|/records/task/${uuidPattern}|/records/routine/${uuidPattern}|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern}|/records/exercise/${uuidPattern}|/records/exercise-menu/${uuidPattern})$`);
+const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/goals|/manage/procedures|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise`
+  + `|/records/goal/${uuidPattern}|/records/procedure/${uuidPattern}|/records/task/${uuidPattern}|/records/routine/${uuidPattern}|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern}|/records/exercise/${uuidPattern}|/records/exercise-menu/${uuidPattern})$`);
 export const isUuid = (value: string) => new RegExp(`^${uuidPattern}$`).test(value);
 const monthPath = new RegExp(`^(/records|/records/purchase/new|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/records/purchase/${uuidPattern})$`);
 /** Whether a URL of this path without from/to opens on the month up to today (the resource pages) rather than on today. */
@@ -143,6 +143,7 @@ export function clockFor(shown: ShownClock | null, candidate: ShownClock | null,
 }
 
 const destinations: [RegExp, string][] = [
+  [/^\/manage\/goals$/, "目標"], [/^\/manage\/procedures$/, "手続き"], [/^\/records\/goal\//, "目標の詳細"], [/^\/records\/procedure\//, "手続きの詳細"],
   [/^\/domains\/exercise$/, "運動"], [/^\/records\/exercise\//, "運動の詳細"], [/^\/records\/exercise-menu\//, "運動メニューの詳細"],
   [/^\/domains\/sleep$/, "睡眠・体調"], [/^\/records\/sleep\//, "睡眠の詳細"], [/^\/records\/measurement\//, "計測の詳細"],
   [/^\/manage\/tasks$/, "タスク・習慣"], [/^\/records\/task\//, "タスクの詳細"], [/^\/records\/routine\//, "繰返しの詳細"],
