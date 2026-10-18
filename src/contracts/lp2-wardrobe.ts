@@ -45,7 +45,7 @@ export const careActionInput = z.object({ ...key, care_id: uuid, ...expected }).
 const list = { status: z.enum(["active", "cancelled", "all"]).default("active"), cursor: z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/).optional(), limit: z.number().int().min(1).max(100).default(30) };
 export const itemAgeQueryInput = z.object({ as_of: wardrobeDate.optional() }).strict();
 export const ownedItemListInput = z.object({ ...list, q: text(100).optional(), item_kind: z.enum(itemKinds).optional(), possession: z.enum(possessions).optional(), season: z.enum(seasons).optional(), purpose: text(100).optional(), location: text(100).optional(), purchase_line_id: uuid.optional(), as_of: wardrobeDate.optional() }).strict();
-export const outfitListInput = z.object({ ...list, q: text(100).optional() }).strict();
+export const outfitListInput = z.object({ ...list, q: text(100).optional(), owned_item_id: uuid.optional() }).strict();
 const dated = { from: wardrobeDate.optional(), to: wardrobeDate.optional() };
 const validPeriod = (v: { from?: string; to?: string; undated?: boolean }) => !(v.from && v.to && v.from > v.to) && !(v.undated && (v.from || v.to));
 export const wearListInput = z.object({ ...list, ...dated }).strict().refine(validPeriod);
