@@ -5,6 +5,7 @@ import { canonicalTimezone, checkLocalDate, maximumDurationMinutes, parseZonedMi
 import type { Domain, RecordRef } from "../lp2/types";
 
 export interface PlanningRecordDto extends RecordRef { status: string; certainty: string; source_item_id: string | null }
+export interface ContextMemberDto extends PlanningRecordDto { added_link: boolean }
 export interface ContextDto extends PlanningRecordDto { name: string; context_kind: "project" | "topic" | "exam" | "other"; note: string; domains: Domain[] }
 export interface TaskListItem extends PlanningRecordDto { title: string; note: string; state: "todo" | "completed" | "skipped"; intended_on: string | null; estimated_minutes: number | null; completed_on: string | null; skipped_on: string | null; routine_id: string | null; occurrence_on: string | null; domains: Domain[] }
 export type TaskDto = TaskListItem & { deadline: PlanningDeadline };

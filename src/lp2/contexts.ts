@@ -4,6 +4,7 @@ import { contextActionInput, contextListInput, contextRecordsInput, contextRecor
 import { assertRevisable, confirmedDomains, replaceConfirmedDomains } from "./fields";
 import { assertRevisions, canonical, fail, parse, recordRef, runCommand, registerRecord, uuid } from "./kernel";
 import type { Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
+import type { ContextMemberDto } from "../contracts/lp2-planning";
 
 export interface PlanningRecord extends RecordRef { status: string; certainty: string; source_item_id: string | null }
 const cursorPayload = z.object({ v: z.literal(1), f: z.string().regex(/^[0-9a-f]{32}$/), k: uuid }).strict();
@@ -55,7 +56,7 @@ const contextMembers = `WITH members AS (
  UNION SELECT id FROM lp2.work_sessions WHERE owner_id=$1 AND project_id=$2
  UNION SELECT id FROM lp2.learning_sessions WHERE owner_id=$1 AND context_id=$2
 )`;
-const contextMemberColumns = "r.id,r.record_type AS type,r.revision,r.status,r.certainty,r.source_item_id";
+const contextMemberColumns = "r.id,r.record_type AS type,r.revision,r.status,r.certainty,r.source_item_id,EXISTS(SELECT 1 FROM lp2.context_record_links link WHERE link.owner_id=$1 AND link.context_id=$2 AND link.record_id=r.id) AS added_link";
 export class Lp2ContextService {
   constructor(private readonly store: Lp2Store) {}
   async createContext(owner: string, raw: unknown) {
@@ -113,7 +114,7 @@ export class Lp2ContextService {
     return this.store.read(owner, async tx => {
       const record = await planningRecord(tx, owner, id, "context");
       const context = (await tx.query<{ name: string; context_kind: "project" | "topic" | "exam" | "other"; note: string; domains: Domain[] }>(`SELECT c.name,c.context_kind,c.note,${confirmedDomains("c")} AS domains FROM lp2.contexts c WHERE c.owner_id=$1 AND c.id=$2`, [owner, id])).rows[0];
-      const records = (await tx.query<PlanningRecord>(`${contextMembers} SELECT ${contextMemberColumns} FROM members m JOIN lp2.records r ON r.owner_id=$1 AND r.id=m.id ORDER BY r.id LIMIT 201`, [owner, id])).rows;
+      const records = (await tx.query<ContextMemberDto>(`${contextMembers} SELECT ${contextMemberColumns} FROM members m JOIN lp2.records r ON r.owner_id=$1 AND r.id=m.id ORDER BY r.id LIMIT 201`, [owner, id])).rows;
       const total = Number((await tx.query<{ count: string }>(`${contextMembers} SELECT count(*) FROM members`, [owner, id])).rows[0].count);
       return { context: { ...record, ...context }, records: records.slice(0, 200), records_total_count: total, records_has_more: records.length > 200, records_next_cursor: records.length > 200 ? encodePlanningCursor(planningQueryFingerprint({ owner, family: "context_records", context_id: id }), records[199].id) : null, refs: [planningRef(record)] };
     });
@@ -143,7 +144,7 @@ export class Lp2ContextService {
     return this.store.read(owner, async tx => {
       const context = await planningRecord(tx, owner, id, "context");
       const total = Number((await tx.query<{ count: string }>(`${contextMembers} SELECT count(*) FROM members`, [owner, id])).rows[0].count);
-      const rows = (await tx.query<PlanningRecord>(`${contextMembers} SELECT ${contextMemberColumns} FROM members m JOIN lp2.records r ON r.owner_id=$1 AND r.id=m.id WHERE ($3::uuid IS NULL OR r.id>$3) ORDER BY r.id LIMIT $4`, [owner, id, after, input.limit + 1])).rows;
+      const rows = (await tx.query<ContextMemberDto>(`${contextMembers} SELECT ${contextMemberColumns} FROM members m JOIN lp2.records r ON r.owner_id=$1 AND r.id=m.id WHERE ($3::uuid IS NULL OR r.id>$3) ORDER BY r.id LIMIT $4`, [owner, id, after, input.limit + 1])).rows;
       return { items: rows.slice(0, input.limit), total_count: total, has_more: rows.length > input.limit, next_cursor: rows.length > input.limit ? encodePlanningCursor(fingerprint, rows[input.limit - 1].id) : null, refs: [planningRef(context)] };
     });
   }

@@ -113,12 +113,15 @@ const groups: { label: string | null; items: NavItem[] }[] = [
     { path: "/domains/food", label: "食材", icon: "food", carry: "period", match: p => p === "/domains/food" },
     { path: "/domains/sleep", label: "睡眠・体調", icon: "sleep", carry: "period", match: p => p === "/domains/sleep" || p.startsWith("/records/sleep/") || p.startsWith("/records/measurement/") },
     { path: "/domains/exercise", label: "運動", icon: "exercise", carry: "period", match: p => p === "/domains/exercise" || p.startsWith("/records/exercise/") || p.startsWith("/records/exercise-menu/") },
+    { path: "/domains/work", label: "仕事", icon: "records", carry: "period", match: p => p === "/domains/work" || p.startsWith("/records/work/") },
+    { path: "/domains/learning", label: "学習", icon: "leaf", carry: "period", match: p => p === "/domains/learning" || p.startsWith("/records/learning/") || p.startsWith("/records/learning-material/") },
     { path: "/domains/household", label: "日用品", icon: "household", carry: "period", match: p => p === "/domains/household" },
   ] },
   { label: "全体管理", items: [
     calendar,
     { path: "/manage/goals", label: "目標", icon: "leaf", carry: "zone", match: p => p === "/manage/goals" || p.startsWith("/records/goal/") },
     { path: "/manage/procedures", label: "手続き", icon: "records", carry: "zone", match: p => p === "/manage/procedures" || p.startsWith("/records/procedure/") },
+    { path: "/manage/contexts", label: "プロジェクト・文脈", icon: "records", carry: "zone", match: p => p === "/manage/contexts" || p.startsWith("/records/context/") },
     { path: "/manage/tasks", label: "タスク・習慣", icon: "records", carry: "zone", match: p => p === "/manage/tasks" || p.startsWith("/records/task/") || p.startsWith("/records/routine/") },
     { path: "/manage/time", label: "時間", icon: "time", carry: "view", match: p => p === "/manage/time" },
     { path: "/manage/money", label: "お金", icon: "money", carry: "filters", match: p => p === "/manage/money" },
@@ -455,7 +458,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
               <nav className="lp2-nav" aria-label="メニュー">
                 <Suspense fallback={<MenuList pathname="" state={null} />}><CarriedMenu onPick={closeMenu} /></Suspense>
               </nav>
-              <p className="lp2-sidebar-note">睡眠・体調と運動は専用画面で管理できます。仕事・学習・衣服は「活動を記録」で領域を選んで残せます。</p>
+              <p className="lp2-sidebar-note">睡眠・体調、運動、仕事・学習を専用画面で管理し、共通の記録と結び付けられます。</p>
             </div>
           )}
           {signed && menuOpen && <div className="lp2-scrim" aria-hidden="true" onClick={closeMenu} />}

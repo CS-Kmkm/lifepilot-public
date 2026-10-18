@@ -1,0 +1,31 @@
+/* Work, Learning, material and Context screens (src/features/lp2/work-learning) only. Every rule is
+   scoped to an .lp2-wl class and uses the tokens of lp2.css; nothing here styles a bare element. */
+
+/* ---------- One optional typed reference ---------- */
+.lp2 .lp2-wl-pick { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.lp2 .lp2-wl-pick-label { margin: 0; font-weight: 700; color: var(--lp2-text); }
+.lp2 .lp2-wl-chosen { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 10px 14px;
+  border: 1px solid var(--lp2-line); border-left: 3px solid var(--lp2-forest); border-radius: 12px; background: var(--lp2-tint); min-width: 0; }
+.lp2 .lp2-wl-chosen-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
+
+/* ---------- Text of records in lists and facts ---------- */
+.lp2 .lp2-wl-content { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--lp2-text-2);
+  display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.lp2 .lp2-wl-clamp { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lp2 .lp2-wl-break { overflow-wrap: anywhere; word-break: break-word; }
+.lp2 .lp2-plan-item-title, .lp2 .lp2-plan-item-main, .lp2 .lp2-facts dd { overflow-wrap: anywhere; }
+
+/* ---------- How a record belongs to a Context ---------- */
+.lp2 .lp2-wl-legend { display: grid; gap: 6px; margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--lp2-sage); }
+.lp2 .lp2-wl-legend > div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 10px; }
+.lp2 .lp2-wl-legend dt, .lp2 .lp2-wl-legend dd { margin: 0; }
+.lp2 .lp2-wl-legend dd { color: var(--lp2-text-2); font-size: .9rem; }
+.lp2 .lp2-wl-legend .lp2-badge { margin-left: 0; }
+
+@media (max-width: 639.98px) {
+  .lp2 .lp2-wl-chosen > .lp2-button { width: 100%; }
+  .lp2 .lp2-wl-legend > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+@media (forced-colors: active) {
+  .lp2 .lp2-wl-chosen { border-left-color: CanvasText; }
+}

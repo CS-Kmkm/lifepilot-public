@@ -16,6 +16,7 @@ import {
   type DependencyChoice, type RoutineDetail, type TaskContent, type TaskDetail,
 } from "./planning";
 import "./planning.css";
+import { TaskSessions } from "../work-learning/TaskSessions";
 
 type Step = "view" | "correct" | "confirm" | "complete" | "skip" | "postpone" | "reopen" | "cancel" | "dependencies" | "activities" | "schedules";
 
@@ -317,11 +318,12 @@ function TaskBody({ detail, refreshKey, fresh, reload, state, today }: { detail:
         </section>
         <LinkedPanel kind="activity" refs={detail.activities} state={state} self={self} canEdit={active && step === "view"} fresh={fresh} onEdit={() => open("activities")} />
         <LinkedPanel kind="schedule" refs={detail.schedules} state={state} self={self} canEdit={active && step === "view"} fresh={fresh} onEdit={() => open("schedules")} />
+        <TaskSessions taskId={task.id} tz={state.tz} returnTo={self} />
         <section className="lp2-panel lp2-panel-quiet" aria-labelledby="task-contexts-title">
           <h2 id="task-contexts-title">文脈</h2>
           {detail.contexts.length ? (
             <ul className="lp2-list" data-testid="task-contexts">
-              {detail.contexts.map(context => <li key={context.id}>{context.name}{context.status !== "active" && <span className="lp2-badge lp2-badge-off">使用終了</span>}</li>)}
+              {detail.contexts.map(context => <li key={context.id}><Link href={`/records/context/${context.id}?tz=${encodeURIComponent(state.tz)}&return=${encodeURIComponent(self)}`}>{context.name}</Link>{context.status !== "active" && <span className="lp2-badge lp2-badge-off">使用終了</span>}</li>)}
             </ul>
           ) : <p className="lp2-muted">文脈とは結んでいません。</p>}
         </section>

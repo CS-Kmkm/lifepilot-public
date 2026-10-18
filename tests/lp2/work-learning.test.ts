@@ -12,6 +12,7 @@ import { Lp2TaskService } from "../../src/lp2/tasks";
 import type { Lp2Store, RecordRef, SqlConnection } from "../../src/lp2/types";
 import { Lp2WorkService } from "../../src/lp2/work";
 import { learningQuantity } from "../../src/contracts/lp2-work-learning";
+import { adoptPicks, buildSource, emptyCreate, emptyLearningFields, emptyWorkFields, newActivityDisplayName, rebaseDraft, resetProgressForBasis, sessionDisplayTitle, type PickedMaterial, type Progress } from "../../src/features/lp2/work-learning/sessions";
 
 const key = () => randomUUID();
 const date = "2026-10-16";
@@ -262,15 +263,27 @@ function suite(name: string, factory: () => Lp2Store) {
     it("deduplicates canonical Context projections and keeps memberships when generic extras are replaced", async () => {
       const owner = key(), c = await contexts.createContext(owner, { operation_key: key(), name: "研究", context_kind: "project" }), w = await work.record(owner, { ...workInput(), project: c.refs[0] });
       const initial = await contexts.getContext(owner, c.context_id), ref = planningRef((await work.getWork(owner, w.work_id)).work);
+      expect(initial.records).toMatchObject([{ id: w.work_id, added_link: false }]);
       await contexts.setContextRecords(owner, { operation_key: key(), context_id: c.context_id, records: [ref], expected_revisions: [...initial.refs, ref] });
       const duplicated = await contexts.getContext(owner, c.context_id);
       expect(duplicated.records_total_count).toBe(1); expect(duplicated.records.map(r => r.id)).toEqual([w.work_id]);
+      expect(duplicated.records[0].added_link).toBe(true);
       const l = await learning.record(owner, { ...learningInput(), context: planningRef(duplicated.context) });
+      const extra = await learning.record(owner, learningInput());
+      const extraRef = planningRef((await learning.getLearning(owner, extra.learning_id)).learning);
+      await contexts.setContextRecords(owner, { operation_key: key(), context_id: c.context_id, records: [ref, extraRef], expected_revisions: [...(await contexts.getContext(owner, c.context_id)).refs, ref, extraRef] });
+      expect((await contexts.getContext(owner, c.context_id)).records.find(r => r.id === extra.learning_id)?.added_link).toBe(true);
       const page = await contexts.listContextRecords(owner, { context_id: c.context_id, limit: 1 });
       const next = await contexts.listContextRecords(owner, { context_id: c.context_id, cursor: page.next_cursor });
-      expect(page.total_count).toBe(2); expect(new Set([...page.items, ...next.items].map(r => r.id))).toEqual(new Set([w.work_id, l.learning_id]));
+      expect(page.total_count).toBe(3); expect(new Set([...page.items, ...next.items].map(r => r.id))).toEqual(new Set([w.work_id, l.learning_id, extra.learning_id]));
+      expect([...page.items, ...next.items].find(r => r.id === w.work_id)?.added_link).toBe(true);
+      expect([...page.items, ...next.items].find(r => r.id === l.learning_id)?.added_link).toBe(false);
+      expect([...page.items, ...next.items].find(r => r.id === extra.learning_id)?.added_link).toBe(true);
       await contexts.setContextRecords(owner, { operation_key: key(), context_id: c.context_id, records: [], expected_revisions: (await contexts.getContext(owner, c.context_id)).refs });
       expect(await count(owner, "context_record_links")).toBe(0); expect((await contexts.listContextRecords(owner, { context_id: c.context_id })).total_count).toBe(2);
+      expect((await contexts.getContext(owner, c.context_id)).records.every(r => r.added_link === false)).toBe(true);
+      expect((await contexts.listContextRecords(owner, { context_id: c.context_id })).items.every(r => r.added_link === false)).toBe(true);
+      expect((await learning.getLearning(owner, extra.learning_id)).learning).toMatchObject({ context_id: null, revision: extraRef.revision });
       await expect(contexts.getContext(key(), c.context_id)).rejects.toMatchObject({ code: "not_found" });
       const old = await work.getWork(owner, w.work_id);
       const contentChange = { ...workInput(), activity: { action: "keep" }, project: planningRef(old.project!), work_id: w.work_id, expected_revisions: old.refs };
@@ -361,3 +374,61 @@ function suite(name: string, factory: () => Lp2Store) {
 suite("work-learning embedded typed store", () => new EmbeddedLp2Store());
 const pgUrl = process.env.LIFEPILOT_LP2_TEST_DATABASE_URL;
 if (pgUrl) suite("work-learning real PostgreSQL", () => new PgLp2Store(new Pool({ connectionString: pgUrl, max: 4 })));
+
+it("keeps historical page quantities while adopting current material refs, and clears them only for a different effective basis", () => {
+  const material: PickedMaterial = { ref: { type: "learning_material", id: key(), revision: 1 }, title: "Book", status: "active", detail: "200 pages", unit_kind: "page", unit_label: null, total_quantity: 200 };
+  const snapshot: Progress = { value: 50, unit_kind: "page", unit_label: null, total_quantity: 200, material_revision: 1, material_title: "Book", percentage: 25 };
+  const draft = { ...emptyLearningFields(), material, progress: "50" };
+  const latest: PickedMaterial = { ...material, ref: { ...material.ref, revision: 2 }, unit_kind: "chapter", total_quantity: 20 };
+  const adopted = adoptPicks(draft, [latest], { resetProgress: false });
+  expect(adopted.material?.ref.revision).toBe(2);
+  expect(resetProgressForBasis(draft, adopted, snapshot, snapshot).progress).toBe("50");
+  expect(resetProgressForBasis(adopted, adopted, snapshot, null).progress).toBe("");
+  expect(adoptPicks(draft, [latest]).progress).toBe("");
+  expect(draft.progress).toBe("50");
+  expect(draft.material?.unit_kind).toBe("page");
+  expect(resetProgressForBasis(draft, { ...draft, material: { ...material, total_quantity: 400 } }).progress).toBe("50");
+  const chapterSnapshot: Progress = { ...snapshot, value: 3, unit_kind: "chapter", total_quantity: 20 };
+  const latestBaseline = { ...adopted, progress: "3" };
+  expect(resetProgressForBasis(draft, latestBaseline, snapshot, chapterSnapshot, { before: draft, after: latestBaseline, snapshot: chapterSnapshot }).progress).toBe("3");
+  const edited = { ...draft, progress: "60" };
+  expect(resetProgressForBasis(edited, { ...latestBaseline, progress: "60" }, snapshot, chapterSnapshot, { before: draft, after: latestBaseline, snapshot: chapterSnapshot }).progress).toBe("");
+});
+
+it("rebases Context domain additions and removals onto concurrent additions without mutating the baselines", () => {
+  const before = { name: "Project", domains: ["work", "food"] as ("work" | "food" | "exercise" | "learning")[] };
+  const edited = { ...before, domains: ["work", "exercise"] as typeof before.domains };
+  const latest = { ...before, domains: ["work", "food", "learning"] as typeof before.domains };
+  expect(rebaseDraft(edited, before, latest).domains).toEqual(["exercise", "work", "learning"]);
+  expect(before.domains).toEqual(["work", "food"]);
+  expect(latest.domains).toEqual(["work", "food", "learning"]);
+});
+
+it("keeps the owner of rebased quantities when a user-selected material differs from the concurrently saved material", () => {
+  const materialA: PickedMaterial = { ref: { type: "learning_material", id: key(), revision: 1 }, title: "A", status: "active", detail: "200 pages", unit_kind: "page", unit_label: null, total_quantity: 200 };
+  const materialB: PickedMaterial = { ...materialA, ref: { ...materialA.ref, id: key() }, title: "B", unit_kind: "chapter" };
+  const oldA = { ...emptyLearningFields(), material: materialA, progress: "" };
+  const selectedB = { ...oldA, material: materialB };
+  const latestA = { ...oldA, progress: "30" };
+  const mergedB = { ...selectedB, progress: "30" };
+  expect(resetProgressForBasis(selectedB, mergedB, null, null, { before: oldA, after: latestA, snapshot: null }).progress).toBe("");
+  const old25 = { ...oldA, progress: "25" }, latestB = { ...selectedB, progress: "3" };
+  expect(resetProgressForBasis(old25, latestB, null, null, { before: old25, after: latestB, snapshot: null }).progress).toBe("3");
+  const edited26 = { ...old25, progress: "26" };
+  expect(resetProgressForBasis(edited26, { ...latestB, progress: "26" }, null, null, { before: old25, after: latestB, snapshot: null }).progress).toBe("");
+});
+
+it("derives a new shared display name from the first entered line at the canonical Unicode limit, while fallbacks remain short presentation only", () => {
+  const content = `\n ${"🌱".repeat(520)} \nSecond line`;
+  expect([...newActivityDisplayName("", content)]).toHaveLength(500);
+  expect(newActivityDisplayName("Chosen shared name", content)).toBe("Chosen shared name");
+  expect(newActivityDisplayName("", "First\nSecond")).toBe("First");
+  expect(sessionDisplayTitle(null, "🌱".repeat(100) + "\nFull content")).toBe("🌱".repeat(80) + "…");
+  expect(sessionDisplayTitle("Explicit title", content)).toBe("Explicit title");
+  const empty = buildSource(emptyCreate(emptyWorkFields(), date, "Asia/Tokyo", "work"));
+  expect(empty.ok).toBe(false);
+  if (!empty.ok) {
+    expect(empty.errors.record?.title).toBeUndefined();
+    expect(empty.errors.record?.minutes).toBeDefined();
+  }
+});
