@@ -63,5 +63,5 @@ describe("LP2 persisted request hashes", () => {
       await new Lp2ScheduleService(store).createSchedule(planner, { ...cases["schedule.create"][1], time: { ...interval, end: "2026-10-14T20:30+09:00", timezone: "ASIA/TOKYO" }, title: "  Run " });
       expect((await store.query<{ request_hash: string }>(planner, "SELECT request_hash FROM lp2.operations WHERE owner_id=$1", [planner])).rows[0].request_hash).toBe(pinned["schedule.create"]);
     } finally { await store.close(); }
-  });
+  }, 20000); // Includes initializing every integrated family's embedded schema, not only hashing.
 });
