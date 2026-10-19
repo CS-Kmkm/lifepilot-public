@@ -116,6 +116,7 @@ const groups: { label: string | null; items: NavItem[] }[] = [
     { path: "/domains/work", label: "仕事", icon: "records", carry: "period", match: p => p === "/domains/work" || p.startsWith("/records/work/") },
     { path: "/domains/learning", label: "学習", icon: "leaf", carry: "period", match: p => p === "/domains/learning" || p.startsWith("/records/learning/") || p.startsWith("/records/learning-material/") },
     { path: "/domains/household", label: "日用品", icon: "household", carry: "period", match: p => p === "/domains/household" },
+    { path: "/domains/wardrobe", label: "衣服・所有物", icon: "bag", carry: "period", match: p => p === "/domains/wardrobe" || p.startsWith("/records/owned-item/") || p.startsWith("/records/outfit/") || p.startsWith("/records/wear/") || p.startsWith("/records/care/") },
   ] },
   { label: "全体管理", items: [
     calendar,
@@ -458,7 +459,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
               <nav className="lp2-nav" aria-label="メニュー">
                 <Suspense fallback={<MenuList pathname="" state={null} />}><CarriedMenu onPick={closeMenu} /></Suspense>
               </nav>
-              <p className="lp2-sidebar-note">睡眠・体調、運動、仕事・学習を専用画面で管理し、共通の記録と結び付けられます。</p>
+              <p className="lp2-sidebar-note">生活の記録を、領域別にも全体の時間・お金からも確かめられます。</p>
             </div>
           )}
           {signed && menuOpen && <div className="lp2-scrim" aria-hidden="true" onClick={closeMenu} />}

@@ -75,10 +75,10 @@ export function zoneQuery(state: ViewState): string {
 export const hrefWith =(path: string, state: ViewState, extra?: Record<string, string | undefined>) => `${path}?${viewQuery(state, extra)}`;
 
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/goals|/manage/procedures|/manage/contexts|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning`
-  + `|/records/goal/${uuidPattern}|/records/procedure/${uuidPattern}|/records/context/${uuidPattern}|/records/work/${uuidPattern}|/records/learning/${uuidPattern}|/records/learning-material/${uuidPattern}|/records/task/${uuidPattern}|/records/routine/${uuidPattern}|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern}|/records/exercise/${uuidPattern}|/records/exercise-menu/${uuidPattern})$`);
+const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/goals|/manage/procedures|/manage/contexts|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe`
+  + `|/records/owned-item/${uuidPattern}|/records/outfit/${uuidPattern}|/records/wear/${uuidPattern}|/records/care/${uuidPattern}|/records/goal/${uuidPattern}|/records/procedure/${uuidPattern}|/records/context/${uuidPattern}|/records/work/${uuidPattern}|/records/learning/${uuidPattern}|/records/learning-material/${uuidPattern}|/records/task/${uuidPattern}|/records/routine/${uuidPattern}|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern}|/records/exercise/${uuidPattern}|/records/exercise-menu/${uuidPattern})$`);
 export const isUuid = (value: string) => new RegExp(`^${uuidPattern}$`).test(value);
-const monthPath = new RegExp(`^(/records|/records/purchase/new|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/records/purchase/${uuidPattern})$`);
+const monthPath = new RegExp(`^(/records|/records/purchase/new|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe|/records/purchase/${uuidPattern})$`);
 /** Whether a URL of this path without from/to opens on the month up to today (the resource pages) rather than on today. */
 export const opensOnMonth = (pathname: string) => monthPath.test(pathname);
 /** One period default for resource pages, their links and their navigation identity. */
@@ -148,6 +148,7 @@ const destinations: [RegExp, string][] = [
   [/^\/domains\/sleep$/, "睡眠・体調"], [/^\/records\/sleep\//, "睡眠の詳細"], [/^\/records\/measurement\//, "計測の詳細"],
   [/^\/domains\/work$/, "仕事"], [/^\/domains\/learning$/, "学習"], [/^\/records\/work\//, "仕事の詳細"], [/^\/records\/learning\//, "学習の詳細"], [/^\/records\/learning-material\//, "教材の詳細"], [/^\/manage\/contexts$/, "プロジェクト・文脈"], [/^\/records\/context\//, "文脈の詳細"],
   [/^\/manage\/tasks$/, "タスク・習慣"], [/^\/records\/task\//, "タスクの詳細"], [/^\/records\/routine\//, "繰返しの詳細"],
+  [/^\/domains\/wardrobe$/, "衣服・所有物"], [/^\/records\/owned-item\//, "所有物の詳細"], [/^\/records\/outfit\//, "組合せの詳細"], [/^\/records\/wear\//, "着用の詳細"], [/^\/records\/care\//, "手入れの詳細"],
   [/^\/home$/, "ホーム"], [/^\/records$/, "記録"], [/^\/records\/new$/, "記録の入力"], [/^\/records\/purchase\/new$/, "購入の記録"],
   [/^\/records\/purchase\//, "購入の詳細"], [/^\/records\/activity\//, "活動の詳細"], [/^\/records\/schedule\//, "予定の詳細"],
   [/^\/manage\/calendar$/, "予定"], [/^\/manage\/time$/, "時間"], [/^\/manage\/money$/, "お金"], [/^\/manage\/inventory$/, "在庫"],
