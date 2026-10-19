@@ -6,14 +6,14 @@ import { RefreshProblem, StatusBadge, UnconfirmedBadge } from "../detail";
 import { describeTime } from "../drafts";
 import { Field, Notices } from "../fields";
 import { useCommand, useLoad, useView } from "../hooks";
-import { isUuid, statuses, todayIn, type Status } from "../model";
+import { isUuid, statuses, todayIn, viewIdentity, type Status } from "../model";
 import { ListState, StateBadge } from "../planning/parts";
 import { GuardedLink as Link, useUnsaved } from "../Shell";
 import { focusInvalid, LearningFieldsEditor, SourceFields, WorkFieldsEditor } from "./forms";
 import { MaterialsSection } from "./MaterialsSection";
 import { focusLater, FreshPicksNotice, freshBlocked, Pager, SelectField, SessionStatus, useFreshPicks, usePages } from "./parts";
 import {
-  adoptPicks, buildLearningFields, buildSource, buildWorkFields, checkSessionFilter, contextsHref, defaultPeriod, emptyCreate, emptyLearningFields, emptyWorkFields,
+  adoptPicks, buildLearningFields, buildSource, buildWorkFields, checkSessionFilter, contextsHref, emptyCreate, emptyLearningFields, emptyWorkFields,
   familyNames, lastDays, learningCreatePayload, listLimit, orderedDomainText, pickActivity, progressBasis, progressText, recordOf, relatedText, sessionFilterText, sessionHref, sessionListUrl, sessionStatusLabels,
   workCreatePayload, workspaceHref, sessionDisplayTitle, newActivityDisplayName, type AnyView, type BuiltSource, type CreateDraft, type Family, type LearningContent, type LearningFields, type Page, type Picked, type PickedActivity,
   type SessionErrors, type SessionFilter, type SessionResult, type SessionScope, type WorkContent, type WorkFields,
@@ -32,13 +32,20 @@ const ledes: Record<Family, string> = {
  * Activity for attaching; nothing is chosen until the person chooses it.
  */
 export function SessionWorkspace({ family }: { family: Family }) {
-  const { state, notices, params, now } = useView();
+  const view = useView();
+  // Use the Shell's canonical identity: real period/status changes start a new view;
+  // equivalent query spellings keep its filter and unsaved input mounted.
+  const identity = viewIdentity(new URL(`/domains/${family}?${view.params}`, "http://lp2.invalid"), view.now);
+  return <SessionWorkspaceBody key={identity} family={family} view={view} />;
+}
+function SessionWorkspaceBody({ family, view }: { family: Family; view: ReturnType<typeof useView> }) {
+  const { state, notices, params, now } = view;
   // "Today" of the shown page: the default date of a new session and of the history period (see ShownClock).
   const today = todayIn(state.tz, now);
   const self = workspaceHref(family, state.tz);
   const rawAttach = params.get("attach");
   const attachId = rawAttach && isUuid(rawAttach) ? rawAttach : null;
-  const [filter, setFilter] = useState<SessionFilter>(() => ({ status: "active", ...defaultPeriod(today), tz: state.tz }));
+  const [filter, setFilter] = useState<SessionFilter>(() => ({ status: state.status, from: state.from, to: state.to, tz: state.tz }));
   const url = sessionListUrl(family, filter);
   const load = useLoad<Page<AnyView>>(url);
   const name = familyNames[family];

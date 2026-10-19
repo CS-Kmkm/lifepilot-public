@@ -566,6 +566,69 @@ test("an expired session keeps the edited correction, which saves after one logi
   expect(list.items.filter(item => item.work.content === content)).toHaveLength(1);
 });
 
+test("Work and Learning history honor the period carried from Time and validated direct URL status", async ({ page }) => {
+  await useSession(page);
+  const day = dayAt(22), carriedZone = "America/New_York";
+  for (const family of ["work", "learning"] as const) {
+    const title = `期間の引継ぎ ${family} ${tag}`;
+    const values = { content: title, activity: { title, time: minutes(day, 15), domains: [] } };
+    const created = family === "work" ? await newWork(page, values) : await newLearning(page, values);
+    const id = "work_id" in created ? created.work_id : created.learning_id;
+    const details = family === "work" ? await work(page, id) : await learning(page, id);
+    await command(page, `${family}.cancel`, { [`${family}_id`]: id, activity_action: "keep", expected_revisions: details.refs });
+    await page.goto(`/manage/time?${new URLSearchParams({ from: day, to: day, tz: carriedZone })}`);
+    const menu = page.getByRole("navigation", { name: "メニュー", exact: true });
+    const link = menu.getByRole("link", { name: family === "work" ? "仕事" : "学習", exact: true });
+    const incoming = page.waitForRequest(request => { const url = new URL(request.url()); return url.pathname === `/api/lp2/${family}` && !url.searchParams.has("id"); });
+    await link.click();
+    const first = new URL((await incoming).url());
+    expect(Object.fromEntries(first.searchParams)).toEqual({ status: "active", from: day, to: day, tz: carriedZone, limit: "20" });
+    await expect(page.getByTestId(`${family}-conditions`)).toContainText(jp(day));
+    await expect(page.getByTestId(`${family}-conditions`)).toContainText(carriedZone);
+    await expect(page.getByTestId(`${family}-empty`).or(page.getByTestId(`${family}-count`))).toBeVisible();
+    await expect(page.getByTestId(`${family}-row`).filter({ hasText: title })).toHaveCount(0);
+    const next = page.waitForRequest(request => { const url = new URL(request.url()); return url.pathname === `/api/lp2/${family}` && url.searchParams.get("status") === "all"; });
+    await page.goto(`/domains/${family}?${new URLSearchParams({ from: day, to: day, tz: carriedZone, status: "all" })}`);
+    const second = new URL((await next).url());
+    expect(Object.fromEntries(second.searchParams)).toEqual({ status: "all", from: day, to: day, tz: carriedZone, limit: "20" });
+    await expect(page.getByTestId(`${family}-row`).filter({ hasText: title })).toHaveCount(1);
+    // This is client navigation within the SAME workspace, not another full document load.
+    await page.evaluate(() => { (window as unknown as { lp2SameDocument?: boolean }).lp2SameDocument = true; });
+    const carried = page.waitForRequest(request => { const url = new URL(request.url()); return url.pathname === `/api/lp2/${family}` && url.searchParams.get("status") === "active"; });
+    await page.getByRole("navigation", { name: "メニュー", exact: true }).getByRole("link", { name: family === "work" ? "仕事" : "学習", exact: true }).click();
+    const reentered = new URL((await carried).url());
+    expect(await page.evaluate(() => (window as unknown as { lp2SameDocument?: boolean }).lp2SameDocument)).toBe(true);
+    expect(Object.fromEntries(reentered.searchParams)).toEqual({ status: "active", from: day, to: day, tz: carriedZone, limit: "20" });
+    await expect(page.getByTestId(`${family}-empty`).or(page.getByTestId(`${family}-count`))).toBeVisible();
+    await expect(page.getByTestId(`${family}-row`).filter({ hasText: title })).toHaveCount(0);
+  }
+});
+
+test("an equivalent Work menu URL across month-end keeps its local history and unsaved content mounted", async ({ page }) => {
+  await useSession(page);
+  await page.clock.setFixedTime(new Date("2026-10-31T14:59:00Z"));
+  const queries: string[] = [];
+  page.on("request", request => { const url = new URL(request.url()); if (url.pathname === "/api/lp2/work" && !url.searchParams.has("id")) queries.push(url.search); });
+  await page.goto(`/domains/work?${tz}`);
+  await expect(page.getByTestId("work-empty").or(page.getByTestId("work-count"))).toBeVisible();
+  const field = page.getByLabel("仕事の内容", { exact: true });
+  const content = `翌月にも残す入力 ${tag}`;
+  await field.fill(content);
+  const before = [...queries];
+  const dialogs: string[] = [];
+  page.on("dialog", async dialog => { dialogs.push(dialog.message()); await dialog.dismiss(); });
+  await page.clock.setFixedTime(new Date("2026-10-31T15:01:00Z"));
+  await page.getByRole("navigation", { name: "メニュー", exact: true }).getByRole("link", { name: "仕事", exact: true }).click();
+  await expect(page).toHaveURL(url => url.pathname === "/domains/work" && url.searchParams.get("from") === "2026-10-01" && url.searchParams.get("to") === "2026-10-31");
+  await expect(field).toHaveValue(content);
+  expect(queries).toEqual(before);
+  expect(dialogs).toEqual([]);
+  await page.getByRole("link", { name: "プロジェクトを作る・見る", exact: true }).click();
+  await expect.poll(() => dialogs.length).toBe(1);
+  await expect(page).toHaveURL(url => url.pathname === "/domains/work");
+  await expect(field).toHaveValue(content);
+});
+
 test("the history sends only its own query, counts the whole match, continues past 20 and filters cancelled records", async ({ page }) => {
   test.setTimeout(120_000);
   const day = dayAt(21);
