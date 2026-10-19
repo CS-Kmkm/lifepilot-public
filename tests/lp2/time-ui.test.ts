@@ -225,12 +225,12 @@ describe("URL view state and return targets", () => {
     expect(safeReturn(`/records/schedule/${id}?from=2026-10-14`, now)).toBe(`/records/schedule/${id}?from=2026-10-14&to=2026-10-14&tz=Asia%2FTokyo`);
     // Records, purchases, money, inventory and the food/household workspaces: the same validated rebuild, no mode outside /records/new.
     const tail = "?from=2026-10-14&to=2026-10-14&tz=UTC&domains=food";
-    for (const path of ["/records", "/records/purchase/new", `/records/purchase/${id}`, `/records/purchase/${id.toUpperCase()}`, "/manage/money", "/manage/inventory", "/domains/food", "/domains/household", "/domains/sleep", `/records/sleep/${id}`, `/records/measurement/${id}`, "/manage/tasks", `/records/task/${id}`, `/records/routine/${id}`]) {
+    for (const path of ["/records", "/records/purchase/new", `/records/purchase/${id}`, `/records/purchase/${id.toUpperCase()}`, "/manage/money", "/manage/inventory", "/domains/food", "/domains/household", "/domains/sleep", `/records/sleep/${id}`, `/records/measurement/${id}`, "/manage/tasks", `/records/task/${id}`, `/records/routine/${id}`, "/domains/wardrobe", `/records/owned-item/${id}`, `/records/outfit/${id}`, `/records/wear/${id}`, `/records/care/${id}`]) {
       expect(safeReturn(`${path}?domains=food&tz=UTC&from=2026-10-14&mode=plan&x=1`, now), path).toBe(`${path}${tail}`);
     }
     for (const raw of [null, "", "home", "https://evil.example/home", "//evil.example/home", "/\\evil.example/home", "javascript:alert(1)", "/home\n", " /home", "/api/lp2/commands",
       "/records/activity/not-a-uuid", "/records/purchase/not-a-uuid", `/records/purchase/${id}x`, `/records/purchase/${id}/edit`, "/records/purchase", "/records/",
-      "/domains/wardrobe", "/domains", "/manage/money/x", "/manage/inventory/", "/legacy", "/home/../api/state", "/%2F%2Fevil.example", "/" + "a".repeat(1001)]) {
+      "/records/care/not-a-uuid", `/records/outfit/${id}/edit`, "/domains/wardrobe/", "/domains", "/manage/money/x", "/manage/inventory/", "/legacy", "/home/../api/state", "/%2F%2Fevil.example", "/" + "a".repeat(1001)]) {
       expect(safeReturn(raw, now), String(raw)).toBeNull();
     }
   });
