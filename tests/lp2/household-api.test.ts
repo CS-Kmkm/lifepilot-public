@@ -11,6 +11,8 @@ import { Lp2TaskService } from "@/lp2/tasks";
 import { Lp2HouseholdService } from "@/lp2/household";
 import type { RecordRef } from "@/lp2/types";
 import { createSession } from "@/platform/auth/session";
+import { classify, commandOutcome } from "@/features/lp2/api";
+import { exportLp2 } from "@/lp2/recovery";
 
 const context = vi.hoisted(() => ({ cookie: undefined as string | undefined, runtime: undefined as unknown }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => context.cookie ? { value: context.cookie } : undefined }) }));
@@ -36,10 +38,16 @@ async function command<T>(kind: string, payload: object): Promise<T> {
   return response.json();
 }
 async function refused(kind: string, payload: object, status: number, code?: string) {
+  const before = (await exportLp2(store, owner)).tables;
   const response = await POST(request({ kind, payload }));
   expect(response.status, `${kind}: ${await response.clone().text()}`).toBe(status);
   expect(response.headers.get("cache-control")).toBe("no-store");
-  if (code) expect(await response.json()).toMatchObject({ code });
+  if (code) {
+    const body = await response.json();
+    expect(body).toMatchObject({ code });
+    expect(commandOutcome(classify(response.status, body))).toMatchObject({ kind: "rejected", status, code });
+  }
+  expect((await exportLp2(store, owner)).tables).toEqual(before);
 }
 async function query<T>(handler: Handler, path: string): Promise<T> {
   const response = await handler(new Request(`${origin}/api/lp2/${path}`));
@@ -96,6 +104,12 @@ describe("household authenticated routes through the actual embedded store", () 
     const view = await chore(created.chore_id);
     expect(view).toMatchObject({ chore: { name: "浴室" }, current_routine: { next_candidate: monday }, history_total_count: 0 });
     expect(JSON.stringify(view)).not.toContain("owner_id");
+    const unscheduled = await command<HouseholdChoreResult>("household.chore.create", { operation_key: key(), name: "臨時の家事" });
+    const unscheduledView = await chore(unscheduled.chore_id);
+    await refused("household.record", { operation_key: key(), chore_id: unscheduled.chore_id, completed_on: monday, target: { kind: "extra", task: { title: "追加のつもり" } }, expected_revisions: unscheduledView.action_refs.record_standalone }, 409, "household_unscheduled");
+    const durablePurchase = await command<{ refs: RecordRef[] }>("purchase.create", { operation_key: key(), title: "道具の購入", purchased_on: monday, lines: [{ name: "掃除機", unit: "台", product_kind: "durable", quantity: 1, amount: 10000, domains: ["household"] }] });
+    const durable = durablePurchase.refs.find(item => item.type === "product")!;
+    await refused("household.chore.create", { operation_key: key(), name: "耐久品を消耗品として選ぶ", products: [durable], expected_revisions: [durable] }, 409, "household_conflict");
     const made = await command<Materialized>("routine.materialize_next", { operation_key: key(), routine_id: created.routine_id, as_of: monday, expected_revisions: view.current_routine!.refs });
     const pending = await chore(created.chore_id);
     expect(pending.action_refs.record_pending).toMatchObject({ task_id: made.task_id, activity_refs: [] });

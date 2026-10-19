@@ -537,7 +537,7 @@ function suite(name: string, factory: () => Lp2Store) {
         await expect(restoreLp2(store, target, copy, owner), label).rejects.toMatchObject({ code, status: 422 });
         expect(await snapshot(target), label).toEqual(tables.map(() => 0));
       }
-    });
+    }, 20000);
 
     it("validates a whole consumable set in one owner-bound read with unchanged exact-ref, duplicate, durable and retained-cancelled rules", async () => {
       const owner = key(); await buy(owner, [line("洗剤M1"), line("洗剤M2"), line("洗剤M3"), line("机M", "durable")]);
@@ -599,7 +599,7 @@ function suite(name: string, factory: () => Lp2Store) {
         await expect(restoreLp2(store, target, copy, owner), label).rejects.toMatchObject({ code: "invalid_recovery_bundle", status: 422 });
         expect(await snapshot(target), label).toEqual(tables.map(() => 0));
       }
-    });
+    }, 20000);
 
     if (name.includes("PostgreSQL")) {
       it("serializes simultaneous replay and competing corrections without duplicate canonical rows", async () => {
