@@ -10,6 +10,7 @@ import { detailTypes, quantityToScaled } from "./schema";
 import { canonicalTimezone, checkLocalDate, maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, minimumInstant, minuteMs } from "./time";
 import { activityKinds, maximumActivityTitleLength, maximumLinkedSchedules } from "./types";
 import { planningRecoveryRows, planningRecoveryTables, validatePlanningRecovery } from "./planning-schema";
+import { householdRecoveryRows, householdRecoveryTables, validateHouseholdRecovery } from "./household-schema";
 
 const id = z.uuid().transform(value => value.toLowerCase());
 const owner_id = z.string().min(1);
@@ -60,10 +61,11 @@ const rowSchemas = {
   activities: activityRow,
   schedules: scheduleRow,
   schedule_activity_links: z.strictObject({ owner_id, activity_id: id, schedule_id: id }),
-  ...planningRecoveryRows, ...advancedPlanningRecoveryRows, ...healthRecoveryRows, ...exerciseRecoveryRows, ...workLearningRecoveryRows, ...wardrobeRecoveryRows,
+  ...planningRecoveryRows, ...advancedPlanningRecoveryRows, ...healthRecoveryRows, ...exerciseRecoveryRows, ...workLearningRecoveryRows, ...wardrobeRecoveryRows, ...householdRecoveryRows,
 };
 const currentTables = {
   ...Object.fromEntries(Object.entries(wardrobeRecoveryRows).map(([key, schema]) => [key, schema.array()])) as { [K in keyof typeof wardrobeRecoveryRows]: z.ZodArray<(typeof wardrobeRecoveryRows)[K]> },
+  ...Object.fromEntries(Object.entries(householdRecoveryRows).map(([key, schema]) => [key, schema.array()])) as { [K in keyof typeof householdRecoveryRows]: z.ZodArray<(typeof householdRecoveryRows)[K]> },
   work_sessions: rowSchemas.work_sessions.array(), learning_materials: rowSchemas.learning_materials.array(), material_purchase_links: rowSchemas.material_purchase_links.array(), learning_sessions: rowSchemas.learning_sessions.array(),
   records: rowSchemas.records.array(), products: rowSchemas.products.array(), purchases: rowSchemas.purchases.array(),
   purchase_lines: rowSchemas.purchase_lines.array(), stock_movements: rowSchemas.stock_movements.array(),
@@ -93,14 +95,14 @@ const currentTables = {
   task_schedule_links: rowSchemas.task_schedule_links.array(),
   context_record_links: rowSchemas.context_record_links.array(),
 };
-export const exportFormatVersion = 14;
+export const exportFormatVersion = 15;
 const currentBundleSchema = z.strictObject({ schema_version: z.literal(exportFormatVersion), source_owner: owner_id, exported_at: timestamp,
   tables: z.strictObject(currentTables) });
 // Fresh schema only: never silently drop specialist facts from an earlier bundle.
 export const recoveryBundleSchema = currentBundleSchema;
 export type Lp2Export = z.infer<typeof currentBundleSchema>;
 // Dependency ordering is fixed here, never taken from untrusted export keys.
-const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links", ...planningRecoveryTables, ...advancedPlanningRecoveryTables, ...healthRecoveryTables, ...exerciseRecoveryTables, ...workLearningRecoveryTables, ...wardrobeRecoveryTables] as const;
+const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links", ...planningRecoveryTables, ...advancedPlanningRecoveryTables, ...healthRecoveryTables, ...exerciseRecoveryTables, ...workLearningRecoveryTables, ...wardrobeRecoveryTables, ...householdRecoveryTables] as const;
 
 function validateFacts(bundle: Lp2Export) {
   const invalid = (): never => { throw new DomainError("invalid_recovery_facts", "復元データの記録・関係・状態に不整合があります。", 422); };
@@ -159,6 +161,7 @@ function validateFacts(bundle: Lp2Export) {
   validateExerciseRecovery(bundle.tables);
   validateWorkLearningRecovery(bundle.tables);
   validateWardrobeRecovery(bundle.tables);
+  validateHouseholdRecovery(bundle.tables);
 }
 
 export async function exportLp2(store: Lp2Store, owner: string): Promise<Lp2Export> {

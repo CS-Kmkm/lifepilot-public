@@ -11,8 +11,9 @@ import type { Lp2ScheduleService } from "./schedule";
 import type { Lp2Service } from "./service";
 import type { Lp2ContextService } from "./contexts";
 import type { Lp2TaskService } from "./tasks";
+import type { Lp2HouseholdService } from "./household";
 
-export interface Lp2Services { wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService }
+export interface Lp2Services { wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService }
 type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
 // Registered public command kinds. The owner always comes from the authenticated session.
 const handlers = {
@@ -107,6 +108,10 @@ const handlers = {
   "exercise.entry.correct": (s, owner, payload) => s.exercise.correctEntry(owner, payload),
   "exercise.entry.cancel": (s, owner, payload) => s.exercise.cancelEntry(owner, payload),
   "exercise.plan.set_outcome": (s, owner, payload) => s.exercise.setPlanOutcome(owner, payload),
+  "household.chore.create": (s, owner, payload) => s.household.createChore(owner, payload),
+  "household.chore.correct": (s, owner, payload) => s.household.correctChore(owner, payload),
+  "household.chore.retire": (s, owner, payload) => s.household.retireChore(owner, payload),
+  "household.record": (s, owner, payload) => s.household.record(owner, payload),
 } satisfies Record<string, Handler>;
 export type CommandKind = keyof typeof handlers;
 export const commandKinds = Object.keys(handlers) as [CommandKind, ...CommandKind[]];

@@ -85,6 +85,7 @@ export const requestLabels = {
   "exercise.menu.create": "exercise.menu.create", "exercise.menu.correct": "exercise.menu.correct", "exercise.menu.retire": "exercise.menu.retire",
   "exercise.plan.create": "exercise.plan.create", "exercise.session.create": "exercise.session.create", "exercise.record_from_plan": "exercise.record_from_plan",
   "exercise.entry.correct": "exercise.entry.correct", "exercise.entry.cancel": "exercise.entry.cancel", "exercise.plan.set_outcome": "exercise.plan.set_outcome",
+  "household.chore.create": "household.chore.create", "household.chore.correct": "household.chore.correct", "household.chore.retire": "household.chore.retire", "household.record": "household.record",
 } as const;
 export type RequestLabel = typeof requestLabels[keyof typeof requestLabels];
 export const requestHash = (label: RequestLabel, input: unknown) => createHash("sha256").update(canonical({ kind: label, input })).digest("hex");
@@ -114,6 +115,7 @@ export function runCommand<R>(store: Lp2Store, owner: string, kind: RequestLabel
       && typeof error.message === "string" && /^LP2 (clothing|active clothing|active outfit|owned item|image order|wardrobe|wear snapshot|durable products)/.test(error.message)) {
       fail("wardrobe_conflict", "所有物・衣服・購入の関連や状態が変わっています。最新の内容を確認してください。");
     }
+    if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 household invariant")) fail("household_conflict", "家事の繰返し・タスク・品目の関連が変わっています。最新の内容を確認してください。");
     throw error;
   });
 }
