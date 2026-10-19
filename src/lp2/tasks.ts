@@ -14,6 +14,20 @@ const taskColumns = `t.id,'task' AS type,t.title,t.note,t.state,to_char(t.intend
 const routineColumns = `t.id,'routine' AS type,t.title,t.note,t.state,t.rule_kind,t.timezone,t.interval_days,to_char(t.anchor_on,'YYYY-MM-DD') AS anchor_on,to_char(COALESCE(t.resume_from,t.anchor_on),'YYYY-MM-DD') AS resume_from,to_char(t.paused_on,'YYYY-MM-DD') AS paused_on,r.revision,r.status,r.certainty,r.source_item_id,${confirmedDomains("t")} AS domains,ARRAY(SELECT weekday FROM lp2.routine_weekdays w WHERE w.owner_id=t.owner_id AND w.routine_id=t.id ORDER BY weekday) AS weekdays`;
 const plusDays = (day: string, n: number) => checkLocalDate(new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10));
 const later = (...days: string[]) => days.sort().at(-1)!;
+/** last_occurrence includes every Task of the Routine, cancelled and skipped ones too; last_completed only active completions. */
+interface RoutineHistory { last_completed: string | null; last_occurrence: string | null }
+const noHistory: RoutineHistory = { last_completed: null, last_occurrence: null };
+interface RoutineProjection { routine: RoutineRow; pending_task: TaskRow | null; last_completion: TaskRow | null; next_candidate: string | null; as_of: string; refs: RecordRef[] }
+/** Upper bound of one projection batch: a Query page or a chore's Routine associations. */
+const maximumRoutineProjections = 100;
+/** The one canonical next-candidate arithmetic, shared by materialization and every projection. */
+function candidateFor(row: RoutineRow, hasPending: boolean, history: RoutineHistory, asOf: string): string | null {
+  if (row.status !== "active" || row.state !== "running" || hasPending) return null;
+  let from = later(asOf, row.anchor_on, row.resume_from, ...(history.last_occurrence ? [plusDays(history.last_occurrence, 1)] : []));
+  if (row.rule_kind === "after_completion") return later(from, ...(history.last_completed ? [plusDays(history.last_completed, row.interval_days!)] : []));
+  for (let n = 0; n < 7; n++) { if (row.weekdays.includes(new Date(`${from}T00:00:00Z`).getUTCDay())) return from; from = plusDays(from, 1); }
+  return fail("invalid_routine", "繰返しの曜日を確認してください。", 422);
+}
 type TaskFields = Omit<z.infer<typeof createTaskInput>, "operation_key">;
 type CompleteTaskFields = Omit<z.infer<typeof completeTaskInput>, "operation_key">;
 type RoutineFields = Omit<z.infer<typeof createRoutineInput>, "operation_key">;
@@ -216,17 +230,22 @@ export class Lp2TaskService {
     const input = parse(routineActionInput, raw);
     return runCommand(this.store, owner, "routine.retire", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); const ref = await bumpPlanning(tx, owner, row); await tx.query("UPDATE lp2.records SET status='cancelled' WHERE owner_id=$1 AND id=$2", [owner, row.id]); return { routine_id: row.id, refs: [ref] }; });
   }
-  private async pendingTask(tx: SqlConnection, owner: string, routineId: string) {
-    return (await tx.query<TaskRow>(`SELECT ${taskColumns} FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.routine_id=$2 AND t.state='todo' AND r.status='active' ORDER BY t.id LIMIT 1`, [owner, routineId])).rows[0] ?? null;
+  // Set queries keyed by Routine; each returns at most one row per Routine with the exact single-Routine columns.
+  /** The pending occurrence: the lowest Task id among active todo Tasks. */
+  private async pendingTasks(tx: SqlConnection, owner: string, routineIds: string[]) {
+    const rows = (await tx.query<TaskRow>(`SELECT DISTINCT ON (t.routine_id) ${taskColumns} FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.routine_id=ANY($2::uuid[]) AND t.state='todo' AND r.status='active' ORDER BY t.routine_id,t.id`, [owner, routineIds])).rows;
+    return new Map(rows.map(row => [row.routine_id!, row]));
   }
-  private async nextCandidate(tx: SqlConnection, owner: string, row: RoutineRow, asOf: string) {
-    if (row.status !== "active" || row.state !== "running") return null;
-    const pending = await this.pendingTask(tx, owner, row.id); if (pending) return null;
-    const history = (await tx.query<{ last_completed: string | null; last_occurrence: string | null }>("SELECT to_char(max(t.completed_on) FILTER(WHERE t.state='completed' AND r.status='active'),'YYYY-MM-DD') AS last_completed,to_char(max(t.occurrence_on),'YYYY-MM-DD') AS last_occurrence FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.routine_id=$2", [owner, row.id])).rows[0];
-    let from = later(asOf, row.anchor_on, row.resume_from, ...(history.last_occurrence ? [plusDays(history.last_occurrence, 1)] : []));
-    if (row.rule_kind === "after_completion") return later(from, ...(history.last_completed ? [plusDays(history.last_completed, row.interval_days!)] : []));
-    for (let n = 0; n < 7; n++) { if (row.weekdays.includes(new Date(`${from}T00:00:00Z`).getUTCDay())) return from; from = plusDays(from, 1); }
-    fail("invalid_routine", "繰返しの曜日を確認してください。", 422);
+  private async lastCompletions(tx: SqlConnection, owner: string, routineIds: string[]) {
+    const rows = (await tx.query<TaskRow>(`SELECT DISTINCT ON (t.routine_id) ${taskColumns} FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.routine_id=ANY($2::uuid[]) AND t.state='completed' AND r.status='active' ORDER BY t.routine_id,t.completed_on DESC,t.id DESC`, [owner, routineIds])).rows;
+    return new Map(rows.map(row => [row.routine_id!, row]));
+  }
+  private async histories(tx: SqlConnection, owner: string, routineIds: string[]) {
+    const rows = (await tx.query<RoutineHistory & { routine_id: string }>("SELECT t.routine_id,to_char(max(t.completed_on) FILTER(WHERE t.state='completed' AND r.status='active'),'YYYY-MM-DD') AS last_completed,to_char(max(t.occurrence_on),'YYYY-MM-DD') AS last_occurrence FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.routine_id=ANY($2::uuid[]) GROUP BY t.routine_id", [owner, routineIds])).rows;
+    return new Map(rows.map(({ routine_id, ...history }) => [routine_id, history]));
+  }
+  private async pendingTask(tx: SqlConnection, owner: string, routineId: string) {
+    return (await this.pendingTasks(tx, owner, [routineId])).get(routineId) ?? null;
   }
   async materializeNext(owner: string, raw: unknown) {
     const input = parse(materializeRoutineInput, raw);
@@ -236,7 +255,7 @@ export class Lp2TaskService {
     const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions);
     if (row.state !== "running") fail("routine_paused", "休止中は次のタスクを作りません。");
     const pending = await this.pendingTask(tx, owner, row.id); if (pending) fail("routine_pending", "未完了の回を完了・見送り・取消するか、そのまま残してください。");
-    const on = await this.nextCandidate(tx, owner, row, input.as_of); if (!on) fail("invalid_routine", "次の候補がありません。");
+    const on = candidateFor(row, false, (await this.histories(tx, owner, [row.id])).get(row.id) ?? noHistory, input.as_of); if (!on) fail("invalid_routine", "次の候補がありません。");
     const id = await registerRecord(tx, owner, "task");
     await tx.query("INSERT INTO lp2.tasks(owner_id,id,title,note,state,intended_on,routine_id,occurrence_on) VALUES($1,$2,$3,$4,'todo',$5,$6,$5)", [owner, id, row.title, row.note, on, row.id]);
     await replaceConfirmedDomains(tx, owner, id, row.domains);
@@ -263,10 +282,26 @@ export class Lp2TaskService {
     return this.store.read(owner, tx => this.getTaskInTransaction(tx, owner, id));
   }
   async getRoutineInTransaction(tx: SqlConnection, owner: string, rawId: string, rawAsOf: string) {
-    const id = parse(uuid, rawId), asOf = parse(planningDate, rawAsOf);
-    const routine = await this.routine(tx, owner, id), pending = await this.pendingTask(tx, owner, id);
-    const last = (await tx.query<TaskRow>(`SELECT ${taskColumns} FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.routine_id=$2 AND t.state='completed' AND r.status='active' ORDER BY t.completed_on DESC,t.id DESC LIMIT 1`, [owner, id])).rows[0] ?? null;
-    return { routine, pending_task: pending, last_completion: last, next_candidate: await this.nextCandidate(tx, owner, routine, asOf), as_of: asOf, refs: [planningRef(routine)] };
+    const id = parse(uuid, rawId);
+    return (await this.getRoutineProjectionsInTransaction(tx, owner, [id], rawAsOf)).get(id)!;
+  }
+  /**
+   * Current projections of many Routines in four owner-bound set queries, never one query set per Routine.
+   * The Map iterates in requested order, keyed by canonical lowercase UUIDs; a missing or foreign id refuses the whole batch with 404.
+   */
+  async getRoutineProjectionsInTransaction(tx: SqlConnection, owner: string, rawIds: unknown, rawAsOf: string) {
+    const ids = parse(z.array(uuid).max(maximumRoutineProjections), rawIds), asOf = parse(planningDate, rawAsOf);
+    if (new Set(ids).size !== ids.length) fail("invalid_input", "繰返しが重複しています。", 422);
+    const projections = new Map<string, RoutineProjection>();
+    if (!ids.length) return projections;
+    const routines = new Map((await tx.query<RoutineRow>(`SELECT ${routineColumns} FROM lp2.routines t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.id=ANY($2::uuid[])`, [owner, ids])).rows.map(row => [row.id, row]));
+    if (routines.size !== ids.length) fail("not_found", "繰返しが見つかりません。", 404);
+    const pending = await this.pendingTasks(tx, owner, ids), last = await this.lastCompletions(tx, owner, ids), histories = await this.histories(tx, owner, ids);
+    for (const id of ids) {
+      const routine = routines.get(id)!, pendingTask = pending.get(id) ?? null;
+      projections.set(id, { routine, pending_task: pendingTask, last_completion: last.get(id) ?? null, next_candidate: candidateFor(routine, pendingTask !== null, histories.get(id) ?? noHistory, asOf), as_of: asOf, refs: [planningRef(routine)] });
+    }
+    return projections;
   }
   async getRoutine(owner: string, rawId: string, rawAsOf: string) {
     const id = parse(uuid, rawId), asOf = parse(planningDate, rawAsOf);
