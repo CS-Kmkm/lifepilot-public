@@ -419,6 +419,16 @@ test("Care of a durable item with an unknown date links an existing Task and Act
   expect(activityAfter.activity).toMatchObject({ revision: activityBefore.activity.revision, status: "active" });
   expect((await read<{ money: { dated: { totals: { total: number } } } }>(page, `/api/lp2/resources?from=${day}&to=${day}&${zone}&limit=100`)).money.dated.totals.total).toBe(0);
   expect((await read<{ care: CareDto }>(page, `/api/lp2/care?id=${careId}`)).care.status).toBe("cancelled");
+  // The central Planning screen is now present: follow the real evidence link and return.
+  const taskLink = page.getByTestId("care-task").getByRole("link", { name: `${tag} 修理を頼む`, exact: true });
+  const careReturn = `/records/care/${careId}?${zone}`;
+  await expect(taskLink).toHaveAttribute("href", `/records/task/${task_id}?${new URLSearchParams({ tz: "Asia/Tokyo", return: careReturn })}`);
+  await taskLink.click();
+  await expect(page).toHaveURL(url => url.pathname === `/records/task/${task_id}` && url.searchParams.get("tz") === "Asia/Tokyo" && url.searchParams.get("return") === careReturn);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(`${tag} 修理を頼む`);
+  await page.locator("main a.lp2-back").click();
+  await expect(page).toHaveURL(url => url.pathname === `/records/care/${careId}` && url.searchParams.get("tz") === "Asia/Tokyo");
+  await expect(page.getByTestId("care-task")).toContainText(`${tag} 修理を頼む`);
   expect(errors).toEqual([]);
 });
 

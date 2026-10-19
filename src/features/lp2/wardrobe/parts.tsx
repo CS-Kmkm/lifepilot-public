@@ -87,10 +87,10 @@ export function ActivityName({ id, tz, returnTo, known }: { id: string; tz: stri
 const taskStates: Record<string, string> = { todo: "未完了", completed: "完了", skipped: "見送り" };
 export const taskStateLabel = (state: string) => taskStates[state] ?? "状態不明";
 /** A Task named from its own read and linked to the shared Task detail route. */
-export function TaskName({ id, known }: { id: string; known?: TaskChoice | null }) {
+export function TaskName({ id, tz, returnTo, known }: { id: string; tz: string; returnTo?: string; known?: TaskChoice | null }) {
   const { current } = useLoad<TaskDetailDto>(taskUrl(id));
   const task = current?.kind === "ok" ? current.data.task : null;
-  const href = taskHref(id);
+  const href = taskHref(id, tz, returnTo);
   const title = task?.title ?? known?.title ?? "タスク";
   return (
     <span>

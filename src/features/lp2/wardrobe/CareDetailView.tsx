@@ -244,7 +244,7 @@ function CareFactsList({ care, tz, here, payment }: { care: CareDto; tz: string;
       </dd></div>
       <div><dt>種類</dt><dd>{careKindLabels[care.kind]}</dd></div>
       <div><dt>実施日</dt><dd data-testid="care-date">{careDateText(care.performed_on)}（{care.timezone}）</dd></div>
-      <div><dt>関連するタスク</dt><dd data-testid="care-task">{care.task ? <TaskName id={care.task.id} /> : "なし"}</dd></div>
+      <div><dt>関連するタスク</dt><dd data-testid="care-task">{care.task ? <TaskName id={care.task.id} tz={tz} returnTo={here} /> : "なし"}</dd></div>
       <div><dt>関連する活動</dt><dd data-testid="care-activity">{care.activity ? <ActivityName id={care.activity.id} tz={tz} returnTo={here} /> : "なし（時間や活動は記録していません）"}</dd></div>
       <div><dt>関連する支払い</dt><dd>{care.transaction ? <TransactionInfo status={care.transaction.status} known={payment} tz={tz} /> : "なし（支払いは記録していません）"}</dd></div>
       <div><dt>メモ</dt><dd className="lp2-wardrobe-note">{care.note || "なし"}</dd></div>

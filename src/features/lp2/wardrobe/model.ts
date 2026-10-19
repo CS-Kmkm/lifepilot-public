@@ -151,7 +151,7 @@ export const recordHref = (type: WardrobeType, id: string, tz: string, returnTo?
 export const activityHref = (id: string, tz: string, returnTo?: string) => withQuery(`/records/activity/${id}`, { tz, return: returnTo });
 export const purchaseHref = (id: string, tz: string, returnTo?: string) => withQuery(`/records/purchase/${id}`, { tz, return: returnTo });
 /** The shared Task detail route is supplied by the planning slice at integration. */
-export const taskHref = (id: string): string => `/records/task/${encodeURIComponent(id)}`;
+export const taskHref = (id: string, tz: string, returnTo?: string): string => withQuery(`/records/task/${encodeURIComponent(id)}`, { tz, return: returnTo });
 
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const wardrobePath = new RegExp(`^(/domains/wardrobe|/records/(owned-item|outfit|wear|care)/${uuidPattern})$`);
