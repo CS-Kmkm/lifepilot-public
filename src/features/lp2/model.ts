@@ -1,6 +1,7 @@
 import type { ResourceMoneyTotals, ResourceView } from "@/contracts/lp2-resources";
 import { domains, type Domain } from "@/lp2/types";
 import { isValidTimezone, localDateOf } from "./zoned";
+import { choreFilterQuery, readChoreFilter } from "./household/filter";
 
 // URL state and display helpers shared by every LP2 screen. Pure: no fetch, no DOM.
 export { domains, type Domain };
@@ -75,8 +76,8 @@ export function zoneQuery(state: ViewState): string {
 export const hrefWith =(path: string, state: ViewState, extra?: Record<string, string | undefined>) => `${path}?${viewQuery(state, extra)}`;
 
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/goals|/manage/procedures|/manage/contexts|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe`
-  + `|/records/owned-item/${uuidPattern}|/records/outfit/${uuidPattern}|/records/wear/${uuidPattern}|/records/care/${uuidPattern}|/records/goal/${uuidPattern}|/records/procedure/${uuidPattern}|/records/context/${uuidPattern}|/records/work/${uuidPattern}|/records/learning/${uuidPattern}|/records/learning-material/${uuidPattern}|/records/task/${uuidPattern}|/records/routine/${uuidPattern}|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern}|/records/exercise/${uuidPattern}|/records/exercise-menu/${uuidPattern})$`);
+const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/goals|/manage/procedures|/manage/contexts|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe|/domains/chores`
+  + `|/records/household-chore/${uuidPattern}|/records/owned-item/${uuidPattern}|/records/outfit/${uuidPattern}|/records/wear/${uuidPattern}|/records/care/${uuidPattern}|/records/goal/${uuidPattern}|/records/procedure/${uuidPattern}|/records/context/${uuidPattern}|/records/work/${uuidPattern}|/records/learning/${uuidPattern}|/records/learning-material/${uuidPattern}|/records/task/${uuidPattern}|/records/routine/${uuidPattern}|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern}|/records/exercise/${uuidPattern}|/records/exercise-menu/${uuidPattern})$`);
 export const isUuid = (value: string) => new RegExp(`^${uuidPattern}$`).test(value);
 const monthPath = new RegExp(`^(/records|/records/purchase/new|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe|/records/purchase/${uuidPattern})$`);
 /** Whether a URL of this path without from/to opens on the month up to today (the resource pages) rather than on today. */
@@ -102,12 +103,24 @@ export function readPageState(pathname: string, get: (key: string) => string | n
  * UUID); its query is rebuilt from validated view state, so no external origin, scheme or unknown
  * parameter survives.
  */
+// A full valid Japanese search/location pair can expand across two URL-encoded return hops.
+export const maximumReturnLength = 8192;
 export function safeReturn(raw: string | null | undefined, now: Date = new Date()): string | null {
-  if (typeof raw !== "string" || raw.length > 1000 || !raw.startsWith("/") || raw.startsWith("//") || /[\\\s]/.test(raw)) return null;
+  if (typeof raw !== "string" || raw.length > maximumReturnLength || !raw.startsWith("/") || raw.startsWith("//") || /[\\\s]/.test(raw)) return null;
   let url: URL;
   try { url = new URL(raw, "http://lp2.invalid"); } catch { return null; }
   if (url.origin !== "http://lp2.invalid" || !returnablePath.test(url.pathname)) return null;
   const { state } = readPageState(url.pathname, key => url.searchParams.get(key), now);
+  if (url.pathname === "/domains/chores") {
+    return hrefWith(url.pathname, { ...state, domains: [], status: "active" }, choreFilterQuery(readChoreFilter(key => url.searchParams.get(key)).filter));
+  }
+  if (url.pathname.startsWith("/records/household-chore/")) {
+    // Keep exactly one Household workspace return through canonical Task/Routine/Activity
+    // detours. A workspace ignores its own return, so recursion cannot grow a return chain.
+    const nested = url.searchParams.get("return");
+    const back = nested && nested.startsWith("/domains/chores?") ? safeReturn(nested, now) : null;
+    return hrefWith(url.pathname, { ...state, domains: [], status: "active" }, { return: back ?? undefined });
+  }
   const mode = url.pathname === "/records/new" && url.searchParams.get("mode") === "plan" ? "plan" : undefined;
   const tab = url.pathname === "/manage/tasks" && url.searchParams.get("tab") === "routines" ? "routines" : undefined;
   return hrefWith(url.pathname, state, { mode, tab });
@@ -153,6 +166,7 @@ const destinations: [RegExp, string][] = [
   [/^\/records\/purchase\//, "購入の詳細"], [/^\/records\/activity\//, "活動の詳細"], [/^\/records\/schedule\//, "予定の詳細"],
   [/^\/manage\/calendar$/, "予定"], [/^\/manage\/time$/, "時間"], [/^\/manage\/money$/, "お金"], [/^\/manage\/inventory$/, "在庫"],
   [/^\/domains\/food$/, "食材"], [/^\/domains\/household$/, "日用品"],
+  [/^\/domains\/chores$/, "家事"], [/^\/records\/household-chore\//, "家事の詳細"],
 ];
 /** Short name of an LP2 page, for "moving to …" and the top bar. */
 export const destinationLabel = (pathname: string) => destinations.find(([pattern]) => pattern.test(pathname))?.[1] ?? "次の画面";

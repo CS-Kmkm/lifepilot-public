@@ -1,7 +1,7 @@
 import type { PlanningDeadline, PlanningPage, PlanningRecordDto, RoutineDto, TaskDto } from "@/contracts/lp2-planning";
 import type { RecordRef } from "../api";
 import { checkTitle, parseMinutes, type Choice, type DiffRow } from "../drafts";
-import { domains, domainText, formatDate, formatMinutes, isLocalDate, readPageState, safeReturn, type Domain, type Status } from "../model";
+import { domains, domainText, formatDate, formatMinutes, isLocalDate, maximumReturnLength, readPageState, safeReturn, type Domain, type Status } from "../model";
 import { canonicalZone, isValidTimezone, resolveLocalTime, splitZoned } from "../zoned";
 
 // Task/Routine screens: response shapes of the planning Queries, drafts and the exact Command
@@ -289,7 +289,7 @@ export const planningSelf = (kind: "task" | "routine", id: string, tz: string) =
  * Routine tab), or whatever the shared safeReturn accepts. Anything else is refused.
  */
 export function planningReturn(raw: string | null | undefined, now: Date = new Date()): string | null {
-  if (typeof raw !== "string" || raw.length > 1000 || !raw.startsWith("/") || raw.startsWith("//") || /[\\\s]/.test(raw)) return null;
+  if (typeof raw !== "string" || raw.length > maximumReturnLength || !raw.startsWith("/") || raw.startsWith("//") || /[\\\s]/.test(raw)) return null;
   let url: URL;
   try { url = new URL(raw, "http://lp2.invalid"); } catch { return null; }
   if (url.origin !== "http://lp2.invalid") return null;
