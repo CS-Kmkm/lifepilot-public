@@ -24,7 +24,7 @@ export function TaskSessions({ taskId, tz, returnTo }: { taskId: string; tz: str
     <section className="lp2-panel lp2-stack" aria-labelledby="task-sessions-title">
       <div className="lp2-panel-head">
         <h2 id="task-sessions-title">このタスクを選んだ仕事・学習</h2>
-        <button type="button" className="lp2-button lp2-quiet" onClick={reload}>最新の内容を読み込む</button>
+        <button type="button" className="lp2-button lp2-quiet" onClick={reload}>仕事・学習の一覧を更新</button>
       </div>
       <p className="lp2-hint">仕事・学習の記録の側でこのタスクを選んだものです。結び付きは各記録の訂正で変えます。記録してもタスクは完了になりません。</p>
       <SelectField id="task-sessions-status" label="表示する記録" value={status} options={statuses.map(value => [value, sessionStatusLabels[value]] as [string, string])} onChange={value => setStatus(value as Status)} />
