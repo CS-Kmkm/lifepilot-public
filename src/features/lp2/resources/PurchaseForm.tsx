@@ -4,7 +4,12 @@ import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react
 import { DomainPicker, Field } from "../fields";
 import { domainText, type Domain } from "../model";
 import { confirmDiscard, useUnsaved } from "../Shell";
-import { buildPurchase, emptyLine, enteredTotal, maximumLines, type LineDraft, type ProductChoice, type PurchaseContent, type PurchaseDraft, type PurchaseErrors } from "./purchase";
+import {
+  buildPurchase, emptyLine, enteredTotal, maximumLines, receivingProducts, withEffect, withKind, withProduct,
+  type LineDraft, type ProductChoice, type PurchaseContent, type PurchaseDraft, type PurchaseErrors,
+} from "./purchase";
+import { stockRefusalCodes } from "./purchaseStock";
+import { LineStock, usePurchaseStock, type PurchaseStock } from "./PurchaseStockContext";
 import { formatYen, productKindLabels, productKinds, type ProductKind } from "./resourceApi";
 import "./resources.css";
 
@@ -24,18 +29,16 @@ const describedBy = (...ids: (string | false | undefined)[]) => ids.filter(Boole
  * a prefilled or chosen value is never hidden. The draft lives in the form, so opening or closing
  * a disclosure never changes input.
  */
-function LineFields({ index, line, count, prefix, catalog, errors, locked, onChange, onRemove }: {
+function LineFields({ index, line, count, prefix, catalog, errors, locked, stock, shared, mode, refused, onChange, onRemove }: {
   index: number; line: LineDraft; count: number; prefix: string; catalog: readonly ProductChoice[]; errors: PurchaseErrors; locked: boolean;
+  stock: PurchaseStock; shared: number; mode: "create" | "correct"; refused: boolean;
   onChange(next: LineDraft): void; onRemove(): void;
 }) {
   const id = `${prefix}-${line.uid}`;
   const set = (patch: Partial<LineDraft>) => onChange({ ...line, ...patch });
   const chosen = line.productId ? catalog.find(item => item.id === line.productId) ?? null : null;
   const durable = (chosen?.kind ?? line.kind) === "durable";
-  const choose = (productId: string) => {
-    const product = catalog.find(item => item.id === productId);
-    set(product ? { productId, name: product.name, unit: product.unit, kind: product.kind } : { productId: "" });
-  };
+  const choose = (productId: string) => onChange(withProduct(line, catalog.find(item => item.id === productId) ?? null));
   const sameName = !line.productId && line.name.trim() !== "" && catalog.some(item => item.name === line.name.trim());
   const error = (field: string) => errors[`${line.uid}-${field}`];
   return (
@@ -74,19 +77,21 @@ function LineFields({ index, line, count, prefix, catalog, errors, locked, onCha
             <input id={`${id}-unknown`} type="checkbox" checked={line.quantityUnknown} onChange={event => set({ quantityUnknown: event.target.checked })} />
             <span>数量が分からない</span>
           </label>
-          {durable ? <p id={`${id}-unknown-hint`} className="lp2-hint">{line.quantityUnknown ? "購入数量は0ではなく「不明」として残します。" : "所有物の購入数量として残します。"}衣服・耐久品は消耗品の在庫数量には足しません。</p>
-            : line.quantityUnknown && <p id={`${id}-unknown-hint`} className="lp2-hint">0ではなく「不明」として残し、在庫の数量には足しません。</p>}
+          {durable ? <p id={`${id}-unknown-hint`} className="lp2-hint">{line.quantityUnknown ? "購入数量は0ではなく「不明」として残します。" : "所有物の購入数量として残します。"}</p>
+            : line.quantityUnknown && <p id={`${id}-unknown-hint`} className="lp2-hint">数量は0ではなく「不明」として残します。</p>}
         </div>
         <Field id={`${id}-amount`} label="金額（円）" hint="この明細全体の金額です。1個あたりの単価ではありません。" error={error("amount")}>
           <input id={`${id}-amount`} type="text" inputMode="numeric" autoComplete="off" value={line.amount} onChange={event => set({ amount: event.target.value })}
             aria-invalid={!!error("amount")} aria-describedby={describedBy(`${id}-amount-hint`, error("amount") && `${id}-amount-error`)} />
         </Field>
       </div>
+      <LineStock id={id} line={line} product={chosen} durable={durable} stock={stock} shared={shared} mode={mode} refused={refused} error={error("stock")}
+        onChange={change => onChange(change.stockEffect ? withEffect(line, change.stockEffect) : { ...line, position: change.position ?? null })} />
       {!chosen && (
         <details className="lp2-disclosure">
           <summary data-testid="line-kind-toggle">種類: <span className="lp2-disclosure-value">{productKindLabels[line.kind]}</span></summary>
           <Field id={`${id}-kind`} label="種類" hint="調理済みの料理・惣菜は食材と分け、衣服・耐久品は所有物として扱います。">
-            <select id={`${id}-kind`} value={line.kind} onChange={event => set({ kind: event.target.value as ProductKind })} aria-describedby={`${id}-kind-hint`}>
+            <select id={`${id}-kind`} value={line.kind} onChange={event => onChange(withKind(line, event.target.value as ProductKind))} aria-describedby={`${id}-kind-hint`}>
               {productKinds.map(kind => <option key={kind} value={kind}>{productKindLabels[kind]}</option>)}
             </select>
           </Field>
@@ -104,11 +109,13 @@ function LineFields({ index, line, count, prefix, catalog, errors, locked, onCha
 /**
  * Title, known or unknown date and line items of one purchase. Input stays here across refusals,
  * session expiry and unknown outcomes; the parent decides what is sent. Input that differs from
- * initial counts as unsaved until saved is set.
+ * initial counts as unsaved until saved is set. The stock basis of each existing receiving Product is
+ * read and held here for the whole draft; refusal is the code of the last refused save, if any.
  */
-export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains, submitLabel, locked, saved = false, onSubmit, cancelLabel, onCancel, children }: {
+export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains, submitLabel, locked, saved = false, mode = "create", refusal = null, onSubmit, cancelLabel, onCancel, children }: {
   id: string; initial: PurchaseDraft; catalog: readonly ProductChoice[]; catalogNote?: ReactNode; newLineDomains: readonly Domain[];
-  submitLabel: string; locked: boolean; saved?: boolean; onSubmit(content: PurchaseContent): void; cancelLabel?: string; onCancel?: () => void; children?: ReactNode;
+  submitLabel: string; locked: boolean; saved?: boolean; mode?: "create" | "correct"; refusal?: string | null;
+  onSubmit(content: PurchaseContent): void; cancelLabel?: string; onCancel?: () => void; children?: ReactNode;
 }) {
   const [draft, setDraft] = useState(initial);
   const [errors, setErrors] = useState<PurchaseErrors>({});
@@ -117,6 +124,12 @@ export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains
   const dirty = !saved && JSON.stringify(draft) !== JSON.stringify(initial);
   useUnsaved(dirty);
   const catalogById = useMemo(() => new Map(catalog.map(item => [item.id, item])), [catalog]);
+  const receiving = useMemo(() => receivingProducts(draft.lines, catalogById), [draft.lines, catalogById]);
+  const stock = usePurchaseStock(receiving);
+  const refused = refusal !== null && stockRefusalCodes.has(refusal) && receiving.length > 0;
+  // Saving waits for each basis being read; a failed read stays a visible refusal on its line instead.
+  const stockLoading = [...stock.bases.values()].some(state => state.kind === "loading");
+  const sharedBy = (line: LineDraft) => draft.lines.filter(item => item.productId && item.productId === line.productId && item.stockEffect === "receive").length;
   const preview = enteredTotal(draft.lines);
   const setLine = (uid: string, line: LineDraft) => setDraft(current => ({ ...current, lines: current.lines.map(item => item.uid === uid ? line : item) }));
   const addLine = () => {
@@ -135,7 +148,7 @@ export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (locked) return;
-    const built = buildPurchase(draft, catalogById);
+    const built = buildPurchase(draft, catalogById, stock.bases, mode);
     if (!built.ok) {
       setErrors(built.errors);
       requestAnimationFrame(() => form.current?.querySelector<HTMLElement>("[aria-invalid='true']")?.focus());
@@ -164,12 +177,12 @@ export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains
       </fieldset>
       <section className="lp2-stack" aria-labelledby={`${id}-lines-title`}>
         <h2 id={`${id}-lines-title`}>明細</h2>
-        <p id={`${id}-lines-help`} className="lp2-hint">品目は記録済みの一覧から選ぶか、新しい品目として登録します。名前が同じでも、選ばない限り別の品目です。</p>
+        <p id={`${id}-lines-help`} className="lp2-hint">品目は記録済みの一覧から選ぶか、新しい品目として登録します。名前が同じでも、選ばない限り別の品目です。在庫に入れるかは数量とは別に明細ごとに選びます。</p>
         {catalogNote}
         {errors.lines && <p role="alert" className="lp2-error">{errors.lines}</p>}
         {draft.lines.map((line, index) => (
           <LineFields key={line.uid} index={index} line={line} count={draft.lines.length} prefix={id} catalog={catalog} errors={errors} locked={locked}
-            onChange={changed => setLine(line.uid, changed)} onRemove={() => removeLine(line.uid, index)} />
+            stock={stock} shared={sharedBy(line)} mode={mode} refused={refused} onChange={changed => setLine(line.uid, changed)} onRemove={() => removeLine(line.uid, index)} />
         ))}
         <div className="lp2-actions">
           <button id={`${id}-add`} type="button" className="lp2-button" onClick={addLine} disabled={locked || draft.lines.length >= maximumLines}>明細を追加</button>
@@ -180,9 +193,10 @@ export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains
           {preview.total === null ? "入力した金額の合計が扱える範囲を超えています。"
             : `入力した金額の合計: ${formatYen(preview.total)}${preview.unreadable ? `（金額を確認できない明細が${preview.unreadable}行あります）` : ""}`}
         </p>
+        {stockLoading && !locked && <p role="status" className="lp2-hint">品目の在庫の状態を読み込んでいます…</p>}
         {children}
         <div className="lp2-actions">
-          <button type="submit" className="lp2-button lp2-primary" disabled={locked}>{submitLabel}</button>
+          <button type="submit" className="lp2-button lp2-primary" disabled={locked || stockLoading}>{submitLabel}</button>
           {onCancel && <button type="button" className="lp2-button lp2-quiet" disabled={locked} onClick={() => { if (confirmDiscard(dirty)) onCancel(); }}>{cancelLabel}</button>}
         </div>
       </div>

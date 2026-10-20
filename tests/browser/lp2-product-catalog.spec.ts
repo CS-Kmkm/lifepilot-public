@@ -115,7 +115,7 @@ test("all Product pages include reusable durable items; failures and expiry pres
   expect(bodies).toHaveLength(2);
   expect(bodies[1]).toBe(bodies[0]);
   const sent = JSON.parse(bodies[1]);
-  expect(sent.payload.lines).toEqual([{ product_id: target.id, name: target.name, unit: target.unit, product_kind: "durable", quantity: 2, amount: 4200, domains: ["wardrobe"] }]);
+  expect(sent.payload.lines).toEqual([{ product_id: target.id, name: target.name, unit: target.unit, product_kind: "durable", quantity: 2, amount: 4200, domains: ["wardrobe"], stock_effect: "none" }]);
   const id = /\/purchase\/([0-9a-f-]{36})/.exec(page.url())![1];
   const stored = await read<{ lines: { product_id: string; product_kind: string; quantity: number; amount: number }[]; transactions: { status: string; kind: string; amount: number }[]; stock_movements: unknown[] }>(page, `/api/lp2/purchases?id=${id}`);
   expect(stored.lines).toEqual([expect.objectContaining({ product_id: target.id, product_kind: "durable", quantity: 2, amount: 4200 })]);

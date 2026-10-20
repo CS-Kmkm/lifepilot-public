@@ -12,6 +12,8 @@ import {
   refundableTotal, refundPayload, refundTargets, type PurchaseContent,
 } from "./purchase";
 import { PurchaseForm, useProductCatalog } from "./PurchaseForm";
+import { positionLabels, stockRefusalCodes } from "./purchaseStock";
+import { useReceiptStock } from "./PurchaseStockContext";
 import { activeLines, formatYen, isWorkspaceDomain, productKindLabel, purchaseAbilities, purchaseUrl, quantityText, resourceState, workspaceHref, workspaceTitles, type PurchaseFacts, type PurchaseLineFact } from "./resourceApi";
 import "./resources.css";
 
@@ -94,7 +96,10 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
   const lineDomains = domainSet(lines.flatMap(line => line.domains));
   // The date offered when a correction gives an unknown date one: today under the shown page's clock.
   const today = todayIn(state.tz, now);
-  const initial = useMemo(() => base ? draftFromPurchase(base, today) : null, [base, today]);
+  // Whether a stock confirmation blocks correction/cancellation, and each stored receipt's own placement.
+  const receipts = useReceiptStock(facts, facts.purchase.status === "active");
+  const stockLocked = receipts.status === "ready" && receipts.observed.length > 0;
+  const initial = useMemo(() => base ? draftFromPurchase(base, today, receipts.positions) : null, [base, today, receipts.positions]);
   // A rebased draft keeps the Products it started from, even if another correction replaced them.
   const ownProducts = useMemo(() => productsOfLines([...activeLines(target), ...(first ? activeLines(first) : [])]), [target, first]);
   const { choices, note } = useProductCatalog(state.tz, now, ownProducts, step === "correct" || step === "confirm");
@@ -112,7 +117,8 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
   };
   // The typed lines name the lines they were seeded from; after a rebase they are compared with those lines' replacements.
   const compared = proposed && { ...proposed, lines: proposed.lines.map(line => line.origin ? { ...line, origin: follow(carried, line.origin) } : line) };
-  const rows = compared ? purchaseDiffRows(target, compared) : [];
+  const rows = compared ? purchaseDiffRows(target, compared, receipts.positions) : [];
+  const refusal = command.phase.kind === "rejected" ? command.phase.code : null;
   const confirmCorrection = () => {
     if (!proposed || !base) return;
     void command.send("purchase.correct", key => purchaseCorrectPayload(key, proposed, target.purchase.id, base.refs),
@@ -144,7 +150,19 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
     void command.send("transaction.refund", key => refundPayload(key, original.id, refundParts, base.refs),
       finished("返金を記録しました。金銭の画面では、元の購入日の支出から差し引いて表示します。在庫の数量は変わりません。"));
   };
-  const status = <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} onReload={reload} />;
+  const status = (
+    <>
+      <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} onReload={reload} />
+      {refusal === "inventory_reconciliation_required" && (
+        <p className="lp2-notice lp2-warn" data-testid="purchase-reconciliation-refused">
+          入庫先の品目に残量確認が記録されたため、保存していません。明細と在庫の照合ができるまで、この購入は訂正・取消できません。<Link href={hrefWith("/manage/inventory", state)}>在庫で見る</Link>
+        </p>
+      )}
+      {step === "confirm" && refusal && stockRefusalCodes.has(refusal) && proposed?.inventory_states.length ? (
+        <p className="lp2-notice" data-testid="purchase-stock-recheck">在庫の状態が変わった可能性があります。「入力に戻る」で各品目の「最新の在庫の状態と比べる」を使い、確かめてからもう一度確認してください。</p>
+      ) : null}
+    </>
+  );
   const movedOn = drifted && <MovedOn noun="購入" phase={command.phase} onRebase={rebase} />;
   const workspaces = lineDomains.filter(isWorkspaceDomain);
   const movementOf = (lineId: string) => facts.stock_movements.find(item => item.purchase_line_id === lineId && item.status === "active") ?? null;
@@ -168,19 +186,32 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
         </dl>
         {purchase.status !== "active" && <p className="lp2-notice lp2-warn" data-testid="purchase-cancelled">この購入は取消済みです。訂正や返金はできません。以前の明細は下の履歴で確認できます。</p>}
         {purchase.status === "active" && !editable && <p className="lp2-notice" data-testid="purchase-locked">返金を記録した購入のため、訂正・取消はできません。</p>}
+        {editable && stockLocked && (
+          <p className="lp2-notice" data-testid="purchase-stock-locked">
+            入庫先の「{receipts.observed.join("」「")}」には残量確認の記録があります。明細と在庫の照合ができるまで、この購入は訂正・取消できません（取消済みの確認も含みます）。返金は記録できます。
+            <Link href={hrefWith("/manage/inventory", state)}>在庫で見る</Link>
+          </p>
+        )}
         {step === "view" && (editable || refundable) && (
           <div className="lp2-stack lp2-stack-tight">
             <div className="lp2-actions">
-              {editable && <button type="button" className="lp2-button lp2-primary" onClick={() => open("correct")} disabled={!fresh}>訂正する</button>}
+              {editable && !stockLocked && <button type="button" className="lp2-button lp2-primary" onClick={() => open("correct")} disabled={!fresh || receipts.status !== "ready"}>訂正する</button>}
               {refundable && <button type="button" className="lp2-button" onClick={() => open("refund")} disabled={!fresh}>返金を記録</button>}
             </div>
-            {editable && (
+            {editable && !stockLocked && (
               <div className="lp2-danger-zone">
-                <button type="button" className="lp2-button lp2-quiet lp2-danger" onClick={() => open("cancel")} disabled={!fresh}>取消する</button>
+                <button type="button" className="lp2-button lp2-quiet lp2-danger" onClick={() => open("cancel")} disabled={!fresh || receipts.status !== "ready"}>取消する</button>
                 <span className="lp2-hint">支出と記録上の在庫を集計から外します（確認画面があります）。</span>
               </div>
             )}
             {!fresh && <p role="status" className="lp2-hint">最新の内容を読み込んでから操作できます。</p>}
+            {editable && receipts.status === "loading" && <p role="status" className="lp2-hint">入庫先の残量確認の有無を読み込んでいます…</p>}
+            {editable && receipts.status === "failed" && (
+              <div role="alert" className="lp2-notice lp2-warn">
+                <p>{receipts.failure} 入庫先に残量確認があるか分からないため、訂正・取消はまだ始められません。</p>
+                <button type="button" className="lp2-button" onClick={receipts.retry}>読み込み直す</button>
+              </div>
+            )}
           </div>
         )}
         <nav aria-label="この購入の関連画面" className="lp2-related">
@@ -201,7 +232,10 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
                   <li key={line.id} data-testid="purchase-line-row" data-product-id={line.product_id}>
                     <p><strong>{line.name}</strong> <span className="lp2-badge">{productKindLabel(line.product_kind)}</span></p>
                     <p>{quantityText(line.quantity, line.unit)}・{formatYen(line.amount)}・{domainText(line.domains)}</p>
-                    <p className="lp2-muted">{line.product_kind === "durable" ? "衣服・耐久品の購入です。消耗品在庫には加えていません" : line.stock_effect === "none" ? "在庫には入庫していません（購入の記録だけです）" : !movement ? "在庫への入庫の記録はありません" : movement.quantity === null ? "在庫に数量不明の入庫を記録（数量は増減に足していません）" : `在庫に${String(movement.quantity)}${line.unit}を記録`}</p>
+                    <p className="lp2-muted" data-testid="purchase-line-stock">
+                      {line.product_kind === "durable" ? "衣服・耐久品の購入です。消耗品在庫には加えていません" : line.stock_effect === "none" ? "在庫には入れていません（購入の記録だけです）" : !movement ? "在庫への入庫の記録はありません" : movement.quantity === null ? "在庫に数量不明の入庫を1件記録（数量は増減に足していません）" : `在庫に${String(movement.quantity)}${line.unit}を記録`}
+                      {movement && receipts.positions.get(line.id) && `・${positionLabels[receipts.positions.get(line.id)!.kind]}`}
+                    </p>
                   </li>
                 );
               })}
@@ -225,7 +259,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
           <p className="lp2-muted">同じ購入のまま、明細・支出・記録上の在庫をまとめて置き換えます。置き換え前の明細は取消済みとして履歴に残ります。</p>
           {movedOn}
           <div hidden={step === "confirm"}>
-            <PurchaseForm id="correct" initial={initial} catalog={choices} catalogNote={note} newLineDomains={[]} submitLabel="変更内容を確認" locked={command.locked}
+            <PurchaseForm id="correct" initial={initial} catalog={choices} catalogNote={note} newLineDomains={[]} submitLabel="変更内容を確認" locked={command.locked} mode="correct" refusal={refusal}
               onSubmit={content => { command.reset(); setProposed(content); setStep("confirm"); }} cancelLabel="訂正をやめる" onCancel={close} />
           </div>
           {step === "confirm" && proposed && (

@@ -264,6 +264,12 @@ test("a correction sent with the refs it started from is refused after another c
   const foodInput = lineWithProduct(page, food);
   await expect(foodInput.getByLabel("金額（円）")).toHaveValue("800");
   await foodInput.getByLabel("金額（円）").fill("900");
+  // The other correction also replaced receipts. Recompare and explicitly adopt each Product's
+  // newer stock basis before sending the preserved draft; purchase refs alone are not enough.
+  for (const input of [foodInput, lineWithProduct(page, supply)]) {
+    await input.getByRole("button", { name: "最新の在庫の状態と比べる", exact: true }).click();
+    await input.getByRole("button", { name: "最新の状態で確かめる", exact: true }).click();
+  }
   await page.getByRole("button", { name: "変更内容を確認" }).click();
   await expect(table.getByRole("row", { name: /購入の名前/ })).toHaveClass(/lp2-changed/);
   await expect(table.getByRole("row", { name: /支払い/ })).not.toHaveClass(/lp2-changed/);

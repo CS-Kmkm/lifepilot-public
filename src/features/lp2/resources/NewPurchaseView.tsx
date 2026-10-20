@@ -26,7 +26,7 @@ export function NewPurchaseView() {
       <header className="lp2-stack">
         <p className="lp2-kicker">購入を記録</p>
         <h1>買った物と金額を記録</h1>
-        <p className="lp2-muted">一度の保存で購入と支出を記録し、食材・日用品は数量が分かれば在庫にも加えます。衣服・耐久品は消耗品在庫に加えず、所有物の取得元として利用できます。{state.domains.length ? `明細の領域は「${domainText(state.domains)}」から始めます。` : ""}</p>
+        <p className="lp2-muted">一度の保存で購入と支出を記録します。食材・日用品は明細ごとに在庫に入れるかを選び、数量が分からなくても入庫を1件記録できます。衣服・耐久品は在庫に入れず、所有物の取得元として利用できます。{state.domains.length ? `明細の領域は「${domainText(state.domains)}」から始めます。` : ""}</p>
       </header>
       <Notices notices={notices} />
       <section className="lp2-card">
@@ -53,7 +53,7 @@ function NewPurchaseAction({ state, now, returnTo }: { state: ViewState; now: Da
   };
   return (
     <PurchaseForm id="purchase" initial={initial} catalog={choices} catalogNote={note} newLineDomains={state.domains} submitLabel="購入を保存"
-      locked={command.locked || command.phase.kind === "done"} saved={command.phase.kind === "done"} onSubmit={submit}>
+      locked={command.locked || command.phase.kind === "done"} saved={command.phase.kind === "done"} refusal={command.phase.kind === "rejected" ? command.phase.code : null} onSubmit={submit}>
       <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()}
         success={savedWithoutId
           ? <p>保存しました。<Link href={hrefWith("/records", state)}>記録の履歴</Link>から開けます。</p>

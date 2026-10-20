@@ -13,9 +13,20 @@
 .lp2 .lp2-disclosure > .lp2-fieldset { background: transparent; }
 
 /* ---------- One purchase line ---------- */
-.lp2 .lp2-line { gap: 12px; }
-.lp2 .lp2-line-figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; align-items: end; }
+.lp2 .lp2-line { gap: 4px; padding: 8px 12px; }
+.lp2 .lp2-line-figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; align-items: end; }
 .lp2 .lp2-line-wide { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+
+/* ---------- Stock decision of a purchase line: receive/none, basis and placement ---------- */
+.lp2 .lp2-purchase-stock { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-color: var(--lp2-line-strong); background: var(--lp2-paper); }
+.lp2 .lp2-purchase-stock > .lp2-segmented { margin-top: 0; }
+.lp2 .lp2-purchase-stock > .lp2-segmented label { flex: 1 1 0; justify-content: center; padding: 8px 6px; gap: 6px; }
+.lp2 .lp2-purchase-stock select { width: 100%; max-width: 100%; min-height: 44px; }
+.lp2 .lp2-purchase-stock [data-testid="stock-basis"] { color: var(--lp2-forest-dark); font-weight: 600; }
+@media (max-width: 480px) {
+  .lp2 .lp2-purchase-stock > .lp2-segmented label { flex-direction: column; gap: 2px; padding: 6px 4px; line-height: 1.35; }
+  .lp2 .lp2-purchase-stock > .lp2-segmented label > span { white-space: nowrap; }
+}
 
 /* ---------- Total and save of a purchase form (in the flow, not fixed over the page) ---------- */
 .lp2 .lp2-purchase-footer { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--lp2-line-strong); border-radius: 12px; background: var(--lp2-tint); }
