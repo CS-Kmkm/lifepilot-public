@@ -127,7 +127,7 @@ const groups: { label: string | null; items: NavItem[] }[] = [
     { path: "/manage/tasks", label: "タスク・習慣", icon: "records", carry: "zone", match: p => p === "/manage/tasks" || p.startsWith("/records/task/") || p.startsWith("/records/routine/") },
     { path: "/manage/time", label: "時間", icon: "time", carry: "view", match: p => p === "/manage/time" },
     { path: "/manage/money", label: "お金", icon: "money", carry: "filters", match: p => p === "/manage/money" },
-    { path: "/manage/inventory", label: "在庫", icon: "inventory", carry: "filters", match: p => p === "/manage/inventory" },
+    { path: "/manage/inventory", label: "在庫", icon: "inventory", carry: "filters", match: p => p === "/manage/inventory" || p.startsWith("/manage/inventory/") },
   ] },
 ];
 const tabItems = [home, records, calendar];
