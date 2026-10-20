@@ -11,6 +11,7 @@ import { canonicalTimezone, checkLocalDate, maximumDurationMinutes, maximumInsta
 import { activityKinds, maximumActivityTitleLength, maximumLinkedSchedules } from "./types";
 import { planningRecoveryRows, planningRecoveryTables, validatePlanningRecovery } from "./planning-schema";
 import { householdRecoveryRows, householdRecoveryTables, validateHouseholdRecovery } from "./household-schema";
+import { inventoryRecoveryRows, inventoryRecoveryTables, movementRecoveryRow, stockEffect, validateInventoryRecovery } from "./inventory-schema";
 
 const id = z.uuid().transform(value => value.toLowerCase());
 const owner_id = z.string().min(1);
@@ -48,8 +49,8 @@ const rowSchemas = {
   records: z.strictObject({ ...base, record_type: z.enum(recordTypes), revision: z.number().int().positive().max(2147483647), status: z.enum(["active", "cancelled", "deleted"]), certainty: z.enum(["unknown", "estimated", "observed", "user_confirmed"]), source_item_id: id.nullable(), created_at: timestamp, updated_at: timestamp }),
   products: z.strictObject({ ...base, name: z.string(), unit: z.string(), product_kind: z.enum(["material", "prepared", "durable"]) }),
   purchases: z.strictObject({ ...base, title: z.string(), purchased_on: date.nullable() }),
-  purchase_lines: z.strictObject({ ...base, purchase_id: id, product_id: id, quantity: quantity.refine(value => value > 0).nullable(), amount }),
-  stock_movements: z.strictObject({ ...base, product_id: id, purchase_line_id: id.nullable(), quantity: quantity.refine(value => value !== 0) }),
+  purchase_lines: z.strictObject({ ...base, purchase_id: id, product_id: id, quantity: quantity.refine(value => value > 0).nullable(), amount, stock_effect: stockEffect }),
+  stock_movements: movementRecoveryRow,
   accounts: z.strictObject({ ...base, name: z.string() }),
   transactions: z.strictObject({ ...base, purchase_id: id.nullable(), account_id: id.nullable(), kind: z.enum(["income", "expense", "refund", "transfer"]), amount, refund_of: id.nullable() }),
   allocations: z.strictObject({ ...base, transaction_id: id, purchase_line_id: id, amount, refund_of_allocation_id: id.nullable() }),
@@ -61,7 +62,7 @@ const rowSchemas = {
   activities: activityRow,
   schedules: scheduleRow,
   schedule_activity_links: z.strictObject({ owner_id, activity_id: id, schedule_id: id }),
-  ...planningRecoveryRows, ...advancedPlanningRecoveryRows, ...healthRecoveryRows, ...exerciseRecoveryRows, ...workLearningRecoveryRows, ...wardrobeRecoveryRows, ...householdRecoveryRows,
+  ...planningRecoveryRows, ...advancedPlanningRecoveryRows, ...healthRecoveryRows, ...exerciseRecoveryRows, ...workLearningRecoveryRows, ...wardrobeRecoveryRows, ...householdRecoveryRows, ...inventoryRecoveryRows,
 };
 const currentTables = {
   ...Object.fromEntries(Object.entries(wardrobeRecoveryRows).map(([key, schema]) => [key, schema.array()])) as { [K in keyof typeof wardrobeRecoveryRows]: z.ZodArray<(typeof wardrobeRecoveryRows)[K]> },
@@ -94,15 +95,16 @@ const currentTables = {
   task_activity_links: rowSchemas.task_activity_links.array(),
   task_schedule_links: rowSchemas.task_schedule_links.array(),
   context_record_links: rowSchemas.context_record_links.array(),
+  inventory_states: rowSchemas.inventory_states.array(), stock_observations: rowSchemas.stock_observations.array(),
 };
-export const exportFormatVersion = 15;
+export const exportFormatVersion = 16;
 const currentBundleSchema = z.strictObject({ schema_version: z.literal(exportFormatVersion), source_owner: owner_id, exported_at: timestamp,
   tables: z.strictObject(currentTables) });
 // Fresh schema only: never silently drop specialist facts from an earlier bundle.
 export const recoveryBundleSchema = currentBundleSchema;
 export type Lp2Export = z.infer<typeof currentBundleSchema>;
 // Dependency ordering is fixed here, never taken from untrusted export keys.
-const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links", ...planningRecoveryTables, ...advancedPlanningRecoveryTables, ...healthRecoveryTables, ...exerciseRecoveryTables, ...workLearningRecoveryTables, ...wardrobeRecoveryTables, ...householdRecoveryTables] as const;
+const tables = ["records", "products", "purchases", "purchase_lines", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links", ...planningRecoveryTables, ...advancedPlanningRecoveryTables, ...healthRecoveryTables, ...exerciseRecoveryTables, ...workLearningRecoveryTables, ...wardrobeRecoveryTables, ...householdRecoveryTables, ...inventoryRecoveryTables] as const;
 
 function validateFacts(bundle: Lp2Export) {
   const invalid = (): never => { throw new DomainError("invalid_recovery_facts", "復元データの記録・関係・状態に不整合があります。", 422); };
@@ -127,13 +129,12 @@ function validateFacts(bundle: Lp2Export) {
   const transactions = new Map(bundle.tables.transactions.map(row => [row.id, row]));
   for (const row of bundle.tables.purchase_lines) { parent(row.id, row.purchase_id); parent(row.id, row.product_id); }
   const products = new Map(bundle.tables.products.map(row => [row.id, row]));
-  const balances = new Map<string, bigint>();
+  // No lifetime balance rule: a signed recorded change may be negative. Anchors and return proofs are
+  // historical links, so a cancelled target is kept evidence, not an inactive parent.
   for (const row of bundle.tables.stock_movements) {
     parent(row.id, row.product_id); parent(row.id, row.purchase_line_id);
     if (products.get(row.product_id)?.product_kind === "durable") invalid();
-    if (active(row.id)) balances.set(row.product_id, (balances.get(row.product_id) ?? 0n) + quantityToScaled(row.quantity)!);
   }
-  if ([...balances.values()].some(value => value < 0n)) invalid();
   for (const row of bundle.tables.transactions) {
     parent(row.id, row.purchase_id); parent(row.id, row.account_id); parent(row.id, row.refund_of);
     if (active(row.id) && row.kind === "refund" && transactions.get(row.refund_of ?? "")?.kind !== "expense") invalid();
@@ -162,6 +163,7 @@ function validateFacts(bundle: Lp2Export) {
   validateWorkLearningRecovery(bundle.tables);
   validateWardrobeRecovery(bundle.tables);
   validateHouseholdRecovery(bundle.tables);
+  validateInventoryRecovery(bundle.tables);
 }
 
 export async function exportLp2(store: Lp2Store, owner: string): Promise<Lp2Export> {
@@ -192,6 +194,9 @@ export async function restoreLp2(store: Lp2Store, owner: string, input: unknown,
       const existing = await tx.query(`SELECT 1 FROM lp2.${table} WHERE owner_id=$1 LIMIT 1`, [owner]);
       if (existing.rows.length) throw new DomainError("restore_target_not_empty", "復元先には既存データがあります。空の所有者領域を指定してください。", 409);
     }
+    // Validated history is inserted as it stood, not as new facts of this transaction: the inventory write
+    // context admits it for this empty owner only, until COMMIT or ROLLBACK. Static rules still run at commit.
+    await tx.query("SELECT lp2.enable_inventory_restore($1)", [owner]);
     // All same-owner FKs, including provenance and refund references, are checked at commit.
     await tx.query("SET CONSTRAINTS ALL DEFERRED");
     let recordCount = 0;

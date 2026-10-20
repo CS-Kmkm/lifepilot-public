@@ -199,8 +199,10 @@ export function resourceChecks(view: ResourceView): ResourceCheck[] {
   if (view.undated_purchases.total > 0) checks.push({ key: "undated", text: `購入日が分からない購入 ${view.undated_purchases.total}件（期間の金額には含めていません）`, target: "money" });
   if (hasUnresolved(dated)) checks.push({ key: "unresolved", text: `領域が決まっていない支出 ${unresolvedText(dated)}`, target: "money" });
   if (hasUnresolved(undated)) checks.push({ key: "unresolved-undated", text: `購入日が分からない購入のうち、領域が決まっていない金額 ${unresolvedText(undated)}`, target: "money" });
-  const read = view.inventory.items, unknownStock = read.filter(item => item.unknown_quantity_count > 0).length;
-  if (unknownStock > 0) checks.push({ key: "stock", text: `数量が分からない購入を含む在庫（読み込んだ${read.length}品目のうち${unknownStock}品目）`, target: "inventory" });
+  const read = view.inventory.items, unknownStock = read.filter(item => item.stock.recorded.unknown_quantity_count > 0).length;
+  const inconsistent = read.filter(item => item.stock.current.status === "inconsistent" || item.stock.reasons.includes("absence_conflict")).length;
+  if (unknownStock > 0) checks.push({ key: "stock", text: `数量が分からない記録を含む在庫（読み込んだ${read.length}品目のうち${unknownStock}品目）`, target: "inventory" });
+  if (inconsistent > 0) checks.push({ key: "stock-inconsistent", text: `記録と残量確認が矛盾している在庫（読み込んだ${read.length}品目のうち${inconsistent}品目）`, target: "inventory" });
   if (view.inventory.total > read.length) checks.push({ key: "stock-unchecked", text: `在庫${view.inventory.total}品目のうち${view.inventory.total - read.length}品目は、ここでは数量不明かを確かめていません`, target: "inventory" });
   return checks;
 }

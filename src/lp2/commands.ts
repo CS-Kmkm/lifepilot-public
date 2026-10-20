@@ -12,8 +12,10 @@ import type { Lp2Service } from "./service";
 import type { Lp2ContextService } from "./contexts";
 import type { Lp2TaskService } from "./tasks";
 import type { Lp2HouseholdService } from "./household";
+import type { Lp2ProductService } from "./products";
+import type { Lp2InventoryService } from "./inventory";
 
-export interface Lp2Services { wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService }
+export interface Lp2Services { wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService; products: Lp2ProductService; inventory: Lp2InventoryService }
 type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
 // Registered public command kinds. The owner always comes from the authenticated session.
 const handlers = {
@@ -112,6 +114,13 @@ const handlers = {
   "household.chore.correct": (s, owner, payload) => s.household.correctChore(owner, payload),
   "household.chore.retire": (s, owner, payload) => s.household.retireChore(owner, payload),
   "household.record": (s, owner, payload) => s.household.record(owner, payload),
+  "product.create": (s, owner, payload) => s.products.createProduct(owner, payload),
+  "inventory.movement.record": (s, owner, payload) => s.inventory.recordMovements(owner, payload),
+  "inventory.movement.replace": (s, owner, payload) => s.inventory.replaceMovement(owner, payload),
+  "inventory.movement.cancel": (s, owner, payload) => s.inventory.cancelMovement(owner, payload),
+  "inventory.observation.record_current": (s, owner, payload) => s.inventory.recordCurrentObservation(owner, payload),
+  "inventory.observation.correct": (s, owner, payload) => s.inventory.correctObservation(owner, payload),
+  "inventory.observation.cancel": (s, owner, payload) => s.inventory.cancelObservation(owner, payload),
 } satisfies Record<string, Handler>;
 export type CommandKind = keyof typeof handlers;
 export const commandKinds = Object.keys(handlers) as [CommandKind, ...CommandKind[]];

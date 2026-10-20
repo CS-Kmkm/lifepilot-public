@@ -50,7 +50,7 @@ interface Totals { total: number; all_domains_total: number; named: { by_domain:
 interface Resources {
   purchases: { items: { id: string; title: string }[] };
   money: { dated: { totals: Totals } };
-  inventory: { items: { product_id: string; known_quantity: string | null }[] };
+  inventory: { items: { product_id: string; stock: { recorded: { known_delta: string } } }[] };
 }
 async function api<T>(page: Page, path: string): Promise<T> {
   const response = await page.request.get(path);
@@ -169,8 +169,9 @@ test("a food-only partial refund by line keeps the purchase and its stock, lower
   expect(read.money.dated.totals).toMatchObject({ total: 700, all_domains_total: 700, named: { by_domain: { food: 500, household: 200 } }, unresolved: { total: 0 } });
   expect((await resources(page, day, "&domains=food")).money.dated.totals).toMatchObject({ total: 500, all_domains_total: 700 });
   expect((await resources(page, day, "&domains=household")).money.dated.totals).toMatchObject({ total: 200, all_domains_total: 700 });
-  expect(Number(read.inventory.items.find(item => item.product_id === foodLine.product_id)?.known_quantity)).toBe(2);
-  expect(Number(read.inventory.items.find(item => item.product_id === supplyLine.product_id)?.known_quantity)).toBe(1);
+  // A refund never changes stock: the recorded change of each receipt is unchanged.
+  expect(read.inventory.items.find(item => item.product_id === foodLine.product_id)?.stock.recorded.known_delta).toBe("2");
+  expect(read.inventory.items.find(item => item.product_id === supplyLine.product_id)?.stock.recorded.known_delta).toBe("1");
 
   // Money shows the canonical total, the refund as its own entry linking to the source, and the breakdown on request.
   await page.goto(`/manage/money?${view(day)}`);
@@ -349,6 +350,7 @@ test("at 360px a line keeps its required fields open and optional choices behind
   const stored = await facts(page, id);
   expect(stored.purchase).toMatchObject({ title, purchased_on: day, status: "active" });
   expect(active(stored.lines)).toEqual([expect.objectContaining({ name: item, quantity: null, amount: 480, domains: ["household", "wardrobe"] })]);
-  expect(active(stored.stock_movements)).toHaveLength(0);
+  // One owned receipt of explicitly unknown magnitude, never a zero.
+  expect(active(stored.stock_movements)).toEqual([expect.objectContaining({ quantity: null })]);
   expect((await resources(page, day)).purchases.items.filter(entry => entry.title === title)).toHaveLength(1);
 });

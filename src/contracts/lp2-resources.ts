@@ -1,4 +1,5 @@
 import type { Domain, RecordRef } from "../lp2/types";
+import type { InventoryProjection, TrackingMode } from "./lp2-inventory";
 
 /** Type-only browser/server boundary; quantities are exact decimal strings, never rounded numbers. */
 export interface ResourceQuery { from: string; to: string; tz: string; domains?: Domain[]; limit?: number }
@@ -23,15 +24,20 @@ export interface ResourceMoneyTotals {
   unknown_account_amount: number;
 }
 export interface ResourceMoneySection { totals: ResourceMoneyTotals; transactions: ResourceList<ResourceTransaction> }
+/**
+ * One tracked Product's shared stock. stock.current is the observed/current amount (or why it is unknown);
+ * stock.recorded is the all-time signed recorded change, never a balance. Domains select Products; every
+ * Domain's facts still count toward the one stock of a selected Product.
+ */
 export interface ResourceInventory {
   product_id: string; name: string; unit: string; product_kind: "material" | "prepared"; domains: Domain[];
-  /** null = no known movement. A zero string is a recorded zero, not a measured real-world balance. */
-  known_quantity: string | null; unknown_quantity_count: number; ref: RecordRef;
+  ref: RecordRef; state_ref: RecordRef; tracking: TrackingMode;
+  stock: InventoryProjection;
   sources: ResourceList<{ purchase_id: string; title: string; purchased_on: string | null; ref: RecordRef }>;
 }
 export interface ResourceView {
   period: { from: string; to: string; timezone: string };
-  scope: { domains: Domain[]; limit: number; currency: "JPY"; money_date_basis: "purchase_date"; inventory: "current_all_time_recorded" };
+  scope: { domains: Domain[]; limit: number; currency: "JPY"; money_date_basis: "purchase_date"; inventory: "observation_and_recorded_change" };
   purchases: ResourceList<ResourcePurchase>;
   undated_purchases: ResourceList<ResourcePurchase>;
   money: { dated: ResourceMoneySection; undated: ResourceMoneySection };

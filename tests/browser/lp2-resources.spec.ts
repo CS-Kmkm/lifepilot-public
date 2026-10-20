@@ -49,7 +49,7 @@ interface Totals { total: number; all_domains_total: number; named: { multi_doma
 interface Resources {
   purchases: List<{ id: string; title: string }>; undated_purchases: List<{ id: string; title: string }>;
   money: { dated: { totals: Totals; transactions: List<{ purchase_id: string }> }; undated: { totals: Totals; transactions: List<{ purchase_id: string }> } };
-  inventory: List<{ product_id: string; name: string; known_quantity: string | null; unknown_quantity_count: number }>;
+  inventory: List<{ product_id: string; name: string; stock: { current: { status: string; quantity: string | null }; recorded: { count: number; known_delta: string; unknown_quantity_count: number } } }>;
 }
 interface Created { purchase_id: string; transaction_id: string }
 async function api<T>(page: Page, path: string): Promise<T> {
@@ -180,8 +180,10 @@ for (const width of [1440, 390, 360]) {
     await expectNoHorizontalOverflow(page);
 
     await page.goto(`/manage/inventory?${view(day)}`);
-    await expect(inventoryItem(page, foodProduct).getByTestId("inventory-quantity")).toHaveText(/^2(\.0+)?個$/);
-    await expect(inventoryItem(page, supplyProduct).getByTestId("inventory-quantity")).toHaveText(/^1(\.0+)?本$/);
+    // Purchased quantities are recorded change, not a current remainder: without an observation the current amount is unknown.
+    await expect(inventoryItem(page, foodProduct).getByTestId("inventory-recorded")).toHaveText("+2個");
+    await expect(inventoryItem(page, supplyProduct).getByTestId("inventory-recorded")).toHaveText("+1本");
+    await expect(inventoryItem(page, foodProduct).getByTestId("inventory-current")).toHaveText("不明（残量の確認がありません）");
     await expectNoHorizontalOverflow(page);
 
     await page.goto(`/domains/food?${view(day)}`);
@@ -237,11 +239,11 @@ test("a correction keeps the purchase id and replaces amounts and stock everywhe
   expect(active(corrected.lines).find(item => item.name === food)!.product_id).toBe(foodProduct);
   let read = await resources(page, day);
   expect(read.money.dated.totals).toMatchObject({ total: 1100, named: { by_domain: { food: 900, household: 200 } } });
-  expect(Number(read.inventory.items.find(item => item.product_id === foodProduct)?.known_quantity)).toBe(3);
+  expect(read.inventory.items.find(item => item.product_id === foodProduct)?.stock.recorded.known_delta).toBe("3");
   await page.goto(`/manage/money?${view(day)}`);
   await expect(page.getByTestId("money-dated-total")).toHaveText("1,100円");
   await page.goto(`/manage/inventory?${view(day)}`);
-  await expect(inventoryItem(page, foodProduct).getByTestId("inventory-quantity")).toHaveText(/^3(\.0+)?個$/);
+  await expect(inventoryItem(page, foodProduct).getByTestId("inventory-recorded")).toHaveText("+3個");
   await page.goto(`/records/purchase/${created.purchase_id}?${view(day)}`);
   await expect(page.getByTestId("purchase-history")).toContainText("以前の明細");
 
@@ -254,11 +256,14 @@ test("a correction keeps the purchase id and replaces amounts and stock everywhe
   read = await resources(page, day);
   expect(read.purchases.total).toBe(0);
   expect(read.money.dated.totals.total).toBe(0);
-  expect(read.inventory.items.some(item => item.product_id === foodProduct)).toBe(false);
+  // The tracked Product stays listed with no active recorded change; its cancelled receipts are history, not stock.
+  expect(read.inventory.items.find(item => item.product_id === foodProduct)?.stock.recorded).toEqual({ count: 0, known_delta: "0", unknown_quantity_count: 0 });
   await page.goto(`/manage/money?${view(day)}`);
   await expect(page.getByTestId("money-dated-total")).toHaveText("0円");
   await expect(page.getByTestId("money-dated-entries").getByTestId("transaction-row")).toHaveCount(0);
   await page.goto(`/manage/inventory?${view(day)}`);
+  await expect(inventoryItem(page, foodProduct).getByTestId("inventory-recorded")).toHaveText("0個");
+  await page.goto(`/domains/food?${view(day)}`);
   await expect(inventoryItem(page, foodProduct)).toHaveCount(0);
 });
 
@@ -318,13 +323,14 @@ test("an unknown date and an unknown quantity stay unknown: separate lists, no z
   const stored = await facts(page, id);
   expect(stored.purchase).toMatchObject({ purchased_on: null });
   expect(active(stored.lines)).toEqual([expect.objectContaining({ quantity: null, amount: 300 })]);
-  expect(active(stored.stock_movements)).toHaveLength(0);
+  // The receipt exists with an explicitly unknown magnitude; it is never a zero.
+  expect(active(stored.stock_movements)).toEqual([expect.objectContaining({ quantity: null })]);
   const productId = stored.lines[0].product_id;
   const read = await resources(page, day, "&domains=learning");
   expect(read.purchases.items.some(entry => entry.id === id)).toBe(false);
   expect(read.undated_purchases.items.some(entry => entry.id === id)).toBe(true);
   expect(read.money.dated.totals.total).toBe(0);
-  expect(read.inventory.items.find(entry => entry.product_id === productId)).toMatchObject({ known_quantity: null, unknown_quantity_count: 1 });
+  expect(read.inventory.items.find(entry => entry.product_id === productId)?.stock).toMatchObject({ current: { status: "not_observed", quantity: null }, recorded: { count: 1, known_delta: "0", unknown_quantity_count: 1 } });
 
   await page.goto(`/records?${view(day, day, "&domains=learning")}`);
   await expect(page.getByTestId("records-undated").getByRole("link", { name: title })).toBeVisible();
@@ -334,8 +340,8 @@ test("an unknown date and an unknown quantity stay unknown: separate lists, no z
   await expect(page.locator(`[data-testid="money-undated-entries"] [data-purchase-id="${id}"]`)).toHaveCount(1);
   await expect(page.locator(`[data-testid="money-dated-entries"] [data-purchase-id="${id}"]`)).toHaveCount(0);
   await page.goto(`/manage/inventory?${view(day, day, "&domains=learning")}`);
-  await expect(inventoryItem(page, productId).getByTestId("inventory-quantity")).toHaveText("数量の記録なし");
-  await expect(inventoryItem(page, productId).getByTestId("inventory-unknown")).toContainText("数量不明の購入 1件");
+  await expect(inventoryItem(page, productId).getByTestId("inventory-recorded")).toHaveText("数量不明");
+  await expect(inventoryItem(page, productId).getByTestId("inventory-unknown")).toContainText("数量不明の記録 1件");
 });
 
 test("a line in two Domains is counted once, and amounts without a Domain stay outside a filtered total", async ({ page }) => {

@@ -201,7 +201,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
                   <li key={line.id} data-testid="purchase-line-row" data-product-id={line.product_id}>
                     <p><strong>{line.name}</strong> <span className="lp2-badge">{productKindLabel(line.product_kind)}</span></p>
                     <p>{quantityText(line.quantity, line.unit)}・{formatYen(line.amount)}・{domainText(line.domains)}</p>
-                    <p className="lp2-muted">{line.product_kind === "durable" ? "衣服・耐久品の購入です。消耗品在庫には加えていません" : movement ? `在庫に${String(movement.quantity)}${line.unit}を記録` : "数量が分からないため、在庫の数量には足していません"}</p>
+                    <p className="lp2-muted">{line.product_kind === "durable" ? "衣服・耐久品の購入です。消耗品在庫には加えていません" : line.stock_effect === "none" ? "在庫には入庫していません（購入の記録だけです）" : !movement ? "在庫への入庫の記録はありません" : movement.quantity === null ? "在庫に数量不明の入庫を記録（数量は増減に足していません）" : `在庫に${String(movement.quantity)}${line.unit}を記録`}</p>
                   </li>
                 );
               })}
@@ -260,7 +260,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
             { label: "支出", before: expense ? formatYen(expense.amount) : "なし", after: "集計に含めない", changed: true },
             ...activeLines(target).map((line, index) => ({
               label: `明細${index + 1}「${line.name}」`, before: `${quantityText(line.quantity, line.unit)}・${formatYen(line.amount)}`,
-              after: line.product_kind === "durable" ? "取消（消耗品在庫への加算はありません。所有物は保持します）" : line.quantity === null ? "取消（在庫の数量は元から足していません）" : "取消（記録上の在庫から外す）", changed: true,
+              after: line.product_kind === "durable" ? "取消（消耗品在庫への加算はありません。所有物は保持します）" : line.stock_effect === "none" ? "取消（在庫への入庫はありません）" : line.quantity === null ? "取消（数量不明の入庫の記録も取り消します）" : "取消（この購入の入庫を記録上の在庫から外す。別に記録した使用・返品は残ります）", changed: true,
             })),
           ]} />
           <p>購入と明細は取消済みとして残ります。品目そのものは消しません。この操作は元に戻せないため、必要なら新しく記録し直してください。</p>

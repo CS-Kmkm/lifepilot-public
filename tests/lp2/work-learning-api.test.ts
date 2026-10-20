@@ -1,3 +1,5 @@
+import { Lp2InventoryService } from '@/lp2/inventory';
+import { Lp2ProductService } from '@/lp2/products';
 import { Lp2HouseholdService } from "@/lp2/household";
 import { Lp2OwnedItemService } from "@/lp2/owned-items";
 import { Lp2WardrobeService } from "@/lp2/wardrobe";
@@ -34,7 +36,7 @@ import { GET as taskGet } from "@/app/api/lp2/tasks/route";
 const origin = "http://localhost:3000", owner = "lifepilot-owner", date = "2026-10-16", key = () => randomUUID();
 const config = { password: "synthetic-local", secret: "synthetic-work-learning-".repeat(3), localDevelopment: true };
 const store = new EmbeddedLp2Store(), work = new Lp2WorkService(store), learning = new Lp2LearningService(store), activities = new Lp2ActivityService(store), tasks = new Lp2TaskService(store);
-const services: Lp2Services = { household: new Lp2HouseholdService(store), ownedItems: new Lp2OwnedItemService(store), wardrobe: new Lp2WardrobeService(store), health: new Lp2HealthService(store), exercise: new Lp2ExerciseService(store), work, learning, activities, tasks, goals: new Lp2GoalService(store), procedures: new Lp2ProcedureService(store), contexts: new Lp2ContextService(store), schedules: new Lp2ScheduleService(store), service: new Lp2Service(store) };
+const services: Lp2Services = { products: new Lp2ProductService(store), inventory: new Lp2InventoryService(store), household: new Lp2HouseholdService(store), ownedItems: new Lp2OwnedItemService(store), wardrobe: new Lp2WardrobeService(store), health: new Lp2HealthService(store), exercise: new Lp2ExerciseService(store), work, learning, activities, tasks, goals: new Lp2GoalService(store), procedures: new Lp2ProcedureService(store), contexts: new Lp2ContextService(store), schedules: new Lp2ScheduleService(store), service: new Lp2Service(store) };
 const routes = [[workGet, "work"], [learningGet, "learning"], [materialGet, "learning-materials"], [sessionsGet, "task-sessions"]] as const;
 const activity = () => ({ title: "設計を読む", time: { kind: "duration", local_date: date, duration_minutes: 45 }, domains: [] });
 const workInput = () => ({ operation_key: key(), activity: activity(), project: null, task: null, content: "設計を検討", result_note: "論点を整理" });

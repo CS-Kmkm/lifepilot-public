@@ -253,7 +253,7 @@ function suite(name: string, factory: () => Lp2Store) {
       await activities.cancelActivity(owner, { operation_key: randomUUID(), activity_id: removed.activity_id, expected_revisions: removed.refs });
       const sleeping = await activities.createActivity(owner, bed()); const later = await activities.createActivity(owner, minutes());
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(15); expect(bundle.tables.activities).toHaveLength(4);
+      expect(bundle.schema_version).toBe(16); expect(bundle.tables.activities).toHaveLength(4);
       const target = randomUUID(); await restoreLp2(store, target, bundle, owner);
       // Restored Activity operations replay their stored results without new rows.
       const restoredCounts = await Promise.all(["records", "activities", "domain_assignments", "operations"].map(table => count(store, target, table)));

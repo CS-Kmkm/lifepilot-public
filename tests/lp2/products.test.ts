@@ -42,7 +42,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const before = await exportLp2(store, owner);
       await expect(store.transact(owner, async tx => {
         const id = await registerRecord(tx, owner, "stock_movement");
-        await tx.query("INSERT INTO lp2.stock_movements(owner_id,id,product_id,quantity) VALUES($1,$2,$3,1)", [owner, id, durable.id]);
+        await tx.query("INSERT INTO lp2.stock_movements(owner_id,id,product_id,movement_kind,quantity,position_kind,introduction_revision,coverage_revision) VALUES($1,$2,$3,'receive',1,'before_first',1,1)", [owner, id, durable.id]);
       })).rejects.toThrow(/durable products/);
       expect((await exportLp2(store, owner)).tables.records).toEqual(before.tables.records);
       await expect(store.transact(owner, tx => tx.query("UPDATE lp2.products SET product_kind='durable' WHERE owner_id=$1 AND id=$2", [owner, material.id]))).rejects.toThrow(/durable products/);
@@ -84,7 +84,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const owner = key(), target = key(); await buy(owner, [line("机", "durable")]);
       const bundle = await exportLp2(store, owner), id = key();
       bundle.tables.records.push({ ...bundle.tables.records[0], id, record_type: "stock_movement", source_item_id: null });
-      bundle.tables.stock_movements.push({ owner_id: owner, id, product_id: bundle.tables.products[0].id, purchase_line_id: null, quantity: 1 });
+      bundle.tables.stock_movements.push({ owner_id: owner, id, product_id: bundle.tables.products[0].id, purchase_line_id: null, movement_kind: "receive", quantity: 1, position_kind: "before_first", anchor_observation_id: null, introduction_revision: 1, coverage_revision: 1, supersedes_id: null, return_proof_line_id: null, occurred_on: null });
       await expect(restoreLp2(store, target, bundle, owner)).rejects.toMatchObject({ code: "invalid_recovery_facts" });
       expect((await exportLp2(store, target)).tables.records).toHaveLength(0);
     });

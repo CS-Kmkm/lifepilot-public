@@ -5,6 +5,7 @@ import { classify, commandBody, commandOutcome, getJson, isDomainRefusal, sendCo
 import { activityCorrectPayload, activityCreatePayload, buildContent, buildTime, describeTime, diffRows, draftFromTime, emptyTimeDraft, parseMinutes, recordFromPlanPayload, scheduleCreatePayload, type Content, type TimeDraft } from "../../src/features/lp2/drafts";
 import { certaintyLabel, clockFor, coverageLines, destinationLabel, detailHref, exclusionNotes, formatMinutes, formatQuantity, formatYen, hasUnresolved, inclusionOf, inclusionText, readPageState, readViewState, resourceChecks, safeReturn, unconfirmedBadge, viewIdentity, viewQuery, type ShownClock } from "../../src/features/lp2/model";
 import type { ResourceInventory, ResourceMoneyTotals, ResourceView } from "../../src/contracts/lp2-resources";
+import { Lp2InventoryService } from "../../src/lp2/inventory";
 import { Lp2Service } from "../../src/lp2/service";
 import { EmbeddedLp2Store } from "../../src/lp2/store";
 import { mergeTimelinePages } from "../../src/features/lp2/pages";
@@ -326,11 +327,14 @@ describe("Home checks of the resources read", () => {
   const list = <T,>(items: T[], total = items.length) => ({ items, total, has_more: total > items.length });
   const totals = (unresolved: ResourceMoneyTotals["unresolved"] = { total: 0, unclassified_assigned: 0, amount_unallocated: 0 }): ResourceMoneyTotals =>
     ({ all_domains_total: 0, total: 0, named: { total: 0, single_domain: 0, multi_domain_unallocated: 0, by_domain: {} }, unresolved, unknown_account_amount: 0 });
-  const stock = (n: number, unknown = 0): ResourceInventory => ({ product_id: `p${n}`, name: `品${n}`, unit: "個", product_kind: "material", domains: ["food"], known_quantity: unknown ? null : "1",
-    unknown_quantity_count: unknown, ref: { type: "product", id: `p${n}`, revision: 1 }, sources: list([]) });
+  const stock = (n: number, unknown = 0): ResourceInventory => ({ product_id: `p${n}`, name: `品${n}`, unit: "個", product_kind: "material", domains: ["food"],
+    ref: { type: "product", id: `p${n}`, revision: 1 }, state_ref: { type: "inventory_state", id: `s${n}`, revision: 1 }, tracking: "tracked", sources: list([]),
+    stock: { base: null, current: { status: "not_observed", quantity: null, level: null, computed_quantity: null }, reasons: ["no_observation"],
+      post_base: { count: 0, known_delta: "0", unknown_quantity_count: 0, receive_count: 0, outflow_count: 0 }, unresolved_count: 0, covered_count: 0, historical_count: 0,
+      recorded: { count: 1 + unknown, known_delta: "1", unknown_quantity_count: unknown }, opening: "unknown" } });
   const view = (patch: Partial<ResourceView> = {}): ResourceView => ({
     period: { from: "2026-10-15", to: "2026-10-15", timezone: "Asia/Tokyo" },
-    scope: { domains: [], limit: 6, currency: "JPY", money_date_basis: "purchase_date", inventory: "current_all_time_recorded" },
+    scope: { domains: [], limit: 6, currency: "JPY", money_date_basis: "purchase_date", inventory: "observation_and_recorded_change" },
     purchases: list([]), undated_purchases: list([]),
     money: { dated: { totals: totals(), transactions: list([]) }, undated: { totals: totals(), transactions: list([]) } },
     inventory: list([stock(1)]), ...patch,
@@ -358,6 +362,12 @@ describe("Home checks of the resources read", () => {
     expect(keys(capped)).toEqual(["stock-unchecked"]);
     expect(resourceChecks(capped)[0]).toMatchObject({ target: "inventory", text: expect.stringContaining("9品目のうち7品目") });
     expect(keys(view({ inventory: list([stock(1), stock(2, 1)], 9) }))).toEqual(["stock", "stock-unchecked"]);
+  });
+  it("names an inconsistent current amount as a check, never as negative stock", () => {
+    const inconsistent = stock(3);
+    inconsistent.stock = { ...inconsistent.stock, current: { status: "inconsistent", quantity: null, level: null, computed_quantity: "-1" }, reasons: ["negative_result"] };
+    expect(keys(view({ inventory: list([stock(1), inconsistent]) }))).toEqual(["stock-inconsistent"]);
+    expect(resourceChecks(view({ inventory: list([inconsistent]) }))[0].text).not.toContain("-1");
   });
 });
 
@@ -527,8 +537,9 @@ describe("response classification", () => {
     const source = readFileSync(new URL("../../src/lp2/service.ts", import.meta.url), "utf8");
     const thrown = [...source.matchAll(/(fail|new DomainError)\("([a-z_]+)",\s*"[^"]*"(?:,\s*(\d{3}))?\)/g)]
       .map(([, how, code, status]) => ({ code, status: Number(status ?? (how === "fail" ? 409 : 422)) }));
-    expect(thrown.map(entry => entry.code)).toEqual(expect.arrayContaining(["invalid_amount", "not_found", "product_conflict", "purchase_conflict", "stock_conflict",
-      "unsupported_refund", "refund_exceeds_original", "invalid_refund_allocation", "refund_allocation_exceeded", "summary_overflow"]));
+    expect(thrown.map(entry => entry.code)).toEqual(expect.arrayContaining(["invalid_amount", "not_found", "product_conflict", "purchase_conflict", "inventory_reconciliation_required",
+      "inventory_context_required", "invalid_stock_effect", "unsupported_refund", "refund_exceeds_original", "invalid_refund_allocation", "refund_allocation_exceeded", "summary_overflow"]));
+    expect(thrown.map(entry => entry.code)).not.toContain("stock_conflict");
     for (const { code, status } of thrown) {
       const outcome = classify(status, { code, message: "" });
       expect(isDomainRefusal(outcome), `${status} ${code}`).toBe(code !== "summary_overflow");
@@ -605,14 +616,13 @@ describe("purchase Command refusals from the real service (embedded database)", 
     const facts = await service.getPurchase(owner, created.purchase_id);
     const rice = facts.lines.find(line => line.amount === 800)!;
     const riceAllocation = facts.allocations.find(allocation => allocation.purchase_line_id === rice.id)!;
-    // A purchase whose recorded stock was later consumed outside it.
-    const consumed = await service.createPurchase(owner, purchase());
-    const consumedLine = (await service.getPurchase(owner, consumed.purchase_id)).lines[0];
-    const movement = randomUUID();
-    await store.transact(owner, async tx => {
-      await tx.query("INSERT INTO lp2.records(owner_id,id,record_type) VALUES($1,$2,'stock_movement')", [owner, movement]);
-      await tx.query("INSERT INTO lp2.stock_movements(owner_id,id,product_id,quantity) VALUES($1,$2,$3,-1)", [owner, movement, consumedLine.product_id]);
-    });
+    // A purchase whose received Product was later observed: staged refusal until line/movement matching exists.
+    const observed = await service.createPurchase(owner, purchase());
+    const observedLine = (await service.getPurchase(owner, observed.purchase_id)).lines[0];
+    const inventory = new Lp2InventoryService(store), current = await inventory.getInventory(owner, observedLine.product_id);
+    const snapshot = { action: "observation.record_current", product_id: observedLine.product_id, value: { kind: "exact", quantity: 1 } } as const;
+    await inventory.recordCurrentObservation(owner, { operation_key: randomUUID(), product_id: observedLine.product_id, covers_all_recorded_actuals: true, value: snapshot.value, expected_revisions: current.refs,
+      impact_acknowledgement: (await inventory.previewImpact(owner, snapshot)).acknowledgement });
     // A purchase already cancelled.
     const gone = await service.createPurchase(owner, purchase());
     const cancelled = await service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: gone.purchase_id, expected_revisions: gone.refs });
@@ -624,7 +634,9 @@ describe("purchase Command refusals from the real service (embedded database)", 
       ["product_conflict", await refused(() => service.createPurchase(owner, { ...purchase(), lines: [{ ...request.lines[0], product_id: rice.product_id, name: "別の米" }] }))],
       ["not_found", await refused(() => service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: randomUUID(), expected_revisions: [] }))],
       ["revision_conflict", await refused(() => service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: created.purchase_id, expected_revisions: created.refs.slice(1) }))],
-      ["stock_conflict", await refused(() => service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: consumed.purchase_id, expected_revisions: consumed.refs }))],
+      ["inventory_reconciliation_required", await refused(() => service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: observed.purchase_id, expected_revisions: observed.refs }))],
+      ["inventory_context_required", await refused(() => service.createPurchase(owner, { ...purchase(), lines: [{ ...request.lines[0], name: observedLine.name, unit: observedLine.unit, product_kind: observedLine.product_kind as "material", product_id: observedLine.product_id }] }))],
+      ["invalid_stock_effect", await refused(() => service.createPurchase(owner, { ...purchase(), lines: [{ ...request.lines[0], product_kind: "durable", stock_effect: "receive" }] }))],
       ["purchase_conflict", await refused(() => service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: gone.purchase_id, expected_revisions: cancelled.refs.filter(ref => ref.id === gone.purchase_id) }))],
       ["refund_exceeds_original", await refused(() => service.refund(owner, { operation_key: randomUUID(), transaction_id: created.transaction_id, amount: 1001, expected_revisions: created.refs }))],
       ["invalid_refund_allocation", await refused(() => service.refund(owner, { operation_key: randomUUID(), transaction_id: created.transaction_id, amount: 100, allocations: [{ allocation_id: riceAllocation.id, amount: 50 }], expected_revisions: created.refs }))],

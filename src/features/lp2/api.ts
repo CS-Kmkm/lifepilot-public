@@ -70,8 +70,9 @@ export function classify<T>(status: number, body: unknown): Outcome<T> {
  * purchase sum beyond a safe integer) and, inside the owner transaction after the operation key was
  * checked, a key used for other content, a missing record, stale refs, a cancelled record or an
  * exhausted revision (kernel.ts, fields.ts, activity.ts, schedule.ts), and for purchases a product
- * whose name/unit/kind differ, a cancelled or refunded purchase, stock already consumed or adjusted,
- * or a refund beyond its original (service.ts). Each is decided by the identical request body and
+ * whose name/unit/kind differ, a cancelled or refunded purchase, a receipt Product that was ever observed,
+ * a missing inventory context or an invalid stock effect, or a refund beyond its original (service.ts), and
+ * for inventory a changed stock relation or impact (inventory.ts). Each is decided by the identical request body and
  * the stored facts, so the same operation sent earlier cannot have been stored either. Anything
  * else, including the route's own refusals (origin, content type, size, JSON) and any proxy or
  * infrastructure 4xx, refuses only that request and says nothing about an earlier send.
@@ -79,9 +80,10 @@ export function classify<T>(status: number, body: unknown): Outcome<T> {
 const commandRefusals: Readonly<Record<number, readonly string[]>> = {
   404: ["not_found"],
   409: ["household_conflict", "household_scheduled", "household_unscheduled", "candidate_not_due", "routine_running", "active_outfit_item", "unavailable_item", "outfit_selection_conflict", "invalid_acquisition_proof", "acquisition_proof_conflict", "wardrobe_conflict", "work_learning_conflict", "health_conflict", "exercise_conflict", "invalid_routine", "planning_conflict", "prerequisite_unmet", "routine_pending", "routine_paused", "dependency_cycle", "operation_conflict", "revision_conflict", "revision_exhausted", "activity_conflict", "schedule_conflict",
-    "purchase_conflict", "stock_conflict", "product_conflict", "refund_exceeds_original", "refund_allocation_exceeded"],
+    "purchase_conflict", "stock_conflict", "product_conflict", "refund_exceeds_original", "refund_allocation_exceeded",
+    "inventory_conflict", "inventory_context_required", "inventory_reconciliation_required", "impact_changed"],
   422: ["invalid_sleep_date", "invalid_measurement_date", "invalid_exercise_domain", "unit_conflict", "invalid_dependencies", "invalid_routine", "invalid_resume_date", "invalid_input", "invalid_time", "invalid_time_range", "invalid_date", "invalid_timezone", "unsupported_timezone", "inconsistent_offset", "invalid_activity_kind",
-    "invalid_amount", "unsupported_refund", "invalid_refund_allocation"],
+    "invalid_amount", "unsupported_refund", "invalid_refund_allocation", "invalid_stock_effect"],
 };
 export const isDomainRefusal = (outcome: Outcome<unknown>) =>
   outcome.kind === "not_found" || (outcome.kind === "rejected" && (commandRefusals[outcome.status]?.includes(outcome.code) ?? false));

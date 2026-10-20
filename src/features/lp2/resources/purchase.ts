@@ -17,9 +17,11 @@ export interface LineDraft {
   productId: string;
   name: string; unit: string; kind: ProductKind;
   quantity: string; quantityUnknown: boolean; amount: string; domains: Domain[];
+  /** A line seeded from a no-receipt ("none") line keeps that stock effect; a correction never turns it into a receipt. */
+  stockEffect?: "none";
 }
 export interface PurchaseDraft { title: string; dateKnown: boolean; date: string; lines: LineDraft[] }
-export interface LineContent { origin: string | null; product_id: string | null; name: string; unit: string; product_kind: ProductKind; quantity: number | null; amount: number; domains: Domain[] }
+export interface LineContent { origin: string | null; product_id: string | null; name: string; unit: string; product_kind: ProductKind; quantity: number | null; amount: number; domains: Domain[]; stock_effect?: "none" }
 export interface PurchaseContent { title: string; purchased_on: string | null; lines: LineContent[] }
 export type PurchaseErrors = Record<string, string>;
 export type BuiltPurchase = { ok: true; value: PurchaseContent } | { ok: false; errors: PurchaseErrors };
@@ -91,7 +93,7 @@ export function buildPurchase(draft: PurchaseDraft, catalog: ReadonlyMap<string,
     lines.push({
       origin: line.origin, product_id: product?.id ?? null,
       name: product?.name ?? line.name.trim(), unit: product?.unit ?? line.unit.trim(), product_kind: product?.kind ?? line.kind,
-      quantity, amount, domains: domainSet(line.domains),
+      quantity, amount, domains: domainSet(line.domains), ...(line.stockEffect === "none" ? { stock_effect: "none" as const } : {}),
     });
   }
   if (!errors.lines && !Number.isSafeInteger(lines.reduce((sum, line) => sum + line.amount, 0))) errors.lines = "合計金額が扱える範囲を超えています。";
@@ -102,6 +104,7 @@ export function buildPurchase(draft: PurchaseDraft, catalog: ReadonlyMap<string,
 const lineInput = (line: LineContent) => ({
   ...(line.product_id ? { product_id: line.product_id } : {}),
   name: line.name, unit: line.unit, product_kind: line.product_kind, quantity: line.quantity, amount: line.amount, domains: line.domains,
+  ...(line.stock_effect ? { stock_effect: line.stock_effect } : {}),
 });
 /** Refs exactly as read: only the fields the Command schema accepts. */
 const exactRefs = (refs: readonly RecordRef[]) => refs.map(({ type, id, revision }) => ({ type, id, revision }));
@@ -122,6 +125,7 @@ export function draftFromPurchase(facts: PurchaseFacts, fallbackDate: string): P
     lines: activeLines(facts).map((line, index) => ({
       uid: `l${index}`, origin: line.id, productId: line.product_id, name: line.name, unit: line.unit, kind: line.product_kind as ProductKind,
       quantity: line.quantity === null ? "" : String(line.quantity), quantityUnknown: line.quantity === null, amount: String(line.amount), domains: domainSet(line.domains),
+      ...(line.stock_effect === "none" && line.product_kind !== "durable" ? { stockEffect: "none" as const } : {}),
     })),
   };
 }

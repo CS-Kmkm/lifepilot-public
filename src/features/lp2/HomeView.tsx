@@ -9,7 +9,7 @@ import { Notices } from "./fields";
 import { useLoad, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
 import { detailHref, domainLabels, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, resourceChecks, todayIn, unresolvedText, type Domain, type ViewState } from "./model";
-import { resourcesUrl } from "./resources/resourceApi";
+import { currentStockText, recordedChangeText, resourcesUrl } from "./resources/resourceApi";
 import { GuardedLink as Link } from "./Shell";
 import { itemTimeLabel, TimelineDays } from "./Timeline";
 import { ActualNumbers, summaryUrl } from "./TimeView";
@@ -273,11 +273,14 @@ function PurchaseRow({ purchase, href }: { purchase: ResourcePurchase; href: str
   );
 }
 
-/** Current recorded stock, all time: a quantity is the sum of recorded movements, never a measured remainder; unknown is not zero. */
+/**
+ * Shared stock, all time: a number is shown as the current amount only when an observation makes it exact;
+ * otherwise the recorded change is labelled as such, never as a remainder. Unknown is not zero.
+ */
 function Stock({ items, total, purchaseHref }: { items: ResourceInventory[]; total: number; purchaseHref(id: string): string }) {
   return (
     <div className="lp2-stack lp2-stack-tight">
-      <p className="lp2-hint">期間によらず、全期間の記録から数えた今の数量です。実際の残りを測ったものではありません。</p>
+      <p className="lp2-hint">期間によらず、全期間の記録から示します。残量確認のない品目は記録上の増減だけで、今の残りは分かりません。</p>
       {items.length ? (
         <ul className="lp2-rows">
           {items.map(item => {
@@ -287,9 +290,9 @@ function Stock({ items, total, purchaseHref }: { items: ResourceInventory[]; tot
                 <span className="lp2-row-main">
                   <span className="lp2-row-title">{item.name}</span>
                   <span className="lp2-meta">{domainText(item.domains)}{source ? <>・<Link href={purchaseHref(source.purchase_id)} aria-label={`${item.name}の記録元の購入「${source.title}」`}>記録元の購入</Link></> : null}</span>
-                  {item.unknown_quantity_count > 0 && <span className="lp2-badge lp2-badge-warn">数量不明の購入 {item.unknown_quantity_count}件</span>}
+                  {item.stock.recorded.unknown_quantity_count > 0 && <span className="lp2-badge lp2-badge-warn">数量不明の記録 {item.stock.recorded.unknown_quantity_count}件</span>}
                 </span>
-                <span className="lp2-qty" data-testid={`home-stock-${item.product_id}`}>{item.known_quantity === null ? "数量不明" : `${formatQuantity(item.known_quantity)} ${item.unit}`}</span>
+                <span className="lp2-qty" data-testid={`home-stock-${item.product_id}`}>{item.stock.current.status === "exact" ? `今 ${formatQuantity(item.stock.current.quantity!)} ${item.unit}` : item.stock.current.status === "not_observed" ? `記録上 ${recordedChangeText(item.stock, item.unit)}` : currentStockText(item.stock, item.unit)}</span>
               </li>
             );
           })}

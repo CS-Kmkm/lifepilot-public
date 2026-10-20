@@ -53,15 +53,15 @@ function suite(name: string, factory: () => Lp2Store) {
       scheduling: { mode: "keep" }, expected_revisions: [...view.action_refs.correct, ...added], ...change,
     });
 
-    it("registers exactly one Household record type and five tables at physical 17 and export 15, keeping prior families", async () => {
-      expect(physicalSchemaVersion).toBe(17); expect(exportFormatVersion).toBe(15);
+    it("registers exactly one Household record type and five tables at physical 18 and export 16, keeping prior families", async () => {
+      expect(physicalSchemaVersion).toBe(18); expect(exportFormatVersion).toBe(16);
       expect(Object.entries(detailTypes).filter(([, type]) => type.startsWith("household"))).toEqual([["household_chores", "household_chore"]]);
       const owner = key();
-      expect(Number((await store.query<{ version: number }>(owner, "SELECT version FROM lp2.schema_version")).rows[0].version)).toBe(17);
+      expect(Number((await store.query<{ version: number }>(owner, "SELECT version FROM lp2.schema_version")).rows[0].version)).toBe(18);
       const found = (await store.query<{ tablename: string }>(owner, "SELECT tablename FROM pg_tables WHERE schemaname='lp2' AND tablename LIKE 'household%'")).rows.map(row => row.tablename).sort();
       expect(found).toEqual(["household_chore_routines", "household_chores", "household_product_links", "household_task_links", "household_task_product_links"]);
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(15);
+      expect(bundle.schema_version).toBe(16);
       for (const table of found) expect(bundle.tables[table as keyof typeof bundle.tables]).toEqual([]);
       for (const table of ["tasks", "routines", "activities", "products", "goals", "procedures", "sleep_observations", "exercise_entries", "work_sessions", "learning_sessions", "owned_items", "wears"]) expect(bundle.tables).toHaveProperty(table);
       expect(requestLabels["task.complete"]).toBe("task.complete");
@@ -506,7 +506,7 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(beforeMain.routines.map(item => item.current).sort()).toEqual([false, true]);
       expect(beforeMain.products).toMatchObject([{ id: cloth.id < detergent.id ? cloth.id : detergent.id }, { id: cloth.id < detergent.id ? detergent.id : cloth.id }]);
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(15);
+      expect(bundle.schema_version).toBe(16);
       expect(bundle.tables.household_chore_routines).toHaveLength(2);
       expect(bundle.tables.household_task_links).toHaveLength(2);
       expect(bundle.tables.household_task_product_links).toHaveLength(2);
@@ -518,7 +518,7 @@ function suite(name: string, factory: () => Lp2Store) {
       expect((await exportLp2(store, destination)).tables.operations).toEqual(bundle.tables.operations.map(row => ({ ...row, owner_id: destination })));
       type Bundle = typeof bundle;
       const variants: [string, (copy: Bundle) => void, string][] = [
-        ["older export version", copy => { (copy as { schema_version: number }).schema_version = 14; }, "invalid_recovery_bundle"],
+        ["older export version", copy => { (copy as { schema_version: number }).schema_version = 15; }, "invalid_recovery_bundle"],
         ["future record type", copy => { copy.tables.records.find(row => row.id === main.chore_id)!.record_type = "household_room" as never; }, "invalid_recovery_bundle"],
         ["wrong chore record type", copy => { copy.tables.records.find(row => row.id === retired.chore_id)!.record_type = "task"; }, "invalid_recovery_facts"],
         ["duplicate association", copy => { copy.tables.household_chore_routines.push({ ...copy.tables.household_chore_routines[0] }); }, "invalid_recovery_facts"],

@@ -11,17 +11,29 @@ import { quantityToScaled, schemaSql } from "../../src/lp2/schema";
 async function record(tx: SqlConnection, owner: string, id: string, type: string) {
   await tx.query("INSERT INTO lp2.records(owner_id,id,record_type) VALUES($1,$2,$3)", [owner, id, type]);
 }
+/** A none-effect line: money only, so the consumable Product has a catalog-only metadata state and no receipt. */
 async function purchase(store: Lp2Store, owner: string) {
-  const ids = { product: randomUUID(), purchase: randomUUID(), line: randomUUID(), transaction: randomUUID(), allocation: randomUUID() };
+  const ids = { product: randomUUID(), purchase: randomUUID(), line: randomUUID(), transaction: randomUUID(), allocation: randomUUID(), state: randomUUID() };
   await store.transact(owner, async tx => {
-    for (const [type, id] of Object.entries(ids)) await record(tx, owner, id, type === "line" ? "purchase_line" : type);
+    for (const [type, id] of Object.entries(ids)) await record(tx, owner, id, type === "line" ? "purchase_line" : type === "state" ? "inventory_state" : type);
     await tx.query("INSERT INTO lp2.products VALUES($1,$2,'Rice','kg','material')", [owner, ids.product]);
+    await tx.query("INSERT INTO lp2.inventory_states(owner_id,id,product_id,tracking) VALUES($1,$2,$3,'catalog_only')", [owner, ids.state, ids.product]);
     await tx.query("INSERT INTO lp2.purchases VALUES($1,$2,'Market','2026-10-14')", [owner, ids.purchase]);
-    await tx.query("INSERT INTO lp2.purchase_lines VALUES($1,$2,$3,$4,NULL,1000)", [owner, ids.line, ids.purchase, ids.product]);
+    await tx.query("INSERT INTO lp2.purchase_lines VALUES($1,$2,$3,$4,NULL,1000,'none')", [owner, ids.line, ids.purchase, ids.product]);
     await tx.query("INSERT INTO lp2.transactions VALUES($1,$2,$3,NULL,'expense',1000,NULL)", [owner, ids.transaction, ids.purchase]);
     await tx.query("INSERT INTO lp2.allocations(owner_id,id,transaction_id,purchase_line_id,amount) VALUES($1,$2,$3,$4,1000)", [owner, ids.allocation, ids.transaction, ids.line]);
   });
   return ids;
+}
+/** Standalone movements of one command: bump the state once, enable tracking, insert root instances at the new revision. */
+async function movements(tx: SqlConnection, owner: string, ids: { product: string; state: string }, values: [string, number | null][]) {
+  await tx.query("UPDATE lp2.records SET revision=revision+1 WHERE owner_id=$1 AND id=$2", [owner, ids.state]);
+  await tx.query("UPDATE lp2.inventory_states SET tracking='tracked' WHERE owner_id=$1 AND id=$2", [owner, ids.state]);
+  const revision = (await tx.query<{ revision: number }>("SELECT revision FROM lp2.records WHERE owner_id=$1 AND id=$2", [owner, ids.state])).rows[0].revision;
+  for (const [kind, quantity] of values) {
+    const id = randomUUID(); await record(tx, owner, id, "stock_movement");
+    await tx.query("INSERT INTO lp2.stock_movements(owner_id,id,product_id,movement_kind,quantity,position_kind,introduction_revision,coverage_revision) VALUES($1,$2,$3,$4,$5,'before_first',$6,$6)", [owner, id, ids.product, kind, quantity, revision]);
+  }
 }
 
 function databaseSuite(name: string, factory: () => Lp2Store, enabled = true) {
@@ -39,9 +51,9 @@ function databaseSuite(name: string, factory: () => Lp2Store, enabled = true) {
       const other = randomUUID();
       await expect(store.transact(other, async tx => {
         const id = randomUUID(); await record(tx, other, id, "purchase_line");
-        await tx.query("INSERT INTO lp2.purchase_lines VALUES($1,$2,$3,$4,1,100)", [other, id, ids.purchase, ids.product]);
+        await tx.query("INSERT INTO lp2.purchase_lines VALUES($1,$2,$3,$4,1,100,'none')", [other, id, ids.purchase, ids.product]);
       })).rejects.toThrow();
-      expect((await exportLp2(store, owner)).tables.records).toHaveLength(5);
+      expect((await exportLp2(store, owner)).tables.records).toHaveLength(6);
       expect((await exportLp2(store, other)).tables.records).toHaveLength(0);
       await store.transact(other, async tx => {
         const connection = randomUUID();
@@ -141,10 +153,12 @@ function databaseSuite(name: string, factory: () => Lp2Store, enabled = true) {
         (b: typeof pristine) => { b.tables.records[0].revision = 2147483648; },
         (b: typeof pristine) => { b.tables.products[0].name = "bad\0text"; },
         (b: typeof pristine) => {
+          // A signed magnitude is not a movement: the sign belongs to the kind.
           const id = randomUUID();
           b.tables.records.push({ ...b.tables.records[0], id, record_type: "stock_movement" });
-          b.tables.stock_movements.push({ owner_id: source, id, product_id: ids.product, purchase_line_id: null, quantity: -1 });
+          b.tables.stock_movements.push({ owner_id: source, id, product_id: ids.product, purchase_line_id: null, movement_kind: "use", quantity: -1, position_kind: "before_first", anchor_observation_id: null, introduction_revision: 1, coverage_revision: 1, supersedes_id: null, return_proof_line_id: null, occurred_on: null });
         },
+        (b: typeof pristine) => { b.tables.inventory_states = []; },
       ];
       for (const mutate of variants) {
         const bundle = structuredClone(pristine); mutate(bundle); const target = randomUUID();
@@ -159,22 +173,20 @@ function databaseSuite(name: string, factory: () => Lp2Store, enabled = true) {
         await tx.query("UPDATE lp2.allocations SET amount=1001 WHERE owner_id=$1 AND id=$2", [owner, ids.allocation]);
       })).rejects.toThrow();
       expect((await exportLp2(store, owner)).tables.allocations[0].amount).toBe(1000);
+      // A movement introduced after its state revision, without a state bump, has no write context: refused at insertion.
       await expect(store.transact(owner, async tx => {
         const id = randomUUID(); await record(tx, owner, id, "stock_movement");
-        await tx.query("INSERT INTO lp2.stock_movements VALUES($1,$2,$3,NULL,-1)", [owner, id, ids.product]);
-      })).rejects.toThrow();
+        await tx.query("UPDATE lp2.inventory_states SET tracking='tracked' WHERE owner_id=$1 AND id=$2", [owner, ids.state]);
+        await tx.query("INSERT INTO lp2.stock_movements(owner_id,id,product_id,movement_kind,quantity,position_kind,introduction_revision,coverage_revision) VALUES($1,$2,$3,'use',1,'unresolved',2,2)", [owner, id, ids.product]);
+      })).rejects.toThrow(/LP2 inventory invariant: write context/);
+      expect((await exportLp2(store, owner)).tables.stock_movements).toHaveLength(0);
     });
-    it("preserves exact fractional zero stock through export and restore, rejecting excessive precision and range", async () => {
+    it("preserves an exact fractional zero recorded change through export and restore, rejecting excessive precision and range", async () => {
       const owner = randomUUID(); const ids = await purchase(store, owner);
-      await store.transact(owner, async tx => {
-        for (const quantity of [0.1, 0.7, -0.8]) {
-          const id = randomUUID(); await record(tx, owner, id, "stock_movement");
-          await tx.query("INSERT INTO lp2.stock_movements VALUES($1,$2,$3,NULL,$4)", [owner, id, ids.product, quantity]);
-        }
-      });
+      await store.transact(owner, tx => movements(tx, owner, ids, [["receive", 0.1], ["receive", 0.7], ["use", 0.8]]));
       const original = await exportLp2(store, owner); const target = randomUUID();
       await restoreLp2(store, target, original, owner);
-      const total = await store.query<{ quantity: string }>(target, "SELECT sum(quantity)::text AS quantity FROM lp2.stock_movements WHERE owner_id=$1", [target]);
+      const total = await store.query<{ quantity: string }>(target, "SELECT sum(CASE WHEN movement_kind='receive' THEN quantity ELSE -quantity END)::text AS quantity FROM lp2.stock_movements WHERE owner_id=$1", [target]);
       expect(Number(total.rows[0].quantity)).toBe(0);
       expect((await exportLp2(store, target)).tables.stock_movements.map(row => row.quantity).sort()).toEqual(original.tables.stock_movements.map(row => row.quantity).sort());
       for (const bad of [1e308, 1_000_000_001, 0.0000001, 1.1234567]) {
@@ -228,12 +240,13 @@ function databaseSuite(name: string, factory: () => Lp2Store, enabled = true) {
       const source = randomUUID(); await purchase(store, source);
       const template = await exportLp2(store, source);
       const bundle = structuredClone(template);
-      for (const table of ["records", "products", "purchases", "purchase_lines", "transactions", "allocations"] as const) bundle.tables[table] = [];
+      for (const table of ["records", "products", "inventory_states", "purchases", "purchase_lines", "transactions", "allocations"] as const) bundle.tables[table] = [];
       for (let index = 0; index < 400; index++) {
         const map = new Map(template.tables.records.map(row => [row.id, randomUUID()]));
         const remap = (key: string) => map.get(key)!;
         bundle.tables.records.push(...template.tables.records.map(row => ({ ...row, id: remap(row.id) })));
         bundle.tables.products.push(...template.tables.products.map(row => ({ ...row, id: remap(row.id) })));
+        bundle.tables.inventory_states.push(...template.tables.inventory_states.map(row => ({ ...row, id: remap(row.id), product_id: remap(row.product_id) })));
         bundle.tables.purchases.push(...template.tables.purchases.map(row => ({ ...row, id: remap(row.id) })));
         bundle.tables.purchase_lines.push(...template.tables.purchase_lines.map(row => ({ ...row, id: remap(row.id), purchase_id: remap(row.purchase_id), product_id: remap(row.product_id) })));
         bundle.tables.transactions.push(...template.tables.transactions.map(row => ({ ...row, id: remap(row.id), purchase_id: remap(row.purchase_id!) })));
@@ -244,7 +257,7 @@ function databaseSuite(name: string, factory: () => Lp2Store, enabled = true) {
       const elapsed = performance.now() - started;
       console.info(`${name}: 4000 typed-row restore ${Math.round(elapsed)}ms`);
       expect(elapsed).toBeLessThan(45_000);
-      expect((await exportLp2(store, target)).tables.records).toHaveLength(2000);
+      expect((await exportLp2(store, target)).tables.records).toHaveLength(2400);
     }, 60_000);
   });
 }

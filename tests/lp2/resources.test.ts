@@ -29,22 +29,31 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(view.purchases.total).toBe(1); expect(view.purchases.items[0]).toMatchObject({ id: first.purchase_id, net_amount: 1000, line_count: 2 });
       expect(view.money.dated.totals).toMatchObject({ total: 1000, all_domains_total: 1000, unknown_account_amount: 1000, named: { total: 1000, by_domain: { food: 800, household: 200 } } });
       expect(view.inventory.total).toBe(2);
-      expect(view.inventory.items.every(item => Number(item.known_quantity) === 1 && item.sources.items[0].purchase_id === first.purchase_id)).toBe(true);
+      // Without an observation the receipt is recorded change only: the current amount stays unknown, never 1.
+      expect(view.inventory.items.every(item => item.stock.recorded.known_delta === "1" && item.stock.current.status === "not_observed" && item.stock.current.quantity === null && item.sources.items[0].purchase_id === first.purchase_id)).toBe(true);
+      expect(view.scope.inventory).toBe("observation_and_recorded_change");
       const emptyOwner = randomUUID(), empty = await reads.overview(emptyOwner, query);
       expect(empty.purchases.total).toBe(0); expect(empty.inventory.total).toBe(0); expect(empty.money.dated.totals.total).toBe(0);
       expect((await store.query(emptyOwner, "SELECT owner_id FROM lp2.owner_scopes WHERE owner_id=$1", [emptyOwner])).rows).toHaveLength(0);
       expect(JSON.stringify(view)).not.toContain("owner_id");
     });
-    it("replaces old lines on correction and removes all projections on cancellation", async () => {
+    it("replaces old lines on correction and removes money and receipts on cancellation while tracked Products stay listed", async () => {
       const owner = randomUUID(), payload = input(), created = await writes.createPurchase(owner, payload);
       const corrected = await writes.correctPurchase(owner, { ...payload, operation_key: randomUUID(), purchase_id: created.purchase_id, expected_revisions: created.refs, lines: [line("別の食材", 500, ["food"], 0.1)] });
       const view = await reads.overview(owner, query);
       expect(view.purchases.items[0]).toMatchObject({ line_count: 1, net_amount: 500, revision: 2 });
-      expect(view.money.dated.totals.total).toBe(500); expect(view.inventory.total).toBe(1); expect(view.inventory.items[0].name).toBe("別の食材");
-      expect(view.inventory.items[0].known_quantity).toMatch(/^0\.1(?:0*)$/);
+      // Tracking is never silently disabled: the replaced Products keep their state with no active change.
+      expect(view.money.dated.totals.total).toBe(500); expect(view.inventory.total).toBe(3);
+      const replacement = view.inventory.items.find(item => item.name === "別の食材")!;
+      expect(replacement.stock.recorded).toEqual({ count: 1, known_delta: "0.1", unknown_quantity_count: 0 });
+      expect(view.inventory.items.filter(item => item.name !== "別の食材").every(item => item.stock.recorded.count === 0 && item.stock.recorded.known_delta === "0" && item.sources.total === 0)).toBe(true);
+      // The Food filter selects only Products with an active Food fact: cancelled lines alone add no eligibility.
+      expect((await reads.overview(owner, { ...query, domains: ["food"] })).inventory.items.map(item => item.name)).toEqual(["別の食材"]);
       await writes.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: created.purchase_id, expected_revisions: corrected.refs });
       const cancelled = await reads.overview(owner, query);
-      expect(cancelled.purchases.total).toBe(0); expect(cancelled.money.dated.totals.total).toBe(0); expect(cancelled.inventory.total).toBe(0);
+      expect(cancelled.purchases.total).toBe(0); expect(cancelled.money.dated.totals.total).toBe(0); expect(cancelled.inventory.total).toBe(3);
+      expect(cancelled.inventory.items.every(item => item.stock.recorded.count === 0 && item.stock.current.status === "not_observed")).toBe(true);
+      expect((await reads.overview(owner, { ...query, domains: ["food"] })).inventory.total).toBe(0);
     });
     it("separates unknown dates and quantities from dated zero, with inventory independent of period", async () => {
       const owner = randomUUID();
@@ -53,7 +62,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const view = await reads.overview(owner, query);
       expect(view.purchases.total).toBe(0); expect(view.money.dated.totals.total).toBe(0);
       expect(view.undated_purchases.total).toBe(1); expect(view.money.undated.totals.total).toBe(250);
-      expect(view.inventory.total).toBe(2); expect(view.inventory.items.find(item => item.name === "数量不明")).toMatchObject({ known_quantity: null, unknown_quantity_count: 1 });
+      expect(view.inventory.total).toBe(2); expect(view.inventory.items.find(item => item.name === "数量不明")!.stock).toMatchObject({ recorded: { count: 1, known_delta: "0", unknown_quantity_count: 1 }, current: { status: "not_observed", quantity: null } });
       expect(view.money.undated.totals.unresolved).toEqual({ total: 250, unclassified_assigned: 250, amount_unallocated: 0 });
     });
     it("counts matching multi-domain allocation once while keeping unclassified and unallocated separate", async () => {
@@ -74,7 +83,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const view = await reads.overview(owner, { ...query, limit: 2 });
       expect(view.purchases).toMatchObject({ total: 4, has_more: true }); expect(view.purchases.items).toHaveLength(2);
       expect(view.money.dated.totals.total).toBe(400); expect(view.money.dated.transactions).toMatchObject({ total: 4, has_more: true }); expect(view.money.dated.transactions.items).toHaveLength(2);
-      expect(view.inventory.items[0].known_quantity).toMatch(/^0\.4(?:0*)$/); expect(view.inventory.items[0].sources).toMatchObject({ total: 4, has_more: true }); expect(view.inventory.items[0].sources.items).toHaveLength(2);
+      expect(view.inventory.items[0].stock.recorded.known_delta).toBe("0.4"); expect(view.inventory.items[0].sources).toMatchObject({ total: 4, has_more: true }); expect(view.inventory.items[0].sources.items).toHaveLength(2);
       await writes.createPurchase(owner, { ...input(), lines: [line("共通品", 10, ["food"])] });
       expect((await reads.overview(owner, query)).inventory.total).toBe(2);
     });

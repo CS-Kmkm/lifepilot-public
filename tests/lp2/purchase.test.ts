@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Lp2InventoryService } from "../../src/lp2/inventory";
 import { Lp2Service } from "../../src/lp2/service";
 import { EmbeddedLp2Store, PgLp2Store } from "../../src/lp2/store";
 import type { Lp2Store } from "../../src/lp2/types";
@@ -38,7 +39,10 @@ function suite(name: string, factory: () => Lp2Store) {
         { ...request.lines[1], amount: 200, domains: ["food","household"] },
         { ...request.lines[0], amount: 300 },
       ] });
-      const facts = await service.getPurchase(owner, result.purchase_id); expect(facts.stock_movements).toHaveLength(2); expect(facts.lines.find(l => l.amount === 100)?.quantity).toBeNull();
+      // A receive line with unknown quantity still has its one owned receipt, of explicitly unknown magnitude.
+      const facts = await service.getPurchase(owner, result.purchase_id); expect(facts.stock_movements).toHaveLength(3); expect(facts.lines.find(l => l.amount === 100)?.quantity).toBeNull();
+      expect(facts.stock_movements.find(m => m.purchase_line_id === facts.lines.find(l => l.amount === 100)!.id)?.quantity).toBeNull();
+      expect(facts.lines.every(l => l.stock_effect === "receive")).toBe(true);
       const summary = await service.summary(owner); expect(summary.buckets).toEqual({ single_domain: 300, unclassified_assigned: 100, multi_domain_unallocated: 200, amount_unallocated: 0 }); expect(Object.values(summary.buckets).reduce((a,b) => a+b,0)).toBe(summary.total);
     });
     it("requires every related revision and protects later corrections", async () => {
@@ -50,11 +54,20 @@ function suite(name: string, factory: () => Lp2Store) {
       await expect(service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: original.purchase_id, expected_revisions: original.refs })).rejects.toMatchObject({ status: 409 });
       await service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: original.purchase_id, expected_revisions: changed.refs }); expect((await service.summary(owner)).total).toBe(0);
     });
-    it("rejects cancelling consumed inventory and preserves every original fact", async () => {
-      const owner = randomUUID(); const original = await service.createPurchase(owner, input()); const facts = await service.getPurchase(owner, original.purchase_id); const id = randomUUID();
-      await store.transact(owner, async tx => { await tx.query("INSERT INTO lp2.records(owner_id,id,record_type) VALUES($1,$2,'stock_movement')", [owner,id]); await tx.query("INSERT INTO lp2.stock_movements(owner_id,id,product_id,quantity) VALUES($1,$2,$3,-1)", [owner,id,facts.lines[0].product_id]); });
-      await expect(service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: original.purchase_id, expected_revisions: original.refs })).rejects.toMatchObject({ code: "stock_conflict" });
-      expect(await service.getPurchase(owner, original.purchase_id)).toEqual(facts); expect((await service.summary(owner)).total).toBe(1000);
+    it("cancels only its owned receipts on an unobserved Product, keeping a recorded external use and a negative recorded change", async () => {
+      const owner = randomUUID(); const original = await service.createPurchase(owner, input()); const facts = await service.getPurchase(owner, original.purchase_id);
+      const product = facts.lines[0].product_id, inventory = new Lp2InventoryService(store), before = await inventory.getInventory(owner, product);
+      const used = await inventory.recordMovements(owner, { operation_key: randomUUID(), expected_revisions: before.refs, movements: [{ product_id: product, movement_kind: "use", quantity: 3, position: { kind: "unresolved" } }] });
+      // The legacy outside-movement and lifetime-nonnegative refusals are gone: the actual use stays, the net may go negative.
+      const cancelled = await service.cancelPurchase(owner, { operation_key: randomUUID(), purchase_id: original.purchase_id, expected_revisions: original.refs });
+      expect(cancelled.inventory_refs.map(ref => ref.type)).toEqual(["inventory_state", "inventory_state"]);
+      const after = await inventory.getInventory(owner, product);
+      expect(after.projection).toMatchObject({ current: { status: "not_observed", quantity: null }, recorded: { count: 1, known_delta: "-3", unknown_quantity_count: 0 }, opening: "unknown" });
+      expect(after.state.revision).toBe(before.state.revision + 2);
+      const history = await inventory.listMovements(owner, { product_id: product });
+      expect(history.items.find(item => item.id === used.movement_ids[0])).toMatchObject({ status: "active", movement_kind: "use", signed_quantity: "-3" });
+      expect(history.items.find(item => item.receipt !== null)).toMatchObject({ status: "cancelled", receipt: { purchase_id: original.purchase_id, status: "cancelled" } });
+      expect((await service.summary(owner)).total).toBe(0);
     });
     it("serializes refunds, limits cumulative amount and references original allocations without inventory changes", async () => {
       const owner = randomUUID(); const original = await service.createPurchase(owner, input()); const before = await service.getPurchase(owner, original.purchase_id);

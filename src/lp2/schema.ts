@@ -5,40 +5,22 @@ import { healthDetailTypes, healthSchemaSql } from "./health-schema";
 import { advancedPlanningDetailTypes, advancedPlanningSchemaSql } from "./advanced-planning-schema";
 import { planningDetailTypes, planningSchemaSql } from "./planning-schema";
 import { householdDetailTypes, householdSchemaSql } from "./household-schema";
+import { inventoryDetailTypes, inventorySchemaSql } from "./inventory-schema";
 
 export const detailTypes = {
   products: "product", purchases: "purchase", purchase_lines: "purchase_line",
   stock_movements: "stock_movement", accounts: "account", transactions: "transaction",
   allocations: "allocation", source_connections: "source_connection", source_items: "source_item", coverage: "coverage",
   activities: "activity", schedules: "schedule",
-  ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes, ...wardrobeDetailTypes, ...householdDetailTypes,
+  ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes, ...wardrobeDetailTypes, ...householdDetailTypes, ...inventoryDetailTypes,
 } as const;
 /** Physical layout version; older versions are refused, never converted in place. */
-export const physicalSchemaVersion = 17;
+export const physicalSchemaVersion = 18;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
 
-export const quantityScale = 1_000_000n;
-export const maximumQuantity = 1_000_000_000;
-export const maximumQuantityScaled = BigInt(maximumQuantity) * quantityScale;
-/** Exact decimal interpretation of a public number; never round excess precision. */
-export function quantityToScaled(value: number): bigint | null {
-  if (!Number.isFinite(value)) return null;
-  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(value.toString());
-  if (!match) return null;
-  const fractional = match[3] ?? "";
-  const exponent = Number(match[4] ?? 0) - fractional.length + 6;
-  let units = BigInt(match[2] + fractional);
-  if (exponent >= 0) units *= 10n ** BigInt(exponent);
-  else {
-    const divisor = 10n ** BigInt(-exponent);
-    if (units % divisor !== 0n) return null;
-    units /= divisor;
-  }
-  if (match[1]) units = -units;
-  return units < -maximumQuantityScaled || units > maximumQuantityScaled ? null : units;
-}
+export { maximumQuantity, maximumQuantityScaled, quantityScale, quantityToScaled } from "./quantities";
 
 const money = "double precision NOT NULL CHECK (amount >= 0 AND amount <= 9007199254740991 AND amount = floor(amount))";
 // Float8 represents every supported JPY integer exactly; checks reject fractions,
@@ -78,7 +60,7 @@ CREATE TABLE IF NOT EXISTS lp2.records(
  id uuid NOT NULL, record_type text NOT NULL CHECK(record_type IN (${Object.values(detailTypes).map(t => `'${t}'`).join(",")})),
  revision integer NOT NULL DEFAULT 1 CHECK(revision>0),
  status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled','deleted')),
- CHECK(record_type NOT IN ('activity','schedule','context','task','routine','goal','goal_progress','goal_milestone','procedure','procedure_step','sleep_observation','health_measurement','exercise_menu','exercise_entry','work_session','learning_material','learning_session','household_chore') OR status IN ('active','cancelled')),
+ CHECK(record_type NOT IN ('activity','schedule','context','task','routine','goal','goal_progress','goal_milestone','procedure','procedure_step','sleep_observation','health_measurement','exercise_menu','exercise_entry','work_session','learning_material','learning_session','household_chore','inventory_state','stock_movement','stock_observation') OR status IN ('active','cancelled')),
  certainty text NOT NULL DEFAULT 'user_confirmed' CHECK(certainty IN ('unknown','estimated','observed','user_confirmed')),
  source_item_id uuid, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(owner_id,id));
@@ -86,12 +68,27 @@ ${detail("products", "name text NOT NULL, unit text NOT NULL, product_kind text 
 ${detail("purchases", "title text NOT NULL, purchased_on date")}
 ${detail("purchase_lines", `purchase_id uuid NOT NULL, product_id uuid NOT NULL,
  quantity numeric CHECK(quantity>0 AND quantity<=1000000000 AND quantity=round(quantity,6)), amount ${money},
+ stock_effect text NOT NULL CHECK(stock_effect IN ('receive','none')),
  FOREIGN KEY(owner_id,purchase_id) REFERENCES lp2.purchases(owner_id,id) ON DELETE RESTRICT,
  FOREIGN KEY(owner_id,product_id) REFERENCES lp2.products(owner_id,id) ON DELETE RESTRICT`)}
+-- A movement is a positive magnitude or explicit unknown; its sign comes from its kind. Placement is explicit;
+-- the coverage cohort is the root introduction revision and every replacement inherits it (inventory-schema.ts).
 ${detail("stock_movements", `product_id uuid NOT NULL, purchase_line_id uuid,
- quantity numeric NOT NULL CHECK(quantity<>0 AND abs(quantity)<=1000000000 AND quantity=round(quantity,6)),
+ movement_kind text NOT NULL CHECK(movement_kind IN ('receive','use','discard','return')),
+ quantity numeric CHECK(quantity>0 AND quantity<=1000000000 AND quantity=round(quantity,6)),
+ position_kind text NOT NULL CHECK(position_kind IN ('before_first','after_observation','unresolved')), anchor_observation_id uuid,
+ introduction_revision integer NOT NULL CHECK(introduction_revision>0),
+ coverage_revision integer NOT NULL CHECK(coverage_revision>0 AND coverage_revision<=introduction_revision),
+ supersedes_id uuid, return_proof_line_id uuid, occurred_on date CHECK(occurred_on BETWEEN '${minimumLocalDate}' AND '${maximumLocalDate}'),
+ CHECK((position_kind='after_observation')=(anchor_observation_id IS NOT NULL)),
+ CHECK(purchase_line_id IS NULL OR (movement_kind='receive' AND supersedes_id IS NULL)), CHECK(return_proof_line_id IS NULL OR movement_kind='return'),
+ CHECK(supersedes_id IS DISTINCT FROM id),
+ CHECK((supersedes_id IS NULL AND coverage_revision=introduction_revision) OR (supersedes_id IS NOT NULL AND coverage_revision<introduction_revision)),
+ UNIQUE(owner_id,supersedes_id),
  FOREIGN KEY(owner_id,product_id) REFERENCES lp2.products(owner_id,id) ON DELETE RESTRICT,
- FOREIGN KEY(owner_id,purchase_line_id) REFERENCES lp2.purchase_lines(owner_id,id) ON DELETE RESTRICT`)}
+ FOREIGN KEY(owner_id,purchase_line_id) REFERENCES lp2.purchase_lines(owner_id,id) ON DELETE RESTRICT,
+ FOREIGN KEY(owner_id,supersedes_id) REFERENCES lp2.stock_movements(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
+ FOREIGN KEY(owner_id,return_proof_line_id) REFERENCES lp2.purchase_lines(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED`)}
 ${detail("accounts", "name text NOT NULL")}
 ${detail("transactions", `purchase_id uuid, account_id uuid, kind text NOT NULL CHECK(kind IN ('income','expense','refund','transfer')),
  amount ${money}, refund_of uuid, CHECK((kind='refund')=(refund_of IS NOT NULL)), CHECK(id IS DISTINCT FROM refund_of),
@@ -150,6 +147,7 @@ ${exerciseSchemaSql}
 ${workLearningSchemaSql}
 ${wardrobeSchemaSql}
 ${householdSchemaSql}
+${inventorySchemaSql}
 -- Durable purchases are acquisition evidence, never consumable stock. Check only affected products.
 CREATE OR REPLACE FUNCTION lp2.check_durable_stock(scope text,target uuid) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
@@ -190,7 +188,7 @@ DROP TRIGGER IF EXISTS immutable_type ON lp2.records;
 CREATE TRIGGER immutable_type BEFORE UPDATE ON lp2.records FOR EACH ROW EXECUTE FUNCTION lp2.check_record_type();
 ${[
  ["records", "source_item_id"], ["purchase_lines", "purchase_id"], ["purchase_lines", "product_id"],
- ["stock_movements", "product_id"], ["stock_movements", "purchase_line_id"],
+ ["stock_movements", "product_id"], ["stock_movements", "purchase_line_id"], ["stock_movements", "anchor_observation_id"], ["stock_movements", "return_proof_line_id"],
  ["transactions", "purchase_id"], ["transactions", "account_id"], ["transactions", "refund_of"],
  ["allocations", "transaction_id"], ["allocations", "purchase_line_id"], ["allocations", "refund_of_allocation_id"],
  ["source_items", "connection_id"], ["coverage", "connection_id"],
@@ -229,15 +227,8 @@ DECLARE t lp2.transactions%ROWTYPE; active boolean; BEGIN
  WHERE a.owner_id=scope AND a.refund_of_allocation_id=original.id AND ar.status='active')>original.amount) THEN
  RAISE EXCEPTION 'LP2 refunded allocations exceed original' USING ERRCODE='23514'; END IF;
 END $$;
-CREATE OR REPLACE FUNCTION lp2.check_stock(scope text, key uuid) RETURNS void LANGUAGE plpgsql AS $$
-BEGIN
- IF (SELECT COALESCE(sum(m.quantity),0) FROM lp2.stock_movements m JOIN lp2.records r ON r.owner_id=m.owner_id AND r.id=m.id
- WHERE m.owner_id=scope AND m.product_id=key AND r.status='active')<0 THEN
- RAISE EXCEPTION 'LP2 known stock cannot be negative' USING ERRCODE='23514'; END IF;
- IF EXISTS(SELECT 1 FROM lp2.stock_movements m JOIN lp2.purchase_lines l ON l.owner_id=m.owner_id AND l.id=m.purchase_line_id
- WHERE m.owner_id=scope AND m.product_id=key AND m.product_id<>l.product_id) THEN
- RAISE EXCEPTION 'LP2 stock product mismatch' USING ERRCODE='23514'; END IF;
-END $$;
+-- Stock has no lifetime nonnegative rule: a recorded actual use is never refused by a ledger balance.
+-- Receipt/Product agreement and every causal stock rule live in lp2.check_inventory_product.
 CREATE OR REPLACE FUNCTION lp2.check_affected(scope text, family text, key uuid) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE linked uuid; BEGIN
  IF family='transaction' THEN
@@ -251,18 +242,13 @@ DECLARE linked uuid; BEGIN
  ELSIF family='purchase_line' THEN
  FOR linked IN SELECT transaction_id FROM lp2.allocations WHERE owner_id=scope AND purchase_line_id=key
  LOOP PERFORM lp2.check_transaction(scope,linked); END LOOP;
- FOR linked IN SELECT product_id FROM lp2.stock_movements WHERE owner_id=scope AND purchase_line_id=key
- LOOP PERFORM lp2.check_stock(scope,linked); END LOOP;
- ELSIF family='stock_movement' THEN
- SELECT product_id INTO linked FROM lp2.stock_movements WHERE owner_id=scope AND id=key;
- IF linked IS NOT NULL THEN PERFORM lp2.check_stock(scope,linked); END IF;
  END IF;
 END $$;
 CREATE OR REPLACE FUNCTION lp2.check_money_totals() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE family text; BEGIN
  IF TG_TABLE_NAME='records' THEN family := COALESCE(NEW.record_type,OLD.record_type);
  ELSE family := CASE TG_TABLE_NAME WHEN 'transactions' THEN 'transaction' WHEN 'allocations' THEN 'allocation'
- WHEN 'purchase_lines' THEN 'purchase_line' WHEN 'stock_movements' THEN 'stock_movement' END; END IF;
+ WHEN 'purchase_lines' THEN 'purchase_line' END; END IF;
  IF TG_OP<>'DELETE' THEN PERFORM lp2.check_affected(NEW.owner_id,family,NEW.id); END IF;
  IF TG_OP<>'INSERT' THEN
  PERFORM lp2.check_affected(OLD.owner_id,family,OLD.id);
@@ -271,7 +257,6 @@ DECLARE family text; BEGIN
  ELSIF TG_TABLE_NAME='allocations' THEN
  PERFORM lp2.check_transaction(OLD.owner_id,OLD.transaction_id);
  PERFORM lp2.check_affected(OLD.owner_id,'allocation',OLD.refund_of_allocation_id);
- ELSIF TG_TABLE_NAME='stock_movements' THEN PERFORM lp2.check_stock(OLD.owner_id,OLD.product_id);
  END IF;
  END IF;
  RETURN NULL;
@@ -295,7 +280,7 @@ END $$;
 ${["activities", "records", "domain_assignments"].map(table => `DROP TRIGGER IF EXISTS bed_sleep ON lp2.${table};
 CREATE CONSTRAINT TRIGGER bed_sleep AFTER INSERT OR UPDATE${table === "domain_assignments" ? " OR DELETE" : ""} ON lp2.${table}
 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.check_bed_sleep_trigger();`).join("\n")}
-${["transactions", "allocations", "records", "stock_movements", "purchase_lines"].map(table => `DROP TRIGGER IF EXISTS money_totals ON lp2.${table};
+${["transactions", "allocations", "records", "purchase_lines"].map(table => `DROP TRIGGER IF EXISTS money_totals ON lp2.${table};
 CREATE CONSTRAINT TRIGGER money_totals AFTER INSERT OR UPDATE OR DELETE ON lp2.${table}
 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.check_money_totals();`).join("\n")}
 `;

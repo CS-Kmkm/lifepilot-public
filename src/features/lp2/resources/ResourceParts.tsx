@@ -7,7 +7,7 @@ import { addDays, dayCount, domainLabels, domains, domainText, formatPeriod, has
 import { GuardedLink as Link, useShell } from "../Shell";
 import { isValidTimezone } from "../zoned";
 import { purchaseDateText } from "./purchase";
-import { formatYen, productKindLabel, purchaseHref, stockBasisNote, type ResourceInventory, type ResourceList, type ResourceMoneyTotals, type ResourcePurchase, type ResourceTransaction } from "./resourceApi";
+import { currentStockText, formatYen, levelLabels, productKindLabel, purchaseHref, recordedChangeText, stockBasisNote, stockReasonTexts, type ResourceInventory, type ResourceList, type ResourceMoneyTotals, type ResourcePurchase, type ResourceTransaction } from "./resourceApi";
 import "./resources.css";
 
 /** Count and cap of a bounded list, so a shortened list is never read as all there is. */
@@ -174,11 +174,11 @@ export function TransactionRows({ list, state, returnTo, filtered, testId }: { l
   );
 }
 
-/** One recorded-stock line: an unknown quantity is never shown as zero, and a recorded zero is not a measurement. */
-export function quantityLabel(item: ResourceInventory): string {
-  return item.known_quantity === null ? "数量の記録なし" : `${item.known_quantity}${item.unit}`;
-}
-/** Current all-time recorded stock by Product id; same-name Products stay separate rows. */
+/**
+ * Shared stock by Product id; same-name Products stay separate rows. The current amount comes from the last
+ * observation and later recorded changes; the recorded change is all-time and never a balance. Unknown
+ * magnitudes are counted apart, never as zero.
+ */
 export function InventoryRows({ list, state, returnTo, testId, showSources = true }: { list: ResourceList<ResourceInventory>; state: ViewState; returnTo: string; testId: string; showSources?: boolean }) {
   return (
     <div className="lp2-stack" data-testid={testId}>
@@ -187,8 +187,12 @@ export function InventoryRows({ list, state, returnTo, testId, showSources = tru
           {list.items.map(item => (
             <li key={item.product_id} data-testid="inventory-item" data-product-id={item.product_id}>
               <p><strong>{item.name}</strong> <span className="lp2-badge">{productKindLabel(item.product_kind)}</span></p>
-              <p>記録上の数量: <span data-testid="inventory-quantity">{quantityLabel(item)}</span>
-                {item.unknown_quantity_count > 0 && <span className="lp2-badge lp2-badge-warn" data-testid="inventory-unknown">数量不明の購入 {item.unknown_quantity_count}件（上の数量に含めていません）</span>}
+              <p>今の在庫: <span data-testid="inventory-current">{currentStockText(item.stock, item.unit)}</span>
+                {stockReasonTexts(item.stock).map(reason => <span key={reason} className="lp2-badge lp2-badge-warn">{reason}</span>)}
+              </p>
+              {item.stock.base && <p className="lp2-muted" data-testid="inventory-base">最後の残量確認: {item.stock.base.value.kind === "exact" ? `${item.stock.base.value.quantity}${item.unit}` : item.stock.base.value.kind === "level" ? `「${levelLabels[item.stock.base.value.level]}」` : "不明"}・{item.stock.base.observed_on ? purchaseDateText(item.stock.base.observed_on) : "確認日不明"}</p>}
+              <p>記録上の増減（全期間）: <span data-testid="inventory-recorded">{recordedChangeText(item.stock, item.unit)}</span>
+                {item.stock.recorded.unknown_quantity_count > 0 && <span className="lp2-badge lp2-badge-warn" data-testid="inventory-unknown">数量不明の記録 {item.stock.recorded.unknown_quantity_count}件（増減に含めていません）</span>}
               </p>
               <p className="lp2-muted">領域: {domainText(item.domains)}</p>
               {showSources && item.sources.items.length > 0 && (
@@ -205,7 +209,7 @@ export function InventoryRows({ list, state, returnTo, testId, showSources = tru
             </li>
           ))}
         </ul>
-      ) : <p className="lp2-empty">この条件で記録した在庫はありません。</p>}
+      ) : <p className="lp2-empty">この条件で在庫を管理している品目はありません。</p>}
       <ListMeta list={list} noun="品目" />
       <p className="lp2-hint">{stockBasisNote}期間の指定には関係なく、これまでの記録すべてから数えています。</p>
     </div>

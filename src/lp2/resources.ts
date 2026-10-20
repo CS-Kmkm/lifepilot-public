@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ResourceInventory, ResourceList, ResourceMoneySection, ResourcePurchase, ResourceView } from "../contracts/lp2-resources";
+import { inventoryPage } from "./inventory";
 import { fail, parse } from "./kernel";
 import { canonicalTimezone, checkLocalDate, dateToMinute, maximumPeriodDays } from "./time";
 import { domains, type Domain, type Lp2Store, type SqlConnection } from "./types";
@@ -65,26 +66,16 @@ const moneyBase = (undated: boolean) => `WITH ${queryScope} allocation_facts AS 
 interface TotalsRow { all_total: string; total: string; named: string; single: string; multi: string; unclassified: string; unallocated: string; unknown_account: string; count: string }
 interface TransactionRow { id: string; purchase_id: string; title: string; purchased_on: string | null; kind: "expense" | "refund"; amount: number; account_id: string | null; revision: number; selected_amount: string; unresolved_amount: string }
 
-const inventoryBase = `WITH ${queryScope} active_lines AS (
- SELECT l.*,ARRAY(SELECT d.domain FROM lp2.domain_assignments d WHERE d.owner_id=l.owner_id AND d.record_id=l.id AND d.confirmed ORDER BY d.domain) AS domains
- FROM lp2.purchase_lines l JOIN lp2.records lr ON lr.owner_id=l.owner_id AND lr.id=l.id
- JOIN lp2.records pr ON pr.owner_id=l.owner_id AND pr.id=l.purchase_id
- WHERE l.owner_id=$1 AND lr.status='active' AND pr.status='active'
-), active_movements AS (
- SELECT m.* FROM lp2.stock_movements m JOIN lp2.records r ON r.owner_id=m.owner_id AND r.id=m.id
- WHERE m.owner_id=$1 AND r.status='active'
-), inventory_facts AS (
- SELECT p.id AS product_id,p.name,p.unit,p.product_kind,r.revision,
- (SELECT sum(m.quantity)::text FROM active_movements m WHERE m.product_id=p.id) AS known_quantity,
- (SELECT count(*) FROM active_lines l WHERE l.product_id=p.id AND l.quantity IS NULL) AS unknown_quantity_count,
- ARRAY(SELECT DISTINCT unnest(l.domains) FROM active_lines l WHERE l.product_id=p.id ORDER BY 1) AS domains
- FROM lp2.products p JOIN lp2.records r ON r.owner_id=p.owner_id AND r.id=p.id
- WHERE p.owner_id=$1 AND r.status='active'
- AND p.product_kind<>'durable'
- AND (EXISTS(SELECT 1 FROM active_lines l WHERE l.product_id=p.id) OR EXISTS(SELECT 1 FROM active_movements m WHERE m.product_id=p.id))
- AND ($4::text[] IS NULL OR EXISTS(SELECT 1 FROM active_lines l WHERE l.product_id=p.id AND l.domains && $4::text[]))
-)`;
-interface InventoryRow { product_id: string; name: string; unit: string; product_kind: "material" | "prepared"; revision: number; known_quantity: string | null; unknown_quantity_count: string; domains: Domain[]; source_total: string; sources: ResourceInventory["sources"]["items"] }
+/** Purchase sources of the given Products ($1 owner, $2 Product ids, $3 per-Product cap): active lines of active purchases only. */
+const inventorySources = `SELECT x.id AS product_id,
+ (SELECT count(DISTINCT l.purchase_id)::text FROM lp2.purchase_lines l JOIN lp2.records lr ON lr.owner_id=l.owner_id AND lr.id=l.id JOIN lp2.records pr ON pr.owner_id=l.owner_id AND pr.id=l.purchase_id
+  WHERE l.owner_id=$1 AND l.product_id=x.id AND lr.status='active' AND pr.status='active') AS source_total,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('purchase_id',s.id,'title',s.title,'purchased_on',s.purchased_on,'ref',jsonb_build_object('type','purchase','id',s.id,'revision',s.revision)) ORDER BY s.purchased_on DESC NULLS LAST,s.id)
+  FROM (SELECT DISTINCT p.id,p.title,p.purchased_on::text AS purchased_on,pr.revision FROM lp2.purchase_lines l JOIN lp2.records lr ON lr.owner_id=l.owner_id AND lr.id=l.id
+   JOIN lp2.purchases p ON p.owner_id=l.owner_id AND p.id=l.purchase_id JOIN lp2.records pr ON pr.owner_id=p.owner_id AND pr.id=p.id
+   WHERE l.owner_id=$1 AND l.product_id=x.id AND lr.status='active' AND pr.status='active' ORDER BY purchased_on DESC NULLS LAST,p.id LIMIT $3) s),'[]'::jsonb) AS sources
+ FROM unnest($2::uuid[]) AS x(id)`;
+interface SourceRow { product_id: string; source_total: string; sources: ResourceInventory["sources"]["items"] }
 
 export class Lp2ResourceService {
   constructor(private readonly store: Lp2Store) {}
@@ -95,10 +86,10 @@ export class Lp2ResourceService {
     const values: unknown[] = [owner, from, to, query.domains ?? null, query.limit];
     return this.store.read(owner, async tx => ({
       period: { from, to, timezone },
-      scope: { domains: query.domains ?? [], limit: query.limit, currency: "JPY", money_date_basis: "purchase_date", inventory: "current_all_time_recorded" },
+      scope: { domains: query.domains ?? [], limit: query.limit, currency: "JPY", money_date_basis: "purchase_date", inventory: "observation_and_recorded_change" },
       purchases: await this.purchases(tx, values, false), undated_purchases: await this.purchases(tx, values, true),
       money: { dated: await this.money(tx, values, false), undated: await this.money(tx, values, true) },
-      inventory: await this.inventory(tx, values),
+      inventory: await this.inventory(tx, owner, query.domains ?? null, query.limit),
     }));
   }
   private async purchases(tx: SqlConnection, values: unknown[], undated: boolean): Promise<ResourceList<ResourcePurchase>> {
@@ -120,13 +111,17 @@ export class Lp2ResourceService {
       transactions: page(entries.map(({ revision, ...item }) => ({ ...item, selected_amount: safe(item.selected_amount), unresolved_amount: safe(item.unresolved_amount), ref: ref("transaction", item.id, revision) })), safe(row.count)),
     };
   }
-  private async inventory(tx: SqlConnection, values: unknown[]): Promise<ResourceList<ResourceInventory>> {
-    const total = safe((await tx.query<{ total: string }>(`${inventoryBase} SELECT count(*)::text AS total FROM inventory_facts`, values.slice(0, 4))).rows[0].total);
-    const rows = (await tx.query<InventoryRow>(`${inventoryBase} SELECT i.*,
-      (SELECT count(DISTINCT l.purchase_id)::text FROM active_lines l WHERE l.product_id=i.product_id) AS source_total,
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('purchase_id',s.id,'title',s.title,'purchased_on',s.purchased_on,'ref',jsonb_build_object('type','purchase','id',s.id,'revision',s.revision)) ORDER BY s.purchased_on DESC NULLS LAST,s.id)
-        FROM (SELECT DISTINCT p.id,p.title,p.purchased_on::text AS purchased_on,r.revision FROM active_lines l JOIN lp2.purchases p ON p.owner_id=$1 AND p.id=l.purchase_id JOIN lp2.records r ON r.owner_id=p.owner_id AND r.id=p.id WHERE l.product_id=i.product_id ORDER BY purchased_on DESC NULLS LAST,p.id LIMIT $5) s),'[]'::jsonb) AS sources
-      FROM inventory_facts i ORDER BY i.name,i.product_id LIMIT $5`, values)).rows;
-    return page(rows.map(({ revision, source_total, sources, ...item }) => ({ ...item, unknown_quantity_count: safe(item.unknown_quantity_count), ref: ref("product", item.product_id, revision), sources: page(sources, safe(source_total)) })), total);
+  /**
+   * Tracked Products only (catalog-only Products are not phantom stock), selected by Domain eligibility; each
+   * projection uses every Domain's facts. The canonical inventory page plus one source read: constant statements.
+   */
+  private async inventory(tx: SqlConnection, owner: string, selected: Domain[] | null, limit: number): Promise<ResourceList<ResourceInventory>> {
+    const read = await inventoryPage(tx, owner, { tracking: "tracked", domains: selected, limit });
+    const sources = new Map((await tx.query<SourceRow>(inventorySources, [owner, read.items.map(item => item.product.id), limit])).rows.map(row => [row.product_id, row]));
+    return page(read.items.map(item => {
+      const source = sources.get(item.product.id)!;
+      return { product_id: item.product.id, name: item.product.name, unit: item.product.unit, product_kind: item.product.product_kind, domains: item.domains,
+        ref: item.product.ref, state_ref: item.state.ref, tracking: item.state.tracking, stock: item.projection, sources: page(source.sources, safe(source.source_total)) };
+    }), read.total);
   }
 }
