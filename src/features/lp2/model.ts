@@ -2,6 +2,7 @@ import type { ResourceMoneyTotals, ResourceView } from "@/contracts/lp2-resource
 import { domains, type Domain } from "@/lp2/types";
 import { isValidTimezone, localDateOf } from "./zoned";
 import { choreFilterQuery, readChoreFilter } from "./household/filter";
+import { inventoryFilterQuery, readInventoryFilter } from "./inventory/filter";
 
 // URL state and display helpers shared by every LP2 screen. Pure: no fetch, no DOM.
 export { domains, type Domain };
@@ -77,9 +78,24 @@ export const hrefWith =(path: string, state: ViewState, extra?: Record<string, s
 
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/goals|/manage/procedures|/manage/contexts|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe|/domains/chores`
-  + `|/records/household-chore/${uuidPattern}|/records/owned-item/${uuidPattern}|/records/outfit/${uuidPattern}|/records/wear/${uuidPattern}|/records/care/${uuidPattern}|/records/goal/${uuidPattern}|/records/procedure/${uuidPattern}|/records/context/${uuidPattern}|/records/work/${uuidPattern}|/records/learning/${uuidPattern}|/records/learning-material/${uuidPattern}|/records/task/${uuidPattern}|/records/routine/${uuidPattern}|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern}|/records/exercise/${uuidPattern}|/records/exercise-menu/${uuidPattern})$`);
+  + `|/records/household-chore/${uuidPattern}|/records/owned-item/${uuidPattern}|/records/outfit/${uuidPattern}|/records/wear/${uuidPattern}|/records/care/${uuidPattern}|/records/goal/${uuidPattern}|/records/procedure/${uuidPattern}|/records/context/${uuidPattern}|/records/work/${uuidPattern}|/records/learning/${uuidPattern}|/records/learning-material/${uuidPattern}|/records/task/${uuidPattern}|/records/routine/${uuidPattern}|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern}|/records/exercise/${uuidPattern}|/records/exercise-menu/${uuidPattern}|/manage/inventory/${uuidPattern})$`);
 export const isUuid = (value: string) => new RegExp(`^${uuidPattern}$`).test(value);
-const monthPath = new RegExp(`^(/records|/records/purchase/new|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe|/records/purchase/${uuidPattern})$`);
+const monthPath = new RegExp(`^(/records|/records/purchase/new|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe|/records/purchase/${uuidPattern}|/manage/inventory/${uuidPattern})$`);
+const inventoryDetailPath = new RegExp(`^/manage/inventory/${uuidPattern}$`);
+/**
+ * The Stock list keeps its own conditions; a Product detail keeps exactly one flat return (its list,
+ * a Domain workspace, a purchase…), never another Product detail or a nested chain.
+ */
+function inventoryReturn(url: URL, state: ViewState, now: Date): string | null {
+  const view = { ...state, status: "active" as const };
+  if (url.pathname === "/manage/inventory") return hrefWith(url.pathname, view, inventoryFilterQuery(readInventoryFilter(key => url.searchParams.get(key)).filter));
+  if (!inventoryDetailPath.test(url.pathname)) return null;
+  const nested = url.searchParams.get("return");
+  const back = nested ? safeReturn(nested, now) : null;
+  const target = back ? new URL(back, "http://lp2.invalid") : null;
+  const flat = target && !target.searchParams.has("return") && !inventoryDetailPath.test(target.pathname) ? back : null;
+  return hrefWith(url.pathname, view, { return: flat ?? undefined });
+}
 /** Whether a URL of this path without from/to opens on the month up to today (the resource pages) rather than on today. */
 export const opensOnMonth = (pathname: string) => monthPath.test(pathname);
 /** One period default for resource pages, their links and their navigation identity. */
@@ -121,6 +137,8 @@ export function safeReturn(raw: string | null | undefined, now: Date = new Date(
     const back = nested && nested.startsWith("/domains/chores?") ? safeReturn(nested, now) : null;
     return hrefWith(url.pathname, { ...state, domains: [], status: "active" }, { return: back ?? undefined });
   }
+  const inventory = inventoryReturn(url, state, now);
+  if (inventory) return inventory;
   const mode = url.pathname === "/records/new" && url.searchParams.get("mode") === "plan" ? "plan" : undefined;
   const tab = url.pathname === "/manage/tasks" && url.searchParams.get("tab") === "routines" ? "routines" : undefined;
   return hrefWith(url.pathname, state, { mode, tab });
@@ -134,6 +152,9 @@ export function safeReturn(raw: string | null | undefined, now: Date = new Date(
 export function viewIdentity(url: URL, now: Date = new Date()): string {
   const get = (key: string) => url.searchParams.get(key);
   const { state } = readPageState(url.pathname, get, now);
+  // The Stock list and a Product detail are identified by exactly what their safe return keeps.
+  const inventory = inventoryReturn(url, state, now);
+  if (inventory) return inventory;
   const mode = url.pathname === "/records/new" && get("mode") === "plan" ? "plan" : undefined;
   const tab = url.pathname === "/manage/tasks" && get("tab") === "routines" ? "routines" : undefined;
   return hrefWith(url.pathname, state, { mode, tab, return: safeReturn(get("return"), now) ?? undefined });
@@ -164,7 +185,7 @@ const destinations: [RegExp, string][] = [
   [/^\/domains\/wardrobe$/, "衣服・所有物"], [/^\/records\/owned-item\//, "所有物の詳細"], [/^\/records\/outfit\//, "組合せの詳細"], [/^\/records\/wear\//, "着用の詳細"], [/^\/records\/care\//, "手入れの詳細"],
   [/^\/home$/, "ホーム"], [/^\/records$/, "記録"], [/^\/records\/new$/, "記録の入力"], [/^\/records\/purchase\/new$/, "購入の記録"],
   [/^\/records\/purchase\//, "購入の詳細"], [/^\/records\/activity\//, "活動の詳細"], [/^\/records\/schedule\//, "予定の詳細"],
-  [/^\/manage\/calendar$/, "予定"], [/^\/manage\/time$/, "時間"], [/^\/manage\/money$/, "お金"], [/^\/manage\/inventory$/, "在庫"],
+  [/^\/manage\/calendar$/, "予定"], [/^\/manage\/time$/, "時間"], [/^\/manage\/money$/, "お金"], [/^\/manage\/inventory$/, "在庫"], [/^\/manage\/inventory\//, "在庫の品目"],
   [/^\/domains\/food$/, "食材"], [/^\/domains\/household$/, "日用品"],
   [/^\/domains\/chores$/, "家事"], [/^\/records\/household-chore\//, "家事の詳細"],
 ];

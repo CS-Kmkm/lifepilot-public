@@ -6,6 +6,7 @@ import { DomainPicker, Field } from "../fields";
 import { addDays, dayCount, domainLabels, domains, domainText, formatPeriod, hasUnresolved, hrefWith, isLocalDate, maximumRangeDays, statusLabels, statuses, todayIn, type Domain, type Status, type ViewState } from "../model";
 import { GuardedLink as Link, useShell } from "../Shell";
 import { isValidTimezone } from "../zoned";
+import { inventoryHref } from "../inventory/inventoryApi";
 import { purchaseDateText } from "./purchase";
 import { currentStockText, formatYen, levelLabels, productKindLabel, purchaseHref, recordedChangeText, stockBasisNote, stockReasonTexts, type ResourceInventory, type ResourceList, type ResourceMoneyTotals, type ResourcePurchase, type ResourceTransaction } from "./resourceApi";
 import "./resources.css";
@@ -186,7 +187,7 @@ export function InventoryRows({ list, state, returnTo, testId, showSources = tru
         <ul className="lp2-list">
           {list.items.map(item => (
             <li key={item.product_id} data-testid="inventory-item" data-product-id={item.product_id}>
-              <p><strong>{item.name}</strong> <span className="lp2-badge">{productKindLabel(item.product_kind)}</span></p>
+              <p><Link href={inventoryHref(item.product_id, state, returnTo)} data-testid="inventory-detail-link"><strong>{item.name}</strong></Link> <span className="lp2-badge">{productKindLabel(item.product_kind)}</span></p>
               <p>今の在庫: <span data-testid="inventory-current">{currentStockText(item.stock, item.unit)}</span>
                 {stockReasonTexts(item.stock).map(reason => <span key={reason} className="lp2-badge lp2-badge-warn">{reason}</span>)}
               </p>
