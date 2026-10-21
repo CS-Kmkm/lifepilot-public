@@ -1,0 +1,14 @@
+import {randomUUID as key} from "node:crypto";
+import {afterAll,beforeAll,beforeEach,expect,it,vi} from "vitest";
+import {EmbeddedLp2Store} from "@/lp2/store";
+import {Lp2ProductService} from "@/lp2/products";
+import {createSession} from "@/platform/auth/session";
+const context=vi.hoisted(()=>({cookie:undefined as string|undefined,runtime:undefined as unknown}));
+vi.mock("next/headers",()=>({cookies:async()=>({get:()=>context.cookie?{value:context.cookie}:undefined})}));vi.mock("@/lp2/runtime",()=>({getLp2Runtime:async()=>context.runtime}));
+import {GET,POST,PATCH} from "@/app/api/lp2/product-lifecycle/route";
+import {POST as command} from "@/app/api/lp2/commands/route";
+const store=new EmbeddedLp2Store(),products=new Lp2ProductService(store),origin="http://localhost:3000",config={password:"synthetic-product",secret:"synthetic-product-secret-".repeat(3),localDevelopment:true};
+const request=(body:unknown,method="POST",from=origin)=>new Request(`${origin}/api/lp2/product-lifecycle`,{method,headers:{origin:from,"content-type":"application/json"},body:JSON.stringify(body)});
+beforeAll(()=>store.initialize(),120000);beforeEach(()=>{vi.stubEnv("LIFEPILOT_PASSWORD",config.password);vi.stubEnv("LIFEPILOT_SESSION_SECRET",config.secret);context.cookie=createSession(config);context.runtime={store,products};});afterAll(async()=>{vi.unstubAllEnvs();await store.close();});
+it("protects reads and preview/writes with auth, origin and strict DTO",async()=>{context.cookie=undefined;expect((await GET(new Request(`${origin}/api/lp2/product-lifecycle?id=${key()}`))).status).toBe(401);expect((await PATCH(request({},"PATCH"))).status).toBe(401);context.cookie=createSession(config);expect((await POST(request({},"POST","https://foreign.example"))).status).toBe(403);expect((await POST(request({owner_id:"foreign"}))).status).toBe(422);expect((await GET(new Request(`${origin}/api/lp2/product-lifecycle?id=${key()}&id=${key()}`))).status).toBe(422);});
+it("previews and journals unified commands once across both write routes",async()=>{const p=await products.createProduct("lifepilot-owner",{operation_key:key(),name:"API品目",unit:"個",product_kind:"material",domains:[]}),content={action:"retire",product_ids:[p.product_id]};const preview=await POST(request(content));expect(preview.status).toBe(200);expect(preview.headers.get("cache-control")).toBe("no-store");const impact=await preview.json(),payload={operation_key:key(),content,expected_revisions:impact.refs,impact_acknowledgement:impact.acknowledgement};const saved=await command(request({kind:"product.lifecycle",payload}));expect(saved.status).toBe(200);expect(await (await PATCH(request(payload,"PATCH"))).json()).toEqual(await saved.json());const detail=await GET(new Request(`${origin}/api/lp2/product-lifecycle?id=${p.product_id}`));expect(detail.headers.get("cache-control")).toBe("no-store");expect((await detail.json()).product.retired).toBe(true);});

@@ -1,3 +1,9 @@
+import { Lp2SettingsService } from "./settings";
+import { Lp2PurchaseReconciliationService } from "./purchase-reconciliation";
+import { Lp2IngestionService } from "./ingestion";
+import { Lp2HouseholdConsumptionService } from "./household-consumption";
+import { Lp2FoodService } from "./food";
+import { Lp2FinanceService } from "./finance";
 import { Lp2ProductService } from "./products";
 import { Lp2WardrobeService } from "./wardrobe";
 import { Lp2OwnedItemService } from "./owned-items";
@@ -19,7 +25,7 @@ import { Lp2TaskService } from "./tasks";
 import { Lp2HouseholdService } from "./household";
 import { Lp2InventoryService } from "./inventory";
 
-type Runtime = Promise<{ products: Lp2ProductService; wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; store: PgLp2Store; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; timeline: Lp2TimelineService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService; inventory: Lp2InventoryService }>;
+type Runtime = Promise<{ purchaseReconciliation: Lp2PurchaseReconciliationService; ingestion: Lp2IngestionService; settings: Lp2SettingsService; householdConsumption: Lp2HouseholdConsumptionService; food: Lp2FoodService; finance: Lp2FinanceService; products: Lp2ProductService; wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; store: PgLp2Store; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; timeline: Lp2TimelineService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService; inventory: Lp2InventoryService }>;
 const cache = globalThis as typeof globalThis & { lp2Runtime?: Runtime };
 export function getLp2Runtime() {
   if (!cache.lp2Runtime) {
@@ -35,7 +41,7 @@ export function getLp2Runtime() {
       const store = new PgLp2Store(new pg.Pool({ connectionString: value, max: 5 }));
       try { await store.initialize(); }
       catch (error) { await store.close(); throw error; }
-      return { products: new Lp2ProductService(store), wardrobe: new Lp2WardrobeService(store), ownedItems: new Lp2OwnedItemService(store), learning: new Lp2LearningService(store), work: new Lp2WorkService(store), store, service: new Lp2Service(store), activities: new Lp2ActivityService(store), schedules: new Lp2ScheduleService(store), timeline: new Lp2TimelineService(store), contexts: new Lp2ContextService(store), tasks: new Lp2TaskService(store), goals: new Lp2GoalService(store), procedures: new Lp2ProcedureService(store), health: new Lp2HealthService(store), exercise: new Lp2ExerciseService(store), household: new Lp2HouseholdService(store), inventory: new Lp2InventoryService(store) };
+      return { purchaseReconciliation: new Lp2PurchaseReconciliationService(store), ingestion: new Lp2IngestionService(store), settings: new Lp2SettingsService(store), householdConsumption: new Lp2HouseholdConsumptionService(store), food: new Lp2FoodService(store), finance: new Lp2FinanceService(store), products: new Lp2ProductService(store), wardrobe: new Lp2WardrobeService(store), ownedItems: new Lp2OwnedItemService(store), learning: new Lp2LearningService(store), work: new Lp2WorkService(store), store, service: new Lp2Service(store), activities: new Lp2ActivityService(store), schedules: new Lp2ScheduleService(store), timeline: new Lp2TimelineService(store), contexts: new Lp2ContextService(store), tasks: new Lp2TaskService(store), goals: new Lp2GoalService(store), procedures: new Lp2ProcedureService(store), health: new Lp2HealthService(store), exercise: new Lp2ExerciseService(store), household: new Lp2HouseholdService(store), inventory: new Lp2InventoryService(store) };
     })().catch(error => { cache.lp2Runtime = undefined; throw error; });
   }
   return cache.lp2Runtime;

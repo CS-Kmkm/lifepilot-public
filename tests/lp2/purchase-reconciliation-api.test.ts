@@ -1,0 +1,17 @@
+import {randomUUID} from 'node:crypto';
+import {afterAll,beforeAll,beforeEach,it,expect,vi} from 'vitest';
+import {createSession} from '@/platform/auth/session';
+import {EmbeddedLp2Store} from '@/lp2/store';
+import {Lp2Service} from '@/lp2/service';
+import {Lp2PurchaseReconciliationService} from '@/lp2/purchase-reconciliation';
+const context=vi.hoisted(()=>({cookie:undefined as string|undefined,runtime:undefined as unknown}));
+vi.mock('next/headers',()=>({cookies:async()=>({get:()=>context.cookie?{value:context.cookie}:undefined})}));
+vi.mock('@/lp2/runtime',()=>({getLp2Runtime:async()=>context.runtime}));
+import {POST,PATCH} from '@/app/api/lp2/purchase-reconciliation/route';
+import {POST as commandPost} from '@/app/api/lp2/commands/route';
+const store=new EmbeddedLp2Store(),service=new Lp2Service(store),purchaseReconciliation=new Lp2PurchaseReconciliationService(store),origin='http://localhost:3000';
+const config={password:'synthetic-reconciliation',secret:'synthetic-reconciliation-secret-'.repeat(3),localDevelopment:true};
+const request=(body:unknown,method='POST',source=origin)=>new Request(origin+'/api/lp2/purchase-reconciliation',{method,headers:{origin:source,'content-type':'application/json'},body:JSON.stringify(body)});
+beforeAll(()=>store.initialize(),120000);beforeEach(()=>{vi.stubEnv('LIFEPILOT_PASSWORD',config.password);vi.stubEnv('LIFEPILOT_SESSION_SECRET',config.secret);context.cookie=createSession(config);context.runtime={purchaseReconciliation};});afterAll(async()=>{vi.unstubAllEnvs();await store.close();});
+it('requires authenticated same-origin strict DTO for preview and write',async()=>{context.cookie=undefined;expect((await POST(request({}))).status).toBe(401);expect((await PATCH(request({},'PATCH'))).status).toBe(401);context.cookie=createSession(config);expect((await POST(request({},'POST','https://foreign.example'))).status).toBe(403);expect((await POST(request({owner_id:'forged'}))).status).toBe(422);});
+it('previews and saves exact payload once, with no-store responses',async()=>{const made=await service.createPurchase('lifepilot-owner',{operation_key:randomUUID(),title:'購入',purchased_on:null,lines:[{name:'茶',unit:'個',product_kind:'material',quantity:null,amount:10,domains:[]}]});const facts=await service.getPurchase('lifepilot-owner',made.purchase_id);const content={action:'cancel',purchase_id:made.purchase_id,basis_refs:facts.refs,removed_line_ids:facts.lines.map(l=>l.id)};const response=await POST(request(content));expect(response.status).toBe(200);expect(response.headers.get('cache-control')).toBe('no-store');const preview=await response.json(),command={operation_key:randomUUID(),content,expected_revisions:preview.refs,impact_acknowledgement:preview.acknowledgement};const saved=await commandPost(request({kind:'purchase.reconcile',payload:command}));expect(saved.status).toBe(200);expect(await (await PATCH(request(command,'PATCH'))).json()).toEqual(await saved.json());expect((await service.getPurchase('lifepilot-owner',made.purchase_id)).purchase.status).toBe('cancelled');});

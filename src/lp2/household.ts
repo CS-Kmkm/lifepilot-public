@@ -186,7 +186,10 @@ export class Lp2HouseholdService {
    */
   async record(owner: string, raw: unknown): Promise<HouseholdRecordResult> {
     const input = parse(recordChoreInput, raw);
-    return runCommand(this.store, owner, requestLabels["household.record"], input, async tx => {
+    return runCommand(this.store, owner, requestLabels["household.record"], input, tx => this.recordInTransaction(tx, owner, input));
+  }
+  /** Canonical read-only preparation, shared by the composite stock preview and actual writer. */
+  private async prepareRecordInTransaction(tx: SqlConnection, owner: string, input: z.infer<typeof recordChoreInput>) {
       const chore = await this.chore(tx, owner, input.chore_id), target = input.target, choice = input.activity;
       const decision: RecordRef[] = [planningRef(chore)];
       let occurrence: TaskDetailDto | null = null, scheduled: { as_of: string; view: HouseholdRoutineProjection } | null = null;
@@ -205,7 +208,6 @@ export class Lp2HouseholdService {
       const priorProducts = occurrence ? await this.taskProducts(tx, owner, occurrence.task.id) : [];
       const products = await this.checkProducts(tx, owner, input.products, new Set(priorProducts.map(product => product.id)));
       decision.push(...products.map(planningRef));
-      assertRevisions(uniquePlanningRefs(decision), input.expected_revisions);
       this.assertActive(chore, "使用終了した家事には実施を記録できません。");
       if (target.kind === "ad_hoc" && chore.current_routine_id) fail("household_scheduled", "繰返しのある家事は、追加実施または予定回として記録してください。");
       if (target.kind === "extra" && !chore.current_routine_id) fail("household_unscheduled", "繰返しのない家事は、単発の実施として記録してください。");
@@ -226,6 +228,16 @@ export class Lp2HouseholdService {
       if (existing && (existing.activity.status !== "active" || existing.activity.activity_kind !== "generic")) conflict("有効な汎用活動を選んでください。");
       if (new Set([...priorProducts, ...products].map(product => product.id)).size > maximumHouseholdLinks) fail("invalid_input", "消耗品が多すぎます。", 422);
 
+      return { chore, target, choice, decision: uniquePlanningRefs(decision), occurrence, scheduled, existing, products, candidate };
+  }
+  async recordDecisionRefsInTransaction(tx: SqlConnection, owner: string, raw: unknown): Promise<RecordRef[]> {
+    return (await this.prepareRecordInTransaction(tx, owner, parse(recordChoreInput, raw))).decision;
+  }
+  /** Composite callers supply already-validated extra decision refs; never starts another owner transaction. */
+  async recordInTransaction(tx: SqlConnection, owner: string, raw: unknown, extraDecisionRefs: RecordRef[] = []): Promise<HouseholdRecordResult> {
+    const input = parse(recordChoreInput, raw);
+    const { chore, target, choice, decision, occurrence, scheduled, existing, products, candidate } = await this.prepareRecordInTransaction(tx, owner, input);
+    assertRevisions(uniquePlanningRefs([...decision, ...extraDecisionRefs]), input.expected_revisions);
       let taskId: string;
       if (target.kind === "ad_hoc" || target.kind === "extra") {
         taskId = (await this.tasks.createTaskInTransaction(tx, owner, taskHelperContent(target.task))).task_id;
@@ -259,7 +271,6 @@ export class Lp2HouseholdService {
       const routine: HouseholdRoutineProjection | null = routineId ? await this.routineView(tx, owner, routineId, input.completed_on) : null;
       const activityRefs = activityId ? (await this.activities.getInTransaction(tx, owner, activityId)).refs : [];
       return { chore_id: chore.id, task_id: taskId, activity_id: activityId, routine_id: routineId, task, routine, refs: uniquePlanningRefs([choreRef, ...task.refs, ...activityRefs]) };
-    });
   }
 
   private async lastPerformance(tx: SqlConnection, owner: string, choreId: string, membership: HouseholdMembership | null): Promise<HouseholdPerformanceDto | null> {

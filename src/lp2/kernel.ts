@@ -28,6 +28,16 @@ export function canonical(value: unknown): string {
 // Persisted request-hash labels, keyed by public command kind. Stored and exported
 // operations depend on these exact strings: never change one, add new kinds only.
 export const requestLabels = {
+  "purchase.reconcile": "purchase.reconcile",
+  "ingestion.connection.save": "ingestion.connection.save", "ingestion.receive": "ingestion.receive", "ingestion.rule.save": "ingestion.rule.save", "ingestion.apply": "ingestion.apply",
+  "ingestion.reject": "ingestion.reject", "ingestion.retry": "ingestion.retry", "ingestion.cancel": "ingestion.cancel", "ingestion.raw.redact": "ingestion.raw.redact", "ingestion.link": "ingestion.link", "ingestion.unlink": "ingestion.unlink",
+  "product.lifecycle": "product.lifecycle",
+  "settings.save": "settings.save",
+  "household.record_with_consumption": "household.record_with_consumption", "household.consumption.cancel": "household.consumption.cancel",
+  "food.record": "food.record", "food.correct": "food.correct", "food.cancel": "food.cancel",
+  "finance.account.save": "finance.account.save", "finance.transaction.create": "finance.transaction.create", "finance.transaction.post": "finance.transaction.post",
+  "finance.transaction.cancel": "finance.transaction.cancel", "finance.transaction.correct": "finance.transaction.correct", "finance.budget.save": "finance.budget.save",
+  "finance.contract.save": "finance.contract.save", "finance.bill.save": "finance.bill.save", "finance.bill.match": "finance.bill.match", "finance.bill.unmatch": "finance.bill.unmatch",
   "outfit.create": "outfit.create",
   "outfit.correct": "outfit.correct",
   "outfit.set_items": "outfit.set_items",
@@ -120,6 +130,12 @@ export function runCommand<R>(store: Lp2Store, owner: string, kind: RequestLabel
     }
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 household invariant")) fail("household_conflict", "家事の繰返し・タスク・品目の関連が変わっています。最新の内容を確認してください。");
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 inventory invariant")) fail("inventory_conflict", "在庫の記録・残量確認の関係が変わっています。最新の内容を確認してください。");
+    if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 food invariant")) fail("food_conflict", "食事・調理・在庫の関連が変わっています。食事の詳細から確認してください。");
+    if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 household consumption invariant")) fail("household_consumption_conflict", "実消費・在庫・元の家事の関係を確認してください。");
+    if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 finance invariant")) fail("finance_conflict", "金銭の関連・合計・状態が一致しません。");
+    if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 product lifecycle invariant")) fail("product_lifecycle_conflict", "品目の履歴・統合先が変わっています。最新の内容を確認してください。");
+    if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 ingestion invariant")) fail("source_conflict", "取得した項目と記録の関係が変わっています。最新の内容を確認してください。");
+    if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 settings invariant")) fail("settings_conflict", "表示と許可の設定が一致しません。最新の設定を確認してください。");
     throw error;
   });
 }

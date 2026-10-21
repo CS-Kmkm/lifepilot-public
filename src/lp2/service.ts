@@ -1,4 +1,4 @@
-import { quantityToScaled } from "./schema";
+import { quantityToScaled } from "./quantities";
 import { z } from "zod";
 import { DomainError } from "../contracts/domain";
 import type { StockEffect, StockPosition } from "../contracts/lp2-inventory";
@@ -108,7 +108,14 @@ export class Lp2Service {
   }
   async createPurchase(owner: string, raw: unknown): Promise<Result> {
     const input = parse(purchaseInputSchema, raw); const amount = total(input.lines);
-    return this.command(owner, requestLabels["purchase.create"], input, async tx => {
+    return this.command(owner, requestLabels["purchase.create"], input, tx => this.applyCreatePurchase(tx, owner, input, amount));
+  }
+  /** Compose a canonical Purchase under the caller's owner transaction and single operation journal. */
+  async createPurchaseInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown): Promise<Result> {
+    const content = parse(purchaseInputSchema.omit({ operation_key: true }), rawWithoutOperationKey);
+    return this.applyCreatePurchase(tx, owner, { ...content, operation_key: "composed" }, total(content.lines));
+  }
+  private async applyCreatePurchase(tx: SqlConnection, owner: string, input: PurchaseInput, amount: number): Promise<Result> {
       const plans = await this.plan(tx, owner, input.lines, input.inventory_states);
       const receiving = [...new Map(plans.flatMap(p => p.effect === "receive" && p.existing ? [[p.existing.product_id, p.existing] as const] : [])).values()];
       const purchase = await this.record(tx, owner, "purchase"); await tx.query("INSERT INTO lp2.purchases(owner_id,id,title,purchased_on) VALUES($1,$2,$3,$4)", [owner, purchase, input.title, input.purchased_on]);
@@ -116,7 +123,6 @@ export class Lp2Service {
       const revisions = await bumpStates(tx, owner, receiving);
       const created = await this.addLines(tx, owner, purchase, transaction, plans, revisions);
       return { purchase_id: purchase, transaction_id: transaction, refs: (await this.facts(tx, owner, purchase)).refs, inventory_refs: this.bumpedRefs(receiving, revisions, created) };
-    });
   }
   private async editable(tx: SqlConnection, owner: string, purchase: string, expected: RecordRef[]) {
     const facts = await this.facts(tx, owner, purchase); this.revisions(facts.refs, expected);
@@ -156,17 +162,22 @@ export class Lp2Service {
   }
   async cancelPurchase(owner: string, raw: unknown): Promise<Result> {
     const input = parse(cancelPurchaseInputSchema, raw);
-    return this.command(owner, requestLabels["purchase.cancel"], input, async tx => {
-      const old = await this.editable(tx, owner, input.purchase_id, input.expected_revisions);
-      const receipts = old.stock_movements.filter(m => m.status === "active");
-      await this.assertUnobserved(tx, owner, receipts.map(m => m.product_id));
-      const affected = [...(await stateRows(tx, owner, receipts.map(m => m.product_id))).values()];
-      // Only this Purchase's own facts end; external actual movements and historical return proofs remain.
-      const ids = old.refs.filter(r => !["product", "account"].includes(r.type)).map(r => r.id); await this.retire(tx, owner, ids);
-      const revisions = await bumpStates(tx, owner, affected);
-      const changed = (await tx.query<Metadata>("SELECT id,record_type,revision FROM lp2.records WHERE owner_id=$1 AND id=ANY($2::uuid[]) ORDER BY id", [owner, ids])).rows;
-      return { purchase_id: input.purchase_id, transaction_id: old.transactions[0].id, refs: changed.map(r => ({ type: r.record_type, id: r.id, revision: r.revision })), inventory_refs: this.bumpedRefs(affected, revisions, []) };
-    });
+    return this.command(owner, requestLabels["purchase.cancel"], input, tx => this.cancelPurchaseInTransaction(tx, owner, input));
+  }
+  /** Exact decision refs of a Purchase in the caller's snapshot. */
+  async purchaseRefsInTransaction(tx: SqlConnection, owner: string, id: string) { return (await this.facts(tx, owner, id)).refs; }
+  /** Caller owns the outer owner transaction and operation; same guards as the public cancellation, no nested Command. */
+  async cancelPurchaseInTransaction(tx: SqlConnection, owner: string, raw: unknown): Promise<Result> {
+    const input = parse(cancelPurchaseInputSchema, { ...raw as object, operation_key: "internal" });
+    const old = await this.editable(tx, owner, input.purchase_id, input.expected_revisions);
+    const receipts = old.stock_movements.filter(m => m.status === "active");
+    await this.assertUnobserved(tx, owner, receipts.map(m => m.product_id));
+    const affected = [...(await stateRows(tx, owner, receipts.map(m => m.product_id))).values()];
+    // Only this Purchase's own facts end; external actual movements and historical return proofs remain.
+    const ids = old.refs.filter(r => !["product", "account"].includes(r.type)).map(r => r.id); await this.retire(tx, owner, ids);
+    const revisions = await bumpStates(tx, owner, affected);
+    const changed = (await tx.query<Metadata>("SELECT id,record_type,revision FROM lp2.records WHERE owner_id=$1 AND id=ANY($2::uuid[]) ORDER BY id", [owner, ids])).rows;
+    return { purchase_id: input.purchase_id, transaction_id: old.transactions[0].id, refs: changed.map(r => ({ type: r.record_type, id: r.id, revision: r.revision })), inventory_refs: this.bumpedRefs(affected, revisions, []) };
   }
   async refund(owner: string, raw: unknown): Promise<Result> {
     const input = parse(refundInputSchema, raw);

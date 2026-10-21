@@ -1,3 +1,9 @@
+import type { Lp2PurchaseReconciliationService } from "./purchase-reconciliation";
+import type { Lp2IngestionService } from "./ingestion";
+import type { Lp2SettingsService } from "./settings";
+import type { Lp2HouseholdConsumptionService } from "./household-consumption";
+import type { Lp2FoodService } from "./food";
+import type { Lp2FinanceService } from "./finance";
 import type { Lp2WardrobeService } from "./wardrobe";
 import type { Lp2OwnedItemService } from "./owned-items";
 import type { Lp2LearningService } from "./learning";
@@ -15,10 +21,38 @@ import type { Lp2HouseholdService } from "./household";
 import type { Lp2ProductService } from "./products";
 import type { Lp2InventoryService } from "./inventory";
 
-export interface Lp2Services { wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService; products: Lp2ProductService; inventory: Lp2InventoryService }
+export interface Lp2Services { purchaseReconciliation: Lp2PurchaseReconciliationService; ingestion: Lp2IngestionService; settings: Lp2SettingsService; householdConsumption: Lp2HouseholdConsumptionService; food: Lp2FoodService; finance: Lp2FinanceService; wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService; products: Lp2ProductService; inventory: Lp2InventoryService }
 type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
 // Registered public command kinds. The owner always comes from the authenticated session.
 const handlers = {
+  "purchase.reconcile": (s, owner, payload) => s.purchaseReconciliation.reconcile(owner, payload),
+  "ingestion.connection.save": (s, owner, payload) => s.ingestion.saveConnection(owner, payload),
+  "ingestion.receive": (s, owner, payload) => s.ingestion.receive(owner, payload),
+  "ingestion.rule.save": (s, owner, payload) => s.ingestion.saveRule(owner, payload),
+  "ingestion.apply": (s, owner, payload) => s.ingestion.apply(owner, payload),
+  "ingestion.reject": (s, owner, payload) => s.ingestion.reject(owner, payload),
+  "ingestion.retry": (s, owner, payload) => s.ingestion.retry(owner, payload),
+  "ingestion.cancel": (s, owner, payload) => s.ingestion.cancel(owner, payload),
+  "ingestion.raw.redact": (s, owner, payload) => s.ingestion.redact(owner, payload),
+  "ingestion.link": (s, owner, payload) => s.ingestion.link(owner, payload),
+  "ingestion.unlink": (s, owner, payload) => s.ingestion.unlink(owner, payload),
+  "product.lifecycle": (s, owner, payload) => s.products.lifecycle(owner, payload),
+  "settings.save": (s, owner, payload) => s.settings.save(owner, payload),
+  "household.record_with_consumption": (s, owner, payload) => s.householdConsumption.record(owner, payload),
+  "household.consumption.cancel": (s, owner, payload) => s.householdConsumption.cancel(owner, payload),
+  "food.record": (s, owner, payload) => s.food.record(owner, payload),
+  "food.correct": (s, owner, payload) => s.food.correct(owner, payload),
+  "food.cancel": (s, owner, payload) => s.food.cancel(owner, payload),
+  "finance.account.save": (s, owner, payload) => s.finance.saveAccount(owner, payload),
+  "finance.transaction.create": (s, owner, payload) => s.finance.createTransaction(owner, payload),
+  "finance.transaction.post": (s, owner, payload) => s.finance.postTransaction(owner, payload),
+  "finance.transaction.cancel": (s, owner, payload) => s.finance.cancelTransaction(owner, payload),
+  "finance.transaction.correct": (s, owner, payload) => s.finance.correctTransaction(owner, payload),
+  "finance.budget.save": (s, owner, payload) => s.finance.saveBudget(owner, payload),
+  "finance.contract.save": (s, owner, payload) => s.finance.saveContract(owner, payload),
+  "finance.bill.save": (s, owner, payload) => s.finance.saveBill(owner, payload),
+  "finance.bill.match": (s, owner, payload) => s.finance.matchBill(owner, payload),
+  "finance.bill.unmatch": (s, owner, payload) => s.finance.unmatchBill(owner, payload),
   "outfit.create": (s, owner, payload) => s.wardrobe.createOutfit(owner, payload),
   "outfit.correct": (s, owner, payload) => s.wardrobe.correctOutfit(owner, payload),
   "outfit.set_items": (s, owner, payload) => s.wardrobe.setOutfitItems(owner, payload),

@@ -1,0 +1,37 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { createSession } from "@/platform/auth/session";
+import { EmbeddedLp2Store } from "@/lp2/store";
+import { Lp2FoodService } from "@/lp2/food";
+const context = vi.hoisted(() => ({ cookie: undefined as string | undefined, runtime: undefined as unknown }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => context.cookie ? { value: context.cookie } : undefined }) }));
+vi.mock("@/lp2/runtime", () => ({ getLp2Runtime: async () => context.runtime }));
+import { POST } from "@/app/api/lp2/commands/route";
+import { POST as preview } from "@/app/api/lp2/food-preview/route";
+import { GET } from "@/app/api/lp2/food/route";
+const store = new EmbeddedLp2Store(), food = new Lp2FoodService(store), origin = "http://localhost:3000";
+const config = { password: "synthetic-food", secret: "synthetic-food-secret-".repeat(3), localDevelopment: true };
+const content = { kind: "intake", title: "外食", occurred_on: null, items: [{ kind: "external", description: "昼食", quantity: null, unit: null }] };
+const request = (path: string, body: unknown, source = origin) => new Request(`${origin}/api/lp2/${path}`, { method: "POST", headers: { "content-type": "application/json", origin: source }, body: JSON.stringify(body) });
+beforeAll(() => store.initialize(), 120000);
+beforeEach(() => { vi.stubEnv("LIFEPILOT_PASSWORD", config.password); vi.stubEnv("LIFEPILOT_SESSION_SECRET", config.secret); context.cookie = createSession(config); context.runtime = { food }; });
+afterAll(async () => { vi.unstubAllEnvs(); await store.close(); });
+it("authenticates reads/previews/writes, rejects foreign origin and forged owner without writes", async () => {
+  context.cookie = undefined;
+  expect((await GET(new Request(`${origin}/api/lp2/food`))).status).toBe(401);
+  expect((await preview(request("food-preview", content))).status).toBe(401);
+  expect((await POST(request("commands", { kind: "food.record", payload: { ...content, operation_key: randomUUID(), expected_revisions: [] } }))).status).toBe(401);
+  context.cookie = createSession(config);
+  expect((await preview(request("food-preview", content, "https://foreign.example"))).status).toBe(403);
+  expect((await POST(request("commands", { kind: "food.record", payload: { ...content, owner_id: "foreign", operation_key: randomUUID(), expected_revisions: [] } }))).status).toBe(422);
+  expect((await GET(new Request(`${origin}/api/lp2/food?limit=1&limit=2`))).status).toBe(422);
+  expect((await food.list("lifepilot-owner", {})).total_count).toBe(0);
+});
+it("previews exact refs, records/replays once and returns no-store details/nutrition", async () => {
+  const prepared = await preview(request("food-preview", content)); expect(prepared.status).toBe(200); expect(prepared.headers.get("cache-control")).toBe("no-store");
+  const decision = await prepared.json(), payload = { ...content, operation_key: randomUUID(), expected_revisions: decision.refs };
+  const made = await POST(request("commands", { kind: "food.record", payload })); expect(made.status).toBe(200); const result = await made.json();
+  const replay = await POST(request("commands", { kind: "food.record", payload })); expect(await replay.json()).toEqual(result);
+  const detail = await GET(new Request(`${origin}/api/lp2/food?id=${result.entry_id}`)); expect(detail.status).toBe(200); expect(detail.headers.get("cache-control")).toBe("no-store"); expect((await detail.json()).items[0].quantity).toBe(null);
+  const summary = await GET(new Request(`${origin}/api/lp2/food?summary=nutrition`)); expect(summary.status).toBe(200); expect((await summary.json()).nutrients.energy_kcal.unknown_count).toBe(1);
+});
