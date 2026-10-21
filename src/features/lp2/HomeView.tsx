@@ -1,4 +1,5 @@
 "use client";
+import type { SettingsConfig, SettingsView } from "@/contracts/lp2-settings";
 
 import type { ReactNode } from "react";
 import type { ResourceInventory, ResourcePurchase, ResourceView } from "@/contracts/lp2-resources";
@@ -8,7 +9,7 @@ import { Exclusions, LoadState, UnconfirmedBadge } from "./detail";
 import { Notices } from "./fields";
 import { useLoad, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
-import { detailHref, domainLabels, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, resourceChecks, todayIn, unresolvedText, type Domain, type ViewState } from "./model";
+import { detailHref, domainLabels, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, resourceChecks, todayIn, unresolvedText, type ViewState } from "./model";
 import { currentStockText, recordedChangeText, resourcesUrl } from "./resources/resourceApi";
 import { GuardedLink as Link } from "./Shell";
 import { itemTimeLabel, TimelineDays } from "./Timeline";
@@ -17,8 +18,6 @@ import { ActualNumbers, summaryUrl } from "./TimeView";
 const homeLimit = 100;
 const resourceLimit = 6;
 const nextPlanCount = 4;
-/** Activity Domains without a resource workspace yet: their entry is the common Activity form with the Domain chosen. */
-const activityDomains: Domain[] = ["sleep", "exercise", "work", "learning", "wardrobe"];
 
 /**
  * /home: the shown period across the axes LP2 records — plans and actuals, time, purchases and
@@ -27,6 +26,10 @@ const activityDomains: Domain[] = ["sleep", "exercise", "work", "learning", "war
  * unknown values stay apart from zero. Nothing here sums, scores or stores anything of its own.
  */
 export function HomeView() {
+  const settings = useLoad<SettingsView>("/api/lp2/settings");
+  return <LoadState outcome={settings.outcome} noun="表示設定" back="/home" onReload={settings.reload}>{view => !view.config.home_health || !view.config.home_work ? <RestrictedHome /> : <HomeBody config={view.config}/>}</LoadState>;
+}
+function HomeBody({config}: {config: SettingsConfig}) {
   const { state, notices, now } = useView();
   const here = hrefWith("/home", state);
   const today = state.from === state.to && state.from === todayIn(state.tz, now);
@@ -118,18 +121,8 @@ export function HomeView() {
 
       <section className="lp2-domains" aria-labelledby="lp2-home-domains">
         <h2 id="lp2-home-domains">生活領域から始める</h2>
-        <p className="lp2-hint">食材と日用品は、購入・在庫・費用の画面を開きます。ほかの領域は、その領域を選んだ状態の活動の記録を開きます（専用の管理画面はまだありません）。</p>
-        <ul className="lp2-domain-grid">
-          <li><Link className="lp2-domain" href={hrefWith("/domains/food", { ...filters, domains: [] })}><Icon name="food" /><span className="lp2-domain-name">食材</span><span className="lp2-domain-note">購入・在庫・食費</span></Link></li>
-          <li><Link className="lp2-domain" href={hrefWith("/domains/household", { ...filters, domains: [] })}><Icon name="household" /><span className="lp2-domain-name">日用品</span><span className="lp2-domain-note">購入・在庫・費用</span></Link></li>
-          {activityDomains.map(domain => (
-            <li key={domain}>
-              <Link className="lp2-domain lp2-domain-activity" href={hrefWith("/records/new", { ...filters, domains: [domain] }, { return: here })}>
-                <span className="lp2-domain-name">{domainLabels[domain]}</span><span className="lp2-domain-note">活動を記録</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <p className="lp2-hint">設定した表示順で、それぞれの専門画面を開きます。</p>
+        <ul className="lp2-domain-grid">{config.domain_order.filter(domain=>config.visible_domains.includes(domain)).map(domain=><li key={domain}><Link className="lp2-domain" href={hrefWith(`/domains/${domain}`, {...filters,domains:[]})}><span className="lp2-domain-name">{domainLabels[domain]}</span><span className="lp2-domain-note">専門画面を開く</span></Link></li>)}</ul>
       </section>
     </div>
   );
@@ -301,4 +294,10 @@ function Stock({ items, total, purchaseHref }: { items: ResourceInventory[]; tot
       {total > items.length && <p className="lp2-hint">ほか{total - items.length}品目</p>}
     </div>
   );
+}
+
+function RestrictedHome() {
+  const {state} = useView(), here = hrefWith("/home", state);
+  const timeline = useLoad<TimelineView>(timelineUrl({...state,status:"active"}, homeLimit) + "&surface=home");
+  return <div className="lp2-stack"><h1>ホーム</h1><p>表示設定で健康・仕事情報の一部を非表示にしています。混在する記録も非表示になります。</p><p>合算すると非表示の情報を含むため、ホームの時間・金銭・在庫の集計と確認件数は表示していません。未記録や0を意味しません。</p><section className="lp2-card"><h2>表示を許可した予定と記録</h2><LoadState outcome={timeline.outcome} noun="予定と記録" back={here} onReload={timeline.reload}>{view => <><TimelineDays items={view.items} state={state} returnTo={here}/>{!view.items.length && <p>この期間に表示できる予定と記録はありません。</p>}{view.has_more && <p>表示できる記録はほかにもあります。</p>}</>}</LoadState></section><nav className="lp2-actions" aria-label="専門画面で確認"><Link href={hrefWith("/manage/time",state)}>時間の専門画面</Link><Link href={hrefWith("/manage/money",state)}>金銭の専門画面</Link><Link href={hrefWith("/manage/inventory",state)}>在庫の専門画面</Link><Link href="/settings">表示設定を変える</Link></nav></div>;
 }

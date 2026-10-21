@@ -1,4 +1,5 @@
 "use client";
+import { ProductIdentity } from "../products/ProductIdentity";
 
 import { useRef, useState } from "react";
 import { BackLink, LoadState, Missing, RefreshProblem, StatusBadge } from "../detail";
@@ -80,6 +81,7 @@ function DetailBody({ detail, fresh, reload, state, here, today }: { detail: Inv
     <>
       <article className="lp2-card lp2-stack" aria-labelledby="stock-product-title" data-testid="stock-product">
         <p className="lp2-kicker">在庫の品目</p>
+        <ProductIdentity id={product.id}/>
         <h1 id="stock-product-title">{product.name}</h1>
         <p className="lp2-stock-tags">
           <span className="lp2-badge" data-testid="stock-kind">{productKindLabel(product.product_kind)}</span>
