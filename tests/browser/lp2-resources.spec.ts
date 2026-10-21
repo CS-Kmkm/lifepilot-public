@@ -1,11 +1,11 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import type { InventoryDetailDto } from "../../src/contracts/lp2-inventory";
 
 // LP2 purchase/money/inventory slice against a fresh synthetic server (LIFEPILOT_TEST_ORIGIN) whose
 // LP2 database is a dedicated synthetic test database. Every story writes to its own far-future
 // purchase date with a run tag and asserts values read back from the canonical APIs, so period
-// totals are isolated per run. Inventory and date-unknown purchases are all-time: those stories
-// find their own Product ids/titles instead of asserting list sizes, which assumes the synthetic
-// database holds fewer matching Products/purchases than the Query's list cap (100).
+// totals are isolated per run. Inventory is all-time: the actual name filter finds this run's
+// Products, and canonical stock assertions read their exact ids instead of a bounded overview.
 // The login limiter admits 10 attempts a minute: one story signs in through the UI, the others
 // share one session kept in memory.
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
@@ -88,6 +88,24 @@ const quantityField = (group: Locator) => group.getByRole("textbox", { name: /^�
 /** A correction line by its chosen Product's text (the select options of every line list every Product). */
 const lineWithProduct = (page: Page, name: string) => page.getByTestId("purchase-line").filter({ has: page.getByTestId("line-product").filter({ hasText: name }) });
 const inventoryItem = (page: Page, productId: string) => page.locator(`[data-testid="inventory-item"][data-product-id="${productId}"]`);
+const inventory = (page: Page, productId: string) => api<InventoryDetailDto>(page, `/api/lp2/inventory?id=${productId}`);
+const foodLinks = (page: Page) => page.getByRole("navigation", { name: "食事の関連画面", exact: true });
+async function expectView(page: Page, path: string, day: string, domain: string) {
+  await expect(page).toHaveURL(url => url.pathname === path && url.searchParams.get("from") === day && url.searchParams.get("to") === day && url.searchParams.get("tz") === zone && url.searchParams.get("domains") === domain);
+}
+async function filterInventory(page: Page) {
+  const filters = page.getByRole("region", { name: "一覧の条件", exact: true });
+  await press(page, filters.locator("summary"), "Enter");
+  await typeInto(page, filters.getByLabel("名前で探す", { exact: true }), tag);
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === "/api/lp2/inventory" && new URL(response.url()).searchParams.get("q") === tag);
+  await press(page, filters.getByRole("button", { name: "この条件で表示", exact: true }), "Enter");
+  const response = await refreshed;
+  expect(response.status()).toBe(200);
+  const result = await response.json() as { total_count: number };
+  await expect(page).toHaveURL(url => url.searchParams.get("q") === tag);
+  await expect(page.getByTestId("inventory-conditions")).toContainText(`名前に「${tag}」`);
+  await expect(page.getByTestId("inventory-pages-meta")).toContainText(`全${result.total_count}品目`);
+}
 
 test("a direct purchase URL asks for the password, stays on that URL and shows a missing purchase explicitly", async ({ page }) => {
   const day = dayAt(0);
@@ -109,11 +127,13 @@ for (const width of [1440, 390, 360]) {
     await page.setViewportSize({ width, height: 900 });
     await useSession(page);
     await page.goto(`/domains/food?${view(day)}`);
-    await expect(page.getByRole("heading", { name: "食材と食費", level: 1 })).toBeVisible();
-    await expect(page.getByTestId("workspace-spend")).toHaveText("0円");
+    await expect(page.getByRole("heading", { name: "食事", level: 1, exact: true })).toBeVisible();
     await expectNoHorizontalOverflow(page);
 
-    await press(page, page.getByRole("link", { name: "食材の購入を記録" }), "Enter");
+    await press(page, foodLinks(page).getByRole("link", { name: "食費", exact: true }), "Enter");
+    await expectView(page, "/manage/money", day, "food");
+    await expect(page.getByTestId("money-dated-total")).toHaveText("0円");
+    await press(page, page.getByRole("main").getByRole("link", { name: "購入を記録", exact: true }), "Enter");
     await expect(page.getByRole("heading", { name: "買った物と金額を記録" })).toBeVisible();
     await expect(page).toHaveURL(/\/records\/purchase\/new\?.*domains=food/);
     const first = lineGroup(page, 1);
@@ -180,6 +200,7 @@ for (const width of [1440, 390, 360]) {
     await expectNoHorizontalOverflow(page);
 
     await page.goto(`/manage/inventory?${view(day)}`);
+    await filterInventory(page);
     // Purchased quantities are recorded change, not a current remainder: without an observation the current amount is unknown.
     await expect(inventoryItem(page, foodProduct).getByTestId("inventory-recorded")).toHaveText("+2個");
     await expect(inventoryItem(page, supplyProduct).getByTestId("inventory-recorded")).toHaveText("+1本");
@@ -187,13 +208,24 @@ for (const width of [1440, 390, 360]) {
     await expectNoHorizontalOverflow(page);
 
     await page.goto(`/domains/food?${view(day)}`);
-    await expect(page.getByTestId("workspace-spend")).toHaveText("800円");
+    await press(page, foodLinks(page).getByRole("link", { name: "食費", exact: true }), "Enter");
+    await expectView(page, "/manage/money", day, "food");
+    await expect(page.getByTestId("money-dated-total")).toHaveText("800円");
+    await expect(page.getByTestId("money-dated-entries").getByRole("link", { name: title, exact: true })).toBeVisible();
+    await page.goto(`/domains/food?${view(day)}`);
+    await press(page, foodLinks(page).getByRole("link", { name: "食材・作り置きの在庫", exact: true }), "Enter");
+    await expectView(page, "/manage/inventory", day, "food");
+    await filterInventory(page);
     await expect(inventoryItem(page, foodProduct)).toBeVisible();
     await expect(inventoryItem(page, supplyProduct)).toHaveCount(0);
-    await expect(page.getByTestId("workspace-purchases").getByRole("link", { name: title })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
     await page.goto(`/domains/household?${view(day)}`);
     await expect(page.getByRole("heading", { name: "日用品と買い物", level: 1 })).toBeVisible();
     await expect(page.getByTestId("workspace-spend")).toHaveText("200円");
+    await expect(page.getByTestId("workspace-purchases").getByRole("link", { name: title, exact: true })).toBeVisible();
+    await press(page, page.getByRole("link", { name: "在庫の一覧で見る", exact: true }), "Enter");
+    await expectView(page, "/manage/inventory", day, "household");
+    await filterInventory(page);
     await expect(inventoryItem(page, supplyProduct)).toBeVisible();
     await expect(inventoryItem(page, foodProduct)).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
@@ -239,10 +271,11 @@ test("a correction keeps the purchase id and replaces amounts and stock everywhe
   expect(active(corrected.lines).find(item => item.name === food)!.product_id).toBe(foodProduct);
   let read = await resources(page, day);
   expect(read.money.dated.totals).toMatchObject({ total: 1100, named: { by_domain: { food: 900, household: 200 } } });
-  expect(read.inventory.items.find(item => item.product_id === foodProduct)?.stock.recorded.known_delta).toBe("3");
+  expect((await inventory(page, foodProduct)).projection.recorded.known_delta).toBe("3");
   await page.goto(`/manage/money?${view(day)}`);
   await expect(page.getByTestId("money-dated-total")).toHaveText("1,100円");
   await page.goto(`/manage/inventory?${view(day)}`);
+  await filterInventory(page);
   await expect(inventoryItem(page, foodProduct).getByTestId("inventory-recorded")).toHaveText("+3個");
   await page.goto(`/records/purchase/${created.purchase_id}?${view(day)}`);
   await expect(page.getByTestId("purchase-history")).toContainText("以前の明細");
@@ -257,13 +290,17 @@ test("a correction keeps the purchase id and replaces amounts and stock everywhe
   expect(read.purchases.total).toBe(0);
   expect(read.money.dated.totals.total).toBe(0);
   // The tracked Product stays listed with no active recorded change; its cancelled receipts are history, not stock.
-  expect(read.inventory.items.find(item => item.product_id === foodProduct)?.stock.recorded).toEqual({ count: 0, known_delta: "0", unknown_quantity_count: 0 });
+  expect((await inventory(page, foodProduct)).projection.recorded).toEqual({ count: 0, known_delta: "0", unknown_quantity_count: 0 });
   await page.goto(`/manage/money?${view(day)}`);
   await expect(page.getByTestId("money-dated-total")).toHaveText("0円");
   await expect(page.getByTestId("money-dated-entries").getByTestId("transaction-row")).toHaveCount(0);
   await page.goto(`/manage/inventory?${view(day)}`);
+  await filterInventory(page);
   await expect(inventoryItem(page, foodProduct).getByTestId("inventory-recorded")).toHaveText("0個");
   await page.goto(`/domains/food?${view(day)}`);
+  await press(page, foodLinks(page).getByRole("link", { name: "食材・作り置きの在庫", exact: true }), "Enter");
+  await expectView(page, "/manage/inventory", day, "food");
+  await filterInventory(page);
   await expect(inventoryItem(page, foodProduct)).toHaveCount(0);
 });
 
@@ -298,7 +335,7 @@ test("a lost answer locks the input and the same-key resend stores the purchase 
 
 test("an unknown date and an unknown quantity stay unknown: separate lists, no zero stock, no dated spend", async ({ page }) => {
   const day = dayAt(6);
-  // Learning is used only by this story, so the all-time lists stay small enough to find this run's rows.
+  // Keep the unknown-date purchase separate from dated totals; stock is read by its exact Product id.
   const title = `日付不明 ${tag}`, item = `ノート ${tag}`;
   await useSession(page);
   await page.goto(`/records/purchase/new?${view(day, day, "&domains=learning")}`);
@@ -330,7 +367,7 @@ test("an unknown date and an unknown quantity stay unknown: separate lists, no z
   expect(read.purchases.items.some(entry => entry.id === id)).toBe(false);
   expect(read.undated_purchases.items.some(entry => entry.id === id)).toBe(true);
   expect(read.money.dated.totals.total).toBe(0);
-  expect(read.inventory.items.find(entry => entry.product_id === productId)?.stock).toMatchObject({ current: { status: "not_observed", quantity: null }, recorded: { count: 1, known_delta: "0", unknown_quantity_count: 1 } });
+  expect((await inventory(page, productId)).projection).toMatchObject({ current: { status: "not_observed", quantity: null }, recorded: { count: 1, known_delta: "0", unknown_quantity_count: 1 } });
 
   await page.goto(`/records?${view(day, day, "&domains=learning")}`);
   await expect(page.getByTestId("records-undated").getByRole("link", { name: title })).toBeVisible();
@@ -340,6 +377,7 @@ test("an unknown date and an unknown quantity stay unknown: separate lists, no z
   await expect(page.locator(`[data-testid="money-undated-entries"] [data-purchase-id="${id}"]`)).toHaveCount(1);
   await expect(page.locator(`[data-testid="money-dated-entries"] [data-purchase-id="${id}"]`)).toHaveCount(0);
   await page.goto(`/manage/inventory?${view(day, day, "&domains=learning")}`);
+  await filterInventory(page);
   await expect(inventoryItem(page, productId).getByTestId("inventory-recorded")).toHaveText("数量不明");
   await expect(inventoryItem(page, productId).getByTestId("inventory-unknown")).toContainText("数量不明の記録 1件");
 });
@@ -364,8 +402,10 @@ test("a line in two Domains is counted once, and amounts without a Domain stay o
   await page.goto(`/manage/money?${view(day, day, "&domains=food,household")}`);
   await expect(page.getByTestId("money-dated-total")).toHaveText("600円");
   await page.goto(`/domains/food?${view(day)}`);
-  await expect(page.getByTestId("workspace-spend")).toHaveText("600円");
-  await expect(page.getByTestId("workspace-unresolved")).toHaveText("100円");
+  await press(page, foodLinks(page).getByRole("link", { name: "食費", exact: true }), "Enter");
+  await expectView(page, "/manage/money", day, "food");
+  await expect(page.getByTestId("money-dated-total")).toHaveText("600円");
+  await expect(page.getByTestId("money-dated-unresolved")).toHaveText("100円");
   const read = await resources(page, day, "&domains=food,household");
   expect(read.money.dated.totals).toMatchObject({ total: 600, all_domains_total: 700, unresolved: { total: 100 } });
 });

@@ -26,7 +26,7 @@ export function ListMeta({ list, noun, testId }: { list: ResourceList<unknown>; 
  * Back/Forward restore exactly these conditions. Keyed by the URL by its parent. now is the shown
  * page's clock (useView), so "今月" names the same month as the page's own default period.
  */
-export function ResourceFilters({ path, state, now, showDomains = true, showStatus = false, showPeriod = true }: { path: string; state: ViewState; now: Date; showDomains?: boolean; showStatus?: boolean; showPeriod?: boolean }) {
+export function ResourceFilters({ path, state, now, showDomains = true, showStatus = false, showPeriod = true, extra }: { path: string; state: ViewState; now: Date; showDomains?: boolean; showStatus?: boolean; showPeriod?: boolean; /** Validated page-specific conditions kept on every period link and apply. */ extra?: Record<string, string | undefined> }) {
   const router = useRouter();
   const { confirmLeave } = useShell();
   const [draft, setDraft] = useState(state);
@@ -38,10 +38,10 @@ export function ResourceFilters({ path, state, now, showDomains = true, showStat
     if (dayCount(draft.from, draft.to) > maximumRangeDays) { setError(`期間は${maximumRangeDays}日以内にしてください。`); return; }
     if (!isValidTimezone(draft.tz)) { setError("タイムゾーンをAsia/Tokyoのような地域名で入力してください。"); return; }
     setError("");
-    if (confirmLeave()) router.push(hrefWith(path, draft));
+    if (confirmLeave()) router.push(hrefWith(path, draft, extra));
   };
   const length = dayCount(state.from, state.to);
-  const shifted = (days: number) => hrefWith(path, { ...state, from: addDays(state.from, days), to: addDays(state.to, days) });
+  const shifted = (days: number) => hrefWith(path, { ...state, from: addDays(state.from, days), to: addDays(state.to, days) }, extra);
   const today = todayIn(state.tz, now);
   const step = length === 1 ? "日" : `${length}日`;
   return (
@@ -49,7 +49,7 @@ export function ResourceFilters({ path, state, now, showDomains = true, showStat
       {showPeriod && (
         <div className="lp2-actions lp2-period-nav">
           <Link className="lp2-button" href={shifted(-length)}>← 前の{step}</Link>
-          <Link className="lp2-button" href={hrefWith(path, { ...state, from: `${today.slice(0, 8)}01`, to: today })}>今月</Link>
+          <Link className="lp2-button" href={hrefWith(path, { ...state, from: `${today.slice(0, 8)}01`, to: today }, extra)}>今月</Link>
           <Link className="lp2-button" href={shifted(length)}>次の{step} →</Link>
         </div>
       )}
