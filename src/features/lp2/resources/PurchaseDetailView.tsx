@@ -12,6 +12,7 @@ import {
   refundableTotal, refundPayload, refundTargets, type PurchaseContent,
 } from "./purchase";
 import { PurchaseForm, useProductCatalog } from "./PurchaseForm";
+import { PurchaseReconciliation } from "./PurchaseReconciliation";
 import { positionLabels, stockRefusalCodes } from "./purchaseStock";
 import { useReceiptStock } from "./PurchaseStockContext";
 import { activeLines, formatYen, isWorkspaceDomain, productKindLabel, purchaseAbilities, purchaseUrl, quantityText, resourceState, workspaceHref, workspaceTitles, type PurchaseFacts, type PurchaseLineFact } from "./resourceApi";
@@ -85,6 +86,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
   const [refunds, setRefunds] = useState<Record<string, string>>({});
   const [refundError, setRefundError] = useState("");
   const [message, setMessage] = useState("");
+  const [reconciliationRequested, setReconciliationRequested] = useState(false);
   const target = base ?? facts;
   const drifted = base !== null && !sameRefs(base.refs, facts.refs);
   const moved = drifted && !command.locked;
@@ -154,9 +156,11 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
     <>
       <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} onReload={reload} />
       {refusal === "inventory_reconciliation_required" && (
-        <p className="lp2-notice lp2-warn" data-testid="purchase-reconciliation-refused">
-          入庫先の品目に残量確認が記録されたため、保存していません。明細と在庫の照合ができるまで、この購入は訂正・取消できません。<Link href={hrefWith("/manage/inventory", state)}>在庫で見る</Link>
-        </p>
+        <div className="lp2-notice lp2-warn" data-testid="purchase-reconciliation-refused">
+          <p>入庫先の品目に残量確認が記録されたため、保存していません。入力を閉じて最新の内容を読み込むと、「照合して訂正・取消する」から明細と在庫への影響を確認できます。</p>
+          <button type="button" className="lp2-button" disabled={command.locked} onClick={() => { if (confirmDiscard(step === "confirm")) { setReconciliationRequested(true); command.reset(); close(); receipts.retry(); reload(); } }}>入力を閉じて最新を読み込む</button>
+          <Link href={hrefWith("/manage/inventory", state)}>在庫で見る</Link>
+        </div>
       )}
       {step === "confirm" && refusal && stockRefusalCodes.has(refusal) && proposed?.inventory_states.length ? (
         <p className="lp2-notice" data-testid="purchase-stock-recheck">在庫の状態が変わった可能性があります。「入力に戻る」で各品目の「最新の在庫の状態と比べる」を使い、確かめてからもう一度確認してください。</p>
@@ -185,10 +189,10 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
           <div><dt>状態</dt><dd data-testid="purchase-status">{purchase.status === "active" ? "有効（購入内容を集計に含めます）" : "取消済み（購入内容を集計に含めません）"}</dd></div>
         </dl>
         {purchase.status !== "active" && <p className="lp2-notice lp2-warn" data-testid="purchase-cancelled">この購入は取消済みです。訂正や返金はできません。以前の明細は下の履歴で確認できます。</p>}
-        {purchase.status === "active" && !editable && <p className="lp2-notice" data-testid="purchase-locked">返金を記録した購入のため、訂正・取消はできません。</p>}
+        {purchase.status === "active" && !editable && <p className="lp2-notice" data-testid="purchase-locked">返金を記録した購入です。下の「照合して訂正・取消する」から、返金額を保って訂正できます。購入の取消では返金も取り消します。確定前に影響を確認できます。</p>}
         {editable && stockLocked && (
           <p className="lp2-notice" data-testid="purchase-stock-locked">
-            入庫先の「{receipts.observed.join("」「")}」には残量確認の記録があります。明細と在庫の照合ができるまで、この購入は訂正・取消できません（取消済みの確認も含みます）。返金は記録できます。
+            入庫先の「{receipts.observed.join("」「")}」には残量確認の記録があります（取消済みの確認も含みます）。通常の訂正の代わりに、下の照合から訂正・取消できます。返金も記録できます。
             <Link href={hrefWith("/manage/inventory", state)}>在庫で見る</Link>
           </p>
         )}
@@ -221,6 +225,8 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
         </nav>
       </article>
 
+      {/* An observed receipt or a recorded refund blocks the plain correction; this path reconciles them explicitly. */}
+      {step === "view" && purchase.status === "active" && (reconciliationRequested || stockLocked || (!editable && refundEntries.length > 0)) && <PurchaseReconciliation facts={facts} reload={reload} />}
       {step === "view" && (
         <section className="lp2-card lp2-stack" aria-labelledby="lp2-lines-title">
           <h2 id="lp2-lines-title">明細と記録上の在庫</h2>
@@ -309,7 +315,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
       {(step === "refund" || step === "refund-confirm") && (
         <section className="lp2-card lp2-stack" aria-labelledby="lp2-refund-title">
           <h2 id="lp2-refund-title">返金を記録</h2>
-          <p className="lp2-muted">返金された金額を明細ごとに入力します。在庫の数量は変わりません。返金を記録すると、この購入は訂正・取消できなくなります。</p>
+          <p className="lp2-muted">返金された金額を明細ごとに入力します。在庫の数量は変わりません。返金後は「照合して訂正・取消する」から進みます。訂正では返金額を保ち、購入の取消では返金も取り消します。確定前に影響を確認できます。</p>
           {movedOn}
           <fieldset className="lp2-fieldset lp2-stack" disabled={command.locked || step === "refund-confirm"}>
             <legend>明細ごとの返金額（円）</legend>

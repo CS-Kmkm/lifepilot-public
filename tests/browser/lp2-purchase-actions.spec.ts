@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
+import type { InventoryDetailDto } from "../../src/contracts/lp2-inventory";
 
 // LP2 purchase actions (refund, correction against a purchase that moved on, an expired session
 // while entering) against a fresh synthetic server (LIFEPILOT_TEST_ORIGIN) whose LP2 database is a
@@ -101,7 +102,7 @@ test("a food-only partial refund by line keeps the purchase and its stock, lower
   // Correction is the primary action; refund is secondary; cancellation is destructive and placed apart.
   const correct = page.getByRole("button", { name: "訂正する" });
   const refund = page.getByRole("button", { name: "返金を記録", exact: true });
-  const cancel = page.getByRole("button", { name: "取消する" });
+  const cancel = page.getByRole("button", { name: "取消する", exact: true });
   await expect(correct).toHaveClass(/lp2-primary/);
   await expect(refund).not.toHaveClass(/lp2-primary/);
   await expect(cancel).toHaveClass(/lp2-danger/);
@@ -129,13 +130,15 @@ test("a food-only partial refund by line keeps the purchase and its stock, lower
   expect(JSON.parse(refundBody)).toMatchObject({ kind: "transaction.refund", payload: { transaction_id: expense.id, amount: 300, allocations: [{ allocation_id: foodAllocation.id, amount: 300 }] } });
   await expect(page.getByText("返金を記録しました。", { exact: false })).toBeVisible();
 
-  // The source purchase shows the refund, keeps its id, and truthfully withholds correction and cancellation.
+  // Direct replacement/cancellation stays closed; the separate reconciliation flow preserves refund lineage.
   expect(idFrom(page)).toBe(id);
   await expect(page.getByTestId("purchase-refund")).toHaveText(`${minus}300円`);
   await expect(page.getByTestId("purchase-expense")).toHaveText("1,000円");
-  await expect(page.getByTestId("purchase-locked")).toHaveText("返金を記録した購入のため、訂正・取消はできません。");
+  await expect(page.getByTestId("purchase-locked")).toContainText("返金額を保って訂正できます。");
+  await expect(page.getByTestId("purchase-locked")).toContainText("購入の取消では返金も取り消します。");
+  await expect(page.getByRole("button", { name: "照合して訂正・取消する", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "訂正する" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "取消する" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "取消する", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "返金を記録", exact: true })).toBeVisible();
   await expect(page.getByTestId("purchase-line-row").filter({ hasText: food })).toContainText("在庫に2パックを記録");
 
@@ -170,8 +173,9 @@ test("a food-only partial refund by line keeps the purchase and its stock, lower
   expect((await resources(page, day, "&domains=food")).money.dated.totals).toMatchObject({ total: 500, all_domains_total: 700 });
   expect((await resources(page, day, "&domains=household")).money.dated.totals).toMatchObject({ total: 200, all_domains_total: 700 });
   // A refund never changes stock: the recorded change of each receipt is unchanged.
-  expect(read.inventory.items.find(item => item.product_id === foodLine.product_id)?.stock.recorded.known_delta).toBe("2");
-  expect(read.inventory.items.find(item => item.product_id === supplyLine.product_id)?.stock.recorded.known_delta).toBe("1");
+  // The overview is paged across every Product, independently of this purchase's date. Read the exact ledgers.
+  expect((await api<InventoryDetailDto>(page, `/api/lp2/inventory?id=${foodLine.product_id}`)).projection.recorded.known_delta).toBe("2");
+  expect((await api<InventoryDetailDto>(page, `/api/lp2/inventory?id=${supplyLine.product_id}`)).projection.recorded.known_delta).toBe("1");
 
   // Money shows the canonical total, the refund as its own entry linking to the source, and the breakdown on request.
   await page.goto(`/manage/money?${view(day)}`);
@@ -359,4 +363,54 @@ test("at 360px a line keeps its required fields open and optional choices behind
   // One owned receipt of explicitly unknown magnitude, never a zero.
   expect(active(stored.stock_movements)).toEqual([expect.objectContaining({ quantity: null })]);
   expect((await resources(page, day)).purchases.items.filter(entry => entry.title === title)).toHaveLength(1);
+});
+
+for (const existingReceipt of [true, false]) test(`a stock observation after ${existingReceipt ? "existing-receipt" : "new-receipt"} correction preview refuses saving and lets the person discard the draft to reach reconciliation`, async ({ page }) => {
+  await useSession(page);
+  const day = dayAt(existingReceipt ? 3 : 4), title = `残量確認の競合 ${existingReceipt ? "既存" : "新規"} ${tag}`, renamed = `入力を保持 ${tag}`, item = `洗剤の競合 ${tag}`;
+  const created = await command(page, "purchase.create", { title, purchased_on: day, lines: [{ ...line(item, "本", 3, 600, ["household"]), stock_effect: existingReceipt ? "receive" : "none" }] });
+  const id = created.purchase_id, original = await facts(page, id), productId = active(original.lines)[0].product_id;
+  expect(active(original.stock_movements)).toHaveLength(existingReceipt ? 1 : 0);
+  await page.goto(`/records/purchase/${id}?${view(day)}`);
+  await page.getByRole("button", { name: "訂正する", exact: true }).click();
+  await page.getByLabel("購入の名前（店名など）", { exact: true }).fill(renamed);
+  if (!existingReceipt) await lineGroup(page, 1).getByRole("radio", { name: "在庫に入れる", exact: true }).check();
+  await page.getByRole("button", { name: "変更内容を確認", exact: true }).click();
+  const comparison = page.getByRole("table", { name: "訂正前と訂正後", exact: true });
+  await expect(comparison.getByRole("row", { name: /購入の名前/ })).toContainText(renamed);
+
+  // A real later observation makes plain replacement unsafe after the person reviewed the correction.
+  const impact = await api<{ refs: Ref[]; acknowledgement: string }>(page, `/api/lp2/inventory-impact?action=observation.record_current&product_id=${productId}&value_kind=exact&quantity=3`);
+  await command(page, "inventory.observation.record_current", { product_id: productId, value: { kind: "exact", quantity: 3 }, covers_all_recorded_actuals: true, expected_revisions: impact.refs, impact_acknowledgement: impact.acknowledgement });
+  const observed = await api<InventoryDetailDto>(page, `/api/lp2/inventory?id=${productId}`);
+  expect(observed.projection.current).toMatchObject({ status: "exact", quantity: "3" });
+  expect(await facts(page, id)).toEqual(original);
+
+  const response = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/lp2/commands");
+  await page.getByRole("button", { name: "この内容で訂正", exact: true }).click();
+  const refused = await response;
+  expect(refused.status()).toBe(409);
+  expect(await refused.json()).toMatchObject({ code: "inventory_reconciliation_required" });
+  const notice = page.getByTestId("purchase-reconciliation-refused");
+  await expect(notice).toBeVisible();
+  expect(await facts(page, id)).toEqual(original);
+  expect(await api<InventoryDetailDto>(page, `/api/lp2/inventory?id=${productId}`)).toEqual(observed);
+
+  const reload = notice.getByRole("button", { name: "入力を閉じて最新を読み込む", exact: true });
+  page.once("dialog", dialog => dialog.dismiss());
+  await reload.click();
+  await expect(comparison).toBeVisible();
+  await expect(comparison.getByRole("row", { name: /購入の名前/ })).toContainText(renamed);
+  await expect(reload).toBeVisible();
+  expect(await facts(page, id)).toEqual(original);
+  expect(await api<InventoryDetailDto>(page, `/api/lp2/inventory?id=${productId}`)).toEqual(observed);
+
+  page.once("dialog", dialog => dialog.accept());
+  await reload.click();
+  await expect(comparison).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "照合して訂正・取消する", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(title);
+  expect(await facts(page, id)).toEqual(original);
+  expect(await api<InventoryDetailDto>(page, `/api/lp2/inventory?id=${productId}`)).toEqual(observed);
 });

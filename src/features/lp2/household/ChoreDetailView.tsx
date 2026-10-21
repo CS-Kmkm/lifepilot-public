@@ -13,6 +13,7 @@ import { ConfirmBlock, movedOf, statusOf, useFlow } from "../wardrobe/flow";
 import { dirtyOf, edit, rebaseTracked, track, type Tracked } from "../wardrobe/model";
 import { FocusedStatus } from "../wardrobe/parts";
 import { ChoreHistory } from "./ChoreHistory";
+import { HouseholdConsumptions } from "./HouseholdConsumptions";
 import { freshProducts } from "./fresh";
 import { AsOf } from "./HouseholdView";
 import {
@@ -257,6 +258,7 @@ function ChoreBody({ detail, fresh, reload, state, here }: { detail: HouseholdCh
 
       <RoutineSection detail={detail} tz={tz} here={here} />
       <ProductsSection detail={detail} />
+      <HouseholdConsumptions key={version} choreId={chore.id} here={here} tz={tz} />
       <ChoreHistory choreId={chore.id} tz={tz} here={here} version={version} onPick={choose} pickLabel="この回を記録する"
         pickDisabled={!active || !fresh || flow.busy || !(flow.step === "view" || recording)} />
       <p className="lp2-hint"><Link href={workspaceHref(state)}>家事の一覧へ</Link></p>

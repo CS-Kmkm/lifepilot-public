@@ -363,14 +363,15 @@ test("correction keeps an observed none line money-only, refuses turning it into
   await expect(page.getByText("訂正しました。", { exact: false })).toBeVisible();
   expect(active((await facts(page, created.purchase_id)).transactions)).toEqual([expect.objectContaining({ amount: 850 })]);
 
-  // A purchase whose receipt Product is later observed: correction and cancellation are withheld, refund stays.
+  // Direct correction and cancellation are withheld; the explicit reconciliation route and refund remain available.
   const received = await command<{ purchase_id: string }>(page, "purchase.create", { title: `確認済み入庫 ${tag}`, purchased_on: day, lines: [
     { product_id: tea, name: `茶葉 ${tag}`, unit: "個", product_kind: "material", quantity: 1, amount: 600, domains: ["food"], stock_effect: "receive", stock_position: { kind: "unresolved" } },
   ], inventory_states: [(await detail(page, tea)).state.ref] });
   await page.goto(`/records/purchase/${received.purchase_id}?${view(day)}`);
   await expect(page.getByTestId("purchase-stock-locked")).toContainText(`茶葉 ${tag}`);
   await expect(page.getByRole("button", { name: "訂正する" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "取消する" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "取消する", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "照合して訂正・取消する", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "返金を記録", exact: true })).toBeVisible();
   await noOverflow(page);
 });

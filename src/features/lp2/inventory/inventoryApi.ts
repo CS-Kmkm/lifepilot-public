@@ -318,7 +318,7 @@ export function nextStep(projection: InventoryProjection): { text: string; obser
 }
 
 /** The before/after facts of an impact the person confirms; changed compares values, not wording. */
-export function impactRows(impact: InventoryImpact, unit: string): DiffRow[] {
+export function impactRows(impact: Pick<InventoryImpact, "before" | "after" | "changes">, unit: string): DiffRow[] {
   const { before, after } = impact;
   const row = (label: string, a: string, b: string): DiffRow => ({ label, before: a, after: b, changed: a !== b });
   const reasons = (projection: InventoryProjection) => projection.reasons.length ? reasonSentences(projection).join(" ") : "なし";

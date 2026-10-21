@@ -4,6 +4,9 @@ import { describeTime } from "../drafts";
 import type { Read } from "../wardrobe/flow";
 import { mapLimit } from "../wardrobe/hooks";
 import { activityUrl, productChoiceFromDto, productProblem, productRef, productUrl, taskUrl, type ActivityChoice, type HistoricalTask, type ProductChoice, type ProductDto } from "./model";
+import { consumptionQuantity, type ConsumptionDraft } from "./model";
+import type { InventoryDetailDto, StockPosition } from "@/contracts/lp2-inventory";
+import type { HouseholdConsumptionPreview } from "@/contracts/lp2-household-consumption";
 
 // Fresh reads right before a household Command is prepared. A chosen record whose revision changed
 // since it was chosen is never adopted silently: the person is told what changed and reselects.
@@ -46,4 +49,26 @@ export async function freshOccurrence(read: Read, chosen: HistoricalTask): Promi
   if (task.status !== "active" || task.state !== "todo") throw new Error("選んだ予定回は、もう未完了ではありません（完了・見送り・取消済み）。実施の履歴を読み直してください。");
   if (!task.routine_id) throw new Error("選んだタスクは繰返しの回ではないため、予定回として記録できません。");
   return detail;
+}
+
+/** Read exact stock bases, then obtain the complete canonical household+inventory decision in one preview. */
+export async function freshConsumptionPreview(read: Read, selected: readonly ProductChoice[], drafts: Record<string, ConsumptionDraft>, content: object, householdRefs: readonly RecordRef[]) {
+  const chosen = selected.filter(p => drafts[p.id]?.enabled);
+  const dependencies: RecordRef[] = [...householdRefs];
+  const consumptions = await mapLimit(chosen, 6, async product => {
+    const draft = drafts[product.id], inventory = await read<InventoryDetailDto>(`/api/lp2/inventory?id=${encodeURIComponent(product.id)}`, `「${product.name}」の在庫`);
+    dependencies.push(...inventory.refs);
+    let position: StockPosition = { kind: draft.position === "before_first" ? "before_first" : "unresolved" };
+    if (draft.position === "after_latest") {
+      if (!inventory.projection.base?.observation_id) throw new Error(`「${product.name}」に有効な残量確認がありません。確認との前後関係を選び直してください。`);
+      position = { kind: "after_observation", observation_id: inventory.projection.base.observation_id };
+    }
+    return { product_id: product.id, quantity: consumptionQuantity(draft.quantity), position };
+  });
+  const response = await fetch("/api/lp2/household-consumptions", { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...content, consumptions }) });
+  const body = await response.json().catch(() => { throw new Error("実消費の影響を確認できませんでした。入力は残しています。"); });
+  if (!response.ok) throw new Error(response.status === 401 ? "ログインし直してから確認してください。入力は残しています。" : typeof body.message === "string" ? body.message : "実消費の影響を確認できませんでした。入力は残しています。");
+  const preview = body as HouseholdConsumptionPreview;
+  if (dependencies.some(ref => !preview.refs.some(next => next.id === ref.id && next.type === ref.type && next.revision === ref.revision))) throw new Error("家事・在庫は確認中に変更されました。入力は残しています。内容を確認し直してください。");
+  return { consumptions, preview };
 }

@@ -11,10 +11,10 @@ import { confirmDiscard, useUnsaved } from "../Shell";
 import { statusOf, type useFlow } from "../wardrobe/flow";
 import { FocusedStatus } from "../wardrobe/parts";
 import { focusInvalid } from "./ChoreCreate";
-import { freshActivity, freshOccurrence, freshProducts } from "./fresh";
+import { freshActivity, freshConsumptionPreview, freshOccurrence, freshProducts } from "./fresh";
 import {
   activityPayload, activityText, checkRecord, choreUrl, hasErrors, maximumLinks, performanceTask, productChoiceOf, productProblem, productsText, recordChorePayload, resultOf, sameRefSet,
-  targetLabels, targetsOf, unionRefs,
+  targetLabels, targetsOf, unionRefs, emptyConsumptionDraft, consumptionQuantity, type ConsumptionDraft,
   type ActivityAction, type HistoricalTask, type HouseholdChoreDetail, type HouseholdRecordResult, type RecordDraft, type RecordErrors, type RecordTarget, type TargetKind,
 } from "./model";
 import { ActivityPicker, consumableNote, OptionRow, ProductPicker } from "./parts";
@@ -49,7 +49,7 @@ function sameBase(before: HouseholdChoreDetail, after: HouseholdChoreDetail, tar
   }
   return true;
 }
-interface Prepared { payload: (key: string) => object; rows: { label: string; value: string }[]; consequences: string[]; completedOn: string; title: string }
+interface Prepared { command: "household.record" | "household.record_with_consumption"; payload: (key: string) => object; rows: { label: string; value: string }[]; consequences: string[]; completedOn: string; title: string }
 
 /**
  * Recording one real performance. Four honest targets: ad hoc (no current rule), extra (a current
@@ -64,6 +64,7 @@ export function RecordPanel({ flow, current, asOf, tz, pick, reload, onRecorded 
   const targets = targetsOf(base);
   const [initial] = useState(() => initialDraft(base, asOf, tz, pick?.task ?? null));
   const [draft, setDraft] = useState<RecordDraft>(initial);
+  const [consumptionDrafts, setConsumptionDrafts] = useState<Record<string, ConsumptionDraft>>({});
   const [errors, setErrors] = useState<RecordErrors>({});
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const [defaultsNote, setDefaultsNote] = useState("");
@@ -78,7 +79,7 @@ export function RecordPanel({ flow, current, asOf, tz, pick, reload, onRecorded 
     setDraft(value => ({ ...value, target: "historical", historical: pick.task }));
     setPrepared(null);
   }
-  const dirty = !same(draft, initial);
+  const dirty = !same(draft, initial) || Object.values(consumptionDrafts).some(c => c.enabled);
   useUnsaved(dirty);
   useEffect(() => { if (flow.step === "record-confirm" && prepared) confirmHeading.current?.focus(); }, [flow.step, prepared]);
   useEffect(() => {
@@ -118,6 +119,8 @@ export function RecordPanel({ flow, current, asOf, tz, pick, reload, onRecorded 
     event.preventDefault();
     if (busy || moved) return;
     const found = checkRecord(draft, targets, retained);
+    try { for (const p of draft.products) if (consumptionDrafts[p.id]?.enabled) consumptionQuantity(consumptionDrafts[p.id].quantity); }
+    catch (error) { found.products = error instanceof Error ? error.message : "使った量を確認してください。"; }
     setErrors(found);
     if (hasErrors(found)) {
       if (found.target) requestAnimationFrame(() => form.current?.querySelector<HTMLInputElement>("input[name='record-target']:not(:disabled)")?.focus());
@@ -179,7 +182,8 @@ export function RecordPanel({ flow, current, asOf, tz, pick, reload, onRecorded 
     if (typed.activity === "none") consequences.push("新しい活動は追加しません。タスクにすでにある活動の関連や、その時間の集計は変えません。");
     if (typed.activity === "create") consequences.push("汎用の活動を1件作り、このタスクに結び付けます。時間はこの活動として一度だけ数えます。");
     if (typed.activity === "existing") consequences.push("選んだ活動の題名・時間・ほかの領域は変えません。家事の領域がなければ加えます。タスクにすでにある活動の関連はそのまま残します。");
-    consequences.push("消耗品は関連付けるだけです。使った量・残量・在庫・購入・支払いは記録しません。");
+    const consuming = typed.products.filter(p => consumptionDrafts[p.id]?.enabled);
+    consequences.push(consuming.length ? "実際に使ったと選んだ品目だけを在庫から一度差し引きます。量不明は不明の使用として残します。購入・支払いは作りません。タスクを未完了・取消にしても実消費は残ります。" : "消耗品は関連付けるだけです。使った量・残量・在庫・購入・支払いは記録しません。");
     const expected = unionRefs(decision, existing ? [existing.ref] : [], productRefs);
     const activity = activityPayload(typed, existing?.ref ?? null), completedOn = typed.completedOn, choreId = latest.chore.id;
     const rows = [
@@ -190,14 +194,23 @@ export function RecordPanel({ flow, current, asOf, tz, pick, reload, onRecorded 
       { label: "時間", value: activityText(typed) },
       { label: consumableNote, value: productsText(typed.products) },
     ];
+    let consumption: Awaited<ReturnType<typeof freshConsumptionPreview>> | null = null;
+    if (consuming.length) {
+      const checked = await flow.reads.run(read => freshConsumptionPreview(read, typed.products, consumptionDrafts, { chore_id: choreId, completed_on: completedOn, target, activity, products: productRefs }, expected));
+      if (!checked) return;
+      if (!checked.ok) { flow.setProblem(checked.message); return; }
+      consumption = checked.value;
+      rows.push({ label: "実際に使った量", value: consuming.map(p => { const c = consumptionDrafts[p.id]; return `${p.name}: ${c.quantity.trim() || "量不明"}${c.quantity.trim() ? p.unit : ""}・${c.position === "after_latest" ? "最新の残量確認より後" : c.position === "before_first" ? "最初の残量確認より前" : "確認との前後不明"}`; }).join("、") });
+    }
+    const actual = consumption;
     flow.command.reset();
-    setPrepared({ payload: key => recordChorePayload(key, choreId, completedOn, target, activity, productRefs, expected), rows, consequences, completedOn, title });
+    setPrepared({ command: actual ? "household.record_with_consumption" : "household.record", payload: key => actual ? { ...recordChorePayload(key, choreId, completedOn, target, activity, productRefs, actual.preview.refs), consumptions: actual.consumptions } : recordChorePayload(key, choreId, completedOn, target, activity, productRefs, expected), rows, consequences, completedOn, title });
     flow.setStep("record-confirm");
   };
   const send = () => {
     if (!prepared) return;
     const { completedOn, title } = prepared;
-    void flow.command.send("household.record", prepared.payload, result => {
+    void flow.command.send(prepared.command, prepared.payload, result => {
       const saved = result as unknown as Partial<HouseholdRecordResult>, ids = resultOf(result);
       onRecorded({ taskId: ids.taskId, activities: saved.task?.activities.map(activity => ({ id: activity.id, status: activity.status })) ?? null, choreRevision: saved.refs?.find(ref => ref.type === "household_chore")?.revision ?? null, title: saved.task?.task.title ?? title, completedOn });
       flow.finish("");
@@ -268,8 +281,24 @@ export function RecordPanel({ flow, current, asOf, tz, pick, reload, onRecorded 
           {draft.activity === "existing" && (
             <ActivityPicker id="record-existing" selected={draft.existing} onChange={existing => set({ existing })} locked={busy} tz={tz} around={draft.completedOn} error={errors.existing} />
           )}
-          <ProductPicker id="record-products" selected={draft.products} onChange={products => set({ products })} locked={busy} retained={retained} error={errors.products}
-            legend={`${consumableNote}（任意）`} hint="この実施で使った物を関連付けます。使った量・残量・購入・支払いは記録しません。" />
+          <ProductPicker id="record-products" selected={draft.products} onChange={products => { set({ products }); setConsumptionDrafts(values => Object.fromEntries(Object.entries(values).filter(([id]) => products.some(p => p.id === id)))); }} locked={busy} retained={retained} error={errors.products}
+            legend={`${consumableNote}（任意）`} hint="品目を選ぶだけでは在庫は変わりません。実際に使った場合は下で実消費を選んでください。" />
+          {draft.products.map(product => {
+            const consumption = consumptionDrafts[product.id] ?? emptyConsumptionDraft();
+            const update = (patch: Partial<ConsumptionDraft>) => setConsumptionDrafts(values => ({ ...values, [product.id]: { ...(values[product.id] ?? emptyConsumptionDraft()), ...patch } }));
+            return <fieldset key={product.id} className="lp2-fieldset lp2-stack lp2-stack-tight" disabled={busy}>
+              <legend>{product.name}の実消費（任意）</legend>
+              <label><input type="checkbox" checked={consumption.enabled} onChange={event => update({ enabled: event.target.checked })} />実際に使ったことを在庫へ記録する</label>
+              {consumption.enabled && <>
+                <label htmlFor={`consume-quantity-${product.id}`}>使った量（{product.unit}、量不明なら空欄）</label>
+                <input id={`consume-quantity-${product.id}`} type="text" inputMode="decimal" value={consumption.quantity} onChange={event => update({ quantity: event.target.value })} />
+                <label htmlFor={`consume-position-${product.id}`}>残量確認との前後関係</label>
+                <select id={`consume-position-${product.id}`} value={consumption.position} onChange={event => update({ position: event.target.value as ConsumptionDraft["position"] })}>
+                  <option value="unresolved">確認との前後が不明</option><option value="after_latest">最新の残量確認より後に使った</option><option value="before_first">最初の残量確認より前に使った</option>
+                </select>
+              </>}
+            </fieldset>;
+          })}
           {defaults.length > 0 && (
             <div className="lp2-stack lp2-stack-tight">
               <div><button type="button" className="lp2-button lp2-quiet" onClick={addDefaults} disabled={busy}>この家事の既定の消耗品を加える（{defaults.length}件）</button></div>
