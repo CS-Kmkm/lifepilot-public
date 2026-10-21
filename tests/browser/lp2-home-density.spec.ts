@@ -61,7 +61,8 @@ test("Home does not claim there are no plans when its first 100 mixed records om
     await expect(more).toBeEnabled();
     await more.click();
   }
-  const plan = page.getByRole("link", { name: title, exact: true });
+  // The deadline overview also links this Schedule; this story verifies the continued timeline page.
+  const plan = page.getByTestId(`plans-date-${to}`).getByRole("link", { name: title, exact: true });
   await expect(plan).toBeVisible();
   await expect(plan).toHaveAttribute("href", new RegExp(`/records/schedule/${created.schedule_id}\\?`));
 });
