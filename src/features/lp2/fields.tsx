@@ -135,7 +135,7 @@ export function DiffTable({ rows, caption }: { rows: DiffRow[]; caption: string 
   );
 }
 
-const conflictCodes = new Set(["household_conflict", "wardrobe_conflict", "outfit_selection_conflict", "health_conflict", "exercise_conflict", "planning_conflict", "revision_conflict", "activity_conflict", "schedule_conflict"]);
+const conflictCodes = new Set(["food_conflict", "finance_conflict", "household_consumption_conflict", "household_conflict", "wardrobe_conflict", "outfit_selection_conflict", "health_conflict", "exercise_conflict", "planning_conflict", "revision_conflict", "activity_conflict", "schedule_conflict"]);
 /** The state of the last Command and the next action it allows. */
 export function CommandStatus({ phase, onRetry, onResolve, onReload, success }: { phase: Phase; onRetry(): void; onResolve(): void; onReload?: () => void; success?: ReactNode }) {
   switch (phase.kind) {

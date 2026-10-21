@@ -235,7 +235,7 @@ describe("URL view state and return targets", () => {
       expect(safeReturn(raw, now), String(raw)).toBeNull();
     }
   });
-  it("carries the starting list with its filters through related records without growing a chain", () => {
+  it("carries the starting list with its filters and bounds detail/source return detours", () => {
     // Home and the root Time view are lists a detail may return to; Time links to no record itself.
     const home = safeReturn("/home?from=2026-10-14&to=2026-10-14&tz=UTC&domains=exercise", now)!;
     const time = safeReturn("/manage/time?from=2026-10-01&to=2026-10-07&tz=America%2FNew_York&domains=work,sleep", now)!;
@@ -250,8 +250,13 @@ describe("URL view state and return targets", () => {
         expect(back, type).toBe(list);
       }
     }
-    // A return that itself carried a return is rebuilt without it: the target never nests.
-    expect(safeReturn(`/records/schedule/${id}?from=2026-10-14&return=${encodeURIComponent(home)}`, now)).toBe(`/records/schedule/${id}?from=2026-10-14&to=2026-10-14&tz=Asia%2FTokyo`);
+    // A raw-source detour can return to this detail and then its original list, preserving the filters.
+    expect(safeReturn(`/records/schedule/${id}?from=2026-10-14&return=${encodeURIComponent(home)}`, now)).toBe(`/records/schedule/${id}?from=2026-10-14&to=2026-10-14&tz=Asia%2FTokyo&return=${encodeURIComponent(home)}`);
+    let nested = home;
+    for (let i = 0; i < 8; i++) nested = `/records/schedule/${id}?return=${encodeURIComponent(nested)}`;
+    let result = safeReturn(nested, now), hops = 0;
+    while (result) { result = new URL(result, "http://lp2.invalid").searchParams.get("return"); if (result) hops++; }
+    expect(hops).toBeLessThanOrEqual(3);
   });
   it("gives URLs of the same form one identity whatever their query text, and keeps real differences apart", () => {
     const identity = (href: string) => viewIdentity(new URL(href, "http://lp2.invalid"), now);
@@ -383,8 +388,8 @@ describe("display helpers", () => {
     // Anything not a plain decimal is shown as given, never parsed into a number.
     expect(formatQuantity("1e3")).toBe("1e3");
     const labels = ["/home", "/records", "/records/new", "/records/purchase/new", `/records/purchase/${id}`, `/records/activity/${id}`, `/records/schedule/${id}`,
-      "/manage/calendar", "/manage/time", "/manage/money", "/manage/inventory", "/domains/food", "/domains/household"].map(destinationLabel);
-    expect(labels).toEqual(["ホーム", "記録", "記録の入力", "購入の記録", "購入の詳細", "活動の詳細", "予定の詳細", "予定", "時間", "お金", "在庫", "食材", "日用品"]);
+      "/manage/calendar", "/manage/time", "/manage/money", "/manage/inventory", "/domains/food", "/domains/household", "/capture", "/settings", "/manage/products"].map(destinationLabel);
+    expect(labels).toEqual(["ホーム", "記録", "記録の入力", "購入の記録", "購入の詳細", "活動の詳細", "予定の詳細", "予定", "時間", "お金", "在庫", "食事", "日用品", "取り込み", "表示と許可", "品目の整理"]);
     expect(destinationLabel("/somewhere")).toBe("次の画面");
   });
 });

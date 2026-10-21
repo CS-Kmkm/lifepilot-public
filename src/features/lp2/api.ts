@@ -79,11 +79,12 @@ export function classify<T>(status: number, body: unknown): Outcome<T> {
  */
 const commandRefusals: Readonly<Record<number, readonly string[]>> = {
   404: ["not_found"],
-  409: ["household_conflict", "household_scheduled", "household_unscheduled", "candidate_not_due", "routine_running", "active_outfit_item", "unavailable_item", "outfit_selection_conflict", "invalid_acquisition_proof", "acquisition_proof_conflict", "wardrobe_conflict", "work_learning_conflict", "health_conflict", "exercise_conflict", "invalid_routine", "planning_conflict", "prerequisite_unmet", "routine_pending", "routine_paused", "dependency_cycle", "operation_conflict", "revision_conflict", "revision_exhausted", "activity_conflict", "schedule_conflict",
+  409: ["household_consumption_conflict", "purchase_correction_required", "food_conflict", "finance_conflict", "household_conflict", "household_scheduled", "household_unscheduled", "candidate_not_due", "routine_running", "active_outfit_item", "unavailable_item", "outfit_selection_conflict", "invalid_acquisition_proof", "acquisition_proof_conflict", "wardrobe_conflict", "work_learning_conflict", "health_conflict", "exercise_conflict", "invalid_routine", "planning_conflict", "prerequisite_unmet", "routine_pending", "routine_paused", "dependency_cycle", "operation_conflict", "revision_conflict", "product_lifecycle_conflict", "revision_exhausted", "activity_conflict", "schedule_conflict",
     "purchase_conflict", "stock_conflict", "product_conflict", "refund_exceeds_original", "refund_allocation_exceeded",
-    "inventory_conflict", "inventory_context_required", "inventory_reconciliation_required", "impact_changed"],
-  422: ["invalid_sleep_date", "invalid_measurement_date", "invalid_exercise_domain", "unit_conflict", "invalid_dependencies", "invalid_routine", "invalid_resume_date", "invalid_input", "invalid_time", "invalid_time_range", "invalid_date", "invalid_timezone", "unsupported_timezone", "inconsistent_offset", "invalid_activity_kind",
-    "invalid_amount", "unsupported_refund", "invalid_refund_allocation", "invalid_stock_effect"],
+    "inventory_conflict", "inventory_context_required", "inventory_reconciliation_required", "impact_changed",
+    "settings_conflict", "source_stopped", "source_rule_unconfirmed", "source_conflict", "source_preview_changed", "source_similar", "source_match_required", "source_version_selection_required"],
+  422: ["invalid_transfer", "invalid_posting", "invalid_allocation", "invalid_refund", "invalid_match", "purchase_refund_required", "food_conflict", "household_consumption_conflict","invalid_sleep_date", "invalid_measurement_date", "invalid_exercise_domain", "unit_conflict", "invalid_dependencies", "invalid_routine", "invalid_resume_date", "invalid_input", "invalid_time", "invalid_time_range", "invalid_date", "invalid_timezone", "unsupported_timezone", "inconsistent_offset", "invalid_activity_kind",
+    "invalid_amount", "unsupported_refund", "invalid_refund_allocation", "invalid_stock_effect", "source_candidate_required"],
 };
 export const isDomainRefusal = (outcome: Outcome<unknown>) =>
   outcome.kind === "not_found" || (outcome.kind === "rejected" && (commandRefusals[outcome.status]?.includes(outcome.code) ?? false));
