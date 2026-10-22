@@ -51,7 +51,7 @@
 | 完了条件 | 判定 | 根拠 | 残り |
 | --- | --- | --- | --- |
 | 子Issue #82〜#89と#108の必要成果を統合し、ACC-01/02/03/05/09a/10/11を実際の画面から通す | 一部 | 統合ブランチに各成果がある。画面からの証拠: ACC-01は `lp2-ingestion.spec.ts`、ACC-02は `lp2-food.spec.ts`、ACC-03は `lp2-time.spec.ts:178`（全体30・領域各30・時刻不明20、訂正・取消の追随。`final-10`）、ACC-05は `lp2-purchase-reconciliation.spec.ts`、ACC-10は `lp2-finance.spec.ts` と `lp2-product-lifecycle.spec.ts` の応答消失・`lp2-household-relations.spec.ts` の権限切れ、ACC-11は下記 | ACC-09a（汎用の学習Activity 45分→振り返り→次の計画の差分確認）を画面から通す試験は未照合 |
-| #89の手入力・確認・遷移の目標を測り、未実装の専門機能を#90の残件として示す | 一部 | `lp2-operation-burden.spec.ts` で6操作を計測（証拠記録の表） | #94の運動の操作（入力1・選択1・確認1）が「短縮1項目」に収まるかの判断（#94）。睡眠・衣服・家事の操作は計測していない（#90） |
+| #89の手入力・確認・遷移の目標を測り、未実装の専門機能を#90の残件として示す | 一部 | `lp2-operation-burden.spec.ts` で6操作を計測（証拠記録の表）。2026-10-22更新（PR #125）：ユーザーの判断（B）により、見積の分数がある予定では実績の記録を「かかった時間だけ変える」と予定の分数で開くようにし、計測は入力1・選択0・確認1・遷移0（`lp2-operation-burden.spec.ts`）。時刻付き・見積なしの予定は従来どおり「予定どおり」で開く（`lp2-exercise.spec.ts` の「recording opens on the estimate's minutes…」） | 睡眠・衣服・家事の操作は計測していない（#90） |
 | ACC-11：限定規則の有効化後、別の新規購入は確認0。履歴と取消を提供し、本人訂正との衝突は確認待ち | ローカル合格 | `ingestion-residual.test.ts`（ACC11）、`ingestion.test.ts`（限定規則、上限衝突は確認待ち、取消、版の変化で本人編集を上書きしない）、`lp2-operation-burden.spec.ts`（自動反映は入力0・確認0） | なし。対象は在庫入庫なしの購入候補だけ |
 
 ### #82 R0 現行監査と再設計要件の対応付け
@@ -81,7 +81,7 @@
 
 | 完了条件 | 判定 | 根拠 | 残り |
 | --- | --- | --- | --- |
-| PC/360px/キーボード、正常・再送・競合・許可取消・欠測で2フローが成立。目標を超える操作は修正か仕様判断を記録 | 一部 | 1440/390/360pxとキーボードのブラウザ試験（`lp2-purchase-reconciliation.spec.ts`、`lp2-settings.spec.ts`、`lp2-navigation-provenance.spec.ts`、`lp2-time.spec.ts:178` など）。許可取消は `ingestion.test.ts`。計測は `lp2-operation-burden.spec.ts` | #94の運動の操作（選択1を含む）について、目標内か、超える場合の仕様判断の記録がない |
+| PC/360px/キーボード、正常・再送・競合・許可取消・欠測で2フローが成立。目標を超える操作は修正か仕様判断を記録 | ローカル合格 | 1440/390/360pxとキーボードのブラウザ試験（`lp2-purchase-reconciliation.spec.ts`、`lp2-settings.spec.ts`、`lp2-navigation-provenance.spec.ts`、`lp2-time.spec.ts:178` など）。許可取消は `ingestion.test.ts`。計測は `lp2-operation-burden.spec.ts`。2026-10-22更新（PR #125）：ユーザーの判断（B）により、見積の分数がある予定では実績の記録を「かかった時間だけ変える」と予定の分数で開くようにし、計測は入力1・選択0・確認1・遷移0（`lp2-operation-burden.spec.ts`）。時刻付き・見積なしの予定は従来どおり「予定どおり」で開く（`lp2-exercise.spec.ts` の「recording opens on the estimate's minutes…」）。運動の操作は目標（分数1項目の変更、確定1回以下）内 | なし |
 | 新形式のexport/restoreで、全参照・金額配分・時間集計・取得状態を確認。未実装の専門機能と未評価の実機を明示 | ローカル合格 | `independent-restore.test.ts`（実PostgreSQLの別DBへ7領域と追加族を復元し、全テーブルと専門Queryが一致。接続・自動規則・外部AI許可は停止状態）。実機を評価していないことは証拠記録の「Not covered」に明記 | なし |
 | ACC-11 | ローカル合格 | #81と同じ | なし |
 
@@ -163,7 +163,7 @@
 
 | 完了条件 | 判定 | 根拠 | 残り |
 | --- | --- | --- | --- |
-| ACC-04とUX-04の短縮1項目・確認1回。予定30と実績20を独立して保持 | 一部 | 予定30と実績20: `exercise.test.ts:26`（実PostgreSQLを含む）、`lp2-exercise.spec.ts`（`final-1`）。計測は入力1・選択1・確認1・遷移0（`lp2-operation-burden.spec.ts`） | 入力1と選択1の組み合わせが「短縮1項目」に当たるかは、仕様の意味が明確でないため測定の判断が残る |
+| ACC-04とUX-04の短縮1項目・確認1回。予定30と実績20を独立して保持 | ローカル合格 | 予定30と実績20: `exercise.test.ts:26`（実PostgreSQLを含む）、`lp2-exercise.spec.ts`（`final-1`）。当初の計測は入力1・選択1・確認1・遷移0。2026-10-22更新（PR #125）：ユーザーの判断（B）により、見積の分数がある予定では実績の記録を「かかった時間だけ変える」と予定の分数で開くようにし、計測は入力1・選択0・確認1・遷移0（`lp2-operation-burden.spec.ts`）。時刻付き・見積なしの予定は従来どおり「予定どおり」で開く（`lp2-exercise.spec.ts` の「recording opens on the estimate's minutes…」） | なし |
 | 種目の欠測、メニュー変更後の過去実績、複数観測との照合・訂正 | 一部 | 予定のスナップショットから実績を記録し、計画を失わない: `exercise.test.ts:26`、`:51`、`:175`。確認済みの汎用Activityだけから完了を導く: `exercise.test.ts:112` | 種目の欠測と、複数の観測との照合・訂正を運動について確かめる試験は未照合 |
 
 ### #95 Household
