@@ -888,3 +888,56 @@ test("keyboard and narrow screens: focus moves into and back out of a correction
   await expect(page.getByLabel("仕事の内容")).toBeFocused();
   expect(sent).toHaveLength(0);
 });
+
+test("one Activity shared by Work and Learning is corrected from either screen: both show the corrected time and one revision step, counted once", async ({ page }) => {
+  const day = dayAt(45);
+  await useSession(page);
+  const recorded = await newWork(page, { content: `共有の仕事 ${tag}`, activity: { title: `共有の活動 ${tag}`, time: minutes(day, 45), domains: [] } });
+  const attached = await command<{ learning_id: string; activity_id: string }>(page, "learning.attach", { material: null, context: null, task: null, goal: null, content: `共有の学習 ${tag}`, understanding_note: null, progress_value: null,
+    activity: (await activity(page, recorded.activity_id)).refs.find(ref => ref.id === recorded.activity_id) });
+  expect(attached.activity_id).toBe(recorded.activity_id);
+  const workPath = `/records/work/${recorded.work_id}`, learningPath = `/records/learning/${attached.learning_id}`;
+  /** The time text a session screen shows for its Activity (drafts.ts describeTime for a duration). */
+  const expectShown = async (path: string, text: string) => { await page.goto(`${path}?${tz}`); await expect(page.getByTestId("session-activity-time")).toHaveText(text); };
+  const shownFor = (label: string) => `${jp(day)} 時間だけ ${label}（時刻なし）`;
+  /** Corrects only the shared Activity's minutes from the session screen at path. */
+  const correctMinutes = async (path: string, family: string, value: number) => {
+    await page.goto(`${path}?${tz}`);
+    await page.getByRole("button", { name: "訂正する" }).click();
+    const card = region(page, `この${family}の記録を訂正`);
+    await card.getByLabel("活動のタイトル・時間・領域も訂正する").check();
+    await card.getByLabel("かかった時間（分）").fill(String(value));
+    await card.getByRole("button", { name: "変更内容を確認" }).click();
+    await card.getByRole("button", { name: "この内容で訂正" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "訂正しました。表示は保存された内容です。" })).toBeVisible();
+  };
+  // The day may hold other runs' records: compare this day's whole summary before and after each correction.
+  const daySummary = () => api<{ records: Ref[]; totals: { recorded_count: number; duration_only_minutes: number } }>(page, `/api/lp2/time-summary?from=${day}&to=${day}&${tz}`);
+  const ids = (body: { records: Ref[] }) => body.records.map(ref => ref.id).sort();
+  const before = await daySummary(), start = (await activity(page, recorded.activity_id)).activity.revision;
+  await expectShown(workPath, shownFor("45分"));
+  await expectShown(learningPath, shownFor("45分"));
+
+  await correctMinutes(workPath, "仕事", 60);
+  let shared = await activity(page, recorded.activity_id);
+  expect(shared.activity.time).toEqual(minutes(day, 60));
+  expect(shared.activity.revision).toBe(start + 1);
+  expect((await learning(page, attached.learning_id)).activity.activity).toMatchObject({ id: recorded.activity_id, time: minutes(day, 60), revision: start + 1 });
+  await expectShown(workPath, shownFor("1時間"));
+  await expectShown(learningPath, shownFor("1時間"));
+  let after = await daySummary();
+  expect(ids(after)).toEqual(ids(before));
+  expect(after.totals).toMatchObject({ recorded_count: before.totals.recorded_count, duration_only_minutes: before.totals.duration_only_minutes + 15 });
+
+  await correctMinutes(learningPath, "学習", 30);
+  shared = await activity(page, recorded.activity_id);
+  expect(shared.activity.time).toEqual(minutes(day, 30));
+  expect(shared.activity.revision).toBe(start + 2);
+  expect((await work(page, recorded.work_id)).activity.activity).toMatchObject({ id: recorded.activity_id, time: minutes(day, 30), revision: start + 2 });
+  await expectShown(learningPath, shownFor("30分"));
+  await expectShown(workPath, shownFor("30分"));
+  after = await daySummary();
+  expect(ids(after)).toEqual(ids(before));
+  expect(after.totals).toMatchObject({ recorded_count: before.totals.recorded_count, duration_only_minutes: before.totals.duration_only_minutes - 15 });
+  expect([...shared.activity.domains].sort()).toEqual(["learning", "work"]);
+});
