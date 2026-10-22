@@ -83,5 +83,27 @@ describe("local acquisition and atomic reconciliation",()=>{
     const tampered=structuredClone(bundle);tampered.tables.ingestion_effects[0].applied_revision=999;
     await expect(restoreLp2(store,key(),tampered,owner)).rejects.toMatchObject({code:"invalid_recovery_facts"});
   },120000);
+  it("never re-runs a processed source item after restore, even with the connection and rule re-enabled",async()=>{
+    const owner=key(),target=key(),c=await connection(owner,true),products=new Lp2ProductService(store);
+    const product=(await products.createProduct(owner,{operation_key:key(),name:"米",unit:"袋",product_kind:"material",domains:["food"]})).product_id;
+    const sources=[{external:key(),raw:key(),day:"2026-10-20"},{external:key(),raw:key(),day:"2026-10-21"}];
+    const manual=await receive(owner,c,purchase(sources[0].day,product),sources[0].external,"1",sources[0].raw);await apply(owner,manual.id);
+    const rule=await ingestion.saveRule(owner,{operation_key:key(),expected_revisions:[],connection_id:c,product_ids:[product],max_amount:500,max_quantity:1,valid_from:"2026-10-01",valid_to:"2026-10-31",enabled:true});
+    const automatic=await receive(owner,c,purchase(sources[1].day,product),sources[1].external,"1",sources[1].raw);expect(automatic.state).toBe("applied");
+    const history=(b:Awaited<ReturnType<typeof exportLp2>>)=>({effects:b.tables.ingestion_effects.map(({owner_id:_,...e})=>e).sort((x,y)=>`${x.source_item_id}${x.record_id}`.localeCompare(`${y.source_item_id}${y.record_id}`)),
+      applications:b.tables.ingestion_rule_applications.map(({owner_id:_,...a})=>a),items:b.tables.source_items.map(s=>[s.id,s.state]).sort(),purchases:b.tables.purchases.length,transactions:b.tables.transactions.length});
+    const bundle=await exportLp2(store,owner),before=history(bundle);
+    expect(before).toMatchObject({items:[manual.id,automatic.id].sort().map(id=>[id,"applied"]),purchases:2,transactions:2});expect(before.applications).toHaveLength(1);
+    await restoreLp2(store,target,bundle,owner);
+    const restored=await exportLp2(store,target);expect(history(restored)).toEqual(before);
+    for(const id of [manual.id,automatic.id]) await expect(apply(target,id)).rejects.toMatchObject({code:"source_conflict"});
+    // Re-enable everything that restore stopped; the processed items must still replay as stored, never apply again.
+    const revision=(id:string)=>restored.tables.records.find(r=>r.id===id)!.revision;
+    await ingestion.saveConnection(target,{operation_key:key(),expected_revisions:[{type:"source_connection",id:c,revision:revision(c)}],id:c,name:"合成レシート",method:"synthetic",authorized:true,auto_apply:true,external_send:false});
+    await ingestion.saveRule(target,{operation_key:key(),expected_revisions:[{type:"source_rule",id:rule.id,revision:revision(rule.id)}],id:rule.id,connection_id:c,product_ids:[product],max_amount:500,max_quantity:1,valid_from:"2026-10-01",valid_to:"2026-10-31",enabled:true});
+    for(const [i,id] of [manual.id,automatic.id].entries()) expect(await receive(target,c,purchase(sources[i].day,product),sources[i].external,"1",sources[i].raw)).toMatchObject({id,duplicate:true,state:"applied"});
+    for(const id of [manual.id,automatic.id]) await expect(apply(target,id)).rejects.toMatchObject({code:"source_conflict"});
+    expect(history(await exportLp2(store,target))).toEqual(before);
+  },120000);
 });
 
