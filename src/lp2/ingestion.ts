@@ -22,6 +22,13 @@ const effectSql = "SELECT r.id,r.record_type AS type,r.revision,r.status,e.appli
 /** Canonical preview reads compose with this transaction; public writes are never nested. */
 function snapshot(tx: SqlConnection): Lp2Store { return { initialize: async () => {}, close: async () => {}, transact: async () => fail("read_only", "読み取り専用です。"), read: async (_owner, work) => work(tx), query: async (_owner, sql, values) => tx.query(sql, values) }; }
 /** Local adapters only. Every canonical writer runs inside the source owner's command transaction. */
+/** A timestamptz as PostgreSQL prints it (e.g. "2026-10-22 10:01:02.123456+09"), with every field in range. */
+function storedInstant(value:string) {
+  const m=/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?([+-])(\d{2})(?::(\d{2}))?(?::(\d{2}))?$/.exec(value);
+  if(!m) return false;
+  const [year,month,day,hour,minute,second]=m.slice(1,7).map(Number),[offsetHour,offsetMinute,offsetSecond]=[m[8],m[9]??"0",m[10]??"0"].map(Number);
+  return month>=1&&month<=12&&day>=1&&day<=new Date(Date.UTC(year,month,0)).getUTCDate()&&hour<24&&minute<60&&second<60&&offsetHour<=15&&offsetMinute<60&&offsetSecond<60;
+}
 export class Lp2IngestionService {
   constructor(private readonly store: Lp2Store) {}
   private async connection(tx: SqlConnection, owner: string, id: string): Promise<Connection> {
@@ -277,9 +284,9 @@ export class Lp2IngestionService {
   reject(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,"ingestion.reject",p,async tx=>{const item=await this.load(tx,owner,p.source_item_id);assertRevisions([item.ref],p.expected_revisions);if(item.state==='reconciled') fail('source_conflict','先に既存の記録との照合を解除してください。');if(item.state==='applied'||item.effects.length) fail("source_conflict","反映済みの事実は各記録の詳細から取り消してください。原文の削除とは別操作です。");await this.touch(tx,owner,item,'rejected','候補の反映を中止');return {id:item.id,refs:[ref(item.id,item.ref.revision+1)]};});}
   retry(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,"ingestion.retry",p,async tx=>{const item=await this.load(tx,owner,p.source_item_id);assertRevisions([item.ref],p.expected_revisions);if(item.state==='applied'||item.state==='reconciled'||item.effects.length) fail("source_conflict","反映済みの結果を開いてください。");if(!(await this.connection(tx,owner,item.connection_id)).authorized) fail("source_stopped","取得元を再認可してください。");if(p.candidate) await this.interpret(tx,owner,item,p.candidate);await this.touch(tx,owner,item,'needs_review','再処理の内容を確認してください');return {id:item.id,refs:[ref(item.id,item.ref.revision+1)]};});}
   get(owner:string,id:string) {parse(uuid,id);return this.store.read(owner,tx=>this.load(tx,owner,id));}
-  /** Every kind is paged in SQL by id with a query-bound cursor; totals are exact counts, never a materialized owner list. */
+  /** Received items page newest first, the other kinds by id; each cursor is query-bound and totals are exact counts, never a materialized owner list. */
   list(owner:string,raw:unknown) {const p=parse(ingestionListInput,raw);return this.store.read(owner,async tx=>{
-    const scope=hash({owner,kind:p.kind,connection:p.connection_id??null,state:p.kind==='items'?p.state:null}),cursor=this.cursor(p.cursor,scope);
+    const scope=hash({owner,kind:p.kind,connection:p.connection_id??null,state:p.kind==='items'?p.state:null}),cursor=p.kind==='items'?null:this.cursor(p.cursor,scope);
     const page=async<T extends {id:string}>(from:string,where:string,select:string,values:unknown[])=>{
       const total=Number((await tx.query<{count:string}>(`SELECT count(*) FROM ${from} WHERE ${where}`,values)).rows[0].count);
       const rows=(await tx.query<T>(`SELECT ${select} FROM ${from} WHERE ${where} AND ($${values.length+1}::uuid IS NULL OR x.id>$${values.length+1}) ORDER BY x.id LIMIT $${values.length+2}`,[...values,cursor,p.limit+1])).rows;
@@ -290,9 +297,14 @@ export class Lp2IngestionService {
       "x.id,x.name,x.authorized,x.auto_apply,x.external_send,k.method,r.revision,(SELECT count(*)::int FROM lp2.source_items s WHERE s.owner_id=x.owner_id AND s.connection_id=x.id AND s.state='needs_review') AS pending_count,(SELECT max(i.received_at)::text FROM lp2.ingestion_items i JOIN lp2.source_items s USING(owner_id,id) WHERE s.owner_id=x.owner_id AND s.connection_id=x.id) AS last_received_at,(SELECT min(i.observed_on)::text FROM lp2.ingestion_items i JOIN lp2.source_items s USING(owner_id,id) WHERE s.owner_id=x.owner_id AND s.connection_id=x.id) AS observed_from,(SELECT max(i.observed_on)::text FROM lp2.ingestion_items i JOIN lp2.source_items s USING(owner_id,id) WHERE s.owner_id=x.owner_id AND s.connection_id=x.id) AS observed_to,(SELECT count(*)::int FROM lp2.source_items s WHERE s.owner_id=x.owner_id AND s.connection_id=x.id) AS received_count,CASE WHEN x.authorized THEN 'local_only' ELSE 'stopped' END AS coverage_state",[owner,p.connection_id??null]);
     if(p.kind==='rules') return page("lp2.source_rules x JOIN lp2.records r USING(owner_id,id)","x.owner_id=$1 AND ($2::uuid IS NULL OR x.connection_id=$2)",
       "x.*,r.revision,ARRAY(SELECT product_id FROM lp2.source_rule_products p WHERE p.owner_id=x.owner_id AND p.rule_id=x.id ORDER BY product_id) AS product_ids",[owner,p.connection_id??null]);
-    const result=await page<{id:string}>("lp2.source_items x","x.owner_id=$1 AND ($2::uuid IS NULL OR x.connection_id=$2) AND ($3='all' OR x.state=$3)","x.id",[owner,p.connection_id??null,p.state]);
-    const items=[];for(const row of result.items) items.push(await this.load(tx,owner,row.id));
-    return {...result,items};
+    // Received items read newest first (UX-02): keyset on the registry's creation time, then id, so pages never skip or repeat.
+    const after=this.itemCursor(p.cursor,scope),where="x.owner_id=$1 AND ($2::uuid IS NULL OR x.connection_id=$2) AND ($3='all' OR x.state=$3)",values=[owner,p.connection_id??null,p.state];
+    const total=Number((await tx.query<{count:string}>(`SELECT count(*) FROM lp2.source_items x WHERE ${where}`,values)).rows[0].count);
+    const rows=(await tx.query<{id:string;at:string}>(`SELECT x.id,r.created_at::text AS at FROM lp2.source_items x JOIN lp2.records r USING(owner_id,id) WHERE ${where} AND ($4::timestamptz IS NULL OR (r.created_at,x.id)<($4::timestamptz,$5::uuid)) ORDER BY r.created_at DESC,x.id DESC LIMIT $6`,[...values,after?.at??null,after?.id??null,p.limit+1])).rows;
+    const has_more=rows.length>p.limit,shown=rows.slice(0,p.limit),last=shown.at(-1);
+    const items=[];for(const row of shown) items.push(await this.load(tx,owner,row.id));
+    return {items,total_count:total,has_more,next_cursor:has_more&&last?Buffer.from(JSON.stringify({scope,at:last.at,id:last.id})).toString('base64url'):null};
   });}
+  private itemCursor(cursor:string|undefined,scope:string):{at:string;id:string}|null {if(!cursor)return null;try{const at=z.string().refine(storedInstant);return parse(z.strictObject({scope:z.literal(scope),at,id:uuid}),JSON.parse(Buffer.from(cursor,'base64url').toString()));}catch{return fail('invalid_input','一覧の続きを読み直してください。',422);}}
   private cursor(cursor:string|undefined,scope:string):string|null {if(!cursor)return null;try{return parse(z.strictObject({scope:z.literal(scope),id:uuid}),JSON.parse(Buffer.from(cursor,'base64url').toString())).id;}catch{return fail('invalid_input','一覧の続きを読み直してください。',422);}}
 }
