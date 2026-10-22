@@ -26,3 +26,18 @@ it('authenticates every read, binds owner server-side, validates source permissi
   expect((await GET(new Request(`${origin}/api/lp2/ingestion?kind=items&kind=rules`))).status).toBe(422);
 });
 
+it('dispatches reversible source reconciliation through authenticated commands while preserving history',async()=>{
+  const response=await command(request('ingestion.connection.save',{expected_revisions:[],name:'照合解除HTTP',method:'manual',authorized:true,auto_apply:false,external_send:false}));
+  expect(response.status).toBe(200);const connection=await response.json(),external=key();
+  const receive=async(revision:string)=>{const r=await command(request('ingestion.receive',{expected_revisions:[],connection_id:connection.id,external_id:external,source_revision:revision,raw_text:`HTTP-${revision}`,observed_on:null,candidate:{kind:'purchase',content:{title:'照合HTTP',purchased_on:null,lines:[{name:'米',unit:'袋',product_kind:'material',quantity:1,amount:500,domains:['food'],stock_effect:'none'}]}}}));expect(r.status).toBe(200);return r.json();};
+  const diff=async(id:string)=>{const r=await preview(new Request(`${origin}/api/lp2/ingestion`,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({source_item_id:id})}));expect(r.status).toBe(200);return r.json();};
+  const first=await receive('1'),p=await diff(first.id);
+  expect((await command(request('ingestion.apply',{source_item_id:first.id,expected_revisions:p.refs,preview_digest:p.digest,acknowledge_similar:true}))).status).toBe(200);
+  const second=await receive('2'),q=await diff(second.id);
+  expect((await command(request('ingestion.link',{source_item_id:second.id,expected_revisions:q.refs,preview_digest:q.digest}))).status).toBe(200);
+  const linked=await(await GET(new Request(`${origin}/api/lp2/ingestion?id=${second.id}`))).json();
+  expect((await command(request('ingestion.unlink',{source_item_id:second.id,expected_revisions:[linked.ref]}))).status).toBe(200);
+  const undone=await(await GET(new Request(`${origin}/api/lp2/ingestion?id=${second.id}`))).json();
+  expect(undone.state).toBe('needs_review');expect(undone.links).toEqual([]);expect(undone.link_history.length).toBeGreaterThan(0);expect(undone.link_decisions.map((d:{action:string})=>d.action)).toEqual(['link','unlink']);
+});
+
