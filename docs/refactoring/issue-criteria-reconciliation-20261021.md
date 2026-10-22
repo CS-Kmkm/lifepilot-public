@@ -203,7 +203,7 @@
 | 完了条件 | 判定 | 根拠 | 残り |
 | --- | --- | --- | --- |
 | ACC-03/04：散歩＋学習30→全体30、領域各30、時刻不明20は別。DST・timezone・開始終了の境界・時間未記録を単体/DBで検証 | ローカル合格 | 単体: `time.test.ts:80`（ACC-03）、`:49`、`:95`（DST）、`:71`（半開区間）、`:22`（timezone）。DB: `activity.test.ts:202`〜（exercise30・learning30・全体30・所要時間のみ20）、`:33`（時間不明）、`:176`（zone・offsetの拒否）。ACC-04: `exercise.test.ts:26`、`work-learning.test.ts:36` | なし |
-| 一つの活動を複数の専門画面で編集しても同じrevision・時間へ反映。未分類のまま保存できる | 一部 | 仕事と学習を一つのActivityに付け、時間を一度だけ数える: `work-learning.test.ts:49`。同じ睡眠とActivityの訂正: `health.test.ts:43`。訂正は同じActivityへ: `activity.test.ts:57`。未分類の時間: `time.test.ts:119`、`activity.test.ts:202` | 二つの専門画面から同じActivityを編集する画面の試験は未照合（backendでは上記で確認） |
+| 一つの活動を複数の専門画面で編集しても同じrevision・時間へ反映。未分類のまま保存できる | ローカル合格 | 仕事と学習を一つのActivityに付け、時間を一度だけ数える: `work-learning.test.ts:49`。同じ睡眠とActivityの訂正: `health.test.ts:43`。訂正は同じActivityへ: `activity.test.ts:57`。未分類の時間: `time.test.ts:119`、`activity.test.ts:202` 。2026-10-22追加（PR #123）：`lp2-work-learning.spec.ts` の「one Activity shared by Work and Learning is corrected from either screen」。仕事の画面で45→60分、学習の画面で60→30分に訂正する。どちらの訂正も、同じActivityの時間を変えてrevisionを1つずつ進める（仕事・学習・ActivityのAPIで確認）。両方の画面は訂正後の時間（1時間、30分）を表示する。その日の時間の集計は、記録の集合と件数が変わらず、時間だけの合計が訂正の差分（+15分、−15分）だけ変わる | なし |
 
 ## データ・取得
 
