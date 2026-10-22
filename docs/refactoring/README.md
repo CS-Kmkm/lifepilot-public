@@ -1,0 +1,30 @@
+# LifePilot LP2 仕様索引
+
+2026-10-13。ユーザーの「9領域を網羅し、取得と入力を自動化して個別/横断管理へ再利用する」方針に基づく目標仕様。既存データ/API/URL互換は不要。**以下の機能が実装済みという文書ではない。**
+
+| 読む順 | 文書 | 責務 |
+| --- | --- | --- |
+| 1 | [製品コンセプト](product-concept-v2.md) | 価値、管理構造、採用範囲、破壊的再設計 |
+| 2 | [領域・横断要件](domain-spec.md) | 9管理領域の要件と担当 |
+| 3 | [共通データ契約](data-model-v2.md) | 正本・関連・分類・時間・金銭・訂正・欠測 |
+| 4 | [取得・照合仕様](ingestion-spec.md) | 入力/自動化・照合・許可・再処理 |
+| 5 | [画面・受入れ仕様](experience-spec.md) | URL・日常操作・ACC・操作負担 |
+| 6 | [実装計画](implementation-plan.md) | 順序・PR分割・検証 |
+| 7 | [Issue構造](issue-structure.md) | 直接依存と採用/完成の意味 |
+| 8 | [現行参考との対応](feature-map.md) | 再利用/置換対象とPR #104 ADRの処遇 |
+| 補足 | [データ/AI方針](data-ai-foundation.md) | RDB・取得・検索・AIの責務 |
+
+## 仕様とIssueの優先関係
+
+製品の意味・共通不変条件は本仕様、個別の実装範囲/成果/依存は各Issue、実装済みの事実はコードと試験証拠を正とする。衝突時は相互に更新し、古いIssueの文言だけでLP2を縮小しない。
+
+共通仕様本文の正本はリポジトリ文書とし、公開仕様Issue #106へ転載する。PR #104のレビュー中はその最新head、マージ後はmainを参照し、#106はそこから更新する。両者に差があれば文書を基準に#106を修正する。後続の仕様変更も文書と転載版を一緒に更新する。
+
+従来の product-concept.md、docs/concept.md/requirements.md/data-model.md/architecture.md等は現行実装や過去の採用経緯の資料。LP2の設計/採用/順序に関する衝突はLP2を優先し、過去の実装済み主張を新仕様へ転用しない。PR #104に含まれる[R0監査](r0-feature-traceability.md)と[旧ADR](r0-architecture-decisions.md)は履歴資料であり、旧ADRの承認はLP2実装の開始条件ではない。
+
+## 状態
+
+基本7専門領域と横断管理、情報取得/照合の共通基盤は計画に採用。外部本接続・実機/実モデル・本番切替・高度最適化の保留は #2。この文書整備の対象は仕様・IssueとPR #104への反映。アプリ実装とPRのマージは別作業。
+
+
+GitHubの入口: [LP2共通仕様 #106](https://github.com/CS-Kmkm/lifepilot/issues/106)、[取得・照合 #107](https://github.com/CS-Kmkm/lifepilot/issues/107)、[記録画面 #108](https://github.com/CS-Kmkm/lifepilot/issues/108)、[取得経路調査 #109](https://github.com/CS-Kmkm/lifepilot/issues/109)。
