@@ -219,7 +219,7 @@
 | 完了条件 | 判定 | 根拠 | 残り |
 | --- | --- | --- | --- |
 | 同一owner FK・金額と配賦の整合・参照削除・一意性・rollbackを実PostgreSQLの合成データで検証 | ローカル合格 | 実PostgreSQLの見出しの試験: 食事（ログ464〜469行、配分超過を部分書込みなしで拒否）、金銭（508〜510行、請求の超過照合を原子的に拒否、壊れた残高を拒否）、家事・衣服・仕事と学習（同一owner FK、直接SQLの破損の拒否、同時訂正）。7領域と追加族の独立復元: `independent-restore.test.ts` | なし。条件が挙げる不変条件ごとに実PostgreSQLの証拠がある。追加した試験すべてが実PostgreSQLで動く必要はない |
-| export→独立DB restoreでID・関連・原本・Coverageが一致。未知の将来schemaを拒否、空のownerにだけ復元、復元した接続は停止、処理済みSourceItemを再実行しない。古いバックアップの消去済み情報の再出現を明示 | 一部 | `independent-restore.test.ts`（同じID・関連・操作、空でない復元先を拒否、接続・規則・外部AI許可は停止）、`ingestion.test.ts`（改ざんした反映を拒否、復元）、`activity.test.ts:247`（古い形式を拒否） | 未知の将来schemaの拒否と、処理済みSourceItemを再実行しないことの試験名は未照合。古いバックアップから消去済みの情報が再び現れることの明示は、文書の箇所を特定していない |
+| export→独立DB restoreでID・関連・原本・Coverageが一致。未知の将来schemaを拒否、空のownerにだけ復元、復元した接続は停止、処理済みSourceItemを再実行しない。古いバックアップの消去済み情報の再出現を明示 | 一部 | `independent-restore.test.ts`（同じID・関連・操作、空でない復元先を拒否、接続・規則・外部AI許可は停止）、`ingestion.test.ts`（改ざんした反映を拒否、復元）、`activity.test.ts:247`（古い形式を拒否）。2026-10-22照合・追加（PR #119）：未知の将来の出力形式の拒否は `database.test.ts:91` の試験（`schema_version: 999` を422で拒否）、将来の物理版の拒否は `database.test.ts:278`。処理済みSourceItemを再実行しないことは `ingestion.test.ts` の「never re-runs a processed source item after restore」を追加（手動で反映した取得と限定規則で自動反映した取得の2件。復元後も反映先・規則適用の履歴・状態・購入と取引の数が出力元と一致し、再反映は `source_conflict`。接続の自動反映と規則を再び有効にした後も、同じ取得は保存済みの取得を返し、履歴は変わらない）。古いバックアップから消去済みの情報が戻り得ることは、[共通データ契約のDATA-07](data-model-v2.md#data-07-新設計への切替)と[購入基盤](core-contract.md#新形式の復元)に明記 | DATA-07は、復元の前に含有期間とこの限界を画面に示すことを求める。LP2には出力・復元の画面がなくAPIだけで、画面表示は未実装。出力には出力時刻 `exported_at` があるが、含有期間そのものは持たない。担当するIssueが決まっていない |
 
 ### #107 Ingestion
 
