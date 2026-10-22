@@ -19,6 +19,7 @@ for (const width of [1440, 390, 360]) test(`source roundtrip, guarded Product hi
     await page.getByRole("navigation", { name: "メニュー", exact: true }).getByRole("link", { name: label, exact: true }).click();
   };
   await menu("取り込み"); await expect(page.getByRole("heading", { name: "取り込み", exact: true })).toBeVisible();
+  await menu("確認待ち"); await expect(page.getByRole("heading", { name: "確認待ち", level: 1, exact: true })).toBeVisible();
   await menu("品目の整理"); await expect(page.getByRole("heading", { name: "品目の整理", exact: true })).toBeVisible();
   await menu("表示と許可"); await expect(page.getByRole("heading", { name: "表示と許可の設定", exact: true })).toBeVisible();
 
@@ -88,7 +89,7 @@ for (const width of [1440, 390, 360]) test(`source roundtrip, guarded Product hi
   const fact = `/records/activity/${activityId}?return=${encodeURIComponent(`/search?q=${tag}`)}`;
   await page.goto(fact);
   await page.getByRole("complementary", { name: "記録の取り込み元" }).getByRole("link", { name: /原文と反映履歴を確認/ }).click();
-  await expect(page).toHaveURL(new RegExp(`/capture\\?source=${received.id}`));
+  await expect(page).toHaveURL(new RegExp(`/records/review\\?source=${received.id}`));
   await page.getByText("保存した原文・版", { exact: true }).click();
   await expect(page.getByText(`${tag} synthetic source`, { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "元の画面へ戻る", exact: true }).click();

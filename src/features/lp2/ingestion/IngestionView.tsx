@@ -1,13 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { readCaptureLocation } from "../model";
+import { readIngestionLocation } from "../model";
 import type { IngestionCandidate, IngestionItem, IngestionPage, IngestionPreview, IngestionCancelPreview } from "@/contracts/lp2-ingestion";
 import type { ProductDto, ProductPage } from "@/contracts/lp2-products";
 import { postJson } from "../api";
 import { useCommand, useLoad, useView } from "../hooks";
 import { CommandStatus, Field } from "../fields";
-import { GuardedLink as Link, useUnsaved, useShell } from "../Shell";
-import { ReadFailure, useFreshRead, usePaged } from "../wardrobe/hooks";
+import { GuardedLink as Link, useGuardedNavigate, useUnsaved } from "../Shell";
+import { ReadFailure, useFreshRead, usePaged, type Paged } from "../wardrobe/hooks";
 import { fileCandidates, maximumFileRows, shortTextCandidate, type FileRow } from "./adapters";
 import "../resources/resources.css";
 type Connection={id:string;name:string;method:'manual'|'file'|'synthetic';authorized:boolean;auto_apply:boolean;revision:number;pending_count:number;last_received_at:string|null;coverage_state:string;received_count:number;observed_from:string|null;observed_to:string|null};
@@ -16,22 +16,35 @@ const pageShape=<T,>(p:IngestionPage<T>)=>({items:p.items,total:p.total_count,cu
 const keyOf=(p:{id:string})=>p.id;
 const stateNames:Record<string,string>={received:"取得済み",parsed:"解釈済み",needs_review:"確認待ち",ready:"反映可能",applied:"反映済み",reconciled:"既存の記録と照合済み",rejected:"中止・取消済み",failed:"再処理待ち"};
 const effectNames:Record<string,string>={purchase:"購入",purchase_line:"購入明細",transaction:"支出",allocation:"金額の配分",stock_movement:"在庫の動き",activity:"活動",food_entry:"食事",schedule:"予定",account_posting:"口座の出入金"};
-export function IngestionView(){const {params,now}=useView(),{source:selected}=readCaptureLocation(params,now);return <Workspace key={selected??''} selected={selected}/>;}
-function Workspace({selected}:{selected:string|null}) {
-  const [active,setActive]=useState<string|null>(null),shell=useShell();
-  const list=usePaged<IngestionPage<IngestionItem>,IngestionItem>('/api/lp2/ingestion?limit=30',pageShape,keyOf);
+/** /capture: sources and permissions, and receiving raw text, files and candidates. Review happens at /records/review. */
+export function CaptureView(){
   const connections=usePaged<IngestionPage<Connection>,Connection>('/api/lp2/ingestion?kind=coverage&limit=30',pageShape,keyOf);
-  const selectedId=active===null?selected:active;
-  const detail=useLoad<IngestionItem>(selectedId?`/api/lp2/ingestion?id=${encodeURIComponent(selectedId)}`:null);
-  const shown=detail.current?.kind==='ok'?detail.current.data:null;
-  const rows=connections.items;
-  const reload=()=>{list.reload();connections.reload();detail.reload();};
-  return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">記録の入口</p><h1>取り込み</h1><p>原文を残し、似た記録と差分を確認して購入・支払・活動・食事に反映します。</p><p className="lp2-hint">手入力・ファイル・合成データ専用。外部サービスやAIへの送信はありません。</p></header>
-    <ConnectionPanel rows={rows} done={reload}/>{connections.hasMore&&<button className="lp2-button" disabled={connections.busy} onClick={()=>void connections.more()}>取得元の続きを表示</button>}
-    <CaptureForm connections={rows} done={reload}/>
-    <section className="lp2-card lp2-stack"><h2>取得した記録</h2>{list.loading&&<p>読み込み中…</p>}{list.failure&&<p role="alert">取得した記録を読み込めませんでした。</p>}{list.items.map(item=><article key={item.id}><h3>{item.candidate?.kind==='purchase'?item.candidate.content.title:item.candidate?.kind==='activity'?item.candidate.content.title??'活動':item.candidate?.kind==='food'?item.candidate.content.title:'支払・原文'}</h3><p>{item.connection_name} · {stateNames[item.state]??"確認待ち"} · {item.reason}</p><button className="lp2-button" onClick={()=>{if(shell.confirmLeave())setActive(item.id);}}>内容を確認</button></article>)}{list.hasMore&&<button className="lp2-button" disabled={list.busy} onClick={()=>void list.more()}>続きを表示</button>}{list.error&&<p role="alert">{list.error}</p>}</section>
-    {shown&&<CandidateReview key={`${shown.id}:${shown.ref.revision}`} item={shown} done={reload} close={()=>{if(shell.confirmLeave())setActive('');}}/>}
+  const rows=connections.items,pending=rows.reduce((n,c)=>n+c.pending_count,0);
+  return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">記録の入口</p><h1>取り込み</h1><p>原文と候補を保存します。内容の確認と反映は「確認待ち」で行います。</p><p className="lp2-hint">手入力・ファイル・合成データ専用。外部サービスやAIへの送信はありません。</p><p><Link href="/records/review" data-testid="capture-review-link">確認待ちを開く（{connections.hasMore?`${pending}件以上`:`${pending}件`}）</Link></p></header>
+    <ConnectionPanel rows={rows} done={connections.reload}/>{connections.hasMore&&<button className="lp2-button" disabled={connections.busy} onClick={()=>void connections.more()}>取得元の続きを表示</button>}
+    <CaptureForm connections={rows} done={connections.reload}/>
   </div>;
+}
+/** /records/review: the items waiting for the person, every received item as history, and the review of one of them. */
+export function ReviewQueueView(){const {params,now}=useView(),{source,back}=readIngestionLocation("/records/review",params,now);return <ReviewWorkspace selected={source} back={back}/>;}
+/** The open item lives in the URL (?source=), so Reload, Back and a shared link show the same review. */
+function ReviewWorkspace({selected,back}:{selected:string|null;back:string|null}) {
+  const navigate=useGuardedNavigate();
+  const hrefFor=(source:string|null)=>{const query=new URLSearchParams({...(source?{source}:{}),...(back?{return:back}:{})});return `/records/review${query.size?`?${query}`:''}`;};
+  const pending=usePaged<IngestionPage<IngestionItem>,IngestionItem>('/api/lp2/ingestion?state=needs_review&limit=30',pageShape,keyOf);
+  const all=usePaged<IngestionPage<IngestionItem>,IngestionItem>('/api/lp2/ingestion?limit=30',pageShape,keyOf);
+  const detail=useLoad<IngestionItem>(selected?`/api/lp2/ingestion?id=${encodeURIComponent(selected)}`:null);
+  const shown=detail.current?.kind==='ok'?detail.current.data:null;
+  const reload=()=>{pending.reload();all.reload();detail.reload();};
+  const open=(id:string)=>{navigate(hrefFor(id));};
+  return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">記録</p><h1>確認待ち</h1><p>取り込んだ原文と候補を、似た記録と差分を確認して購入・支払・活動・食事に反映します。</p><p className="lp2-hint">原文の取り込みと取得元の許可は<Link href="/capture">取り込み</Link>で行います。</p></header>
+    <section className="lp2-card lp2-stack" aria-label="確認待ちの記録"><h2>確認待ち</h2><ItemList list={pending} open={open} empty="確認待ちの記録はありません。"/></section>
+    <details className="lp2-card lp2-disclosure"><summary>取得した記録すべて（反映済み・中止を含む）</summary><ItemList list={all} open={open} empty="取得した記録はありません。"/></details>
+    {shown&&<CandidateReview key={`${shown.id}:${shown.ref.revision}`} item={shown} done={reload} close={()=>{navigate(hrefFor(null));}}/>}
+  </div>;
+}
+function ItemList({list,open,empty}:{list:Paged<IngestionItem>;open(id:string):void;empty:string}) {
+  return <div className="lp2-stack">{list.loading&&<p>読み込み中…</p>}{list.failure&&<p role="alert">取得した記録を読み込めませんでした。</p>}{!list.loading&&!list.failure&&list.items.length===0&&<p>{empty}</p>}{list.items.map(item=><article key={item.id}><h3>{item.candidate?.kind==='purchase'?item.candidate.content.title:item.candidate?.kind==='activity'?item.candidate.content.title??'活動':item.candidate?.kind==='food'?item.candidate.content.title:'支払・原文'}</h3><p>{item.connection_name} · {stateNames[item.state]??"確認待ち"} · {item.reason}</p><button className="lp2-button" onClick={()=>open(item.id)}>内容を確認</button></article>)}{list.hasMore&&<button className="lp2-button" disabled={list.busy} onClick={()=>void list.more()}>続きを表示</button>}{list.error&&<p role="alert">{list.error}</p>}</div>;
 }
 function ConnectionPanel({rows,done}:{rows:Connection[];done():void}) {
   const [name,setName]=useState(''),command=useCommand();useUnsaved(name.length>0);
@@ -50,7 +63,7 @@ function CaptureForm({connections,done}:{connections:Connection[];done():void}) 
     <Field id="capture-kind" label="記録の種類"><select id="capture-kind" value={kind} onChange={e=>{setKind(e.target.value);setFile(null);}}><option value="purchase">購入</option><option value="activity">活動</option><option value="food">外食・食事</option></select></Field>
     <Field id="capture-title" label="内容・品目"><input id="capture-title" value={title} onChange={e=>setTitle(e.target.value)}/></Field><Field id="capture-date" label="日付（不明なら空欄）"><input id="capture-date" type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field>
     {kind==='purchase'&&<Field id="capture-amount" label="金額（円）"><input id="capture-amount" type="number" min={0} step={1} value={amount} onChange={e=>setAmount(e.target.value)}/></Field>}{kind==='activity'?<Field id="capture-minutes" label="活動時間（分・不明なら空欄）"><input id="capture-minutes" type="number" min={1} value={minutes} onChange={e=>setMinutes(e.target.value)}/></Field>:<Field id="capture-quantity" label="数量（不明なら空欄）"><input id="capture-quantity" type="number" min={0.000001} step="any" value={quantity} onChange={e=>setQuantity(e.target.value)}/></Field>}
-    <button type="button" className="lp2-button" onClick={()=>{setRaw('合成レシート: 米 500円');setTitle('米');setAmount('500');setQuantity('1');setKind('purchase');setFile(null);}}>合成レシートを試す</button><button className="lp2-button lp2-button-primary" disabled={!!batch}>原文と候補を保存</button></fieldset></form>{batch&&<BatchImport key={`${batch.length}:${batch[0].raw}`} rows={batch} connection={connection} date={date} done={()=>{setBatch(null);done();}} cancel={()=>setBatch(null)}/>}{problem&&<p role="alert">{problem}</p>}<CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown} success="候補を保存しました。下の取得した記録から内容を確認してください。"/></section>;
+    <button type="button" className="lp2-button" onClick={()=>{setRaw('合成レシート: 米 500円');setTitle('米');setAmount('500');setQuantity('1');setKind('purchase');setFile(null);}}>合成レシートを試す</button><button className="lp2-button lp2-button-primary" disabled={!!batch}>原文と候補を保存</button></fieldset></form>{batch&&<BatchImport key={`${batch.length}:${batch[0].raw}`} rows={batch} connection={connection} date={date} done={()=>{setBatch(null);done();}} cancel={()=>setBatch(null)}/>}{problem&&<p role="alert">{problem}</p>}<CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown} success="候補を保存しました。「確認待ち」で内容を確認してください。"/></section>;
 }
 function CandidateReview({item,done,close}:{item:IngestionItem;done():void;close():void}) {
   const [candidate,setCandidate]=useState(item.candidate),[preview,setPreview]=useState<IngestionPreview|null>(null),[ack,setAck]=useState(false),[ackVersions,setAckVersions]=useState(false),[problem,setProblem]=useState('');
@@ -86,7 +99,7 @@ function CancelApplied({item,done}:{item:IngestionItem;done():void}) {
   useUnsaved(!!preview||command.locked);
   return <div className="lp2-stack"><button className="lp2-button" disabled={fresh.busy||command.locked} onClick={()=>void fresh.run(read=>read<IngestionCancelPreview>(`/api/lp2/ingestion-cancel-preview?id=${item.id}`,'反映した事実の取消')).then(result=>{if(!result)return;if(result.ok){setPreview(result.value);setProblem('');}else setProblem(result.message);})}>反映した事実の取消を確認</button>{preview&&<><p>{preview.effects.join(' ')}</p>
     {preview.food&&<section aria-label="食事の取消と在庫への影響" className="lp2-stack"><h3>食事の取消と在庫への影響</h3>{preview.food.impacts.map(p=><p key={p.product_id}>{p.name}: 現在量 {p.before.current.quantity??'不明'} → {p.after.current.quantity??'不明'} {p.unit}／記録した増減 {p.before.recorded.known_delta} → {p.after.recorded.known_delta}</p>)}
-      {preview.food.blocking?<><p role="alert">{preview.food.blocking.message}</p>{preview.food.blocking.records.map(r=><Link key={r.id} href={`/domains/food?entry=${r.id}&return=${encodeURIComponent(`/capture?source=${item.id}`)}`}>{r.title}を確認する</Link>)}</>:preview.food.consequences.dependent_ids.length>0&&<p>関連する食事 {preview.food.consequences.dependent_ids.length}件への影響も確認しました。記録はそのまま残ります。</p>}
+      {preview.food.blocking?<><p role="alert">{preview.food.blocking.message}</p>{preview.food.blocking.records.map(r=><Link key={r.id} href={`/domains/food?entry=${r.id}&return=${encodeURIComponent(`/records/review?source=${item.id}`)}`}>{r.title}を確認する</Link>)}</>:preview.food.consequences.dependent_ids.length>0&&<p>関連する食事 {preview.food.consequences.dependent_ids.length}件への影響も確認しました。記録はそのまま残ります。</p>}
     </section>}
     <button className="lp2-button" disabled={command.locked||!!preview.food?.blocking} onClick={()=>command.send('ingestion.cancel',operation_key=>({operation_key,source_item_id:item.id,expected_revisions:preview.refs,preview_digest:preview.digest}),()=>{setPreview(null);done();})}>原文を残して事実を取り消す</button></>}{problem&&<p role="alert">{problem}</p>}<CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown}/></div>;
 }
@@ -107,7 +120,7 @@ function BatchImport({rows,connection,date,done,cancel}:{rows:FileRow[];connecti
   const finished=index>=rows.length;
   return <section className="lp2-notice lp2-stack" aria-label="ファイルの複数行の取り込み" data-testid="ingestion-batch"><h3>ファイルの{rows.length}件を取り込みます</h3>
     <p>{rows.slice(0,5).map(r=>summary(r.candidate)).join(' / ')}{rows.length>5?` ほか${rows.length-5}件`:''}</p>
-    <p role="status">{finished?`${rows.length}件を取り込みました（うち既に取り込み済み ${duplicates}件）。下の一覧からそれぞれ確認してください。`:`${index}/${rows.length}件を取り込み済み`}</p>
+    <p role="status">{finished?`${rows.length}件を取り込みました（うち既に取り込み済み ${duplicates}件）。「確認待ち」でそれぞれ確認してください。`:`${index}/${rows.length}件を取り込み済み`}</p>
     {!connection&&<p role="alert">取り込む取得元を選んでください。</p>}
     {running&&!finished&&<RowSender key={index} row={rows[index]} connection={connection} date={date} onDone={duplicate=>{if(duplicate)setDuplicates(n=>n+1);setIndex(i=>i+1);}} onStop={()=>setRunning(false)}/>}
     <div className="lp2-actions">{!running&&!finished&&<button type="button" className="lp2-button lp2-primary" disabled={!connection} onClick={()=>setRunning(true)}>{index?`残り${rows.length-index}件を続けて取り込む`:`${rows.length}件を順に取り込む`}</button>}{finished?<button type="button" className="lp2-button" onClick={done}>一覧を更新する</button>:!running&&<button type="button" className="lp2-button lp2-quiet" onClick={cancel}>取り込みをやめる</button>}</div>
@@ -124,7 +137,7 @@ function VersionReview({preview,item,done}:{preview:IngestionPreview;item:Ingest
   const command=useCommand();
   return <section className="lp2-stack" aria-label="訂正版と既存の記録" data-testid="ingestion-versions"><h3>同じ識別子の取得版</h3>
     <p>この版: {summary(preview.candidate)}（取得版 {item.source_revision??'なし'}）</p>
-    {preview.version_selection_required&&<><p>取得版の文字列から新旧は判断しません。最後に受け取った未反映の候補を選んで比較します。最後の候補を中止した場合は、残る未反映の候補を比較できます。</p>{preview.latest_version_id!==item.id&&<p><Link href={`/capture?source=${preview.latest_version_id}`}>最後に受け取った未反映の候補を開く</Link></p>}</>}{preview.versions.map(v=><div key={v.id} className="lp2-card lp2-stack"><p>別の取得版（取得版 {v.source_revision??'なし'} · {stateNames[v.state]??v.state}）: {summary(v.candidate)}</p>
+    {preview.version_selection_required&&<><p>取得版の文字列から新旧は判断しません。最後に受け取った未反映の候補を選んで比較します。最後の候補を中止した場合は、残る未反映の候補を比較できます。</p>{preview.latest_version_id!==item.id&&<p><Link href={`/records/review?source=${preview.latest_version_id}`}>最後に受け取った未反映の候補を開く</Link></p>}</>}{preview.versions.map(v=><div key={v.id} className="lp2-card lp2-stack"><p>別の取得版（取得版 {v.source_revision??'なし'} · {stateNames[v.state]??v.state}）: {summary(v.candidate)}</p>
       {preview.version_selection_required&&['needs_review','ready','failed','parsed','received'].includes(v.state)&&<p>この候補を採用すると、この未反映の版を中止します。</p>}{v.effects.length?<ul>{v.effects.map(e=><li key={e.id}>{e.href?<Link href={e.href}>{effectNames[e.type]??'関連記録'}</Link>:effectNames[e.type]??'関連記録'} · {e.status==='active'?'有効':'取消済み'}{e.revision!==e.applied_revision?` · 反映後に本人が訂正（反映時 版${e.applied_revision} → 現在 版${e.revision}）`:''}</li>)}</ul>:<p className="lp2-hint">この版から作成した記録はありません。</p>}
     </div>)}
     <p className="lp2-hint">訂正版で記録を上書きすることはありません。記録を直す場合は、上の各記録の詳細（購入は「照合して訂正・取消する」）で訂正してください。本人の訂正はそのまま残ります。</p>

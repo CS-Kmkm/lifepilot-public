@@ -37,7 +37,7 @@ export class Lp2IngestionService {
   }
   /** Canonical detail of a source fact, returning to the source item; a posting opens its parent transaction. */
   private href(id: string) {
-    const back=encodeURIComponent(`/capture?source=${id}`);
+    const back=encodeURIComponent(`/records/review?source=${id}`);
     return (e: { id: string; type: string; transaction_id: string | null }) => e.type==='purchase'?`/records/purchase/${e.id}?return=${back}`:e.type==='activity'?`/records/activity/${e.id}?return=${back}`:e.type==='food_entry'?`/domains/food?entry=${e.id}&return=${back}`:e.type==='transaction'||e.type==='account_posting'?`/manage/money?f-kind=transactions&f-id=${e.transaction_id??e.id}&return=${back}`:null;
   }
   private async load(tx: SqlConnection, owner: string, id: string): Promise<IngestionItem> {
@@ -155,7 +155,7 @@ export class Lp2IngestionService {
     const peers=(await tx.query<{id:string;state:string}>("SELECT s.id,s.state FROM lp2.source_items s JOIN lp2.ingestion_items i USING(owner_id,id) WHERE s.owner_id=$1 AND s.connection_id=$2 AND (($3::text IS NOT NULL AND s.external_id=$3) OR ($3::text IS NULL AND s.content_hash=$4)) ORDER BY i.received_at,s.id",[owner,item.connection_id,item.external_id,item.content_hash])).rows;
     const pendingStates=['needs_review','ready','failed','parsed','received'];
     const prior=peers.filter(p=>p.id!==id),latest_version_id=peers.filter(p=>pendingStates.includes(p.state)).at(-1)?.id??id;
-    for(const row of prior) {const previous=await this.load(tx,owner,row.id); refs.push(previous.ref,...[...previous.effects,...previous.link_history].map(e=>ref(e.id,e.revision,e.type)));if(!item.external_id)similar.push({id:previous.id,title:previous.reason,amount:"",href:`/capture?source=${previous.id}`});versions.push({id:previous.id,source_revision:previous.source_revision,candidate:previous.candidate,state:previous.state,effects:previous.effects,links:previous.link_history});}
+    for(const row of prior) {const previous=await this.load(tx,owner,row.id); refs.push(previous.ref,...[...previous.effects,...previous.link_history].map(e=>ref(e.id,e.revision,e.type)));if(!item.external_id)similar.push({id:previous.id,title:previous.reason,amount:"",href:`/records/review?source=${previous.id}`});versions.push({id:previous.id,source_revision:previous.source_revision,candidate:previous.candidate,state:previous.state,effects:previous.effects,links:previous.link_history});}
     // Existing canonical facts always require review/link. With no facts, explicitly choose the latest received candidate.
     const changedVersion=!!item.external_id&&prior.length>0;
     const hasPriorFacts=versions.some(v=>v.effects.length>0||v.links.length>0),version_selection_required=changedVersion&&!hasPriorFacts;
