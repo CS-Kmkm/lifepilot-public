@@ -5,6 +5,8 @@ import { Lp2IngestionService } from "../../src/lp2/ingestion";
 import { Lp2FinanceService } from "../../src/lp2/finance";
 import { Lp2ProductService } from "../../src/lp2/products";
 import { exportLp2, restoreLp2 } from "../../src/lp2/recovery";
+import { Lp2Service } from "../../src/lp2/service";
+import { readRecordProvenance } from "../../src/lp2/provenance";
 import type { IngestionCandidate } from "../../src/contracts/lp2-ingestion";
 
 describe("local acquisition and atomic reconciliation",()=>{
@@ -72,6 +74,16 @@ describe("local acquisition and atomic reconciliation",()=>{
     for(const candidate of [{kind:'activity',content:{title:'散歩',activity_kind:'generic',time:{kind:'duration',local_date:'2026-10-20',duration_minutes:20},domains:['exercise']}},{kind:'food',content:{kind:'intake',title:'外食',occurred_on:'2026-10-20',note:'',ingredients:[],outputs:[],items:[{kind:'external',description:'定食',quantity:null,unit:'食'}],recipe_id:null,recipe_revision:null,nutrition:null}}] as IngestionCandidate[]) {
       const next=await receive(owner,c,candidate);await apply(owner,next.id);const p=await ingestion.cancelPreview(owner,next.id);await ingestion.cancel(owner,{operation_key:key(),source_item_id:next.id,expected_revisions:p.refs,preview_digest:p.digest});expect((await ingestion.get(owner,next.id)).effects.every(e=>e.status==='cancelled')).toBe(true);
     }
+  });
+  it("redacting only the raw text keeps the confirmed facts active and counted and shows the evidence as removed",async()=>{
+    const owner=key(),c=await connection(owner),item=await receive(owner,c,purchase());await apply(owner,item.id);
+    const applied=await ingestion.get(owner,item.id),purchased=applied.effects.find(e=>e.type==='purchase')!;
+    const before=await new Lp2Service(store).summary(owner);expect(before).toMatchObject({total:500,by_domain:{food:500}});
+    await ingestion.redact(owner,{operation_key:key(),source_item_id:item.id,expected_revisions:[applied.ref]});
+    const redacted=await ingestion.get(owner,item.id);expect(redacted.raw_text).toBe('');expect(redacted.state).toBe('applied');
+    expect(redacted.effects.length).toBeGreaterThan(0);expect(redacted.effects.every(e=>e.status==='active')).toBe(true);
+    expect(await new Lp2Service(store).summary(owner)).toEqual(before);
+    expect((await readRecordProvenance(store,owner,purchased.id)).sources.find(s=>s.id===item.id)).toMatchObject({raw_available:false});
   });
   it("pages source coverage truthfully and binds continuation to owner and family",async()=>{
     const owner=key();await connection(owner);await connection(owner);const first=await ingestion.list(owner,{kind:'coverage',limit:1});expect(first.total_count).toBe(2);expect(first.items).toHaveLength(1);expect(first.has_more).toBe(true);const second=await ingestion.list(owner,{kind:'coverage',limit:1,cursor:first.next_cursor});expect(second.items).toHaveLength(1);expect(second.items[0].id).not.toBe(first.items[0].id);await expect(ingestion.list(owner,{kind:'rules',cursor:first.next_cursor})).rejects.toMatchObject({code:'invalid_input'});
