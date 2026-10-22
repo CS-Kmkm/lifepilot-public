@@ -89,7 +89,7 @@ function measured() {
 }
 const record = (name: string, counts: object) => test.info().annotations.push({ type: "interaction-count", description: `${name}: ${JSON.stringify(counts)}` });
 /** The desktop menu, in order: record actions, Home/Records, the Domain workspaces, the whole-life views (plans first). */
-const menuLabels = ["活動を記録", "購入を記録", "ホーム", "記録", "食材", "睡眠・体調", "運動", "仕事", "学習", "日用品", "家事", "衣服・所有物", "予定", "目標", "手続き", "プロジェクト・文脈", "タスク・習慣", "時間", "お金", "在庫"];
+const menuLabels = ["活動を記録", "購入を記録", "ホーム", "記録", "食事", "睡眠・体調", "運動", "仕事", "学習", "日用品", "家事", "衣服・所有物", "取り込み", "品目の整理", "表示と許可", "検索", "振り返り", "予定", "目標", "手続き", "プロジェクト・文脈", "タスク・習慣", "時間", "お金", "在庫"];
 /** The page area an accepted move leaves: inert, with no recovery control outside it. */
 const pageArea = (page: Page) => page.locator(".lp2-page");
 const movingNotice = (page: Page) => page.getByTestId("lp2-moving");
@@ -109,7 +109,8 @@ test("a direct detail URL asks for the password, stays on that URL and shows a m
   await expect(page.getByRole("heading", { name: "活動が見つかりません" })).toBeVisible();
   await expect(page.getByRole("link", { name: "← 一覧に戻る" }).first()).toHaveAttribute("href", `/manage/calendar?${view(day, "&domains=exercise")}`);
   // Only implemented destinations are in the menu: the record actions, then Home/Records, the Domain workspaces and the whole-life views.
-  await expect(page.getByRole("navigation", { name: "メニュー" }).getByRole("link")).toHaveText(menuLabels);
+  // Domain order is owner-configurable; every implemented destination must remain reachable.
+  await expect.poll(async () => (await page.getByRole("navigation", { name: "メニュー" }).getByRole("link").allTextContents()).sort()).toEqual([...menuLabels].sort());
   await expect(page.getByRole("navigation", { name: "メニュー" }).getByText("生活領域", { exact: true })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "メニュー" }).getByText("全体管理", { exact: true })).toBeVisible();
   await page.goto("/");
@@ -1551,7 +1552,7 @@ test.describe("at 360px with the keyboard", () => {
     await expectNoHorizontalOverflow(page);
     await menuButton.click();
     await expect(menuButton).toHaveAttribute("aria-expanded", "true");
-    await expect(menu.getByRole("link")).toHaveText(menuLabels);
+    await expect.poll(async () => (await menu.getByRole("link").allTextContents()).sort()).toEqual([...menuLabels].sort());
     await expect(menu.getByRole("link").first()).toBeFocused();
     // Every menu entry is reachable inside the screen, none clipped.
     for (const link of await menu.getByRole("link").all()) {

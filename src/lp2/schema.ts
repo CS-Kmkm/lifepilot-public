@@ -1,3 +1,10 @@
+import { settingsDetailTypes, settingsSchemaSql } from "./settings-schema";
+import { productLifecycleSchemaSql } from "./product-lifecycle-schema";
+import { purchaseReconciliationSchemaSql } from "./purchase-reconciliation-schema";
+import { ingestionDetailTypes, ingestionSchemaSql } from "./ingestion-schema";
+import { householdConsumptionDetailTypes, householdConsumptionSchemaSql } from "./household-consumption-schema";
+import { foodDetailTypes, foodSchemaSql } from "./food-schema";
+import { financeDetailTypes, financeSchemaSql } from "./finance-schema";
 import { wardrobeDetailTypes, wardrobeSchemaSql } from "./wardrobe-schema";
 import { workLearningDetailTypes, workLearningSchemaSql } from "./work-learning-schema";
 import { exerciseDetailTypes, exerciseSchemaSql } from "./exercise-schema";
@@ -8,14 +15,15 @@ import { householdDetailTypes, householdSchemaSql } from "./household-schema";
 import { inventoryDetailTypes, inventorySchemaSql } from "./inventory-schema";
 
 export const detailTypes = {
+  ...settingsDetailTypes,
   products: "product", purchases: "purchase", purchase_lines: "purchase_line",
   stock_movements: "stock_movement", accounts: "account", transactions: "transaction",
   allocations: "allocation", source_connections: "source_connection", source_items: "source_item", coverage: "coverage",
   activities: "activity", schedules: "schedule",
-  ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes, ...wardrobeDetailTypes, ...householdDetailTypes, ...inventoryDetailTypes,
+  ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes, ...wardrobeDetailTypes, ...householdDetailTypes, ...inventoryDetailTypes, ...foodDetailTypes, ...householdConsumptionDetailTypes, ...financeDetailTypes, ...ingestionDetailTypes,
 } as const;
 /** Physical layout version; older versions are refused, never converted in place. */
-export const physicalSchemaVersion = 18;
+export const physicalSchemaVersion = 23;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
@@ -60,7 +68,7 @@ CREATE TABLE IF NOT EXISTS lp2.records(
  id uuid NOT NULL, record_type text NOT NULL CHECK(record_type IN (${Object.values(detailTypes).map(t => `'${t}'`).join(",")})),
  revision integer NOT NULL DEFAULT 1 CHECK(revision>0),
  status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled','deleted')),
- CHECK(record_type NOT IN ('activity','schedule','context','task','routine','goal','goal_progress','goal_milestone','procedure','procedure_step','sleep_observation','health_measurement','exercise_menu','exercise_entry','work_session','learning_material','learning_session','household_chore','inventory_state','stock_movement','stock_observation') OR status IN ('active','cancelled')),
+ CHECK(record_type NOT IN ('activity','schedule','context','task','routine','goal','goal_progress','goal_milestone','procedure','procedure_step','sleep_observation','health_measurement','exercise_menu','exercise_entry','work_session','learning_material','learning_session','household_chore','inventory_state','stock_movement','stock_observation','food_entry','household_consumption') OR status IN ('active','cancelled')),
  certainty text NOT NULL DEFAULT 'user_confirmed' CHECK(certainty IN ('unknown','estimated','observed','user_confirmed')),
  source_item_id uuid, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(owner_id,id));
@@ -81,7 +89,7 @@ ${detail("stock_movements", `product_id uuid NOT NULL, purchase_line_id uuid,
  coverage_revision integer NOT NULL CHECK(coverage_revision>0 AND coverage_revision<=introduction_revision),
  supersedes_id uuid, return_proof_line_id uuid, occurred_on date CHECK(occurred_on BETWEEN '${minimumLocalDate}' AND '${maximumLocalDate}'),
  CHECK((position_kind='after_observation')=(anchor_observation_id IS NOT NULL)),
- CHECK(purchase_line_id IS NULL OR (movement_kind='receive' AND supersedes_id IS NULL)), CHECK(return_proof_line_id IS NULL OR movement_kind='return'),
+ CHECK(purchase_line_id IS NULL OR movement_kind='receive'), CHECK(return_proof_line_id IS NULL OR movement_kind='return'),
  CHECK(supersedes_id IS DISTINCT FROM id),
  CHECK((supersedes_id IS NULL AND coverage_revision=introduction_revision) OR (supersedes_id IS NOT NULL AND coverage_revision<introduction_revision)),
  UNIQUE(owner_id,supersedes_id),
@@ -108,7 +116,7 @@ CREATE TABLE IF NOT EXISTS lp2.operations(owner_id text NOT NULL REFERENCES lp2.
  PRIMARY KEY(owner_id,operation_key));
 ${detail("source_connections", "name text NOT NULL, authorized boolean NOT NULL DEFAULT false, auto_apply boolean NOT NULL DEFAULT false, external_send boolean NOT NULL DEFAULT false")}
 ${detail("source_items", `connection_id uuid NOT NULL, external_id text, source_revision text, content_hash text NOT NULL, raw_text text NOT NULL,
- state text NOT NULL CHECK(state IN ('received','parsed','needs_review','ready','applied','rejected','failed')),
+ state text NOT NULL CHECK(state IN ('received','parsed','needs_review','ready','applied','reconciled','rejected','failed')),
  FOREIGN KEY(owner_id,connection_id) REFERENCES lp2.source_connections(owner_id,id) ON DELETE RESTRICT`)}
 ${detail("coverage", `connection_id uuid NOT NULL, data_type text NOT NULL, from_date date NOT NULL, to_date date NOT NULL,
  state text NOT NULL CHECK(state IN ('unconnected','success','partial','failed','stopped')), CHECK(from_date<=to_date),
@@ -147,7 +155,14 @@ ${exerciseSchemaSql}
 ${workLearningSchemaSql}
 ${wardrobeSchemaSql}
 ${householdSchemaSql}
+${purchaseReconciliationSchemaSql}
 ${inventorySchemaSql}
+${foodSchemaSql}
+${productLifecycleSchemaSql}
+${householdConsumptionSchemaSql}
+${settingsSchemaSql}
+${financeSchemaSql}
+${ingestionSchemaSql}
 -- Durable purchases are acquisition evidence, never consumable stock. Check only affected products.
 CREATE OR REPLACE FUNCTION lp2.check_durable_stock(scope text,target uuid) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN

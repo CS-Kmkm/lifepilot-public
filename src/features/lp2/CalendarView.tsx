@@ -1,13 +1,14 @@
 "use client";
 
-import Link from "next/link";
+import { GuardedLink as Link } from "./Shell";
 import type { TimelineView } from "./api";
 import { LoadState } from "./detail";
 import { Notices } from "./fields";
 import { FilterBar } from "./FilterBar";
 import { useLoad, useTimelinePages, useView } from "./hooks";
-import { hrefWith, viewQuery, type ViewState } from "./model";
+import { hrefWith, safeDeadlineCursor, viewQuery, type ViewState } from "./model";
 import { TimelineDays } from "./Timeline";
+import { Deadlines } from "./review-search/Deadlines";
 
 const pageSize = 50;
 export const timelineUrl = (state: ViewState, limit: number, cursor?: string) =>
@@ -15,19 +16,21 @@ export const timelineUrl = (state: ViewState, limit: number, cursor?: string) =>
 
 /** /manage/calendar: plans and actuals of the period in time order, read through the bounded timeline Query. */
 export function CalendarView() {
-  const { state, notices } = useView();
+  const { state, notices, params } = useView();
   const query = viewQuery(state);
-  const here = hrefWith("/manage/calendar", state);
+  const cursor = safeDeadlineCursor(params.get("deadlines_cursor"));
+  const here = hrefWith("/manage/calendar", state, { deadlines_cursor: cursor });
   const { outcome, reload } = useLoad<TimelineView>(timelineUrl(state, pageSize));
   return (
     <div className="lp2-stack">
       <h1>予定と記録</h1>
-      <Notices notices={notices} />
+      <Notices notices={[...notices, ...(params.has("deadlines_cursor") && !cursor ? ["期限一覧の続き位置を確認できないため、最初から表示しています。"] : [])]} />
       <FilterBar key={query} path="/manage/calendar" state={state} showStatus />
       <div className="lp2-actions">
         <Link className="lp2-button lp2-primary" href={hrefWith("/records/new", state, { mode: "plan", return: here })}>予定を作る</Link>
         <Link className="lp2-button" href={hrefWith("/records/new", state, { return: here })}>活動を記録</Link>
       </div>
+      <Deadlines state={state} here={here} cursor={cursor} />
       <LoadState outcome={outcome} noun="一覧" back={here} onReload={reload}>
         {first => <Pages key={query} first={first} state={state} here={here} />}
       </LoadState>

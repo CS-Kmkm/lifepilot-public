@@ -1,3 +1,4 @@
+import { displayAllowedSql } from "./settings-display";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { domains, type ActivityKind, type Domain, type Lp2Store, type RecordRef } from "./types";
@@ -62,7 +63,7 @@ export class Lp2TimelineService {
    * duration/unknown/date records by their fixed local_date. Ordered by (sort minute, rank, type, id),
    * where a dated record sorts at the start of its local day before intervals starting at that minute.
    */
-  async timeline(owner: string, raw: unknown) {
+  async timeline(owner: string, raw: unknown, surface?: "home") {
     const query = parse(timelineQuerySchema, raw);
     const from = checkLocalDate(query.from), to = checkLocalDate(query.to), timezone = canonicalTimezone(query.tz);
     if (from > to || (dateToMinute(to) - dateToMinute(from)) / 1440 + 1 > maximumPeriodDays) invalid("invalid_period", "期間は開始日から366日以内で指定してください。");
@@ -77,7 +78,7 @@ export class Lp2TimelineService {
     const p = (value: unknown) => { values.push(value); return `$${values.length}`; };
     const lookback = p(iso(periodStart - maximumIntervalMinutes)), end = p(iso(periodEnd)), start = p(iso(periodStart));
     const days = p(windows.map(w => w.date)), starts = p(windows.map(w => w.start)), status = p(statuses);
-    const domainCondition = (alias: string) => filter === null ? "" : ` AND EXISTS(SELECT 1 FROM lp2.domain_assignments d WHERE d.owner_id=${alias}.owner_id AND d.record_id=${alias}.id AND d.confirmed AND d.domain=ANY(${p(filter)}::text[]))`;
+    const domainCondition = (alias: string) => (surface ? ` AND ${displayAllowedSql(alias, surface)}` : "") + (filter === null ? "" : ` AND EXISTS(SELECT 1 FROM lp2.domain_assignments d WHERE d.owner_id=${alias}.owner_id AND d.record_id=${alias}.id AND d.confirmed AND d.domain=ANY(${p(filter)}::text[]))`);
     const branch = (type: "activity" | "schedule", table: string, alias: string, datedKind: string) => `
       SELECT '${type}'::text AS type,${alias}.id,floor(extract(epoch FROM ${alias}.start_at)/60)::float8 AS sort_minute,1 AS rank
         FROM lp2.${table} ${alias} JOIN lp2.records r ON r.owner_id=${alias}.owner_id AND r.id=${alias}.id

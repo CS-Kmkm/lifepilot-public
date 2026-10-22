@@ -41,8 +41,11 @@ export const locationsUrl = (q: string, limit = 50) => withQuery("/api/lp2/house
 export const productUrl = (id: string) => withQuery("/api/lp2/products", { id });
 export const productKinds = ["material", "prepared"] as const;
 export type ConsumableKind = typeof productKinds[number];
-/** New candidates are active non-durable Products of one kind, so the total is the exact whole count. */
-export const productListUrl = (q: string, kind: ConsumableKind, limit = listLimit) => withQuery("/api/lp2/products", { status: "active", q: q || undefined, kind, limit: String(limit) });
+/**
+ * New candidates are active non-durable Products of one kind, so the total is the exact whole count. Consumption uses
+ * stock ledgers, so retired and merged identities stay selectable under their own ID with their canonical Product named.
+ */
+export const productListUrl = (q: string, kind: ConsumableKind, limit = listLimit) => withQuery("/api/lp2/products", { status: "active", q: q || undefined, kind, limit: String(limit), purpose: "stock" });
 export const taskUrl = (id: string) => withQuery("/api/lp2/tasks", { id });
 export const activityUrl = (id: string) => withQuery("/api/lp2/activities", { id });
 
@@ -310,6 +313,17 @@ export function activityText(draft: RecordDraft): string {
   return built.ok ? `新しい活動${built.value.title ? `「${built.value.title}」` : ""}を記録します: ${describeTime(built.value.time)}` : "入力を確認してください";
 }
 export const activityTimeText = (time: ActivityTime) => describeTime(time);
+
+export interface ConsumptionDraft { enabled: boolean; quantity: string; position: "unresolved" | "before_first" | "after_latest" }
+export const emptyConsumptionDraft = (): ConsumptionDraft => ({ enabled: false, quantity: "", position: "unresolved" });
+/** Empty means an explicitly unknown used amount; zero is never substituted. */
+export function consumptionQuantity(raw: string): number | null {
+  if (!raw.trim()) return null;
+  if (!/^\d+(?:\.\d{1,6})?$/.test(raw.trim())) throw new Error("実際に使った量は小数6桁までの正の数で入力するか、量不明なら空欄にしてください。");
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0 || value > 1_000_000_000) throw new Error("実際に使った量は0より大きく10億以下で入力してください。");
+  return value;
+}
 
 /** The id fields a household Command answers with, when they are well-formed. */
 export function resultOf(result: CommandResult): { choreId: string | null; routineId: string | null; taskId: string | null; activityId: string | null } {

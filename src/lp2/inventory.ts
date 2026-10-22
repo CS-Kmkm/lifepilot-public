@@ -67,10 +67,10 @@ const uniqueRefs = (refs: RecordRef[]) => [...new Map(refs.map(ref => [ref.id, r
 const toScaled = (value: ObservationValueInput): ScaledObservationValue => value.kind === "exact" ? { kind: "exact", quantity: quantityToScaled(value.quantity)! } : value;
 const scaledOrNull = (quantity: number | null) => quantity === null ? null : quantityToScaled(quantity)!;
 
-interface MovementRow { id: string; product_id: string; revision: number; status: string; movement_kind: MovementKind; purchase_line_id: string | null; coverage_revision: number }
+interface MovementRow { household_consumption_id: string | null; food_owned: boolean; id: string; product_id: string; revision: number; status: string; movement_kind: MovementKind; purchase_line_id: string | null; coverage_revision: number }
 interface ObservationRow { id: string; product_id: string; revision: number; status: string }
 async function movementRow(tx: SqlConnection, owner: string, id: string): Promise<MovementRow> {
-  const row = (await tx.query<MovementRow>("SELECT m.id,m.product_id,r.revision,r.status,m.movement_kind,m.purchase_line_id,m.coverage_revision FROM lp2.stock_movements m JOIN lp2.records r ON r.owner_id=m.owner_id AND r.id=m.id WHERE m.owner_id=$1 AND m.id=$2", [owner, id])).rows[0];
+  const row = (await tx.query<MovementRow>("SELECT (SELECT c.id FROM lp2.household_consumptions c WHERE c.owner_id=m.owner_id AND c.movement_id=m.id) AS household_consumption_id,EXISTS(SELECT 1 FROM lp2.food_parts f WHERE f.owner_id=m.owner_id AND f.movement_id=m.id) AS food_owned,m.id,m.product_id,r.revision,r.status,m.movement_kind,m.purchase_line_id,m.coverage_revision FROM lp2.stock_movements m JOIN lp2.records r ON r.owner_id=m.owner_id AND r.id=m.id WHERE m.owner_id=$1 AND m.id=$2", [owner, id])).rows[0];
   if (!row) return fail("not_found", "在庫の記録が見つかりません。", 404);
   return { ...row, coverage_revision: Number(row.coverage_revision) };
 }
@@ -81,7 +81,9 @@ async function observationRow(tx: SqlConnection, owner: string, id: string): Pro
 }
 const movementRef = (row: { id: string; revision: number }): RecordRef => ({ type: "stock_movement", id: row.id, revision: row.revision });
 /** An instance that is cancelled, superseded or owned by a Purchase cannot be changed by a generic movement Command. */
-function changeableMovement(row: MovementRow) {
+function changeableMovement(row: MovementRow, consumptionId?: string) {
+  if (row.household_consumption_id && row.household_consumption_id !== consumptionId) fail("household_consumption_conflict", "家事の実消費は元の実消費の影響確認から取り消してください。");
+  if (row.food_owned) fail("food_conflict", "食事が所有する在庫記録は食事の詳細から変更してください。");
   if (row.status !== "active") fail("inventory_conflict", "取消・訂正済みの在庫の記録は変更できません。");
   if (row.purchase_line_id !== null) fail("inventory_conflict", "購入の入庫は、その購入の訂正・取消で変更してください。");
 }
@@ -91,7 +93,7 @@ interface ImpactPlan { product: StateRow; target: MovementRow | ObservationRow |
  * The single read-only decision of an impact: validates the proposal against the exact current facts and
  * projects before and after. The Query returns it; the Command recomputes it in its owner transaction.
  */
-async function planImpact(tx: SqlConnection, owner: string, proposal: Proposal): Promise<ImpactPlan> {
+async function planImpact(tx: SqlConnection, owner: string, proposal: Proposal, consumptionId?: string): Promise<ImpactPlan> {
   let target: MovementRow | ObservationRow | null = null, targetRef: RecordRef | null = null, anchor: AnchorRow | null = null, proof: ProofRow | null = null, productId: string;
   if (proposal.action === "observation.record_current") productId = proposal.product_id;
   else if (proposal.action === "observation.correct" || proposal.action === "observation.cancel") {
@@ -100,7 +102,7 @@ async function planImpact(tx: SqlConnection, owner: string, proposal: Proposal):
     target = observation; targetRef = observationRefOf(observation); productId = observation.product_id;
   } else {
     const movement = await movementRow(tx, owner, proposal.movement_id);
-    changeableMovement(movement);
+    changeableMovement(movement, consumptionId);
     target = movement; targetRef = movementRef(movement); productId = movement.product_id;
   }
   const product = stockTarget(await stateRows(tx, owner, [productId]), productId);
@@ -126,6 +128,12 @@ async function planImpact(tx: SqlConnection, owner: string, proposal: Proposal):
   const digest = createHash("sha256").update(canonical({ action: proposal.action, product_id: productId, refs, before, after })).digest("hex").slice(0, 32);
   const changes = { base: canonical(before.base) !== canonical(after.base), current: canonical(before.current) !== canonical(after.current), unresolved_count: after.unresolved_count - before.unresolved_count, post_base_count: after.post_base.count - before.post_base.count };
   return { product, target, anchor, proof, impact: { action: proposal.action as ImpactAction, product_id: productId, refs, before, after, changes, acknowledgement: digest } };
+}
+/** Internal narrow ownership route: the caller cannot select or bypass another source's movement. */
+export async function householdConsumptionCancellationPlan(tx: SqlConnection, owner: string, consumptionId: string) {
+  const c = (await tx.query<{ movement_id: string }>("SELECT movement_id FROM lp2.household_consumptions WHERE owner_id=$1 AND id=$2", [owner, consumptionId])).rows[0];
+  if (!c) fail("not_found", "家事の実消費が見つかりません。", 404);
+  return planImpact(tx, owner, { action: "movement.cancel", movement_id: c.movement_id }, consumptionId);
 }
 /** Exact refs first, then the acknowledged consequence recomputed under the same state revision. */
 function checkPlan(plan: ImpactPlan, expected: RecordRef[], acknowledged: string) {

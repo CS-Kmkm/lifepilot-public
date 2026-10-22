@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { HouseholdChoreDetail, HouseholdChoreResult, HouseholdHistoryItem, HouseholdPage } from "../../src/contracts/lp2-household";
 import type { TaskDetailDto } from "../../src/contracts/lp2-planning";
+import type { HouseholdConsumptionPage } from "../../src/contracts/lp2-household-consumption";
 
 // Public Commands seed synthetic records; every UI action talks to the actual production server.
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
@@ -180,4 +181,54 @@ test("list and location continuation, filters and detail back links retain the c
   await expect(page).toHaveURL(url => url.pathname === "/domains/chores" && url.searchParams.get("hloc") === `${prefix}場所100` && url.searchParams.get("hq") === prefix && url.searchParams.get("to") === day);
   await expect(page.getByTestId("chore-count")).toContainText("全1件をすべて");
   expect(ids).toHaveLength(101);
+});
+
+test("actual Household consumption survives Task reopening and its explicit cancellation restores stock without money or time", async ({ page }) => {
+  test.setTimeout(120000);
+  await login(page);
+  const day = dayAt(140), name = `${tag} 実消費`, productName = `${name} 洗剤`;
+  const product = await command<{ product_id: string }>(page, "product.create", { name: productName, unit: "ml", product_kind: "material", domains: ["household"] });
+  const impact = await read<{ refs: Ref[]; acknowledgement: string }>(page, `/api/lp2/inventory-impact?action=observation.record_current&product_id=${product.product_id}&value_kind=exact&quantity=10`);
+  await command(page, "inventory.observation.record_current", { product_id: product.product_id, value: { kind: "exact", quantity: 10 }, covers_all_recorded_actuals: true, expected_revisions: impact.refs, impact_acknowledgement: impact.acknowledgement });
+  const inventory = () => read<{ product: { ref: Ref }; projection: { current: { status: string; quantity: string | null } } }>(page, `/api/lp2/inventory?id=${product.product_id}`);
+  const initial = await inventory();
+  expect(initial.projection.current).toMatchObject({ status: "exact", quantity: "10" });
+  const created = await seedChore(page, name, { products: [initial.product.ref], expected_revisions: [initial.product.ref] });
+  const consumption = () => read<HouseholdConsumptionPage>(page, `/api/lp2/household-consumptions?chore_id=${created.chore_id}&status=all&limit=30`);
+  const money = () => read<{ items: unknown[] }>(page, `/api/lp2/search?type=transaction&from=${day}&to=${day}&undated=false&limit=100`);
+  const time = () => read<{ totals: object }>(page, `/api/lp2/time-summary?${period(day)}`);
+  const moneyBefore = await money(), timeBefore = await time();
+
+  await openRecord(page, created.chore_id, day);
+  const record = page.getByTestId("record-panel");
+  await record.getByRole("button", { name: "この家事の既定の消耗品を加える（1件）", exact: true }).click();
+  const usage = record.getByRole("group", { name: `${productName}の実消費（任意）`, exact: true });
+  await usage.getByRole("checkbox", { name: "実際に使ったことを在庫へ記録する", exact: true }).check();
+  await usage.getByLabel("使った量（ml、量不明なら空欄）", { exact: true }).fill("2");
+  await usage.getByLabel("残量確認との前後関係", { exact: true }).selectOption("after_latest");
+  await confirmRecord(page);
+  expect((await inventory()).projection.current).toMatchObject({ status: "exact", quantity: "8" });
+  const recorded = await consumption();
+  expect(recorded.items).toHaveLength(1);
+  const used = recorded.items[0];
+  expect(used).toMatchObject({ status: "active", product_id: product.product_id, quantity: "2", activity_id: null, position: { kind: "after_observation" }, sources: { task: { state: "completed" } } });
+  const completed = await read<TaskDetailDto>(page, `/api/lp2/tasks?id=${used.task_id}`);
+  await command(page, "task.reopen", { task_id: used.task_id, expected_revisions: completed.refs });
+  expect((await inventory()).projection.current.quantity).toBe("8");
+  expect((await consumption()).items[0]).toMatchObject({ status: "active", sources: { task: { state: "todo" } } });
+
+  await page.goto(`/records/household-chore/${created.chore_id}?${period(day)}`);
+  const actual = page.getByRole("region", { name: "家事の実消費", exact: true });
+  const row = actual.getByRole("listitem").filter({ hasText: productName });
+  await expect(row).toContainText("未完了に戻っています");
+  await row.getByRole("button", { name: "この消費の取消を確認", exact: true }).click();
+  await expect(row).toContainText("現在量：8 → 10");
+  expect((await inventory()).projection.current.quantity).toBe("8");
+  await row.getByRole("button", { name: "確認した消費を取り消す", exact: true }).click();
+  await expect(row).toContainText("消費を取消済み");
+  expect((await inventory()).projection.current).toMatchObject({ status: "exact", quantity: "10" });
+  expect((await consumption()).items[0]).toMatchObject({ id: used.id, status: "cancelled", sources: { task: { state: "todo" } } });
+  expect((await read<TaskDetailDto>(page, `/api/lp2/tasks?id=${used.task_id}`)).task.state).toBe("todo");
+  expect(await money()).toEqual(moneyBefore);
+  expect((await time()).totals).toEqual(timeBefore.totals);
 });

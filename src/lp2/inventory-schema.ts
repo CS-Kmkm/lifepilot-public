@@ -55,7 +55,7 @@ DECLARE kind text; states integer; state_tracking text; state_revision integer; 
   AND (a.id IS NULL OR a.product_id<>m.product_id OR a.introduction_revision>=m.coverage_revision)) THEN ${raise("anchor")} END IF;
  IF EXISTS(SELECT 1 FROM lp2.stock_movements m LEFT JOIN lp2.stock_movements p ON p.owner_id=m.owner_id AND p.id=m.supersedes_id
   LEFT JOIN lp2.records pr ON pr.owner_id=p.owner_id AND pr.id=p.id
-  WHERE m.owner_id=scope AND m.product_id=target AND m.supersedes_id IS NOT NULL AND (p.id IS NULL OR p.product_id<>m.product_id OR p.purchase_line_id IS NOT NULL
+  WHERE m.owner_id=scope AND m.product_id=target AND m.supersedes_id IS NOT NULL AND (p.id IS NULL OR p.product_id<>m.product_id OR (p.purchase_line_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM lp2.purchase_line_replacements x WHERE x.owner_id=m.owner_id AND x.old_line_id=p.purchase_line_id AND x.new_line_id=m.purchase_line_id)) OR (p.purchase_line_id IS NOT NULL AND (p.position_kind<>m.position_kind OR p.anchor_observation_id IS DISTINCT FROM m.anchor_observation_id)) OR (p.purchase_line_id IS NULL AND m.purchase_line_id IS NOT NULL)
   OR p.introduction_revision>=m.introduction_revision OR p.coverage_revision<>m.coverage_revision OR pr.status IS DISTINCT FROM 'cancelled')) THEN ${raise("lineage")} END IF;
  IF EXISTS(SELECT 1 FROM lp2.stock_movements m JOIN lp2.records mr ON mr.owner_id=m.owner_id AND mr.id=m.id
   JOIN lp2.purchase_lines l ON l.owner_id=m.owner_id AND l.id=m.purchase_line_id JOIN lp2.records lr ON lr.owner_id=l.owner_id AND lr.id=l.id
@@ -203,7 +203,7 @@ export const inventoryRecoveryRows = {
 export const movementRecoveryRow = z.object({ owner_id, id, product_id: id, purchase_line_id: id.nullable(), movement_kind: z.enum(movementKinds),
   quantity: storedQuantity.refine(value => value > 0).nullable(), position_kind: z.enum(positionKinds), anchor_observation_id: id.nullable(),
   introduction_revision: revision, coverage_revision: revision, supersedes_id: id.nullable(), return_proof_line_id: id.nullable(), occurred_on: storedDate.nullable() }).strict()
-  .refine(row => (row.position_kind === "after_observation") === (row.anchor_observation_id !== null) && (row.purchase_line_id === null || (row.movement_kind === "receive" && row.supersedes_id === null))
+  .refine(row => (row.position_kind === "after_observation") === (row.anchor_observation_id !== null) && (row.purchase_line_id === null || (row.movement_kind === "receive"))
     && (row.return_proof_line_id === null || row.movement_kind === "return") && row.supersedes_id !== row.id
     && (row.supersedes_id === null ? row.coverage_revision === row.introduction_revision : row.coverage_revision < row.introduction_revision));
 export const stockEffect = z.enum(stockEffects);
@@ -255,7 +255,7 @@ export function validateInventoryRecovery(tables: Record<string, unknown[]>) {
       if (movement.anchor_observation_id !== null) { const anchor = anchors.get(movement.anchor_observation_id); if (!anchor || anchor.introduction_revision >= movement.coverage_revision) invalid(); }
       if (movement.supersedes_id !== null) {
         const previous = instances.get(movement.supersedes_id);
-        if (!previous || successors.has(previous.id) || previous.purchase_line_id !== null || previous.introduction_revision >= movement.introduction_revision
+        if (!previous || successors.has(previous.id) || (previous.purchase_line_id !== null && !(tables.purchase_line_replacements ?? []).some(value => { const x = value as { owner_id:string; old_line_id:string; new_line_id:string|null }; return x.owner_id===movement.owner_id && x.old_line_id===previous.purchase_line_id && x.new_line_id===movement.purchase_line_id; })) || (previous.purchase_line_id !== null && (previous.position_kind !== movement.position_kind || previous.anchor_observation_id !== movement.anchor_observation_id)) || (previous.purchase_line_id === null && movement.purchase_line_id !== null) || previous.introduction_revision >= movement.introduction_revision
           || previous.coverage_revision !== movement.coverage_revision || status(previous.owner_id, previous.id) !== "cancelled") invalid();
         successors.add(previous!.id);
       }

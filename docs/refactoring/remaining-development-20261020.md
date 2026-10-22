@@ -1,5 +1,9 @@
 # GitHub公開と残開発（2026-10-20）
 
+2026-10-21公開追記：機能別コミットを整理して4ブランチをpushし、実装 [#113](https://github.com/CS-Kmkm/lifepilot/pull/113)、取得経路 [#110](https://github.com/CS-Kmkm/lifepilot/pull/110)、派生検索 [#111](https://github.com/CS-Kmkm/lifepilot/pull/111)、AI Context [#112](https://github.com/CS-Kmkm/lifepilot/pull/112) を作成しました。28件のIssueを照合し、27件の進捗欄を更新・読み戻し済みです。#2の保留、元の完了条件・チェックボックス・open状態は維持しています。PRの基準は既存の統合ブランチで、mainへのマージ・Issue closeは行っていません。
+
+2026-10-21の追加実装と最終検証は[残開発の実装と統合検証](remaining-delivery-verification-20261021.md)を参照してください。この文書の公開結果は2026-10-20時点の履歴です。各Issueの完了条件と今回の実装・証拠の照合は[完了条件の照合](issue-criteria-reconciliation-20261021.md)にまとめました。
+
 ## 公開対象と判定
 
 ユーザーの今回の指示で、検証・監査済みのローカルコミットのpushとIssue本文の整理を行う。統合先は `feat/lp2-feature-delivery-20261016`。実装の受入れ時点は `615e39c`、在庫/購入の往復修正は `9a963c4`。機能別ブランチも履歴・Issue対応を追える形で公開する。mainへのマージ、PR #104への実装混入、本番デプロイは今回の対象に含めない。

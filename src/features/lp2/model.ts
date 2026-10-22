@@ -1,3 +1,5 @@
+import { foodFilterQuery } from "./food/filter";
+import { sanitizeReturn as reviewSearchReturn } from "./review-search/filters";
 import type { ResourceMoneyTotals, ResourceView } from "@/contracts/lp2-resources";
 import { domains, type Domain } from "@/lp2/types";
 import { isValidTimezone, localDateOf } from "./zoned";
@@ -77,9 +79,53 @@ export function zoneQuery(state: ViewState): string {
 export const hrefWith =(path: string, state: ViewState, extra?: Record<string, string | undefined>) => `${path}?${viewQuery(state, extra)}`;
 
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const returnablePath = new RegExp(`^(/home|/records|/records/new|/records/purchase/new|/manage/goals|/manage/procedures|/manage/contexts|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe|/domains/chores`
+const returnablePath = new RegExp(`^(/home|/search|/review|/capture|/settings|/manage/products|/records|/records/new|/records/purchase/new|/manage/goals|/manage/procedures|/manage/contexts|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe|/domains/chores`
   + `|/records/household-chore/${uuidPattern}|/records/owned-item/${uuidPattern}|/records/outfit/${uuidPattern}|/records/wear/${uuidPattern}|/records/care/${uuidPattern}|/records/goal/${uuidPattern}|/records/procedure/${uuidPattern}|/records/context/${uuidPattern}|/records/work/${uuidPattern}|/records/learning/${uuidPattern}|/records/learning-material/${uuidPattern}|/records/task/${uuidPattern}|/records/routine/${uuidPattern}|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern}|/records/exercise/${uuidPattern}|/records/exercise-menu/${uuidPattern}|/manage/inventory/${uuidPattern})$`);
 export const isUuid = (value: string) => new RegExp(`^${uuidPattern}$`).test(value);
+export const safeDeadlineCursor = (value: string | null) => value && value.length <= 1024 && /^[A-Za-z0-9_-]+$/.test(value) ? value : undefined;
+const managementPaths = new Set(["/capture", "/manage/products", "/settings"]);
+/** These workspaces read their own scalar conditions, never the general date/status filters.
+ * Rebuild only known keys, reject duplicate/invalid selectors, and bound nested return hops.
+ */
+function managementReturn(url: URL, now: Date, depth: number): string | null {
+  const selector = url.pathname === "/capture" ? "source" : url.pathname === "/manage/products" ? "id" : null;
+  const allowed = new Set(["return", ...(selector ? [selector] : []), ...(url.pathname === "/manage/products" ? ["status"] : [])]);
+  const keys = [...url.searchParams.keys()];
+  if (url.hash || keys.some(k => !allowed.has(k)) || new Set(keys).size !== keys.length) return null;
+  const query = new URLSearchParams();
+  if (selector && url.searchParams.has(selector)) {
+    const value = url.searchParams.get(selector)!;
+    if (!isUuid(value)) return null;
+    query.set(selector, value.toLowerCase());
+  }
+  const status = url.searchParams.get("status");
+  if (status !== null && status !== "active" && status !== "all") return null;
+  if (status === "active") query.set("status", status);
+  if (url.searchParams.has("return")) {
+    const back = depth < 3 ? safeReturn(url.searchParams.get("return"), now, depth + 1) : null;
+    if (!back) return null;
+    query.set("return", back);
+  }
+  return `${url.pathname}${query.size ? `?${query}` : ""}`;
+}
+export function readCaptureLocation(params: { toString(): string }, now: Date = new Date()) {
+  const href = managementReturn(new URL(`/capture?${params}`, "http://lp2.invalid"), now, 0);
+  const url = new URL(href ?? "/capture", "http://lp2.invalid");
+  return { source: url.searchParams.get("source"), back: url.searchParams.get("return"), href: url.pathname + url.search, invalid: href === null };
+}
+export function readProductLocation(params: { toString(): string }, now: Date = new Date()) {
+  const href = managementReturn(new URL(`/manage/products?${params}`, "http://lp2.invalid"), now, 0);
+  const url = new URL(href ?? "/manage/products", "http://lp2.invalid");
+  return { selected: url.searchParams.get("id"), status: url.searchParams.get("status") === "active" ? "active" : "all", back: url.searchParams.get("return"), href: url.pathname + url.search, invalid: href === null };
+}
+/** Existing record routes whose source can be inspected without changing the specialist page. */
+export function provenanceRecordId(pathname: string, params: { get(key: string): string | null; getAll(key: string): string[] }) {
+  const tail = pathname.split("/").at(-1) ?? "";
+  if ((pathname.startsWith("/records/") || pathname.startsWith("/manage/inventory/")) && returnablePath.test(pathname) && isUuid(tail)) return tail.toLowerCase();
+  const selector = pathname === "/domains/food" ? "entry" : pathname === "/manage/money" && params.get("f-kind") === "transactions" ? "f-id" : null;
+  if (!selector || params.getAll(selector).length !== 1 || !isUuid(params.get(selector) ?? "")) return null;
+  return params.get(selector)!.toLowerCase();
+}
 const monthPath = new RegExp(`^(/records|/records/purchase/new|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe|/records/purchase/${uuidPattern}|/manage/inventory/${uuidPattern})$`);
 const inventoryDetailPath = new RegExp(`^/manage/inventory/${uuidPattern}$`);
 /**
@@ -93,7 +139,7 @@ function inventoryReturn(url: URL, state: ViewState, now: Date): string | null {
   const nested = url.searchParams.get("return");
   const back = nested ? safeReturn(nested, now) : null;
   const target = back ? new URL(back, "http://lp2.invalid") : null;
-  const flat = target && !target.searchParams.has("return") && !inventoryDetailPath.test(target.pathname) ? back : null;
+  const flat = target && (!target.searchParams.has("return") || managementPaths.has(target.pathname)) && !inventoryDetailPath.test(target.pathname) ? back : null;
   return hrefWith(url.pathname, view, { return: flat ?? undefined });
 }
 /** Whether a URL of this path without from/to opens on the month up to today (the resource pages) rather than on today. */
@@ -121,12 +167,16 @@ export function readPageState(pathname: string, get: (key: string) => string | n
  */
 // A full valid Japanese search/location pair can expand across two URL-encoded return hops.
 export const maximumReturnLength = 8192;
-export function safeReturn(raw: string | null | undefined, now: Date = new Date()): string | null {
+export function safeReturn(raw: string | null | undefined, now: Date = new Date(), depth = 0): string | null {
   if (typeof raw !== "string" || raw.length > maximumReturnLength || !raw.startsWith("/") || raw.startsWith("//") || /[\\\s]/.test(raw)) return null;
   let url: URL;
   try { url = new URL(raw, "http://lp2.invalid"); } catch { return null; }
   if (url.origin !== "http://lp2.invalid" || !returnablePath.test(url.pathname)) return null;
+  if (managementPaths.has(url.pathname)) return managementReturn(url, now, depth);
   const { state } = readPageState(url.pathname, key => url.searchParams.get(key), now);
+  if (url.pathname === "/search" || url.pathname === "/review") return `${url.pathname}?${new URLSearchParams(Object.entries(reviewSearchReturn(url.pathname, url.searchParams)).filter(([, value]) => value !== undefined) as [string, string][])}`;
+  if (url.pathname === "/domains/food") return hrefWith(url.pathname, state, { ...foodFilterQuery(key => url.searchParams.get(key)), return: foodSourceReturn(url.searchParams.get("return"), now), entry: isUuid(url.searchParams.get("entry") ?? "") ? url.searchParams.get("entry")! : undefined });
+  if (url.pathname === "/manage/money") return hrefWith(url.pathname, state, financeQuery(key => url.searchParams.get(key), now));
   if (url.pathname === "/domains/chores") {
     return hrefWith(url.pathname, { ...state, domains: [], status: "active" }, choreFilterQuery(readChoreFilter(key => url.searchParams.get(key)).filter));
   }
@@ -134,14 +184,22 @@ export function safeReturn(raw: string | null | undefined, now: Date = new Date(
     // Keep exactly one Household workspace return through canonical Task/Routine/Activity
     // detours. A workspace ignores its own return, so recursion cannot grow a return chain.
     const nested = url.searchParams.get("return");
-    const back = nested && nested.startsWith("/domains/chores?") ? safeReturn(nested, now) : null;
+    const back = nested && nested.startsWith("/domains/chores?") ? safeReturn(nested, now) : foodSourceReturn(nested, now) ?? null;
     return hrefWith(url.pathname, { ...state, domains: [], status: "active" }, { return: back ?? undefined });
   }
   const inventory = inventoryReturn(url, state, now);
   if (inventory) return inventory;
+  if (url.pathname === "/manage/calendar") {
+    if (url.searchParams.getAll("deadlines_cursor").length > 1) return null;
+    const rawCursor = url.searchParams.get("deadlines_cursor"), cursor = safeDeadlineCursor(rawCursor);
+    if (rawCursor !== null && !cursor) return null;
+    return hrefWith(url.pathname, state, { deadlines_cursor: cursor });
+  }
   const mode = url.pathname === "/records/new" && url.searchParams.get("mode") === "plan" ? "plan" : undefined;
   const tab = url.pathname === "/manage/tasks" && url.searchParams.get("tab") === "routines" ? "routines" : undefined;
-  return hrefWith(url.pathname, state, { mode, tab });
+  const detail = url.pathname.startsWith("/records/") && isUuid(url.pathname.split("/").at(-1) ?? "");
+  const back = detail && depth < 3 ? safeReturn(url.searchParams.get("return"), now, depth + 1) : null;
+  return hrefWith(url.pathname, state, { mode, tab, return: back ?? undefined });
 }
 
 /**
@@ -152,9 +210,14 @@ export function safeReturn(raw: string | null | undefined, now: Date = new Date(
 export function viewIdentity(url: URL, now: Date = new Date()): string {
   const get = (key: string) => url.searchParams.get(key);
   const { state } = readPageState(url.pathname, get, now);
+  if (managementPaths.has(url.pathname)) return managementReturn(url, now, 0) ?? `${url.pathname}?invalid=${encodeURIComponent(url.search)}`;
+  if (url.pathname === "/search" || url.pathname === "/review") return `${url.pathname}?${new URLSearchParams(Object.entries(reviewSearchReturn(url.pathname, url.searchParams)).filter(([, value]) => value !== undefined) as [string, string][])}`;
+  if (url.pathname === "/domains/food") return hrefWith(url.pathname, state, { ...foodFilterQuery(key => url.searchParams.get(key)), return: foodSourceReturn(url.searchParams.get("return"), now), entry: isUuid(get("entry") ?? "") ? get("entry")! : undefined });
+  if (url.pathname === "/manage/money") return hrefWith(url.pathname, state, financeQuery(get, now));
   // The Stock list and a Product detail are identified by exactly what their safe return keeps.
   const inventory = inventoryReturn(url, state, now);
   if (inventory) return inventory;
+  if (url.pathname === "/manage/calendar") return safeReturn(url.pathname + url.search, now) ?? `${url.pathname}?invalid=${encodeURIComponent(url.search)}`;
   const mode = url.pathname === "/records/new" && get("mode") === "plan" ? "plan" : undefined;
   const tab = url.pathname === "/manage/tasks" && get("tab") === "routines" ? "routines" : undefined;
   return hrefWith(url.pathname, state, { mode, tab, return: safeReturn(get("return"), now) ?? undefined });
@@ -186,8 +249,9 @@ const destinations: [RegExp, string][] = [
   [/^\/home$/, "ホーム"], [/^\/records$/, "記録"], [/^\/records\/new$/, "記録の入力"], [/^\/records\/purchase\/new$/, "購入の記録"],
   [/^\/records\/purchase\//, "購入の詳細"], [/^\/records\/activity\//, "活動の詳細"], [/^\/records\/schedule\//, "予定の詳細"],
   [/^\/manage\/calendar$/, "予定"], [/^\/manage\/time$/, "時間"], [/^\/manage\/money$/, "お金"], [/^\/manage\/inventory$/, "在庫"], [/^\/manage\/inventory\//, "在庫の品目"],
-  [/^\/domains\/food$/, "食材"], [/^\/domains\/household$/, "日用品"],
+  [/^\/domains\/food$/, "食事"], [/^\/domains\/household$/, "日用品"], [/^\/search$/, "検索"], [/^\/review$/, "振り返り"],
   [/^\/domains\/chores$/, "家事"], [/^\/records\/household-chore\//, "家事の詳細"],
+  [/^\/capture$/, "取り込み"], [/^\/settings$/, "表示と許可"], [/^\/manage\/products$/, "品目の整理"],
 ];
 /** Short name of an LP2 page, for "moving to …" and the top bar. */
 export const destinationLabel = (pathname: string) => destinations.find(([pattern]) => pattern.test(pathname))?.[1] ?? "次の画面";
@@ -288,4 +352,19 @@ const coverageStates: Record<string, string> = { unconnected: "未接続", succe
 export function coverageLines(coverage: readonly { from_date: string; to_date: string; state: string }[]): string[] {
   if (!coverage.length) return ["この期間の取得範囲を確認できる情報がありません。手で記録したものだけとは限りません。"];
   return coverage.map(item => `取得範囲の情報: ${formatPeriod(item.from_date, item.to_date)}（${coverageStates[item.state] ?? "状態不明"}。この範囲でも、すべての活動を取得したとは限りません）`);
+}
+/** One flat hop back to the search, review or calendar view that opened a source record; never a chain. */
+function foodSourceReturn(raw: string | null, now: Date): string | undefined {
+  return raw && (raw.startsWith("/search?") || raw.startsWith("/review?") || raw.startsWith("/manage/calendar?")) ? safeReturn(raw, now) ?? undefined : undefined;
+}
+const financeTabs = ["accounts", "transactions", "budgets", "contracts", "bills", "purchases"];
+/** The Finance workspace keeps its validated tab, record, status filter and source return. */
+function financeQuery(get: (key: string) => string | null, now: Date): Record<string, string | undefined> {
+  const kind = get("f-kind"), id = get("f-id"), status = get("f-status");
+  return {
+    "f-kind": kind && financeTabs.includes(kind) ? kind : undefined,
+    "f-id": id && isUuid(id) && kind !== "purchases" ? id.toLowerCase() : undefined,
+    "f-status": status && ["active", "cancelled", "all"].includes(status) ? status : undefined,
+    return: foodSourceReturn(get("return"), now),
+  };
 }

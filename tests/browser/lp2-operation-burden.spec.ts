@@ -1,0 +1,145 @@
+import { expect, test, type Page, type Locator, type Request } from "@playwright/test";
+
+type Ref = { id: string; type: string; revision: number };
+type Counts = { input_fields: number; choice_fields: number; confirmations: number; page_transitions: number; activations: string[]; elapsed_ms: number };
+const origin = () => new URL(test.info().project.use.baseURL!).origin;
+async function command<T>(page: Page, kind: string, payload: object): Promise<T> {
+  const response = await page.request.post("/api/lp2/commands", { headers: { origin: origin() }, data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } } });
+  expect(response.status(), await response.text()).toBe(200); return response.json();
+}
+async function read<T>(page: Page, path: string): Promise<T> { const response = await page.request.get(path); expect(response.status(), path).toBe(200); return response.json(); }
+async function activate(target: Locator, keyboard: boolean) { if (keyboard) { await target.focus(); await target.press("Enter"); } else await target.click(); }
+/** Count real input/change events, final Command submissions and actual top-level URL changes.
+ * Timings describe automated Chromium on synthetic local data, not human completion speed.
+ */
+async function measure(page: Page, name: string, kinds: string[], action: () => Promise<void>): Promise<Counts> {
+  await page.evaluate(() => {
+    const state = { fields: new Set<Element>(), choices: new Set<Element>(), activations: [] as string[] };
+    const input = (event: Event) => {
+      const target = event.target;
+      if (target instanceof HTMLSelectElement || target instanceof HTMLInputElement && ["radio", "checkbox"].includes(target.type)) state.choices.add(target);
+      else if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) state.fields.add(target);
+    };
+    const click = (event: Event) => { const target = event.target instanceof Element ? event.target.closest("button,a,summary") : null; if (target) state.activations.push((target.textContent ?? "").trim()); };
+    document.addEventListener("input", input); document.addEventListener("change", input); document.addEventListener("click", click);
+    (window as unknown as { burden: { state: typeof state; stop(): void } }).burden = { state, stop() { document.removeEventListener("input", input); document.removeEventListener("change", input); document.removeEventListener("click", click); } };
+  });
+  let confirmations = 0, transitions = 0, previous = page.url();
+  const request = (request: Request) => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/lp2/commands" && kinds.includes(request.postDataJSON()?.kind)) confirmations++; };
+  const navigation = () => { if (page.url() !== previous) { transitions++; previous = page.url(); } };
+  page.on("request", request); page.on("framenavigated", navigation);
+  const start = Date.now();
+  try {
+    await action();
+    const events = await page.evaluate(() => { const value = (window as unknown as { burden: { state: { fields: Set<Element>; choices: Set<Element>; activations: string[] }; stop(): void } }).burden; value.stop(); return { input_fields: value.state.fields.size, choice_fields: value.state.choices.size, activations: value.state.activations }; });
+    const counts = { ...events, confirmations, page_transitions: transitions, elapsed_ms: Date.now() - start };
+    await test.info().attach(name, { body: JSON.stringify({ ...counts, timing_basis: "automated local Chromium; not a human timing study" }, null, 2), contentType: "application/json" });
+    return counts;
+  } finally { page.off("request", request); page.off("framenavigated", navigation); }
+}
+
+for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as const) test(`known meal and mixed receipt operation burden (${width}px, ${keyboard ? "keyboard" : "pointer"})`, async ({ page }) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width, height: 1000 });
+  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } }); expect(login.status()).toBe(200);
+  const tag = crypto.randomUUID().slice(0, 8);
+  let timestamp = Date.UTC(2180, 0, 1) + Math.floor(Math.random() * 6000) * 86400000;
+  let day = "", nextDay = "", free = false;
+  for (let attempt = 0; attempt < 20; attempt++, timestamp += 2 * 86400000) {
+    day = new Date(timestamp).toISOString().slice(0, 10); nextDay = new Date(timestamp + 86400000).toISOString().slice(0, 10);
+    const existing = await read<{ items: unknown[] }>(page, `/api/lp2/search?type=purchase&from=${day}&to=${nextDay}&undated=false&limit=1`);
+    if (!existing.items.length) { free = true; break; }
+  }
+  expect(free, "find independent synthetic dates without ambiguous existing purchases").toBe(true);
+  const product = async (name: string, kind: "material" | "prepared", domain: "food" | "household") => (await command<{ product_id: string }>(page, "product.create", { name: `${name}-${tag}`, unit: "個", product_kind: kind, domains: [domain] })).product_id;
+  const rice = await product("米", "material", "food"), soap = await product("洗剤", "material", "household"), meal = await product("食事", "prepared", "food");
+  const position = { kind: "before_first" };
+  const plan = { kind: "plan", title: `予定どおり-${tag}`, occurred_on: day, ingredients: [{ product_id: rice, quantity: 2, position }], outputs: [{ product_id: meal, quantity: 3, position }] };
+  const preview = await page.request.post("/api/lp2/food-preview", { headers: { origin: origin() }, data: plan }); expect(preview.status()).toBe(200);
+  await command(page, "food.record", { ...plan, expected_revisions: (await preview.json()).refs });
+  await page.goto(`/domains/food?from=${day}&to=${day}`);
+  const startMeal = page.getByRole("button", { name: `「予定どおり-${tag}」の調理を記録`, exact: true }); await expect(startMeal).toBeVisible();
+  const mealCounts = await measure(page, "known-meal-counts.json", ["food.record"], async () => {
+    await activate(startMeal, keyboard);
+    const panel = page.getByRole("region", { name: "食事を入力", exact: true });
+    await activate(panel.getByRole("button", { name: "在庫への影響を確認", exact: true }), keyboard);
+    await activate(panel.getByRole("button", { name: "確認した内容で保存", exact: true }), keyboard);
+    await expect(panel.getByText("食事を保存しました。", { exact: false })).toBeVisible();
+  });
+  expect(mealCounts).toMatchObject({ input_fields: 0, confirmations: 1, page_transitions: 0 });
+  const connection = await command<{ id: string }>(page, "ingestion.connection.save", { expected_revisions: [], name: `計測-${tag}`, method: "synthetic", authorized: true, auto_apply: true, external_send: false });
+  const line = (product_id: string, name: string, domain: string, amount: number) => ({ product_id, name: `${name}-${tag}`, unit: "個", product_kind: "material", quantity: 1, amount, domains: [domain], stock_effect: "receive", stock_position: position });
+  const candidate = { kind: "purchase", content: { title: `混在-${tag}`, purchased_on: day, lines: [line(rice, "米", "food", 800), line(soap, "洗剤", "household", 200)] } };
+  const received = await command<{ id: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: connection.id, external_id: tag, source_revision: "1", raw_text: "synthetic mixed receipt 800+200", observed_on: day, candidate });
+  await page.goto(`/capture?source=${received.id}`);
+  const panel = page.getByRole("region", { name: "取り込み内容の確認" }); await expect(panel).toBeVisible();
+  const purchaseCounts = await measure(page, "mixed-purchase-counts.json", ["ingestion.apply"], async () => {
+    await activate(panel.getByRole("button", { name: "反映する差分を確認", exact: true }), keyboard);
+    await activate(panel.getByRole("button", { name: "確認した内容で反映", exact: true }), keyboard);
+    await expect(panel.getByText("本人確認で反映", { exact: false })).toBeVisible();
+  });
+  expect(purchaseCounts).toMatchObject({ input_fields: 0, confirmations: 1, page_transitions: 0 });
+  const item = await read<{ effects: Ref[] }>(page, `/api/lp2/ingestion?id=${received.id}`);
+  const purchaseId = item.effects.find(e => e.type === "purchase")!.id;
+  const purchase = await read<{ lines: { product_id: string; amount: number | string; domains: string[] }[] }>(page, `/api/lp2/purchases?id=${purchaseId}`);
+  expect(purchase.lines).toHaveLength(2);
+  expect(purchase.lines.find(l => l.product_id === rice)).toMatchObject({ amount: 800, domains: ["food"] });
+  expect(purchase.lines.find(l => l.product_id === soap)).toMatchObject({ amount: 200, domains: ["household"] });
+  expect(item.effects.filter(e => e.type === "transaction")).toHaveLength(1);
+  // Measure rule configuration separately from the genuinely new next-day synthetic event.
+  const rule = panel.locator("form").filter({ has: page.getByRole("heading", { name: "確認済みの商品対応を限定規則にする", exact: true }) });
+  await expect(rule).toBeVisible();
+  const ruleCounts = await measure(page, "rule-configuration-counts.json", ["ingestion.rule.save"], async () => {
+    await rule.getByLabel("金額の上限（円）", { exact: true }).fill("1000");
+    await rule.getByLabel("数量の上限", { exact: true }).fill("2");
+    await rule.getByLabel("規則の開始日", { exact: true }).fill(day);
+    await rule.getByLabel("規則の終了日", { exact: true }).fill(nextDay);
+    const enable = rule.getByRole("checkbox", { name: "この範囲の自動反映を許可する" });
+    if (keyboard) { await enable.focus(); await enable.press("Space"); } else await enable.check();
+    await activate(rule.getByRole("button", { name: "限定規則を保存", exact: true }), keyboard);
+    await expect(rule.getByRole("status")).toContainText("限定規則を保存しました。");
+    await expect(rule.getByRole("button", { name: "限定規則を保存", exact: true })).toBeDisabled();
+  });
+  expect(ruleCounts).toMatchObject({ input_fields: 4, choice_fields: 1, confirmations: 1, page_transitions: 0 });
+  let automaticId = "";
+  const automaticCounts = await measure(page, "new-event-automation-counts.json", ["ingestion.apply"], async () => {
+    const automatic = await command<{ id: string; state: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: connection.id, external_id: `${tag}-new`, source_revision: "1", raw_text: "synthetic NEW next-day mixed receipt without stock ordering", observed_on: nextDay, candidate: { ...candidate, content: { ...candidate.content, purchased_on: nextDay, lines: candidate.content.lines.map(({ stock_position: _position, ...line }) => ({ ...line, stock_effect: "none" })) } } });
+    expect(automatic.state).toBe("applied"); automaticId = automatic.id;
+  });
+  expect(automaticCounts).toMatchObject({ input_fields: 0, confirmations: 0, page_transitions: 0 });
+  const automaticItem = await read<{ rule_application: { product_ids: string[] }; effects: Ref[] }>(page, `/api/lp2/ingestion?id=${automaticId}`);
+  expect(automaticItem.rule_application.product_ids.sort()).toEqual([rice, soap].sort());
+  expect(automaticItem.effects.find(e => e.type === "transaction")!.id).not.toBe(item.effects.find(e => e.type === "transaction")!.id);
+  // A saved rule is terminal, not an unsaved draft. Leaving must not ask to discard it.
+  const dialogs: string[] = [];
+  const unexpectedDialog = (dialog: import("@playwright/test").Dialog) => { dialogs.push(dialog.message()); void dialog.accept(); };
+  page.on("dialog", unexpectedDialog);
+  await page.goto(`/domains/work?from=${day}&to=${day}`);
+  page.off("dialog", unexpectedDialog);
+  expect(dialogs, "A saved rule must not block leaving as unsaved input").toEqual([]);
+  const work = page.getByRole("region", { name: "仕事を記録", exact: true }); await expect(work).toBeVisible();
+  const workCounts = await measure(page, "duration-work-counts.json", ["work.record"], async () => {
+    await work.getByLabel("仕事の内容").fill(`資料をまとめる-${tag}`);
+    await work.getByLabel("日付", { exact: true }).fill(day);
+    await work.getByLabel("かかった時間（分）").fill("45");
+    await activate(work.getByRole("button", { name: "仕事を記録する", exact: true }), keyboard);
+    await expect(work.getByText("仕事を記録しました。活動も一緒に記録しました。", { exact: true })).toBeVisible();
+  });
+  expect(workCounts).toMatchObject({ input_fields: 3, choice_fields: 0, confirmations: 1, page_transitions: 0 });
+  const exercise = await command<{ entry_id: string }>(page, "exercise.plan.create", { title: `散歩-${tag}`, items: [{ name: "歩く", note: null, sets: null, reps: null, distance_m: null, load_kg: null }], time: { kind: "date", local_date: day, estimated_minutes: 30 }, domains: ["exercise"] });
+  await page.goto(`/records/exercise/${exercise.entry_id}?from=${day}&to=${day}`);
+  const startExercise = page.getByRole("button", { name: "実施を記録", exact: true }); await expect(startExercise).toBeVisible();
+  const exerciseCounts = await measure(page, "shortened-exercise-counts.json", ["exercise.record_from_plan"], async () => {
+    await activate(startExercise, keyboard);
+    const mode = page.getByRole("radio", { name: "かかった時間だけ変える", exact: true });
+    if (keyboard) { await mode.focus(); await mode.press("Space"); } else await mode.check();
+    await page.getByLabel("実際にかかった時間（分）", { exact: true }).fill("20");
+    await activate(page.getByRole("button", { name: "記録内容を確認", exact: true }), keyboard);
+    await activate(page.getByRole("button", { name: "実績を記録する", exact: true }), keyboard);
+    await expect(page.getByText("実績を記録しました。", { exact: false })).toBeVisible();
+  });
+  expect(exerciseCounts).toMatchObject({ input_fields: 1, choice_fields: 1, confirmations: 1, page_transitions: 0 });
+  const actual = await read<{ actual: { recorded_count: number; duration_only_minutes: number } }>(page, `/api/lp2/exercise?id=${exercise.entry_id}`);
+  expect(actual.actual).toMatchObject({ recorded_count: 1, duration_only_minutes: 20 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

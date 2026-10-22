@@ -44,6 +44,7 @@ export function InventoryWorkspace() {
       </header>
       <Notices notices={[...notices, ...read.notices]} />
       <div className="lp2-actions">
+        <Link className="lp2-button" href="/manage/products">品目の整理・統合</Link>
         <button type="button" id="stock-open-create" className="lp2-button lp2-primary" aria-expanded={creating} onClick={() => creating ? focusLater("stock-create-title") : openCreate()}>品目を登録</button>
         <Link className="lp2-button" href={hrefWith("/records/purchase/new", state, { return: here })}>購入を記録</Link>
       </div>

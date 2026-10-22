@@ -1,5 +1,7 @@
 "use client";
 
+import { SettingsProvider, useDisplaySettings } from "./settings/SettingsContext";
+import { RecordProvenance } from "./RecordProvenance";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
@@ -76,6 +78,19 @@ interface Navigation {
 }
 const NavigationContext = createContext<Navigation>({ sameView: href => viewIdentity(toUrl(href)) === viewIdentity(toUrl(window.location.href)), beginMove() {} });
 
+/** Programmatic changes of a selected record use the same leave accounting as links and history. */
+export function useGuardedNavigate() {
+  const router = useRouter(), { confirmLeave } = useShell(), { sameView, beginMove } = useContext(NavigationContext);
+  return useCallback((href: string) => {
+    if (!sameView(href)) {
+      if (!confirmLeave()) return false;
+      beginMove(href);
+    }
+    router.push(href);
+    return true;
+  }, [router, confirmLeave, sameView, beginMove]);
+}
+
 /** next/link that asks before a client navigation would drop unsaved input. Used for every LP2 link. */
 export function GuardedLink({ onNavigate, ...props }: Omit<ComponentProps<typeof Link>, "href"> & { href: string }) {
   const { confirmLeave } = useShell();
@@ -96,7 +111,7 @@ export function GuardedLink({ onNavigate, ...props }: Omit<ComponentProps<typeof
  * without status; period = period and zone only (a Domain workspace sets its own Domain); zone = zone
  * and Domains, opening on today (Home).
  */
-type Carry = "view" | "filters" | "period" | "zone";
+type Carry = "view" | "filters" | "period" | "zone" | "none";
 interface NavItem { path: string; label: string; icon: IconName; carry: Carry; match(pathname: string): boolean }
 const home: NavItem = { path: "/home", label: "ホーム", icon: "home", carry: "zone", match: p => p === "/home" };
 const records: NavItem = { path: "/records", label: "記録", icon: "records", carry: "filters",
@@ -110,7 +125,7 @@ const quickItems: NavItem[] = [
 const groups: { label: string | null; items: NavItem[] }[] = [
   { label: null, items: [home, records] },
   { label: "生活領域", items: [
-    { path: "/domains/food", label: "食材", icon: "food", carry: "period", match: p => p === "/domains/food" },
+    { path: "/domains/food", label: "食事", icon: "food", carry: "period", match: p => p === "/domains/food" },
     { path: "/domains/sleep", label: "睡眠・体調", icon: "sleep", carry: "period", match: p => p === "/domains/sleep" || p.startsWith("/records/sleep/") || p.startsWith("/records/measurement/") },
     { path: "/domains/exercise", label: "運動", icon: "exercise", carry: "period", match: p => p === "/domains/exercise" || p.startsWith("/records/exercise/") || p.startsWith("/records/exercise-menu/") },
     { path: "/domains/work", label: "仕事", icon: "records", carry: "period", match: p => p === "/domains/work" || p.startsWith("/records/work/") },
@@ -120,6 +135,11 @@ const groups: { label: string | null; items: NavItem[] }[] = [
     { path: "/domains/wardrobe", label: "衣服・所有物", icon: "bag", carry: "period", match: p => p === "/domains/wardrobe" || p.startsWith("/records/owned-item/") || p.startsWith("/records/outfit/") || p.startsWith("/records/wear/") || p.startsWith("/records/care/") },
   ] },
   { label: "全体管理", items: [
+    { path: "/capture", label: "取り込み", icon: "plus", carry: "none", match: p => p === "/capture" },
+    { path: "/manage/products", label: "品目の整理", icon: "inventory", carry: "none", match: p => p === "/manage/products" },
+    { path: "/settings", label: "表示と許可", icon: "records", carry: "none", match: p => p === "/settings" },
+    { path: "/search", label: "検索", icon: "records", carry: "view", match: p => p === "/search" },
+    { path: "/review", label: "振り返り", icon: "leaf", carry: "view", match: p => p === "/review" },
     calendar,
     { path: "/manage/goals", label: "目標", icon: "leaf", carry: "zone", match: p => p === "/manage/goals" || p.startsWith("/records/goal/") },
     { path: "/manage/procedures", label: "手続き", icon: "records", carry: "zone", match: p => p === "/manage/procedures" || p.startsWith("/records/procedure/") },
@@ -136,6 +156,7 @@ const carriedKeys = ["from", "to", "tz", "domains", "status"];
 function hrefFor(item: NavItem, state: ViewState | null): string {
   if (!state) return item.path;
   switch (item.carry) {
+    case "none": return item.path;
     case "zone": return `${item.path}?${zoneQuery(state)}`;
     case "view": return hrefWith(item.path, state);
     case "filters": return hrefWith(item.path, { ...state, status: "active" });
@@ -165,12 +186,17 @@ function NavEntry({ item, pathname, state, onPick, className }: { item: NavItem;
 }
 
 function MenuList({ pathname, state, onPick }: { pathname: string; state: ViewState | null; onPick?: () => void }) {
+  const settings = useDisplaySettings();
+  const domainOf = (item: NavItem) => item.path === "/domains/chores" ? "household" : item.path.split("/")[2];
+  const displayGroups = groups.map(group => group.label !== "生活領域" ? group : ({ ...group, items: group.items.filter(item => settings.visible_domains.some(d => d === domainOf(item))).sort((a,b) => settings.domain_order.findIndex(d=>d===domainOf(a))-settings.domain_order.findIndex(d=>d===domainOf(b))) }));
+  const pinned = settings.pinned_domains.flatMap(domain => groups.flatMap(g=>g.items).filter(item=>item.path===`/domains/${domain}`));
   return (
     <>
       <ul className="lp2-quick">
         {quickItems.map(item => <li key={item.path}><NavEntry item={item} pathname={pathname} state={state} onPick={onPick} /></li>)}
       </ul>
-      {groups.map(group => (
+      {pinned.length > 0 && <div className="lp2-nav-group"><p className="lp2-nav-heading">固定した領域</p><ul>{pinned.map(item=><li key={item.path}><NavEntry item={item} pathname={pathname} state={state} onPick={onPick}/></li>)}</ul></div>}
+      {displayGroups.map(group => (
         <div className="lp2-nav-group" key={group.label ?? "main"}>
           {group.label && <p className="lp2-nav-heading">{group.label}</p>}
           <ul>{group.items.map(item => <li key={item.path}><NavEntry item={item} pathname={pathname} state={state} onPick={onPick} /></li>)}</ul>
@@ -448,6 +474,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
   return (
     <ShellContext.Provider value={api}>
       <NavigationContext.Provider value={navigation}>
+        <SettingsProvider enabled={auth === "in"} version={authVersion}>
         <div className={signed ? "lp2 lp2-signed" : "lp2"} data-menu={menuOpen ? "open" : undefined} onKeyDown={escape}>
           <a className="lp2-skip" href="#lp2-main">本文へ移動</a>
           <Suspense fallback={null}><LocationWatch onShown={onShown} /></Suspense>
@@ -485,7 +512,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
                 </div>
               )}
               {(auth === "out" || auth === "expired") && <LoginPanel expired={auth === "expired"} onSuccess={signedIn} />}
-              {signed && <Suspense fallback={null}><PageArea move={moving} blocked={auth === "expired"} onStay={stay}>{children}</PageArea></Suspense>}
+              {signed && <Suspense fallback={null}><PageArea move={moving} blocked={auth === "expired"} onStay={stay}><RecordProvenance />{children}</PageArea></Suspense>}
             </main>
           </div>
           {signed && (
@@ -497,6 +524,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
             </nav>
           )}
         </div>
+      </SettingsProvider>
       </NavigationContext.Provider>
     </ShellContext.Provider>
   );

@@ -2,7 +2,7 @@ import { DomainError } from "@/contracts/domain";
 import { failure, requireOwner, success } from "@/platform/http";
 import { getLp2Runtime } from "@/lp2/runtime";
 
-const allowed = new Set(['from', 'to', 'tz', 'domains', 'status', 'limit', 'cursor']);
+const allowed = new Set(['from', 'to', 'tz', 'domains', 'status', 'limit', 'cursor', 'surface']);
 export async function GET(request: Request) {
   try {
     const owner = await requireOwner(request);
@@ -17,6 +17,8 @@ export async function GET(request: Request) {
       // Only plain decimal digits become a number; anything else stays a string and fails validation.
       ...(limit === null ? {} : { limit: /^[0-9]{1,3}$/.test(limit) ? Number(limit) : limit }),
     };
-    return success(await (await getLp2Runtime()).timeline.timeline(owner, query));
+    const surface = params.get("surface");
+    if (surface !== null && surface !== "home") throw new DomainError("INVALID_QUERY", "表示先を確認してください。", 422);
+    return success(await (await getLp2Runtime()).timeline.timeline(owner, query, surface ?? undefined));
   } catch (error) { return failure(error); }
 }

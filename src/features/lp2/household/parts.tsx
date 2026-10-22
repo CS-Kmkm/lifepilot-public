@@ -98,7 +98,7 @@ export function ProductPicker({ id, selected, onChange, locked, retained, legend
                     <label htmlFor={inputId} className="lp2-household-option">
                       <input id={inputId} type="checkbox" checked={on} disabled={!on && full}
                         onChange={event => onChange(event.target.checked ? [...selected.filter(entry => entry.id !== item.id), choice] : selected.filter(entry => entry.id !== item.id))} />
-                      <span className="lp2-household-row"><span>{item.name}</span> <span className="lp2-hint">単位: {item.unit}</span></span>
+                      <span className="lp2-household-row"><span>{item.name}</span> <span className="lp2-hint">単位: {item.unit}</span>{item.lifecycle.canonical ? <span className="lp2-hint">統合元・在庫は別に管理（統合先: {item.lifecycle.canonical.name}）</span> : item.lifecycle.retired ? <span className="lp2-hint">使用終了・残りの在庫は使用できます</span> : null}</span>
                     </label>
                   </li>
                 );
