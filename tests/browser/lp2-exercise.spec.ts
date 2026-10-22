@@ -924,3 +924,81 @@ test("after re-comparing a cancelled plan, record, skip and reset stay unavailab
     expect(cancelled.actual!.activities).toHaveLength(0);
   }
 });
+
+test("recording opens on the estimate's minutes for an estimated plan and as planned for a timed or unestimated one", async ({ page }) => {
+  const day = dayAt(14);
+  await useSession(page);
+  const plan = (title: string, time: Fields) => command<{ entry_id: string }>(page, "exercise.plan.create", { title: `${title} ${tag}`, items: [item(`${title}の種目 ${tag}`)], time, domains: exercise }).then(result => result.entry_id);
+  const open = async (id: string) => {
+    await page.goto(`/records/exercise/${id}?${view(day)}`);
+    await page.getByRole("button", { name: "実施を記録", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "実施を記録", exact: true })).toBeFocused();
+  };
+  // Estimated: the shortened session is one field; confirming it unchanged records the estimate, like "as planned".
+  const estimated = await plan("見積のある散歩", { kind: "date", local_date: day, estimated_minutes: 40 });
+  await open(estimated);
+  await expect(page.getByRole("radio", { name: "かかった時間だけ変える" })).toBeChecked();
+  await expect(page.getByLabel("実際にかかった時間（分）", { exact: true })).toHaveValue("40");
+  await page.getByRole("button", { name: "記録内容を確認" }).click();
+  await expect(page.getByTestId("record-actual")).toHaveText("時間だけ 40分");
+  await page.getByRole("button", { name: "実績を記録する" }).click();
+  await expect(page.getByText("実績を記録しました。", { exact: false })).toBeVisible();
+  expect((await entry(page, estimated)).actual).toMatchObject({ recorded_count: 1, duration_only_minutes: 40 });
+  // Timed and unestimated plans open as planned: their clock times and unknown length are kept, never guessed.
+  const timed = await plan("時刻のある水泳", { kind: "interval", start: `${day}T07:00:00+09:00`, end: `${day}T07:45:00+09:00`, timezone: zone });
+  await open(timed);
+  await expect(page.getByRole("radio", { name: "予定どおり" })).toBeChecked();
+  await expect(page.getByTestId("record-as-planned")).toBeVisible();
+  await page.getByRole("button", { name: "記録内容を確認" }).click();
+  await page.getByRole("button", { name: "実績を記録する" }).click();
+  await expect(page.getByText("実績を記録しました。", { exact: false })).toBeVisible();
+  expect((await entry(page, timed)).actual).toMatchObject({ recorded_count: 1, interval_union_minutes: 45, duration_only_minutes: 0 });
+  const unestimated = await plan("見積のない体操", { kind: "date", local_date: day, estimated_minutes: null });
+  await open(unestimated);
+  await expect(page.getByRole("radio", { name: "予定どおり" })).toBeChecked();
+});
+
+test("an untouched estimate is recorded as planned: re-compared after the estimate changed elsewhere, it records the latest estimate", async ({ page }) => {
+  const day = dayAt(15), title = `見積が変わるヨガ ${tag}`;
+  await useSession(page);
+  const { entry_id: planId } = await command<{ entry_id: string }>(page, "exercise.plan.create", { title, items: [item(`ヨガの種目 ${tag}`)], time: { kind: "date", local_date: day, estimated_minutes: 30 }, domains: exercise });
+  const plan = await entry(page, planId);
+  await page.goto(`/records/exercise/${planId}?${view(day)}`);
+  await page.getByRole("button", { name: "実施を記録", exact: true }).click();
+  await expect(page.getByLabel("実際にかかった時間（分）", { exact: true })).toHaveValue("30");
+  await page.getByRole("button", { name: "記録内容を確認" }).click();
+  await expect(page.getByTestId("record-actual")).toHaveText("時間だけ 30分");
+  const schedule = await api<{ refs: Ref[] }>(page, `/api/lp2/schedules?id=${plan.time_ref.id}`);
+  await command(page, "schedule.correct", { schedule_id: plan.time_ref.id, expected_revisions: schedule.refs.map(strip), title, time: { kind: "date", local_date: day, estimated_minutes: 50 }, domains: exercise });
+  await page.getByRole("button", { name: "実績を記録する" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "ほかの操作でこの記録が変わっています" })).toBeVisible();
+  await page.getByRole("button", { name: "最新の内容を読み込む" }).click();
+  await page.getByRole("alert").filter({ hasText: "操作を始めた後にほかの操作で変更されました" }).getByRole("button", { name: "最新の内容と比べ直す" }).click();
+  await expect(page.getByTestId("record-planned")).toHaveText("50分");
+  await expect(page.getByTestId("record-actual")).toHaveText("時間だけ 50分");
+  const sent = page.waitForRequest(isCommand);
+  await page.getByRole("button", { name: "実績を記録する" }).click();
+  expect(JSON.parse((await sent).postData()!).payload.changes).toEqual({});
+  await expect(page.getByText("実績を記録しました。", { exact: false })).toBeVisible();
+  expect((await entries(page, day, "&kind=session")).items.map(session => session.time)).toEqual([{ kind: "duration", local_date: day, duration_minutes: 50 }]);
+
+  // Typing the estimate back is the person's actual: it is sent and kept through the same re-compare.
+  const second = await command<{ entry_id: string }>(page, "exercise.plan.create", { title: `${title}（打ち直し）`, items: [item(`ヨガの種目 ${tag}`)], time: { kind: "date", local_date: day, estimated_minutes: 30 }, domains: exercise });
+  const secondPlan = await entry(page, second.entry_id);
+  await page.goto(`/records/exercise/${second.entry_id}?${view(day)}`);
+  await page.getByRole("button", { name: "実施を記録", exact: true }).click();
+  // Retyping: clear the field, then enter the same minutes (a same-value fill fires no change, as no keystroke would).
+  await page.getByLabel("実際にかかった時間（分）", { exact: true }).fill("");
+  await page.getByLabel("実際にかかった時間（分）", { exact: true }).fill("30");
+  await page.getByRole("button", { name: "記録内容を確認" }).click();
+  const secondSchedule = await api<{ refs: Ref[] }>(page, `/api/lp2/schedules?id=${secondPlan.time_ref.id}`);
+  await command(page, "schedule.correct", { schedule_id: secondPlan.time_ref.id, expected_revisions: secondSchedule.refs.map(strip), title: `${title}（打ち直し）`, time: { kind: "date", local_date: day, estimated_minutes: 50 }, domains: exercise });
+  await page.getByRole("button", { name: "実績を記録する" }).click();
+  await page.getByRole("button", { name: "最新の内容を読み込む" }).click();
+  await page.getByRole("alert").filter({ hasText: "操作を始めた後にほかの操作で変更されました" }).getByRole("button", { name: "最新の内容と比べ直す" }).click();
+  await expect(page.getByTestId("record-actual")).toHaveText("時間だけ 30分");
+  const typed = page.waitForRequest(isCommand);
+  await page.getByRole("button", { name: "実績を記録する" }).click();
+  expect(JSON.parse((await typed).postData()!).payload.changes).toEqual({ duration_minutes: 30 });
+  await expect(page.getByText("実績を記録しました。", { exact: false })).toBeVisible();
+});

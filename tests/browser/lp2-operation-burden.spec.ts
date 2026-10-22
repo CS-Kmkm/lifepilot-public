@@ -131,14 +131,15 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
   const startExercise = page.getByRole("button", { name: "実施を記録", exact: true }); await expect(startExercise).toBeVisible();
   const exerciseCounts = await measure(page, "shortened-exercise-counts.json", ["exercise.record_from_plan"], async () => {
     await activate(startExercise, keyboard);
-    const mode = page.getByRole("radio", { name: "かかった時間だけ変える", exact: true });
-    if (keyboard) { await mode.focus(); await mode.press("Space"); } else await mode.check();
+    // UX-04 運動短縮: the estimated plan opens on its minutes, so the shorter session is one changed field and no choice.
+    await expect(page.getByRole("radio", { name: "かかった時間だけ変える", exact: true })).toBeChecked();
+    await expect(page.getByLabel("実際にかかった時間（分）", { exact: true })).toHaveValue("30");
     await page.getByLabel("実際にかかった時間（分）", { exact: true }).fill("20");
     await activate(page.getByRole("button", { name: "記録内容を確認", exact: true }), keyboard);
     await activate(page.getByRole("button", { name: "実績を記録する", exact: true }), keyboard);
     await expect(page.getByText("実績を記録しました。", { exact: false })).toBeVisible();
   });
-  expect(exerciseCounts).toMatchObject({ input_fields: 1, choice_fields: 1, confirmations: 1, page_transitions: 0 });
+  expect(exerciseCounts).toMatchObject({ input_fields: 1, choice_fields: 0, confirmations: 1, page_transitions: 0 });
   const actual = await read<{ actual: { recorded_count: number; duration_only_minutes: number } }>(page, `/api/lp2/exercise?id=${exercise.entry_id}`);
   expect(actual.actual).toMatchObject({ recorded_count: 1, duration_only_minutes: 20 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
