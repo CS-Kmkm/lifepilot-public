@@ -1,0 +1,111 @@
+import { readdirSync, writeFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { test, expect, type Locator, type Page } from "@playwright/test";
+
+// UX-01: every provided screen is reachable from the menu within two selections, and its URL is one view:
+// direct URL, Reload and Back/Forward show the same target with the same carried filters. The destinations are
+// every non-dynamic LP2 page in src/app, so a new screen without a menu entry fails here instead of going unnoticed.
+const appRoot = join(process.cwd(), "src", "app", "(lp2)");
+function pages(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    if (entry.isDirectory()) return entry.name.startsWith("[") ? [] : pages(join(dir, entry.name));
+    return entry.name === "page.tsx" ? [`/${relative(appRoot, dir).split(sep).join("/")}`] : [];
+  });
+}
+const destinations = pages(appRoot).sort();
+const allDomains = ["food", "sleep", "exercise", "household", "wardrobe", "work", "learning"];
+// A far-future period carried from Home, so the filters the menu carries are visible in every URL.
+const start = "/home?from=2191-02-01&to=2191-02-07&tz=Asia%2FTokyo";
+
+async function login(page: Page) {
+  const origin = new URL(test.info().project.use.baseURL!).origin;
+  expect((await page.request.post("/api/auth/login", { data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" }, headers: { origin } })).status()).toBe(200);
+  const save = async (config: object) => {
+    const latest = await (await page.request.get("/api/lp2/settings")).json();
+    const response = await page.request.post("/api/lp2/commands", { headers: { origin }, data: { kind: "settings.save", payload: { operation_key: crypto.randomUUID(), expected_revision: latest.revision, config } } });
+    expect(response.status(), await response.text()).toBe(200);
+  };
+  return { before: (await (await page.request.get("/api/lp2/settings")).json()).config, save };
+}
+
+/** Moves focus with Tab only until target has it; a control outside the Tab order never gets there. */
+async function tabTo(page: Page, target: Locator) {
+  for (let presses = 0; presses < 250; presses++) {
+    await page.keyboard.press("Tab");
+    if (await target.evaluate(element => element === document.activeElement)) return;
+  }
+  throw new Error("not reachable with Tab");
+}
+
+for (const [width, keyboard] of [[1440, false], [1440, true], [360, false], [360, true]] as const) {
+  test(`every LP2 screen is reachable from the menu within two selections and keeps its URL (${width}px${keyboard ? ", keyboard" : ""})`, async ({ page }) => {
+    test.setTimeout(600000);
+    expect(destinations.length).toBeGreaterThanOrEqual(25);
+    await page.setViewportSize({ width, height: 900 });
+    const { before, save } = await login(page);
+    const report: { destination: string; selections: number; url: string; heading: string; controls: number }[] = [];
+    const narrow = width < 768;
+    const menu = page.getByRole("navigation", { name: "メニュー", exact: true });
+    const menuButton = page.getByRole("navigation", { name: "主な移動先" }).getByRole("button", { name: "メニュー", exact: true });
+    const select = async (target: Locator) => { if (keyboard) { await tabTo(page, target); await page.keyboard.press("Enter"); } else await target.click(); };
+    const entry = (destination: string) => menu.locator(`a[href^="${destination}?"], a[href="${destination}"]`).first();
+    /** The menu marks destination as the current place; on a narrow screen the menu is opened and closed again. */
+    const current = async (destination: string) => {
+      if (narrow) await menuButton.click();
+      await expect(entry(destination), `${destination} is marked current`).toHaveAttribute("aria-current", "page");
+      if (narrow) await page.keyboard.press("Escape");
+    };
+    /** What the page shows: its heading and the values its controls display for the URL's filters, read from the page itself. */
+    const shown = async () => {
+      await expect(page.locator("#lp2-main h1").first()).toBeVisible();
+      return page.evaluate(() => {
+        const filters = new Set(new URL(location.href).searchParams.keys());
+        return {
+          heading: document.querySelector("#lp2-main h1")?.textContent?.trim() ?? "",
+          // The shared filter bar (ids filter-*) and any control named after a URL filter.
+          controls: [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("#lp2-main input, #lp2-main select")]
+            .filter(control => control.id.startsWith("filter-") || filters.has(control.name))
+            .map(control => `${control.id || control.name}=${control instanceof HTMLInputElement && ["checkbox", "radio"].includes(control.type) ? control.checked : control.value}`),
+        };
+      });
+    };
+    try {
+      // Hidden Domains are the owner's choice; show all of them so every Domain screen is a menu destination.
+      await save({ ...before, visible_domains: allDomains, pinned_domains: [] });
+      for (const destination of destinations) {
+        // Each move starts from Home with the chosen period: what the menu carries depends on the page it leaves.
+        await page.goto(start);
+        const previous = page.url();
+        let selections = 0;
+        if (narrow) { await select(menuButton); selections++; }
+        const link = entry(destination);
+        await expect(link, `${destination} is in the menu`).toBeVisible();
+        await select(link); selections++;
+        // Home is also the start page: wait for the move itself, not just a matching path.
+        const samePath = new URL(previous).pathname === destination;
+        await expect(page).toHaveURL(url => new URL(url).pathname === destination && (!samePath || url.href !== previous));
+        const arrived = page.url();
+        await current(destination);
+        const view = await shown();
+        // Reload, Back/Forward and the same URL opened directly show the same view with the same filters.
+        await page.reload(); expect(page.url()).toBe(arrived); await current(destination); expect(await shown()).toEqual(view);
+        await page.goBack(); expect(page.url()).toBe(previous);
+        await page.goForward(); expect(page.url()).toBe(arrived); await current(destination); expect(await shown()).toEqual(view);
+        await page.goto(arrived); expect(page.url()).toBe(arrived); await current(destination); expect(await shown()).toEqual(view);
+        report.push({ destination, selections, url: arrived.slice(new URL(arrived).origin.length), heading: view.heading, controls: view.controls.length });
+      }
+    } finally { await save(before); }
+    // The counted record is kept in the run's output directory as well as attached to the report.
+    const counted = test.info().outputPath("menu-reach.json");
+    writeFileSync(counted, JSON.stringify({ width, keyboard, report }, null, 1));
+    await test.info().attach("menu-reach.json", { path: counted, contentType: "application/json" });
+    expect(report.map(r => r.destination)).toEqual(destinations);
+    expect(Math.max(...report.map(r => r.selections))).toBeLessThanOrEqual(2);
+    // The screens with condition controls must show them, so an empty snapshot cannot stand in for a compared one.
+    expect(report.filter(r => r.controls > 0).map(r => r.destination)).toEqual(["/domains/food", "/domains/household", "/domains/sleep", "/manage/calendar", "/manage/money", "/manage/time", "/records", "/review", "/search"]);
+    // Every screen that carries a period keeps the one chosen at Home.
+    const carried = report.filter(r => r.url.includes("from="));
+    expect(carried.length).toBeGreaterThan(0);
+    expect(carried.filter(r => !(r.url.includes("from=2191-02-01") && r.url.includes("to=2191-02-07")))).toEqual([]);
+  });
+}
