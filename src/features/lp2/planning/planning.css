@@ -1,0 +1,59 @@
+/* Task and Routine screens (src/features/lp2/planning) only. Every rule is scoped to an .lp2 planning
+   class and uses the tokens of lp2.css; nothing here styles a bare element. */
+
+/* ---------- Workspace: Task / Routine switch (buttons, so both panels stay mounted) ---------- */
+.lp2 .lp2-plan-tabs { display: inline-flex; flex-wrap: wrap; align-self: flex-start; gap: 4px; padding: 4px; max-width: 100%; background: var(--lp2-sage); border-radius: 12px; }
+.lp2 .lp2-plan-tabs button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 22px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--lp2-text-2); font-weight: 700; cursor: pointer; }
+.lp2 .lp2-plan-tabs button:hover { background: rgba(255, 254, 250, .6); color: var(--lp2-forest-dark); }
+.lp2 .lp2-plan-tabs button[aria-selected="true"] { background: var(--lp2-paper); color: var(--lp2-forest-dark); box-shadow: 0 1px 2px rgba(30, 60, 46, .12), inset 0 -2px 0 var(--lp2-forest); }
+
+/* Quick add beside (desktop) or above (phone) the list. */
+.lp2 .lp2-plan-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start; }
+@media (min-width: 1100px) {
+  .lp2 .lp2-plan-layout { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); grid-template-areas: "list create"; gap: 26px; }
+  .lp2 .lp2-plan-create { grid-area: create; }
+  .lp2 .lp2-plan-list { grid-area: list; }
+}
+
+/* ---------- Optional fields behind one disclosure ---------- */
+.lp2 .lp2-plan-more { border-top: 1px solid var(--lp2-line); padding-top: 2px; min-width: 0; }
+.lp2 .lp2-plan-more > summary { display: flex; align-items: center; gap: 10px; min-height: 44px; list-style: none; font-weight: 700; color: var(--lp2-forest); }
+.lp2 .lp2-plan-more > summary::-webkit-details-marker { display: none; }
+.lp2 .lp2-plan-more > summary::before { content: ""; flex: none; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg); transition: transform .15s ease; }
+.lp2 .lp2-plan-more[open] > summary { margin-bottom: 10px; }
+.lp2 .lp2-plan-more[open] > summary::before { transform: rotate(45deg); }
+.lp2 .lp2-plan-weekdays { border: 0; padding: 0; margin: 0; min-width: 0; }
+.lp2 .lp2-plan-weekdays > legend { font-weight: 700; padding: 0; }
+.lp2 .lp2-plan-check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; cursor: pointer; }
+.lp2 .lp2-plan-waiver { display: flex; flex-direction: column; gap: 6px; border: 0; padding: 0; margin: 0; min-width: 0; }
+
+/* ---------- Lists of Tasks, Routines and pickable records ---------- */
+.lp2 .lp2-plan-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.lp2 .lp2-plan-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 12px 0; border-bottom: 1px solid var(--lp2-line); min-width: 0; }
+.lp2 .lp2-plan-item:last-child { border-bottom: 0; }
+.lp2 .lp2-plan-item-stack { flex-direction: column; align-items: stretch; }
+.lp2 .lp2-plan-item-main { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1 1 14em; min-width: 0; }
+.lp2 .lp2-plan-item-title { font-weight: 700; }
+.lp2 .lp2-plan-item[data-cancelled] .lp2-plan-item-title { color: var(--lp2-muted); text-decoration: line-through; }
+.lp2 .lp2-plan-badges { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.lp2 .lp2-plan-badges .lp2-badge { margin-left: 0; }
+.lp2 .lp2-plan-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding-top: 10px; border-top: 1px solid var(--lp2-line); }
+.lp2 .lp2-plan-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+.lp2 .lp2-plan-toolbar > .lp2-field { flex: 1 1 12em; }
+
+/* ---------- Detail ---------- */
+.lp2 .lp2-plan-note { white-space: pre-wrap; }
+.lp2 .lp2-plan-danger { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-top: 12px; border-top: 1px dashed var(--lp2-line-strong); }
+.lp2 .lp2-plan-projection { padding: 12px 14px; border-radius: 12px; background: var(--lp2-tint); border: 1px solid var(--lp2-line); }
+.lp2 .lp2-plan-projection:empty { display: none; }
+
+@media (max-width: 639.98px) {
+  .lp2 .lp2-plan-tabs { align-self: stretch; }
+  .lp2 .lp2-plan-tabs button { flex: 1 1 auto; padding: 8px 12px; }
+  .lp2 .lp2-plan-item > .lp2-button { width: 100%; }
+}
+@media (forced-colors: active) {
+  .lp2 .lp2-plan-tabs button[aria-selected="true"] { outline: 2px solid CanvasText; outline-offset: -2px; }
+}

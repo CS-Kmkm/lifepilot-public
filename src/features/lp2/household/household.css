@@ -1,0 +1,45 @@
+/* Household chore screens (src/features/lp2/household) only. Every rule is scoped to an .lp2 household
+   class and uses the tokens of lp2.css; disclosures and danger zones come from resources.css. */
+
+/* ---------- One record in a row: name, then its facts, wrapping on narrow screens ---------- */
+.lp2 .lp2-household-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.lp2 .lp2-household-row .lp2-badge { margin-left: 0; }
+.lp2 .lp2-household-facts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.lp2 .lp2-household-facts .lp2-badge { margin-left: 0; }
+.lp2 .lp2-household-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.lp2 .lp2-household-block { display: block; font-weight: 400; }
+.lp2 .lp2-household-next { font-weight: 600; color: var(--lp2-forest-dark); }
+
+/* ---------- Selectors: a bounded, scrollable list of options with the choices kept above it ---------- */
+.lp2 .lp2-household-pick { list-style: none; margin: 0; padding: 4px; max-height: 22rem; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--lp2-line); border-radius: var(--lp2-radius-sm); background: var(--lp2-paper); }
+.lp2 .lp2-household-option { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 10px 10px; border-radius: 8px; cursor: pointer; }
+.lp2 .lp2-household-option:hover { background: var(--lp2-sage); }
+.lp2 .lp2-household-option:has(input:checked) { background: var(--lp2-sage); box-shadow: inset 3px 0 0 var(--lp2-forest); }
+.lp2 .lp2-household-option:has(input:disabled) { cursor: not-allowed; color: var(--lp2-muted); }
+.lp2 .lp2-household-option > input { margin-top: 2px; flex: none; }
+.lp2 .lp2-household-chosen { padding: 10px 12px; border-radius: var(--lp2-radius-sm); background: var(--lp2-tint); border: 1px dashed var(--lp2-line-strong); }
+.lp2 .lp2-household-chosen .lp2-list > li { padding: 6px 0; }
+.lp2 .lp2-household-small { min-height: 36px; padding: 4px 12px; font-size: .875rem; }
+
+/* ---------- Choices with their own explanation (scheduling, record target, time) ---------- */
+.lp2 .lp2-household-options { display: flex; flex-direction: column; gap: 4px; }
+.lp2 .lp2-household-check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 8px 10px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+.lp2 .lp2-household-check:has(input:checked) { background: var(--lp2-sage); box-shadow: inset 3px 0 0 var(--lp2-forest); }
+.lp2 .lp2-household-check:has(input:disabled) { cursor: not-allowed; color: var(--lp2-muted); }
+.lp2 .lp2-household-check > input { margin-top: 3px; flex: none; }
+.lp2 .lp2-household-rule { padding: 12px 14px; border-left: 3px solid var(--lp2-line-strong); }
+
+/* ---------- As-of day: the visible date every next candidate is read for ---------- */
+.lp2 .lp2-household-asof { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 14px; }
+.lp2 .lp2-household-asof .lp2-field { margin: 0; }
+
+/* ---------- Location facets and workspace counts ---------- */
+.lp2 .lp2-household-facets { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.lp2 .lp2-household-facets a { display: inline-flex; align-items: center; min-height: 44px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--lp2-line); background: var(--lp2-paper); text-decoration: none; overflow-wrap: anywhere; }
+.lp2 .lp2-household-facets a[aria-current="true"] { background: var(--lp2-sage); border-color: var(--lp2-forest); font-weight: 700; }
+.lp2 .lp2-household-history > li { padding: 10px 0; }
+@media (max-width: 639.98px) {
+  .lp2 .lp2-household-pick { max-height: 18rem; }
+  .lp2 .lp2-household-rule { padding: 10px 0 10px 10px; }
+}

@@ -1,0 +1,161 @@
+import type { Lp2PurchaseReconciliationService } from "./purchase-reconciliation";
+import type { Lp2IngestionService } from "./ingestion";
+import type { Lp2SettingsService } from "./settings";
+import type { Lp2HouseholdConsumptionService } from "./household-consumption";
+import type { Lp2FoodService } from "./food";
+import type { Lp2FinanceService } from "./finance";
+import type { Lp2WardrobeService } from "./wardrobe";
+import type { Lp2OwnedItemService } from "./owned-items";
+import type { Lp2LearningService } from "./learning";
+import type { Lp2WorkService } from "./work";
+import type { Lp2ExerciseService } from "./exercise";
+import type { Lp2HealthService } from "./health";
+import type { Lp2GoalService } from "./goals";
+import type { Lp2ProcedureService } from "./procedures";
+import type { Lp2ActivityService } from "./activity";
+import type { Lp2ScheduleService } from "./schedule";
+import type { Lp2Service } from "./service";
+import type { Lp2ContextService } from "./contexts";
+import type { Lp2TaskService } from "./tasks";
+import type { Lp2HouseholdService } from "./household";
+import type { Lp2ProductService } from "./products";
+import type { Lp2InventoryService } from "./inventory";
+
+export interface Lp2Services { purchaseReconciliation: Lp2PurchaseReconciliationService; ingestion: Lp2IngestionService; settings: Lp2SettingsService; householdConsumption: Lp2HouseholdConsumptionService; food: Lp2FoodService; finance: Lp2FinanceService; wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService; products: Lp2ProductService; inventory: Lp2InventoryService }
+type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
+// Registered public command kinds. The owner always comes from the authenticated session.
+const handlers = {
+  "purchase.reconcile": (s, owner, payload) => s.purchaseReconciliation.reconcile(owner, payload),
+  "ingestion.connection.save": (s, owner, payload) => s.ingestion.saveConnection(owner, payload),
+  "ingestion.receive": (s, owner, payload) => s.ingestion.receive(owner, payload),
+  "ingestion.rule.save": (s, owner, payload) => s.ingestion.saveRule(owner, payload),
+  "ingestion.apply": (s, owner, payload) => s.ingestion.apply(owner, payload),
+  "ingestion.reject": (s, owner, payload) => s.ingestion.reject(owner, payload),
+  "ingestion.retry": (s, owner, payload) => s.ingestion.retry(owner, payload),
+  "ingestion.cancel": (s, owner, payload) => s.ingestion.cancel(owner, payload),
+  "ingestion.raw.redact": (s, owner, payload) => s.ingestion.redact(owner, payload),
+  "ingestion.link": (s, owner, payload) => s.ingestion.link(owner, payload),
+  "ingestion.unlink": (s, owner, payload) => s.ingestion.unlink(owner, payload),
+  "product.lifecycle": (s, owner, payload) => s.products.lifecycle(owner, payload),
+  "settings.save": (s, owner, payload) => s.settings.save(owner, payload),
+  "household.record_with_consumption": (s, owner, payload) => s.householdConsumption.record(owner, payload),
+  "household.consumption.cancel": (s, owner, payload) => s.householdConsumption.cancel(owner, payload),
+  "food.record": (s, owner, payload) => s.food.record(owner, payload),
+  "food.correct": (s, owner, payload) => s.food.correct(owner, payload),
+  "food.cancel": (s, owner, payload) => s.food.cancel(owner, payload),
+  "finance.account.save": (s, owner, payload) => s.finance.saveAccount(owner, payload),
+  "finance.transaction.create": (s, owner, payload) => s.finance.createTransaction(owner, payload),
+  "finance.transaction.post": (s, owner, payload) => s.finance.postTransaction(owner, payload),
+  "finance.transaction.cancel": (s, owner, payload) => s.finance.cancelTransaction(owner, payload),
+  "finance.transaction.correct": (s, owner, payload) => s.finance.correctTransaction(owner, payload),
+  "finance.budget.save": (s, owner, payload) => s.finance.saveBudget(owner, payload),
+  "finance.contract.save": (s, owner, payload) => s.finance.saveContract(owner, payload),
+  "finance.bill.save": (s, owner, payload) => s.finance.saveBill(owner, payload),
+  "finance.bill.match": (s, owner, payload) => s.finance.matchBill(owner, payload),
+  "finance.bill.unmatch": (s, owner, payload) => s.finance.unmatchBill(owner, payload),
+  "outfit.create": (s, owner, payload) => s.wardrobe.createOutfit(owner, payload),
+  "outfit.correct": (s, owner, payload) => s.wardrobe.correctOutfit(owner, payload),
+  "outfit.set_items": (s, owner, payload) => s.wardrobe.setOutfitItems(owner, payload),
+  "outfit.cancel": (s, owner, payload) => s.wardrobe.cancelOutfit(owner, payload),
+  "wear.create": (s, owner, payload) => s.wardrobe.createWear(owner, payload),
+  "wear.correct": (s, owner, payload) => s.wardrobe.correctWear(owner, payload),
+  "wear.cancel": (s, owner, payload) => s.wardrobe.cancelWear(owner, payload),
+  "care.create": (s, owner, payload) => s.wardrobe.createCare(owner, payload),
+  "care.correct": (s, owner, payload) => s.wardrobe.correctCare(owner, payload),
+  "care.cancel": (s, owner, payload) => s.wardrobe.cancelCare(owner, payload),
+  "owned_item.create": (s, owner, payload) => s.ownedItems.createOwnedItem(owner, payload),
+  "owned_item.correct": (s, owner, payload) => s.ownedItems.correctOwnedItem(owner, payload),
+  "owned_item.cancel": (s, owner, payload) => s.ownedItems.cancelOwnedItem(owner, payload),
+  "learning.material.create": (s, owner, payload) => s.learning.createMaterial(owner, payload),
+  "learning.material.correct": (s, owner, payload) => s.learning.correctMaterial(owner, payload),
+  "learning.material.retire": (s, owner, payload) => s.learning.retireMaterial(owner, payload),
+  "learning.record": (s, owner, payload) => s.learning.record(owner, payload),
+  "learning.attach": (s, owner, payload) => s.learning.attach(owner, payload),
+  "learning.correct": (s, owner, payload) => s.learning.correct(owner, payload),
+  "learning.cancel": (s, owner, payload) => s.learning.cancel(owner, payload),
+  "work.record": (s, owner, payload) => s.work.record(owner, payload),
+  "work.attach": (s, owner, payload) => s.work.attach(owner, payload),
+  "work.correct": (s, owner, payload) => s.work.correct(owner, payload),
+  "work.cancel": (s, owner, payload) => s.work.cancel(owner, payload),
+  "purchase.create": (s, owner, payload) => s.service.createPurchase(owner, payload),
+  "purchase.correct": (s, owner, payload) => s.service.correctPurchase(owner, payload),
+  "purchase.cancel": (s, owner, payload) => s.service.cancelPurchase(owner, payload),
+  "transaction.refund": (s, owner, payload) => s.service.refund(owner, payload),
+  "activity.create": (s, owner, payload) => s.activities.createActivity(owner, payload),
+  "activity.correct": (s, owner, payload) => s.activities.correctActivity(owner, payload),
+  "activity.cancel": (s, owner, payload) => s.activities.cancelActivity(owner, payload),
+  "activity.record_from_schedule": (s, owner, payload) => s.activities.recordFromSchedule(owner, payload),
+  "activity.set_schedules": (s, owner, payload) => s.activities.setSchedules(owner, payload),
+  "schedule.create": (s, owner, payload) => s.schedules.createSchedule(owner, payload),
+  "schedule.correct": (s, owner, payload) => s.schedules.correctSchedule(owner, payload),
+  "schedule.cancel": (s, owner, payload) => s.schedules.cancelSchedule(owner, payload),
+  "context.create": (s, owner, payload) => s.contexts.createContext(owner, payload),
+  "context.correct": (s, owner, payload) => s.contexts.correctContext(owner, payload),
+  "context.retire": (s, owner, payload) => s.contexts.retireContext(owner, payload),
+  "context.set_records": (s, owner, payload) => s.contexts.setContextRecords(owner, payload),
+  "task.create": (s, owner, payload) => s.tasks.createTask(owner, payload),
+  "task.correct": (s, owner, payload) => s.tasks.correctTask(owner, payload),
+  "task.complete": (s, owner, payload) => s.tasks.completeTask(owner, payload),
+  "task.reopen": (s, owner, payload) => s.tasks.reopenTask(owner, payload),
+  "task.skip": (s, owner, payload) => s.tasks.skipTask(owner, payload),
+  "task.cancel": (s, owner, payload) => s.tasks.cancelTask(owner, payload),
+  "task.postpone": (s, owner, payload) => s.tasks.postponeTask(owner, payload),
+  "task.set_dependencies": (s, owner, payload) => s.tasks.setTaskDependencies(owner, payload),
+  "task.set_activities": (s, owner, payload) => s.tasks.setTaskActivities(owner, payload),
+  "task.set_schedules": (s, owner, payload) => s.tasks.setTaskSchedules(owner, payload),
+  "routine.create": (s, owner, payload) => s.tasks.createRoutine(owner, payload),
+  "routine.correct": (s, owner, payload) => s.tasks.correctRoutine(owner, payload),
+  "routine.pause": (s, owner, payload) => s.tasks.pauseRoutine(owner, payload),
+  "routine.resume": (s, owner, payload) => s.tasks.resumeRoutine(owner, payload),
+  "routine.retire": (s, owner, payload) => s.tasks.retireRoutine(owner, payload),
+  "routine.materialize_next": (s, owner, payload) => s.tasks.materializeNext(owner, payload),
+  "goal.create": (s, owner, payload) => s.goals.createGoal(owner, payload),
+  "goal.correct": (s, owner, payload) => s.goals.correctGoal(owner, payload),
+  "goal.set_state": (s, owner, payload) => s.goals.setGoalState(owner, payload),
+  "goal.retire": (s, owner, payload) => s.goals.retireGoal(owner, payload),
+  "goal.set_tasks": (s, owner, payload) => s.goals.setGoalTasks(owner, payload),
+  "goal.progress.create": (s, owner, payload) => s.goals.createGoalProgress(owner, payload),
+  "goal.progress.correct": (s, owner, payload) => s.goals.correctGoalProgress(owner, payload),
+  "goal.progress.cancel": (s, owner, payload) => s.goals.cancelGoalProgress(owner, payload),
+  "goal.milestone.create": (s, owner, payload) => s.goals.createGoalMilestone(owner, payload),
+  "goal.milestone.correct": (s, owner, payload) => s.goals.correctGoalMilestone(owner, payload),
+  "goal.milestone.set_state": (s, owner, payload) => s.goals.setGoalMilestoneState(owner, payload),
+  "goal.milestone.cancel": (s, owner, payload) => s.goals.cancelGoalMilestone(owner, payload),
+  "procedure.create": (s, owner, payload) => s.procedures.createProcedure(owner, payload),
+  "procedure.correct": (s, owner, payload) => s.procedures.correctProcedure(owner, payload),
+  "procedure.set_state": (s, owner, payload) => s.procedures.setProcedureState(owner, payload),
+  "procedure.cancel": (s, owner, payload) => s.procedures.cancelProcedure(owner, payload),
+  "procedure.step.create": (s, owner, payload) => s.procedures.createProcedureStep(owner, payload),
+  "procedure.step.correct": (s, owner, payload) => s.procedures.correctProcedureStep(owner, payload),
+  "procedure.step.set_state": (s, owner, payload) => s.procedures.setProcedureStepState(owner, payload),
+  "procedure.step.cancel": (s, owner, payload) => s.procedures.cancelProcedureStep(owner, payload),
+  "sleep.create": (s, owner, payload) => s.health.createSleep(owner, payload),
+  "sleep.correct": (s, owner, payload) => s.health.correctSleep(owner, payload),
+  "sleep.cancel": (s, owner, payload) => s.health.cancelSleep(owner, payload),
+  "health.measurement.create": (s, owner, payload) => s.health.createMeasurement(owner, payload),
+  "health.measurement.correct": (s, owner, payload) => s.health.correctMeasurement(owner, payload),
+  "health.measurement.cancel": (s, owner, payload) => s.health.cancelMeasurement(owner, payload),
+  "exercise.menu.create": (s, owner, payload) => s.exercise.createMenu(owner, payload),
+  "exercise.menu.correct": (s, owner, payload) => s.exercise.correctMenu(owner, payload),
+  "exercise.menu.retire": (s, owner, payload) => s.exercise.retireMenu(owner, payload),
+  "exercise.plan.create": (s, owner, payload) => s.exercise.createPlan(owner, payload),
+  "exercise.session.create": (s, owner, payload) => s.exercise.createSession(owner, payload),
+  "exercise.record_from_plan": (s, owner, payload) => s.exercise.recordFromPlan(owner, payload),
+  "exercise.entry.correct": (s, owner, payload) => s.exercise.correctEntry(owner, payload),
+  "exercise.entry.cancel": (s, owner, payload) => s.exercise.cancelEntry(owner, payload),
+  "exercise.plan.set_outcome": (s, owner, payload) => s.exercise.setPlanOutcome(owner, payload),
+  "household.chore.create": (s, owner, payload) => s.household.createChore(owner, payload),
+  "household.chore.correct": (s, owner, payload) => s.household.correctChore(owner, payload),
+  "household.chore.retire": (s, owner, payload) => s.household.retireChore(owner, payload),
+  "household.record": (s, owner, payload) => s.household.record(owner, payload),
+  "product.create": (s, owner, payload) => s.products.createProduct(owner, payload),
+  "inventory.movement.record": (s, owner, payload) => s.inventory.recordMovements(owner, payload),
+  "inventory.movement.replace": (s, owner, payload) => s.inventory.replaceMovement(owner, payload),
+  "inventory.movement.cancel": (s, owner, payload) => s.inventory.cancelMovement(owner, payload),
+  "inventory.observation.record_current": (s, owner, payload) => s.inventory.recordCurrentObservation(owner, payload),
+  "inventory.observation.correct": (s, owner, payload) => s.inventory.correctObservation(owner, payload),
+  "inventory.observation.cancel": (s, owner, payload) => s.inventory.cancelObservation(owner, payload),
+} satisfies Record<string, Handler>;
+export type CommandKind = keyof typeof handlers;
+export const commandKinds = Object.keys(handlers) as [CommandKind, ...CommandKind[]];
+export function dispatchCommand(services: Lp2Services, owner: string, kind: CommandKind, payload: unknown) { return handlers[kind](services, owner, payload); }

@@ -1,0 +1,25 @@
+import { beforeAll, afterAll, beforeEach, it, expect, vi } from "vitest";
+import { EmbeddedLp2Store } from "@/lp2/store";
+import { Lp2SettingsService } from "@/lp2/settings";
+import { createSession } from "@/platform/auth/session";
+import { defaultSettings } from "@/contracts/lp2-settings";
+const context=vi.hoisted(()=>({cookie:undefined as string|undefined,runtime:undefined as unknown}));
+vi.mock('next/headers',()=>({cookies:async()=>({get:()=>context.cookie?{value:context.cookie}:undefined})}));
+vi.mock('@/lp2/runtime',()=>({getLp2Runtime:async()=>context.runtime}));
+import { GET } from "@/app/api/lp2/settings/route";
+import { POST } from "@/app/api/lp2/commands/route";
+const store=new EmbeddedLp2Store(), origin='http://localhost:3000', config={password:'synthetic-local',secret:'synthetic-settings-'.repeat(4),localDevelopment:true};
+beforeAll(()=>store.initialize(),120000);
+beforeEach(()=>{vi.stubEnv('LIFEPILOT_PASSWORD',config.password);vi.stubEnv('LIFEPILOT_SESSION_SECRET',config.secret);context.cookie=createSession(config);context.runtime={store,settings:new Lp2SettingsService(store)};});
+afterAll(async()=>{vi.unstubAllEnvs();await store.close();});
+it('authenticates GET/command, rejects forged owner/query and foreign-origin writes, returns no-store',async()=>{
+  context.cookie=undefined;expect((await GET(new Request(`${origin}/api/lp2/settings`))).status).toBe(401);
+  context.cookie=createSession(config);expect((await GET(new Request(`${origin}/api/lp2/settings?owner_id=foreign`))).status).toBe(422);
+  const request=(payload:object,from=origin)=>new Request(`${origin}/api/lp2/commands`,{method:'POST',headers:{origin:from,'content-type':'application/json'},body:JSON.stringify({kind:'settings.save',payload})});
+  const payload={operation_key:'settings-api',expected_revision:0,config:defaultSettings()};
+  expect((await POST(request(payload,'https://foreign.example'))).status).toBe(403);
+  expect((await POST(request({...payload,owner_id:'foreign'}))).status).toBe(422);
+  expect((await POST(request(payload))).status).toBe(200);
+  const result=await GET(new Request(`${origin}/api/lp2/settings`));expect(result.status).toBe(200);expect(result.headers.get('cache-control')).toBe('no-store');expect(await result.json()).toMatchObject({revision:1});
+  expect((await POST(request({...payload,operation_key:'settings-api-stale'}))).status).toBe(409);
+});

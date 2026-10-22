@@ -1,0 +1,45 @@
+import { z } from "zod";
+import { activityInputSchema } from "../lp2/activity";
+import { foodContentInput } from "../lp2/food-schema";
+import { purchaseInputSchema } from "../lp2/service";
+import { expectedRevisions, operationKey, text, uuid } from "../lp2/kernel";
+import type { RecordRef } from "../lp2/types";
+import { quantityToScaled } from "../lp2/quantities";
+import type { FoodPreview } from "./lp2-food";
+
+const key = { operation_key: operationKey, expected_revisions: expectedRevisions };
+const yen = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+export const ingestionCandidate = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("purchase"), content: purchaseInputSchema.omit({ operation_key: true }) }),
+  z.strictObject({ kind: z.literal("payment"), amount: yen, paid_on: z.iso.date().nullable(), transaction_id: uuid.nullable(), account_id: uuid.nullable() }),
+  z.strictObject({ kind: z.literal("activity"), content: activityInputSchema.omit({ operation_key: true }) }),
+  z.strictObject({ kind: z.literal("food"), content: foodContentInput }),
+]);
+export type IngestionCandidate = z.infer<typeof ingestionCandidate>;
+export const connectionInput = z.strictObject({ ...key, id: uuid.optional(), name: text(200), method: z.enum(["manual", "file", "synthetic"]), authorized: z.boolean(), auto_apply: z.boolean(), external_send: z.literal(false) });
+export const receiveInput = z.strictObject({ ...key, connection_id: uuid, external_id: text(500).nullable(), source_revision: text(200).nullable(), raw_text: z.string().max(200000).refine(v => !v.includes("\0")), observed_on: z.iso.date().nullable(), candidate: ingestionCandidate.nullable(), distinct_event: z.boolean().default(false) });
+export const sourceRuleInput = z.strictObject({ ...key, id: uuid.optional(), connection_id: uuid, product_ids: uuid.array().min(1).max(100), max_amount: yen, max_quantity: z.number().finite().positive().max(1e9).refine(v=>quantityToScaled(v)!==null), valid_from: z.iso.date(), valid_to: z.iso.date(), enabled: z.boolean() }).refine(v => v.valid_from <= v.valid_to);
+export const sourceActionInput = z.strictObject({ ...key, source_item_id: uuid, candidate: ingestionCandidate.optional(), acknowledge_similar: z.boolean().default(false), acknowledge_versions: z.boolean().default(false), preview_digest: z.string().regex(/^[a-f0-9]{64}$/).optional() });
+export const ingestionPreviewInput = z.strictObject({ source_item_id: uuid, candidate: ingestionCandidate.optional() });
+export const ingestionListInput = z.strictObject({ kind: z.enum(["items", "connections", "rules", "coverage"]).default("items"), id: uuid.optional(), connection_id: uuid.optional(), state: z.enum(["received", "parsed", "needs_review", "ready", "applied", "reconciled", "rejected", "failed", "all"]).default("all"), limit: z.coerce.number().int().min(1).max(100).default(30), cursor: z.string().max(2000).optional() });
+export interface IngestionResult { id: string; source_item_id?: string; duplicate?: boolean; state?: string; refs: RecordRef[] }
+export interface IngestionEffect { id: string; type: string; revision: number; status: string; applied_revision: number; href: string | null }
+export interface IngestionItem { id: string; connection_id: string; connection_name: string; method: string; state: string; external_id: string | null; source_revision: string | null; content_hash: string; raw_text: string; observed_on: string | null; received_at: string; candidate: IngestionCandidate | null; interpretation_revision: number; reason: string; effects: IngestionEffect[]; ref: RecordRef;
+  /** The rule version and conditions that applied this item without confirmation, when one did. */
+  rule_application: IngestionRuleApplication | null;
+  /** Facts a reviewed changed version was linked to, with the revisions compared. */
+  links: IngestionReviewedLink[];
+  /** Append-only link/unlink decisions; undo never erases the comparison that was made. */
+  link_decisions: { decision_revision: number; action: "link" | "unlink" }[];
+  link_history: IngestionReviewedLink[] }
+export interface IngestionReviewedLink extends IngestionEffect { linked_revision: number; decision_revision: number }
+/** An earlier version of the same source identity: its interpretation and the facts it created, with any later user edit visible. */
+export interface IngestionVersion { id: string; source_revision: string | null; candidate: IngestionCandidate | null; state: string; effects: IngestionEffect[]; links: IngestionReviewedLink[] }
+export interface IngestionRuleApplication { rule_id: string; rule_revision: number; max_amount: number; max_quantity: number; valid_from: string; valid_to: string; product_ids: string[] }
+export interface IngestionPreview { item: IngestionItem; candidate: IngestionCandidate; refs: RecordRef[]; similar: { id: string; title: string; amount: string; href: string }[]; effects: string[]; conflict: boolean; digest: string;
+  /** Earlier versions of a changed source; linkable when they created facts this version can be reviewed against without changing them. */
+  versions: IngestionVersion[]; linkable: boolean;
+  /** Latest received pending candidate; source revisions are opaque and do not establish provider chronology. */
+  version_selection_required: boolean; latest_version_id: string }
+export interface IngestionCancelPreview { refs: RecordRef[]; digest: string; effects: string[]; food: FoodPreview | null }
+export interface IngestionPage<T> { items: T[]; total_count: number; has_more: boolean; next_cursor: string | null }

@@ -1,0 +1,106 @@
+# LP2 活動時間の共通契約と最初の実装
+
+[要件対応](requirements-traceability.md)のD1/D3/D4/D6のうち、共通Activityと共通Command/Query境界に必要な部分を確定する#100の契約スライス。実装は#99（Activity）、前提の共通部品は#88、DDL/復元は#101が担当する。[購入基盤の契約](core-contract.md)の上に積む増分であり、#99/#100/#101/#88全体の完了や画面の受入れを意味しない。LP2仕様本文（DATA-03/06、CROSS-TIME、ACC-03/04/07/10）は変更しない。物理版・export形式・Command kind一覧については、この文書が購入基盤の契約の記述を置き換え、その後の[予定契約](schedule-contract.md)が更に置き換える（現行は物理版4・export形式3）。
+
+## この契約で決めること
+
+| 区分 | 決定 | 実装 |
+| --- | --- | --- |
+| D1 Activity正本・時間の型 | 区間・所要時間のみ・時間不明の3形、分単位、範囲、timezone | 実装 |
+| D1 instant/現地時刻の曖昧さ | 現地時刻に明示offsetを付けて送り、timezoneとの一致を検査 | 実装 |
+| D3 時間集計Query | 表示timezoneの暦日窓、和集合・領域別関与・所要時間のみ・時間不明・重なり・Coverage・条件と除外 | 実装 |
+| D3/D4 共通Command境界 | 登録制のkind、operation_keyとhash、expected_revisions、結果・エラー、領域の置換規則 | 実装（購入と共用） |
+| D6 物理版・出力形式 | 物理schema 3、export形式2、形式1の受入れ | 実装 |
+| DATA-05の影響差分 | 訂正前後と影響する集計の提示 | 未実装（後続） |
+| 予定と実績の関係 | [予定契約](schedule-contract.md)で決定 | 実装（予定の増分） |
+| 観測・専門詳細・Context・照合 | 関係の候補と未決点 | 未実装（後続） |
+
+## Activity正本
+
+`lp2.activities`は型付き詳細表で、registry（`lp2.records`）の`record_type='activity'`と一対一。owner/idの複合キー、revision、状態、certainty、出所を共通メタデータで持つ。active bed_intervalにsleepの確定領域がない状態は、どの書込み経路でもcommit時のDB制約（遅延constraint trigger）で拒否する。Activityの状態はactiveかcancelledだけで、`deleted`はDBのCHECKと復元検査で拒否する（DATA-05の削除は原本の操作であり、事実の取消ではない）。現在のCommandはすべて`certainty=user_confirmed`で登録し、訂正・取消はcertaintyを変えない。領域は既存の`domain_assignments`をレコード単位で使い、確定（`confirmed=true`）だけを集計とGETの`domains`に使う。空集合は未分類。専門種目や予定はActivityの列にしない。
+
+| 項目 | 内容 |
+| --- | --- |
+| `title` | 内容。genericは必須（前後の空白を除いて1〜500文字、Unicodeのコードポイントで数え、DBの`length()`と一致）。bed_intervalは省略可で、省略時はnullを保存し、表示はactivity_kindから導く（架空の題名を保存しない） |
+| `activity_kind` | `generic`または`bed_interval`。作成時の省略はgeneric。bed_intervalは区間型かつsleepの確定領域を必須とし、睡眠量ではなく就床区間を表す |
+| `time_kind=interval` | `start_at`/`end_at`（instant、[start,end)）と記録時の`timezone`。end>start、長さはinstantの差（実経過）で44,640分（31×1440分）以下。現地の暦日数ではないため、DSTを跨ぐと31暦日でも上限を超え得る |
+| `time_kind=duration` | `local_date`と`duration_minutes`（1〜1440）。時刻・timezoneは持たない |
+| `time_kind=unknown` | `local_date`のみ。実時間は不明として件数で扱う |
+
+保存するinstantは分境界（入力形式はD1節）。instantは1980-01-01T00:00Z以上2200-01-01T00:00Z以下、日付は1980-01-01〜2199-12-31。下限は全timezoneの時差が分単位になる期間に限るため（Africa/Monroviaは1972年まで秒を含む時差だった）。instantの範囲はUTCで判定するので、UTCから大きく離れたtimezoneでは範囲端の日の一部しか区間として保存できない（所要時間型・時間不明型のlocal_dateは日付範囲どおり）。これらの上限・下限は技術的な境界で、製品上の意味を持たない。形の整合・範囲・分単位・題名・状態はDBのCHECKでも拒否する。所要時間のみの記録に架空の00:00や区間を作らず、完了時刻から所要時間を作らない。Taskとの関連はこの増分にない（ActivityはTaskなしで保存でき、`task_id`等の未知の項目は422）。
+
+## timezoneとinstant/現地時刻の解決（D1）
+
+- timezoneはIANA名を受け付け、実行環境（Node 22.x、ICU/CLDR）が返す正準表記で保存する（例：`asia/tokyo`→`Asia/Tokyo`、`US/Eastern`→`America/New_York`、`Asia/Kolkata`→`Asia/Calcutta`）。この表記はIANAの主名ではなくCLDRの旧名になる場合があり、実行環境の更新で変わり得る。`+09:00`のようなoffset名と解決できない名前は422 `invalid_timezone`。
+- 区間の入力は現地時刻＋明示offset。形式はRFC 3339を狭めた`YYYY-MM-DDTHH:MM[:SS]`に`Z`または`±HH:MM`を続けたもの（例`2026-10-14T20:00:00+09:00`）。秒の省略はRFC 3339にない拡張で、秒は`00`のみ、小数秒は秒の後のすべて0の値だけ受け付ける（`2026-10-14T11:00:00.000Z`可、`.500`は不可）。小文字の`t`/`z`、空白区切りは422 `invalid_time`。`-00:00`は`Z`と同じに扱う。**offsetは指定timezoneのその瞬間の時差と一致しなければならない**。
+- 秋の重複時刻（例：America/New_York 2026-11-01 01:30）は`-04:00`と`-05:00`のどちらも有効で、offsetが本人の選択になる。春の存在しない時刻（2026-03-08 02:30）や誤ったoffsetは422 `inconsistent_offset`。`Z`はtimezoneの時差が0の時だけ一致する。
+- 保存はinstant（timestamptz）＋timezone。出力は記録timezoneの現地時刻と実際のoffsetで返し、経過分数はinstantの差（DST跨ぎでも実経過）とする。
+- 所要時間型と時間不明型の`local_date`は暦日として固定し、表示timezoneを変えても移動しない。
+
+## 時間集計Query（D3）
+
+`GET /api/lp2/time-summary?from=YYYY-MM-DD&to=YYYY-MM-DD&tz=IANA[&domains=a,b]`。期間は暦日・両端含む・最大366日。`from`/`to`は1980-01-01〜2199-12-31で、範囲外は422 `invalid_time_range`、`from`>`to`または367日以上は422 `invalid_period`。`tz`は必須で既定値を推測しない。他の引数と重複引数は422。
+
+1. 暦日窓：表示timezoneで、日Dの開始start(D)を「現地日付がD以上になる最初の整数分」と定め、窓は[start(D), start(D+1))。日の長さは窓から決まり、固定値を仮定しない（例：America/New_Yorkは1380/1500分、Australia/Lord_Howeは1470/1410分、Antarctica/Trollは1320/1560分）。日付変更線の移動で現地日付Dを持つ分が存在しない日（Pacific/Apia 2011-12-30）は空の窓（0分）になり、`days`には行を返し、そのlocal_dateを持つ所要時間のみ・時間不明の記録はその日に数える。区間は窓で分割し、境界ちょうどに終わる区間を翌日に数えない。期間の前後26時間を含む範囲に、時差が減る遷移で現地日付が戻る箇所（America/St_Johns・America/Goose_Bay 1987〜2010年、America/Moncton 1993〜2006年、Antarctica/Casey 2010-03-04など）や分単位でない時差があれば、境界を推測せず422 `unsupported_timezone`とする（30分間隔で時差を調べ、減少箇所を二分探索して現地日付を比較する）。
+2. 全体（`interval_union_minutes`）：対象区間の和集合。重なった時間を一度だけ数える。
+3. 領域別関与（`interval_domain_minutes`）：領域ごとの区間の和集合。散歩＋学習の30分は運動30・学習30・全体30。確定領域のない区間は`interval_unclassified_minutes`。
+4. 就床区間（`bed_interval_minutes`）：bed_intervalの和集合を別系列で返す。睡眠量ではない。区間はsleep領域の関与と全体にも含まれる。D日23:00〜D+1日07:00はD日60/D+1日420。
+5. 所要時間のみ：`duration_only_minutes`は記録ごとに一度だけ数えた合計、`duration_only_domain_minutes`は領域別、`duration_only_unclassified_minutes`は確定領域なし。local_dateの日に加算し、区間の和集合と足さない（全体50分とはしない）。
+6. 時間不明：`unknown_time_count`は記録ごとに一件、`unknown_time_domain_counts`は領域別件数、`unknown_time_unclassified_count`は確定領域なし。分数は作らない。
+7. **領域別の値（3・5・6の領域別系列）は、複数領域の記録を各領域に全量数えるため加算不可**（応答の`domain_minutes_additive:false`）。
+8. 記録件数（`recorded_count`）：日ごとは、その日に寄与した記録の数（日を跨ぐ区間は両日に数える）。期間全体は記録ごとに一度。0分は「記録された時間が0」であり実施0ではない。期待枠は未実装なので`completeness:"unknown"`、記録率は出さない。
+9. 重なり（`overlaps`）：互いに重なる区間記録の群（連鎖を含む、接するだけの区間は除く）を、統合せず未照合（同一活動の重複の疑いを含む）として返す。照合状態がない現時点では群の全記録を集計に採用し（`records`に含まれる）、重なった時間は和集合で一度だけ数える。群の判定、`start`/`end`（表示timezoneの現地時刻とoffset）、`overlap_minutes`（2件以上の記録が同時に覆う壁時計の分数。3件が同じ30分を覆っても30）は期間窓[start(from), start(to+1))に切り詰めた区間で評価し、期間外の重なりは含めない。記録ごとの採用/除外と集計への反映は照合（#107）が追加する。
+10. 条件（`conditions`）と除外（`excluded`）：状態active、確定領域のみ（候補は未分類扱い）、certaintyは`user_confirmed`のみを集計し、適用した条件を`conditions:{status,domains,certainty,domain_filter}`として返す。取消済みは`excluded.cancelled`、user_confirmed以外（推定・観測・不明。現時点では復元でのみ入り得る）は`excluded.not_user_confirmed`の件数で示す。certainty別の集計規則は後続で決める。`domains`指定時は、指定領域のいずれかを確定で持つ記録だけを対象にし、領域別の値も指定領域に限る。
+11. 期間（`period`）：評価した`from`、`to`と実際に使った正準timezoneを返す。
+12. Coverage：`data_type='activity'`で期間と重なる取得範囲（接続、期間、状態）を列挙する。取得成功を全活動の取得とは扱わない。
+13. 根拠：集計に含めたActivityのRecordRef（`records`）を返す。
+
+## 共通Command境界（D3/D4、#88）
+
+- 入口は`POST /api/lp2/commands`、strict `{kind,payload}`。kindは登録制で、この増分では`purchase.create/correct/cancel`、`transaction.refund`、`activity.create/correct/cancel`（予定の増分で追加したkindは[予定契約](schedule-contract.md#commandd3d4)）。ownerは認証済みsessionからだけ決め、body/payloadのownerは422。
+- `operation_key`はowner内でkindを横断する一つの名前空間。同じkey・kind・正規化内容は保存済みの結果を返し正本を変えない。同じkeyで異なるkindまたは内容は409 `operation_conflict`。保持はowner消去まで。応答消失後は`GET /api/lp2/operations?key=`で同じ結果を得る。
+- request_hashは`SHA-256(canonical({kind:<内部ラベル>, input:<正規化入力>}))`で、保存データの一部として扱う。内部ラベルは購入系が既存の`create_purchase`/`correct_purchase`/`cancel_purchase`/`refund`、Activityが`activity.create`/`activity.correct`/`activity.cancel`で、変えない。canonicalはキーを整列したJSON。正規化は、Zod strictでの検証、文字列のtrim、UUIDの小文字化、expected_revisionsのid順整列、返金配分のallocation_id順整列、領域の重複除去と整列、省略値の既定値（activity_kind=generic、title=null）、timezoneの正準表記、時刻のinstant（UTC分）化。表記の揺れとして同一視するのはこれらだけ。ラベルは`src/lp2/kernel.ts`の`requestLabels`に一か所で定め、全7種のhashを固定値の試験で固定する（購入系は旧build 6cf489dと同一であることを確認済み）。ラベルや正規化を変える場合はexport形式を上げ、復元した操作の再送が保存済み結果を返すことを保つ。timezoneの正準表記は実行環境に依存するため、実行環境の更新を挟んだ同じkeyの再送が409になり得る（制約として記録）。
+- 版：訂正・取消は、Queryが返す`refs`（現在の影響集合）と完全に一致する`expected_revisions`を要求する。不足・余分・重複・古い版・種別違いは409 `revision_conflict`で全体を変えない。この増分の`activity.*`では影響集合は当該Activity一件。専門詳細を伴うCommandの影響集合は後続で決める。
+- 一つのCommandは一つのowner transactionで、operation結果、正本、分類、revisionを同時にcommitする。途中失敗は全体rollbackし、operationも残さない。Activityの詳細・時間集計・操作結果照会は更新と分けた読み取り専用snapshotで行い、ownerの更新を待たない（[購入基盤の契約](core-contract.md#操作競合結果照会)）。
+- 結果：Activityの各Commandは`{activity_id, refs}`。購入系は`{purchase_id, transaction_id, refs}`で、返金の`transaction_id`は新しい返金取引。`purchase.create/correct`、`transaction.refund`、`activity.*`の`refs`はその時点のQueryの`refs`と同じで、次の`expected_revisions`に渡せる。`purchase.cancel`の`refs`は取消で版が上がった記録（購入、明細、入庫、取引、配賦）である。
+- revisionが上限（2147483647）の記録の訂正・取消は409 `revision_exhausted`（再試行で成功しないため503にしない）。
+- エラー本文は`{code,message,request_id}`のみでSQL・原文・秘密を含めない。他ownerのIDは存在しないIDと同じ404。確認順は、存在（404）→版（409 `revision_conflict`）→状態（409 `activity_conflict`）。
+- DATA-05のうち、owner/revision/idempotencyの検証、原子的適用、取消の集計除外は実装済み。訂正の影響差分の提示は未実装で、現段階でDATA-05全体の合格とはしない。
+
+| Command | payload | 規則 |
+| --- | --- | --- |
+| `activity.create` | `operation_key,title?,activity_kind?,time,domains` | `time`は`{kind:"interval",start,end,timezone}`/`{kind:"duration",local_date,duration_minutes}`/`{kind:"unknown",local_date}` |
+| `activity.correct` | `operation_key,title?,activity_kind,time,domains,activity_id,expected_revisions` | 内容・時間・種類を置き換え、同じIDのrevisionを上げる。全置換のため`activity_kind`は省略不可。取消済みは409 `activity_conflict` |
+| `activity.cancel` | `operation_key,activity_id,expected_revisions` | 状態cancelledとrevision更新。集計から除外し、事実は照会できる。取消済みは409 |
+
+領域の規則（作成・訂正で共通）：`domains`は記録後の確定領域の全体である。指定した領域は根拠を問わずbasis=user・confirmed=trueの行にする（同じ領域の未確定候補や文脈由来の行はこれに置き換わる）。指定しない確定行は根拠（basis）を問わず削除する。指定しない未確定候補（confirmed=false）は候補のまま残し、集計とGETの`domains`には含めない。本人が外した文脈由来・関係由来の確定がその後どう再提示されるかはContext/型付き関係（#88）と一緒に決める。
+
+`GET /api/lp2/activities?id=UUID`（`id`以外や重複した引数は422）は内容、種類、時間（区間は記録timezoneの現地時刻とoffset、実経過分）、確定領域、状態、revision、certainty、出所、`refs`を返し、owner_idを返さない。関連する予定（`schedules`）は予定の増分で追加した。
+
+## 物理版と新形式の復元（D6、#101）
+
+この節はActivity増分時点の記述。予定の増分で物理版4・export形式3へ更新した（[予定契約](schedule-contract.md#物理版と新形式の復元d6101)）。
+
+物理schemaを3にする。版3以外（版2以前、未版管理、将来の版）のDBは変換せず起動を拒否し、新しい空のDBを使う。版3のbuildは版2のDBでは初期化を拒否し、export APIも使えないため、データの移動は次の順に行う。(1) 物理版2の旧build（このActivity増分より前、例えばcommit 6cf489d）で形式1をexportする。(2) `LIFEPILOT_LP2_DATABASE_URL`を新しい空の`lifepilot_lp2_`DBへ切り替える。(3) 物理版3のbuildでrestoreする。旧DBは変更せず残す。
+
+export形式は2で`activities`表を含む。bundleのJSON項目名は`schema_version`のままで、値はexport形式（2）であり物理版（3）とは別の番号である。restoreは形式1を専用のstrict形式（`activity`種別も`activities`表もない）で検証してから`activities:[]`を加えた形式2として同じ検査・挿入に通し、形式2は`activities`表を必須とする。それ以外の版や形式の取り違えは422。形式1・2から復元した操作は、同じkeyと内容の再送で保存済み結果を返す。
+
+activitiesの行は形・範囲・分単位・題名を検査し、timezoneは実行環境で解決できるIANA名であることを検査したうえで表記を変えずに保持する（正準表記でないだけでは拒否しない）。Activityの状態はactive/cancelledのみ、active bed_intervalにはsleepの確定領域を要求する。certaintyは変えずに復元し、user_confirmed以外は集計から除外して件数で示す。空ownerへの一括復元、ID・revision・領域・時刻の保持、接続の停止は[購入基盤](core-contract.md#新形式の復元)と同じ。
+
+## 後続で決める事項（未実装）
+
+| 事項 | 現時点の案と残る決定 | 担当 |
+| --- | --- | --- |
+| 予定と実績の照合 | [予定契約](schedule-contract.md)で、Scheduleの正本、Activityが持つ多対多の関係、予定どおり／差分だけの記録、予定系列のQueryを決定し実装した。残る事項（期限・繰返し・Task・見送り・照合候補など）は同契約の後続事項 | #100→#99（実装済み部分）、残りは予定契約の担当 |
+| 専門詳細とActivityの関係 | 運動・睡眠・仕事・学習・食事の専門記録は型付き詳細としてActivityを参照し、時間はActivityだけで編集する案。詳細表の形と基数、内容と時間を同時に訂正する際の影響集合（詳細とActivityの両方のrevision）、参照されているActivityを取消したときの詳細の扱いが未決。#99の完了条件「複数専門画面で同じrevision/時間」はこの関係とともに検証する | #100→#99（#84/#93/#94/#97/#98） |
+| Observationとの関係 | Observation正本とActivityの関係。睡眠量とbed_intervalの対応・起床日帰属の傾向Query、ACC-03の別デバイス観測とActivityの照合候補 | #100→#99/#84/#93/#107 |
+| 訂正の影響差分（DATA-05、UX-04） | 単一Activityの訂正前後（内容・時間・種類・確定領域）と影響する暦日の集計差分の提示。サーバ側のpreview Queryの要否、多記録訂正の差分提示が未決。現時点では訂正前を`GET /api/lp2/activities`、訂正後をpayloadで表せる | #99（表示は#84/#83）、多記録は#88 |
+| Contextと型付き関係 | Context正本とActivityとの関係、文脈での絞り込み、文脈由来の領域の再提示 | #88→#99 |
+| 重なりの採用/除外 | Reconciliationでの採用/除外状態と集計への反映 | #107 |
+| certainty別の集計 | 推定・観測の記録を集計に含める条件と表示 | #107取込の前に#100 |
+| 期待枠と記録率 | Coverageの期待枠と分母の明示 | #107/#87 |
+| 汎用入力UI | Shellまたは試験用ホストでの入力・訂正・影響差分・競合表示 | #99（#83と接続） |
+
+## 検証
+
+結果、実行/省略した試験、監査は[実装記録](../../.ai/reviews/lp2-activity-core.md)に残す。合成データと専用のローカルPostgreSQLだけを使う。API/DBの証拠であり、ブラウザでの受入れではない。

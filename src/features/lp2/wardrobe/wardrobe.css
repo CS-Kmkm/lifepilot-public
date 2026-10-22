@@ -1,0 +1,37 @@
+/* Wardrobe screens (src/features/lp2/wardrobe) only. Every rule is scoped to an .lp2 wardrobe class and
+   uses the tokens of lp2.css; disclosures, danger zones and related links come from resources.css. */
+
+/* ---------- One record in a row: name, then its facts, wrapping on narrow screens ---------- */
+.lp2 .lp2-wardrobe-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: 100%; }
+.lp2 .lp2-wardrobe-row .lp2-badge { margin-left: 0; }
+.lp2 .lp2-wardrobe-facts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.lp2 .lp2-wardrobe-facts .lp2-badge { margin-left: 0; }
+.lp2 .lp2-wardrobe-attr { display: inline-block; margin-right: 14px; }
+.lp2 .lp2-wardrobe-note { white-space: pre-wrap; }
+
+/* ---------- Selectors: a bounded, scrollable list of options with the choices kept above it ---------- */
+.lp2 .lp2-wardrobe-pick { list-style: none; margin: 0; padding: 4px; max-height: 22rem; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--lp2-line); border-radius: var(--lp2-radius-sm); background: var(--lp2-paper); }
+.lp2 .lp2-wardrobe-option { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 10px 10px; border-radius: 8px; cursor: pointer; }
+.lp2 .lp2-wardrobe-option:hover { background: var(--lp2-sage); }
+.lp2 .lp2-wardrobe-option:has(input:checked) { background: var(--lp2-sage); box-shadow: inset 3px 0 0 var(--lp2-forest); }
+.lp2 .lp2-wardrobe-option:has(input:disabled) { cursor: not-allowed; color: var(--lp2-muted); }
+.lp2 .lp2-wardrobe-option > input { margin-top: 2px; }
+.lp2 .lp2-wardrobe-chosen { padding: 10px 12px; border-radius: var(--lp2-radius-sm); background: var(--lp2-tint); border: 1px dashed var(--lp2-line-strong); }
+.lp2 .lp2-wardrobe-chosen .lp2-list > li { padding: 6px 0; }
+.lp2 .lp2-wardrobe-small { min-height: 36px; padding: 4px 12px; font-size: .875rem; }
+.lp2 .lp2-wardrobe-check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 8px 0; font-weight: 600; cursor: pointer; }
+.lp2 .lp2-wardrobe-check > input { margin-top: 3px; }
+.lp2 .lp2-wardrobe-lines { margin-top: 8px; padding-left: 12px; border-left: 3px solid var(--lp2-line-strong); }
+
+/* ---------- Workspace counts: four equal figures, two per row on phones ---------- */
+.lp2 .lp2-wardrobe-totals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.lp2 .lp2-wardrobe-totals dt a { text-decoration: none; color: inherit; }
+.lp2 .lp2-wardrobe-totals dt a:hover { text-decoration: underline; }
+.lp2 .lp2-wardrobe-totals dd { font-size: 1.35rem; }
+@media (max-width: 759.98px) {
+  .lp2 .lp2-wardrobe-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 639.98px) {
+  .lp2 .lp2-wardrobe-pick { max-height: 18rem; }
+}

@@ -1,0 +1,531 @@
+"use client";
+
+import { SettingsProvider, useDisplaySettings } from "./settings/SettingsContext";
+import { RecordProvenance } from "./RecordProvenance";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { createContext, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { getJson, postJson } from "./api";
+import { Icon, type IconName } from "./Icon";
+import { clockFor, destinationLabel, hrefWith, opensOnMonth, readPageState, viewIdentity, zoneQuery, type ShownClock, type ViewState } from "./model";
+
+type Auth = "checking" | "in" | "out" | "expired" | "unavailable";
+interface ShellApi {
+  /** A request answered 401: keep the page mounted (and its unsaved input) and ask for the password. */
+  expire(): void;
+  /** Increments after every login, so pages refetch what failed while signed out. */
+  authVersion: number;
+  /** Marks one source of unsaved input (draft) or of a sent Command not yet confirmed (sent) as present, or gone (null). */
+  setUnsaved(source: string, kind: Unsaved | null): void;
+  /**
+   * True when nothing unsaved would be lost, or the person chose to leave anyway. Either way the
+   * leave is accepted and counted at once, before the router replaces the page.
+   */
+  confirmLeave(): boolean;
+  /**
+   * Accepted leaves so far (links, Back/Forward, logout), read synchronously. An action begun under
+   * an earlier count belongs to a page the person left, even while that page is still shown.
+   */
+  leaves(): number;
+  /**
+   * Calls listener synchronously at every accepted leave, right after it is counted and before the
+   * router replaces the page. Returns the unsubscribe function.
+   */
+  onLeave(listener: () => void): () => void;
+  /**
+   * The moment the page at href (path and query) takes "today" from. The shown page keeps its own
+   * moment for every URL of the same view, so its links, history entries and form identity agree
+   * across midnight; another view gets a fresh one. useView passes it on as now.
+   */
+  shownAt(href: string): Date;
+  /**
+   * True from an accepted move to another page by a link or Back/Forward until that page is shown.
+   * Meanwhile the old page is inert and says it is moving; leaving again asks nothing.
+   */
+  moving: boolean;
+}
+const ShellContext = createContext<ShellApi>({
+  expire() {}, authVersion: 0, setUnsaved() {}, confirmLeave: () => true, leaves: () => 0, onLeave: () => () => {}, shownAt: () => new Date(), moving: false,
+});
+export const useShell = () => useContext(ShellContext);
+
+/** draft: typed input that exists only on this page. sent: a Command already sent whose result this page has not confirmed. */
+type Unsaved = "draft" | "sent";
+const draftLeaveMessage = "入力中の内容はまだ保存されていません。このページを離れると失われます。離れますか？";
+// A sent Command may already be stored or be stored later; leaving only ends the confirmation on this page.
+const sentLeaveMessage = "送信した操作の結果をまだ確認できていません。すでに保存されたか、離れた後に保存される可能性があり、離れても取り消されません。離れると、この画面での確認と表示中の入力内容はなくなります。保存されたかは「予定」や「時間」の画面で確かめられます。離れますか？";
+const discardMessage = "入力した内容は保存されていません。破棄しますか？";
+/** Cancel-edit actions: true when nothing was typed, or the person chose to discard it. */
+export const confirmDiscard = (unsaved: boolean) => !unsaved || window.confirm(discardMessage);
+
+/** Registers unsaved input (or a sent, unconfirmed Command) while unsaved is true; leaving the page then asks first. */
+export function useUnsaved(unsaved: boolean, kind: Unsaved = "draft") {
+  const { setUnsaved } = useShell();
+  const source = useId();
+  useEffect(() => { setUnsaved(source, unsaved ? kind : null); }, [source, unsaved, kind, setUnsaved]);
+  useEffect(() => () => setUnsaved(source, null), [source, setUnsaved]);
+}
+
+const toUrl = (href: string) => new URL(href, typeof window === "undefined" ? "http://lp2.invalid" : window.location.href);
+const pathAndQuery = (url: URL) => `${url.pathname}${url.search}`;
+
+/** Shell internals the guarded links and history guard share; not part of the page API. */
+interface Navigation {
+  /** Whether href is another URL of the shown view, compared under the shown page's clock. */
+  sameView(href: string): boolean;
+  /** Marks an accepted move to href as in progress until the router shows another view. */
+  beginMove(href: string, traversal?: boolean): void;
+}
+const NavigationContext = createContext<Navigation>({ sameView: href => viewIdentity(toUrl(href)) === viewIdentity(toUrl(window.location.href)), beginMove() {} });
+
+/** Programmatic changes of a selected record use the same leave accounting as links and history. */
+export function useGuardedNavigate() {
+  const router = useRouter(), { confirmLeave } = useShell(), { sameView, beginMove } = useContext(NavigationContext);
+  return useCallback((href: string) => {
+    if (!sameView(href)) {
+      if (!confirmLeave()) return false;
+      beginMove(href);
+    }
+    router.push(href);
+    return true;
+  }, [router, confirmLeave, sameView, beginMove]);
+}
+
+/** next/link that asks before a client navigation would drop unsaved input. Used for every LP2 link. */
+export function GuardedLink({ onNavigate, ...props }: Omit<ComponentProps<typeof Link>, "href"> & { href: string }) {
+  const { confirmLeave } = useShell();
+  const { sameView, beginMove } = useContext(NavigationContext);
+  return <Link {...props} onNavigate={event => {
+    let prevented = false;
+    onNavigate?.({ preventDefault() { prevented = true; event.preventDefault(); } });
+    if (prevented) return;
+    // A URL of the same view (another query order, defaults spelled out, the same day) keeps this page and its form, so nothing is lost.
+    if (sameView(props.href)) return;
+    if (!confirmLeave()) { event.preventDefault(); return; }
+    beginMove(props.href);
+  }} />;
+}
+
+/**
+ * How a menu link carries the shown conditions: view = period, zone, Domains and status; filters =
+ * without status; period = period and zone only (a Domain workspace sets its own Domain); zone = zone
+ * and Domains, opening on today (Home).
+ */
+type Carry = "view" | "filters" | "period" | "zone" | "none";
+interface NavItem { path: string; label: string; icon: IconName; carry: Carry; match(pathname: string): boolean }
+const home: NavItem = { path: "/home", label: "ホーム", icon: "home", carry: "zone", match: p => p === "/home" };
+const records: NavItem = { path: "/records", label: "記録", icon: "records", carry: "filters",
+  match: p => p === "/records" || p.startsWith("/records/activity/") || (p.startsWith("/records/purchase/") && p !== "/records/purchase/new") };
+const calendar: NavItem = { path: "/manage/calendar", label: "予定", icon: "calendar", carry: "view", match: p => p === "/manage/calendar" || p.startsWith("/records/schedule/") };
+const quickItems: NavItem[] = [
+  { path: "/records/new", label: "活動を記録", icon: "plus", carry: "view", match: p => p === "/records/new" },
+  { path: "/records/purchase/new", label: "購入を記録", icon: "bag", carry: "filters", match: p => p === "/records/purchase/new" },
+];
+// Plans are a whole-life view beside time, money and stock; the mobile bar keeps them as a shortcut.
+const groups: { label: string | null; items: NavItem[] }[] = [
+  { label: null, items: [home, records] },
+  { label: "生活領域", items: [
+    { path: "/domains/food", label: "食事", icon: "food", carry: "period", match: p => p === "/domains/food" },
+    { path: "/domains/sleep", label: "睡眠・体調", icon: "sleep", carry: "period", match: p => p === "/domains/sleep" || p.startsWith("/records/sleep/") || p.startsWith("/records/measurement/") },
+    { path: "/domains/exercise", label: "運動", icon: "exercise", carry: "period", match: p => p === "/domains/exercise" || p.startsWith("/records/exercise/") || p.startsWith("/records/exercise-menu/") },
+    { path: "/domains/work", label: "仕事", icon: "records", carry: "period", match: p => p === "/domains/work" || p.startsWith("/records/work/") },
+    { path: "/domains/learning", label: "学習", icon: "leaf", carry: "period", match: p => p === "/domains/learning" || p.startsWith("/records/learning/") || p.startsWith("/records/learning-material/") },
+    { path: "/domains/household", label: "日用品", icon: "household", carry: "period", match: p => p === "/domains/household" },
+    { path: "/domains/chores", label: "家事", icon: "home", carry: "period", match: p => p === "/domains/chores" || p.startsWith("/records/household-chore/") },
+    { path: "/domains/wardrobe", label: "衣服・所有物", icon: "bag", carry: "period", match: p => p === "/domains/wardrobe" || p.startsWith("/records/owned-item/") || p.startsWith("/records/outfit/") || p.startsWith("/records/wear/") || p.startsWith("/records/care/") },
+  ] },
+  { label: "全体管理", items: [
+    { path: "/capture", label: "取り込み", icon: "plus", carry: "none", match: p => p === "/capture" },
+    { path: "/manage/products", label: "品目の整理", icon: "inventory", carry: "none", match: p => p === "/manage/products" },
+    { path: "/settings", label: "表示と許可", icon: "records", carry: "none", match: p => p === "/settings" },
+    { path: "/search", label: "検索", icon: "records", carry: "view", match: p => p === "/search" },
+    { path: "/review", label: "振り返り", icon: "leaf", carry: "view", match: p => p === "/review" },
+    calendar,
+    { path: "/manage/goals", label: "目標", icon: "leaf", carry: "zone", match: p => p === "/manage/goals" || p.startsWith("/records/goal/") },
+    { path: "/manage/procedures", label: "手続き", icon: "records", carry: "zone", match: p => p === "/manage/procedures" || p.startsWith("/records/procedure/") },
+    { path: "/manage/contexts", label: "プロジェクト・文脈", icon: "records", carry: "zone", match: p => p === "/manage/contexts" || p.startsWith("/records/context/") },
+    { path: "/manage/tasks", label: "タスク・習慣", icon: "records", carry: "zone", match: p => p === "/manage/tasks" || p.startsWith("/records/task/") || p.startsWith("/records/routine/") },
+    { path: "/manage/time", label: "時間", icon: "time", carry: "view", match: p => p === "/manage/time" },
+    { path: "/manage/money", label: "お金", icon: "money", carry: "filters", match: p => p === "/manage/money" },
+    { path: "/manage/inventory", label: "在庫", icon: "inventory", carry: "filters", match: p => p === "/manage/inventory" || p.startsWith("/manage/inventory/") },
+  ] },
+];
+const tabItems = [home, records, calendar];
+const carriedKeys = ["from", "to", "tz", "domains", "status"];
+
+function hrefFor(item: NavItem, state: ViewState | null): string {
+  if (!state) return item.path;
+  switch (item.carry) {
+    case "none": return item.path;
+    case "zone": return `${item.path}?${zoneQuery(state)}`;
+    case "view": return hrefWith(item.path, state);
+    case "filters": return hrefWith(item.path, { ...state, status: "active" });
+    case "period": return hrefWith(item.path, { ...state, domains: [], status: "active" });
+  }
+}
+
+/**
+ * The shown conditions the menu carries, or null when the URL names none (links stay bare). A bare
+ * resource page still shows a period of its own (its month up to today), so the menu carries that.
+ */
+function useCarried(): { pathname: string; state: ViewState | null } {
+  const pathname = usePathname(), params = useSearchParams();
+  const { shownAt } = useShell();
+  if (!opensOnMonth(pathname) && !carriedKeys.some(key => params.has(key))) return { pathname, state: null };
+  const query = params.toString();
+  return { pathname, state: readPageState(pathname, key => params.get(key), shownAt(query ? `${pathname}?${query}` : pathname)).state };
+}
+
+function NavEntry({ item, pathname, state, onPick, className }: { item: NavItem; pathname: string; state: ViewState | null; onPick?: () => void; className?: string }) {
+  const current = item.match(pathname);
+  return (
+    <GuardedLink href={hrefFor(item, state)} className={className} aria-current={current ? "page" : undefined} onClick={onPick}>
+      <Icon name={item.icon} /><span>{item.label}</span>
+    </GuardedLink>
+  );
+}
+
+function MenuList({ pathname, state, onPick }: { pathname: string; state: ViewState | null; onPick?: () => void }) {
+  const settings = useDisplaySettings();
+  const domainOf = (item: NavItem) => item.path === "/domains/chores" ? "household" : item.path.split("/")[2];
+  const displayGroups = groups.map(group => group.label !== "生活領域" ? group : ({ ...group, items: group.items.filter(item => settings.visible_domains.some(d => d === domainOf(item))).sort((a,b) => settings.domain_order.findIndex(d=>d===domainOf(a))-settings.domain_order.findIndex(d=>d===domainOf(b))) }));
+  const pinned = settings.pinned_domains.flatMap(domain => groups.flatMap(g=>g.items).filter(item=>item.path===`/domains/${domain}`));
+  return (
+    <>
+      <ul className="lp2-quick">
+        {quickItems.map(item => <li key={item.path}><NavEntry item={item} pathname={pathname} state={state} onPick={onPick} /></li>)}
+      </ul>
+      {pinned.length > 0 && <div className="lp2-nav-group"><p className="lp2-nav-heading">固定した領域</p><ul>{pinned.map(item=><li key={item.path}><NavEntry item={item} pathname={pathname} state={state} onPick={onPick}/></li>)}</ul></div>}
+      {displayGroups.map(group => (
+        <div className="lp2-nav-group" key={group.label ?? "main"}>
+          {group.label && <p className="lp2-nav-heading">{group.label}</p>}
+          <ul>{group.items.map(item => <li key={item.path}><NavEntry item={item} pathname={pathname} state={state} onPick={onPick} /></li>)}</ul>
+        </div>
+      ))}
+    </>
+  );
+}
+function CarriedMenu({ onPick }: { onPick(): void }) {
+  const { pathname, state } = useCarried();
+  return <MenuList pathname={pathname} state={state} onPick={onPick} />;
+}
+function TabList({ pathname, state, onPick }: { pathname: string; state: ViewState | null; onPick?: () => void }) {
+  return <>{tabItems.map(item => <NavEntry key={item.path} item={item} pathname={pathname} state={state} onPick={onPick} className="lp2-tab" />)}</>;
+}
+function CarriedTabs({ onPick }: { onPick(): void }) {
+  const { pathname, state } = useCarried();
+  return <TabList pathname={pathname} state={state} onPick={onPick} />;
+}
+
+/** Where the shown page sits in the menu, for the top bar. */
+function Crumb() {
+  const pathname = usePathname();
+  const group = groups.find(entry => entry.items.some(item => item.match(pathname)));
+  return (
+    <p className="lp2-crumb">
+      {group?.label && <><span>{group.label}</span><span aria-hidden="true"> / </span></>}
+      <span className="lp2-crumb-current">{destinationLabel(pathname)}</span>
+    </p>
+  );
+}
+
+/** Reports the URL the router has rendered, after each commit. */
+function LocationWatch({ onShown }: { onShown(href: string): void }) {
+  const pathname = usePathname(), params = useSearchParams();
+  const query = params.toString();
+  const href = query ? `${pathname}?${query}` : pathname;
+  useEffect(() => { onShown(href); }, [href, onShown]);
+  return null;
+}
+
+/** The entry index of the Navigation API, where the browser provides it. */
+type EntryIndex = { currentEntry: { index: number } | null; addEventListener(type: string, listener: (event: Event & { navigationType?: string }) => void): void; removeEventListener(type: string, listener: (event: Event & { navigationType?: string }) => void): void };
+
+/**
+ * Browser Back/Forward while something is unsaved. The App Router renders history entries from
+ * its own popstate listener; this capture listener runs first at the window. On "stay" the router
+ * never sees the event and history.go returns to the entry still shown, so no entry is added.
+ * Without the Navigation API the step back cannot be computed, and only reload/close are guarded.
+ * A step to another view is an accepted leave (left), counted before the router sees the event,
+ * and a move in progress until the router shows that entry.
+ */
+function useHistoryGuard(leaveText: () => string | null, left: () => void, { sameView, beginMove }: Navigation) {
+  useEffect(() => {
+    const navigation = (window as unknown as { navigation?: EntryIndex }).navigation;
+    if (!navigation?.currentEntry) return;
+    let index = navigation.currentEntry.index, returning = false;
+    const changed = (event: Event & { navigationType?: string }) => {
+      // Pushes and replaces (links, router, the router's own state updates) move the shown entry; traversals are judged on popstate.
+      if (event.navigationType === "traverse" || !navigation.currentEntry) return;
+      index = navigation.currentEntry.index;
+    };
+    const popped = (event: PopStateEvent) => {
+      const now = navigation.currentEntry?.index ?? index;
+      if (returning) { returning = false; event.stopImmediatePropagation(); return; }
+      // A fragment entry (the skip link) or another URL of the shown view leaves nothing behind.
+      const leaving = now !== index && !sameView(window.location.href);
+      const text = leaving ? leaveText() : null;
+      if (text && !window.confirm(text)) {
+        event.stopImmediatePropagation();
+        returning = true;
+        window.history.go(index - now);
+        return;
+      }
+      if (leaving) { left(); beginMove(window.location.href, true); }
+      index = now;
+    };
+    navigation.addEventListener("currententrychange", changed);
+    window.addEventListener("popstate", popped, true);
+    return () => { navigation.removeEventListener("currententrychange", changed); window.removeEventListener("popstate", popped, true); };
+  }, [leaveText, left, sameView, beginMove]);
+}
+
+function LoginPanel({ expired, onSuccess }: { expired: boolean; onSuccess(): void }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setError("");
+    const outcome = await postJson("/api/auth/login", { password });
+    setBusy(false);
+    if (outcome.kind === "ok") { setPassword(""); onSuccess(); return; }
+    setError(outcome.kind === "unauthenticated" ? "パスワードを確認してください。" : outcome.kind === "rejected" ? outcome.message : "ログインを確認できませんでした。少し待ってからもう一度お試しください。");
+  };
+  return (
+    <section className="lp2-login" aria-labelledby="lp2-login-title">
+      <p className="lp2-login-mark" aria-hidden="true"><Icon name="leaf" size={24} /></p>
+      <h1 id="lp2-login-title">{expired ? "ログインの有効期限が切れました" : "ログイン"}</h1>
+      <p>{expired ? "入力中の内容はこの画面に残っています。ログインすると、続きから操作できます。" : "この画面を開くには、パスワードを入力してください。ログイン後もこのページのまま表示します。"}</p>
+      <form onSubmit={submit} className="lp2-stack">
+        <div className="lp2-field">
+          <label htmlFor="lp2-password">パスワード</label>
+          <input id="lp2-password" type="password" autoComplete="current-password" required autoFocus value={password} onChange={event => setPassword(event.target.value)} aria-describedby={error ? "lp2-login-error" : undefined} />
+        </div>
+        {error && <p id="lp2-login-error" role="alert" className="lp2-error">{error}</p>}
+        <div><button type="submit" className="lp2-button lp2-primary lp2-wide" disabled={busy}>{busy ? "確認しています…" : "ログイン"}</button></div>
+      </form>
+    </section>
+  );
+}
+
+/** An accepted move: where to, how it was started, and the view it leaves. */
+interface Move { href: string; label: string; traversal: boolean; from: string | null }
+
+/**
+ * The page area. While the view an accepted move leaves is still the one rendered, the page is
+ * inert and says where it is going, so nothing on it (a same-key retry, a save) can start a result
+ * page over the chosen destination. This is decided in render from the rendered URL, so the
+ * arriving page is never inert, even before the shell clears the finished move.
+ */
+function PageArea({ move, blocked, onStay, children }: { move: Move | null; blocked: boolean; onStay(): void; children: ReactNode }) {
+  const pathname = usePathname(), params = useSearchParams();
+  const { shownAt } = useShell();
+  const query = params.toString();
+  const href = query ? `${pathname}?${query}` : pathname;
+  const leaving = move !== null && (move.from === null || viewIdentity(toUrl(href), shownAt(href)) === move.from);
+  return (
+    <>
+      {leaving && move && (
+        <div role="status" className="lp2-notice lp2-moving" data-testid="lp2-moving">
+          <p className="lp2-moving-title"><span className="lp2-spinner" aria-hidden="true" />「{move.label}」へ移動しています…</p>
+          <p>移動が終わるまで、この画面の操作は止めています。送信済みの操作は取り消されません。</p>
+          <div className="lp2-actions">
+            <a className="lp2-button lp2-quiet" href={move.href}>移動先を開き直す</a>
+            {!move.traversal && <button type="button" className="lp2-button lp2-quiet" onClick={onStay}>この画面で続ける</button>}
+          </div>
+        </div>
+      )}
+      <div className="lp2-page" inert={blocked || leaving} aria-busy={leaving ? true : undefined}>{children}</div>
+    </>
+  );
+}
+
+/** Authenticated client shell: one gate for every LP2 page, the menu, session expiry and leave warnings. */
+export function Lp2Shell({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const [auth, setAuth] = useState<Auth>("checking");
+  const [authVersion, setAuthVersion] = useState(0);
+  const [attempt, setAttempt] = useState(0);
+  const sources = useRef(new Map<string, Unsaved>());
+  useEffect(() => {
+    let live = true;
+    void getJson<{ authenticated: boolean }>("/api/auth/status").then(outcome => {
+      if (!live) return;
+      setAuth(outcome.kind === "ok" ? (outcome.data.authenticated ? "in" : "out") : "unavailable");
+    });
+    return () => { live = false; };
+  }, [attempt]);
+  // A ref beside the state: the guards read it synchronously, before React renders again.
+  const [moving, setMoving] = useState<Move | null>(null);
+  const move = useRef<Move | null>(null);
+  const setMove = useCallback((next: Move | null) => { move.current = next; setMoving(next); }, []);
+  /**
+   * What leaving would lose, or null when nothing would. A sent Command is named as such, never as
+   * lost input. A leave already accepted (a move in progress) is not asked again: another link,
+   * Back, logout, or the browser loading the target itself after a failed client navigation.
+   */
+  const leaveText = useCallback(() => {
+    if (move.current) return null;
+    const kinds = new Set(sources.current.values());
+    return kinds.has("sent") ? sentLeaveMessage : kinds.size ? draftLeaveMessage : null;
+  }, []);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => { if (leaveText()) event.preventDefault(); };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [leaveText]);
+  // A ref, not state: an answer arriving before the router commits the new page must already see the leave.
+  const leaveCount = useRef(0);
+  const leaveListeners = useRef(new Set<() => void>());
+  const left = useCallback(() => {
+    leaveCount.current++;
+    for (const listener of [...leaveListeners.current]) listener();
+  }, []);
+  const leaves = useCallback(() => leaveCount.current, []);
+  const onLeave = useCallback((listener: () => void) => {
+    leaveListeners.current.add(listener);
+    return () => { leaveListeners.current.delete(listener); };
+  }, []);
+
+  // The clock of the rendered page, and the one taken for a URL being rendered but not yet shown.
+  const shown = useRef<ShownClock | null>(null);
+  const candidate = useRef<ShownClock | null>(null);
+  const shownHref = useRef<string | null>(null);
+  const shownAt = useCallback((href: string) => {
+    const clock = clockFor(shown.current, candidate.current, toUrl(href), () => new Date());
+    if (clock !== shown.current) candidate.current = clock;
+    return clock.now;
+  }, []);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const onShown = useCallback((href: string) => {
+    const clock = clockFor(shown.current, candidate.current, toUrl(href), () => new Date());
+    shown.current = clock; candidate.current = null; shownHref.current = href;
+    // The router shows another view: the accepted move is over, whichever way it ended there.
+    if (move.current && move.current.from !== clock.identity) setMove(null);
+    setMenuOpen(false);
+  }, [setMove]);
+  const navigation = useMemo<Navigation>(() => ({
+    sameView: href => {
+      const clock = shown.current;
+      return clock ? viewIdentity(toUrl(href), clock.now) === clock.identity : viewIdentity(toUrl(href)) === viewIdentity(toUrl(window.location.href));
+    },
+    beginMove: (href, traversal = false) => {
+      const url = toUrl(href);
+      setMove({ href: pathAndQuery(url), label: destinationLabel(url.pathname), traversal, from: shown.current?.identity ?? null });
+      setMenuOpen(false);
+    },
+  }), [setMove]);
+  useHistoryGuard(leaveText, left, navigation);
+  /**
+   * Stays on the shown page after an accepted link move that has not arrived. A newer navigation
+   * supersedes the one still loading, so the abandoned target is not shown over this page later.
+   * The leave stays counted: what was sent before it is settled here by the same-key recovery.
+   */
+  const stay = () => {
+    if (!move.current || move.current.traversal) return;
+    setMove(null);
+    if (shownHref.current) router.replace(shownHref.current, { scroll: false });
+  };
+
+  const expire = useCallback(() => setAuth(current => current === "in" ? "expired" : current), []);
+  const setUnsaved = useCallback((source: string, kind: Unsaved | null) => { if (kind) sources.current.set(source, kind); else sources.current.delete(source); }, []);
+  const confirmLeave = useCallback(() => {
+    const text = leaveText();
+    if (text && !window.confirm(text)) return false;
+    left();
+    return true;
+  }, [leaveText, left]);
+  const api = useMemo(() => ({ expire, authVersion, setUnsaved, confirmLeave, leaves, onLeave, shownAt, moving: moving !== null }),
+    [expire, authVersion, setUnsaved, confirmLeave, leaves, onLeave, shownAt, moving]);
+  const signedIn = () => { setAuth("in"); setAuthVersion(value => value + 1); };
+  const [logoutState, setLogoutState] = useState<"idle" | "busy" | "refused" | "unknown">("idle");
+  /**
+   * Shows the login only once the session is known to be gone. A logout request that failed may
+   * never have reached the server, so the session status is asked; until then the page and its
+   * input stay mounted and the person can try again. Accepting the logout is a leave: answers to
+   * Commands sent before it never navigate or sign out, even if the logout then fails. Such a
+   * Command is already shown as of unknown outcome then, so the page that stays can settle it.
+   * A logout is not a move: the page is not inert while it is asked, and stays usable if it fails.
+   */
+  const logout = async () => {
+    if (logoutState === "busy" || !confirmLeave()) return;
+    setMove(null);
+    setLogoutState("busy");
+    const outcome = await postJson("/api/auth/logout", {});
+    const status = outcome.kind === "ok" ? null : await getJson<{ authenticated: boolean }>("/api/auth/status");
+    if (outcome.kind === "ok" || (status?.kind === "ok" && !status.data.authenticated)) { setLogoutState("idle"); setAuth("out"); return; }
+    setLogoutState(status?.kind === "ok" ? "refused" : "unknown");
+  };
+  const logoutProblem = logoutState === "refused" ? "ログアウトできませんでした。まだログインしたままです。入力中の内容は残っています。"
+    : logoutState === "unknown" ? "ログアウトできたか確認できませんでした。入力中の内容は残っています。通信を確認して、もう一度お試しください。" : "";
+
+  const signed = auth === "in" || auth === "expired";
+  const toggle = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  useEffect(() => { if (menuOpen) panel.current?.querySelector<HTMLElement>("a")?.focus(); }, [menuOpen]);
+  const escape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !menuOpen) return;
+    setMenuOpen(false);
+    toggle.current?.focus();
+  };
+  return (
+    <ShellContext.Provider value={api}>
+      <NavigationContext.Provider value={navigation}>
+        <SettingsProvider enabled={auth === "in"} version={authVersion}>
+        <div className={signed ? "lp2 lp2-signed" : "lp2"} data-menu={menuOpen ? "open" : undefined} onKeyDown={escape}>
+          <a className="lp2-skip" href="#lp2-main">本文へ移動</a>
+          <Suspense fallback={null}><LocationWatch onShown={onShown} /></Suspense>
+          {signed && (
+            <div className="lp2-sidebar" id="lp2-menu-panel" ref={panel}>
+              <div className="lp2-sidebar-brand">
+                <span className="lp2-brand"><Icon name="leaf" size={22} />LifePilot</span>
+                <span className="lp2-brand-caption">暮らしの記録と見通し</span>
+              </div>
+              <nav className="lp2-nav" aria-label="メニュー">
+                <Suspense fallback={<MenuList pathname="" state={null} />}><CarriedMenu onPick={closeMenu} /></Suspense>
+              </nav>
+              <p className="lp2-sidebar-note">生活の記録を、領域別にも全体の時間・お金からも確かめられます。</p>
+            </div>
+          )}
+          {signed && menuOpen && <div className="lp2-scrim" aria-hidden="true" onClick={closeMenu} />}
+          <div className="lp2-frame">
+            <header className="lp2-topbar">
+              <span className="lp2-brand lp2-topbar-brand"><Icon name="leaf" size={20} />LifePilot</span>
+              {signed && <Crumb />}
+              {signed && <button type="button" className="lp2-button lp2-quiet lp2-logout" onClick={logout} disabled={logoutState === "busy"}>{logoutState === "busy" ? "ログアウトしています…" : "ログアウト"}</button>}
+            </header>
+            <main id="lp2-main" className="lp2-main" tabIndex={-1}>
+              {logoutProblem && signed && (
+                <div role="alert" className="lp2-notice lp2-warn">
+                  <p>{logoutProblem}</p>
+                  <div><button type="button" className="lp2-button" onClick={logout}>もう一度ログアウトする</button></div>
+                </div>
+              )}
+              {auth === "checking" && <p role="status" className="lp2-loading">ログイン状態を確認しています…</p>}
+              {auth === "unavailable" && (
+                <div role="alert" className="lp2-notice lp2-warn">
+                  <p>ログイン状態を確認できませんでした。</p>
+                  <div><button type="button" className="lp2-button" onClick={() => setAttempt(value => value + 1)}>もう一度確認する</button></div>
+                </div>
+              )}
+              {(auth === "out" || auth === "expired") && <LoginPanel expired={auth === "expired"} onSuccess={signedIn} />}
+              {signed && <Suspense fallback={null}><PageArea move={moving} blocked={auth === "expired"} onStay={stay}><RecordProvenance />{children}</PageArea></Suspense>}
+            </main>
+          </div>
+          {signed && (
+            <nav className="lp2-tabbar" aria-label="主な移動先">
+              <Suspense fallback={<TabList pathname="" state={null} />}><CarriedTabs onPick={closeMenu} /></Suspense>
+              <button type="button" ref={toggle} className="lp2-tab" aria-expanded={menuOpen} aria-controls="lp2-menu-panel" onClick={() => setMenuOpen(open => !open)}>
+                <Icon name={menuOpen ? "close" : "menu"} /><span>メニュー</span>
+              </button>
+            </nav>
+          )}
+        </div>
+      </SettingsProvider>
+      </NavigationContext.Provider>
+    </ShellContext.Provider>
+  );
+}

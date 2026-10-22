@@ -1,0 +1,34 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { Lp2FinanceService } from "@/lp2/finance";
+import { Lp2Service } from "@/lp2/service";
+import { EmbeddedLp2Store } from "@/lp2/store";
+import { createSession } from "@/platform/auth/session";
+const context=vi.hoisted(()=>({cookie:undefined as string|undefined,runtime:undefined as unknown}));
+vi.mock("next/headers",()=>({cookies:async()=>({get:()=>context.cookie?{value:context.cookie}:undefined})}));
+vi.mock("@/lp2/runtime",()=>({getLp2Runtime:async()=>context.runtime}));
+import { POST } from "@/app/api/lp2/commands/route";
+import { GET } from "@/app/api/lp2/finance/route";
+const store=new EmbeddedLp2Store(),finance=new Lp2FinanceService(store),service=new Lp2Service(store),origin="http://localhost:3000",key=()=>randomUUID();
+const config={password:"synthetic-local",secret:"synthetic-finance-session-".repeat(3),localDevelopment:true};
+const command=(kind:string,payload:unknown,from=origin)=>POST(new Request(`${origin}/api/lp2/commands`,{method:"POST",headers:{origin:from,"content-type":"application/json"},body:JSON.stringify({kind,payload})}));
+const get=(query:string)=>GET(new Request(`${origin}/api/lp2/finance?${query}`));
+beforeAll(async()=>{await store.initialize();},120000);
+beforeEach(()=>{vi.stubEnv("LIFEPILOT_PASSWORD",config.password);vi.stubEnv("LIFEPILOT_SESSION_SECRET",config.secret);context.cookie=createSession(config);context.runtime={store,finance,service};});
+afterAll(async()=>{vi.unstubAllEnvs();await store.close();});
+it("requires authentication, same origin and strict owner-free input",async()=>{
+  context.cookie=undefined;expect((await get("kind=accounts")).status).toBe(401);
+  context.cookie=createSession(config);expect((await command("finance.account.save",{},"http://evil.example")).status).toBe(403);
+  expect((await command("finance.account.save",{operation_key:key(),expected_revisions:[],name:"口座",initial_amount:null,initial_on:null,owner_id:"other"})).status).toBe(422);
+  expect((await get("kind=accounts&kind=transactions")).status).toBe(422);
+  expect((await get("kind=accounts&unknown=1")).status).toBe(422);
+});
+it("routes canonical finance commands and purchase account matching without adding an expense",async()=>{
+  const a=await command("finance.account.save",{operation_key:key(),expected_revisions:[],name:"API 口座",initial_amount:1000,initial_on:"2026-10-20"});expect(a.status).toBe(200);expect(a.headers.get("cache-control")).toBe("no-store");const account=await a.json();
+  const p=await command("purchase.create",{operation_key:key(),title:"API 購入",purchased_on:"2026-10-20",lines:[{name:"食材",unit:"個",product_kind:"material",quantity:1,amount:200,domains:["food"]}]});expect(p.status).toBe(200);const purchase=await p.json();
+  const before=await (await get(`kind=transactions&id=${purchase.transaction_id}`)).json();
+  const body={operation_key:key(),transaction_id:purchase.transaction_id,expected_revisions:[...before.refs,...account.refs],postings:[{account_id:account.id,direction:"out",amount:200,paid_on:"2026-10-21"}]};
+  const posted=await command("finance.transaction.post",body);expect(posted.status).toBe(200);expect(await (await command("finance.transaction.post",body)).json()).toEqual(await posted.json());
+  const detail=await get(`kind=accounts&id=${account.id}`);expect(detail.headers.get("cache-control")).toBe("no-store");expect((await detail.json()).items[0].balance).toBe("800");
+  expect((await (await get(`kind=transactions&id=${purchase.transaction_id}`)).json()).totals.spending).toBe("200");
+});

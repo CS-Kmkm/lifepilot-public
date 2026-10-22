@@ -1,0 +1,46 @@
+/* Goal and Procedure screens (src/features/lp2/advanced-planning) only. Every rule is scoped to an
+   .lp2 ap class and uses the tokens of lp2.css; nothing here styles a bare element. */
+
+.lp2 .lp2-ap-panel { border-color: var(--lp2-line-strong); }
+.lp2 .lp2-ap-panel > h2:focus { outline: none; }
+.lp2 .lp2-ap-panel > h2:focus-visible { outline: 3px solid var(--lp2-focus); outline-offset: 4px; border-radius: 4px; }
+.lp2 .lp2-ap-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.lp2 .lp2-ap-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; overflow-wrap: anywhere; }
+.lp2 .lp2-ap-heading:focus { outline: none; }
+.lp2 .lp2-ap-heading:focus-visible { outline: 3px solid var(--lp2-focus); outline-offset: 4px; border-radius: 4px; }
+.lp2 .lp2-ap-inline { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.lp2 .lp2-ap-inline > input { flex: 1 1 11em; width: auto; }
+.lp2 .lp2-ap-date .lp2-field { margin-top: 10px; }
+.lp2 .lp2-ap-more { border-top: 1px solid var(--lp2-line); padding-top: 2px; min-width: 0; }
+.lp2 .lp2-ap-more > summary { display: flex; align-items: center; gap: 10px; min-height: 44px; list-style: none; font-weight: 700; color: var(--lp2-forest); }
+.lp2 .lp2-ap-more > summary::-webkit-details-marker { display: none; }
+.lp2 .lp2-ap-more > summary::before { content: ""; flex: none; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s ease; }
+.lp2 .lp2-ap-more[open] > summary { margin-bottom: 10px; }
+.lp2 .lp2-ap-more[open] > summary::before { transform: rotate(45deg); }
+
+/* Filters: a row of small selects that wraps on phones. */
+.lp2 .lp2-ap-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; }
+
+/* Rows of records and their actions. */
+.lp2 .lp2-ap-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.lp2 .lp2-ap-row { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--lp2-line); min-width: 0; }
+.lp2 .lp2-ap-row:last-child { border-bottom: 0; }
+.lp2 .lp2-ap-row-title { font-weight: 700; overflow-wrap: anywhere; }
+.lp2 .lp2-ap-row .lp2-meta { overflow-wrap: anywhere; }
+.lp2 .lp2-ap-position { display: inline-flex; justify-content: center; min-width: 2.2em; padding: 0 6px; margin-right: 4px; border-radius: 999px; background: var(--lp2-sage); color: var(--lp2-forest-dark); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.lp2 .lp2-ap-row-title > a { font-weight: 700; }
+.lp2 .lp2-ap-row[data-status="cancelled"] .lp2-ap-row-title { color: var(--lp2-muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+.lp2 .lp2-ap-row .lp2-actions .lp2-button { min-height: 44px; padding: 7px 14px; }
+
+/* Progress comparison: the latest comparable value and, for achievement goals only, the share. */
+.lp2 .lp2-ap-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 0; }
+.lp2 .lp2-ap-compare > div { padding: 14px 16px; border-radius: 12px; background: var(--lp2-tint); border: 1px solid var(--lp2-line); min-width: 0; }
+.lp2 .lp2-ap-compare dt { font-size: .875rem; font-weight: 700; color: var(--lp2-muted); }
+.lp2 .lp2-ap-compare dd { margin: 4px 0 0; font-size: 1.35rem; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; color: var(--lp2-forest-dark); }
+.lp2 .lp2-ap-compare dd.lp2-ap-open { font-size: 1rem; font-weight: 600; color: var(--lp2-text-2); }
+
+/* Task choices: a whole row is the label, at least 44px tall. */
+.lp2 .lp2-ap-picks { max-height: 420px; overflow-y: auto; overscroll-behavior: contain; }
+.lp2 .lp2-ap-pick { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 6px 2px; cursor: pointer; }
+.lp2 .lp2-ap-pick > input { margin-top: 3px; }
+.lp2 .lp2-ap-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }

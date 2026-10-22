@@ -1,0 +1,10 @@
+.lp2-food-list { display: grid; gap: .8rem; padding: 0; list-style: none; }
+.lp2-food-title { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.lp2-food-title > a { font-size: 1.12rem; font-weight: 650; overflow-wrap: anywhere; }
+.lp2-food-fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.lp2-food-item { border: 1px solid var(--lp2-line, #cad3c8); border-radius: .75rem; padding: 1rem; min-inline-size: 0; }
+.lp2-food-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.lp2-food-nutrition { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .7rem; margin: 0; }
+.lp2-food-nutrition dt { font-size: .85rem; }
+.lp2-food-nutrition dd { font-size: 1.1rem; margin: .35rem 0; }
+@media (max-width: 560px) { .lp2-food-item { padding: .7rem; } .lp2-food-fieldset .lp2-row { display: grid; grid-template-columns: minmax(0, 1fr); } }
