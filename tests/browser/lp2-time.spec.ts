@@ -1089,6 +1089,43 @@ test("a logout that did not complete keeps the page and its input until a retry 
   expect(asked.messages).toHaveLength(3);
 });
 
+test("choosing to stay at the logout prompt keeps the page, its typed input and the session", async ({ page }) => {
+  const day = dayAt(28);
+  const asked = prompts(page);
+  await useSession(page);
+  await page.goto(`/records/new?${view(day)}`);
+  const title = page.getByLabel("内容", { exact: true });
+  await title.fill(`留まる ${tag}`);
+  const before = page.url();
+  let logouts = 0;
+  page.on("request", request => { if (new URL(request.url()).pathname === "/api/auth/logout") logouts++; });
+  asked.answer(false);
+  await page.getByRole("button", { name: "ログアウト", exact: true }).click();
+  await expect.poll(() => asked.messages.length).toBe(1);
+  expect(asked.messages[0]).toContain("このページを離れると失われます");
+  await expect(title).toHaveValue(`留まる ${tag}`);
+  expect(page.url()).toBe(before);
+  await expect(page.getByLabel("パスワード", { exact: true })).toHaveCount(0);
+  expect(logouts).toBe(0);
+  expect((await api<{ authenticated: boolean }>(page, "/api/auth/status")).authenticated).toBe(true);
+});
+
+test("an unsaved settings change states where it is kept, asks before Reload and is not restored by it", async ({ page }) => {
+  await useSession(page);
+  await page.goto("/settings");
+  await expect(page.getByText("未保存の入力はこの画面にいる間だけ保持されます。", { exact: true })).toBeVisible();
+  const toggle = page.getByLabel("仕事情報を検索に表示", { exact: true });
+  const saved = await toggle.isChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked({ checked: !saved });
+  const kinds: string[] = [];
+  page.once("dialog", async dialog => { kinds.push(dialog.type()); await dialog.accept(); });
+  await page.reload();
+  expect(kinds).toEqual(["beforeunload"]);
+  // Reload is no promise to keep the draft: the stored value comes back.
+  await expect(page.getByLabel("仕事情報を検索に表示", { exact: true })).toBeChecked({ checked: saved });
+});
+
 /** The next logout is answered 503 without reaching the server; the real status check then finds the session still there. */
 const refuseLogout = (page: Page) => page.route("**/api/auth/logout", route => route.fulfill({ status: 503, json: { code: "UNAVAILABLE", message: "一時的に利用できません。" } }), { times: 1 });
 const leftNotice = (page: Page) => page.getByText("この画面を離れる操作を受け付けたため");
