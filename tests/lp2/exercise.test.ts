@@ -250,6 +250,47 @@ function suite(name: string, factory: () => Lp2Store) {
       expect((await exercise.getEntry(target, recorded.entry_id)).items).toEqual(corrected);
       expect((await exercise.getEntry(target, planned.entry_id)).items).toEqual(snapshot);
     });
+
+    it("leaves earlier plans and sessions, and the lists that show them, unchanged when their menu is corrected and retired", async () => {
+      const owner = randomUUID(), entry = { title: "Leg day", domains: ["exercise"] };
+      const created = await exercise.createMenu(owner, { operation_key: randomUUID(), name: "Leg day", items: [{ name: "Squat", sets: 3, reps: 10, load_kg: "40" }, { name: "Run", distance_m: "5000" }] });
+      const snapshot = [{ name: "Squat", note: null, sets: 3, reps: 10, distance_m: null, load_kg: "40.000" }, { name: "Run", note: null, sets: null, reps: null, distance_m: "5000.000", load_kg: null }];
+      const planned = await exercise.createPlan(owner, { operation_key: randomUUID(), ...entry, menu_ref: created.refs[0], time: { kind: "date", local_date: farDay, estimated_minutes: 45 } });
+      const direct = await exercise.createSession(owner, { operation_key: randomUUID(), ...entry, menu_ref: created.refs[0], time: { kind: "duration", local_date: farDay, duration_minutes: 25 } });
+      const listed = await exercise.listEntries(owner, farQuery);
+      expect(listed.items.map(value => value.items)).toEqual([snapshot, snapshot]);
+      const corrected = await exercise.correctMenu(owner, { operation_key: randomUUID(), menu_id: created.menu_id, expected_revisions: created.refs, name: "Leg day v2", items: [{ name: "Lunge", sets: 4 }] });
+      expect(await exercise.listEntries(owner, farQuery)).toEqual(listed);
+      // Recording the plan after the correction copies the plan's own snapshot, not the corrected menu.
+      const recorded = await exercise.recordFromPlan(owner, { operation_key: randomUUID(), plan: planned.refs[0], schedule: planned.refs[1], linked_activities: [], changes: { duration_minutes: 40 } });
+      expect(await exercise.getEntry(owner, recorded.entry_id)).toMatchObject({ items: snapshot, menu_ref: created.refs[0], from_plan_ref: planned.refs[0], time: { kind: "duration", duration_minutes: 40 } });
+      const beforeRetirement = await exercise.listEntries(owner, farQuery);
+      expect(beforeRetirement.summary).toEqual({ plans: 1, sessions: 2, pending: 0, skipped: 0, performed_plans: 1 });
+      const retired = await exercise.retireMenu(owner, { operation_key: randomUUID(), menu_id: created.menu_id, expected_revisions: corrected.refs });
+      expect(retired.refs).toEqual([{ type: "exercise_menu", id: created.menu_id, revision: 3 }]);
+      expect(await exercise.listEntries(owner, farQuery)).toEqual(beforeRetirement);
+      // The retired menu stays readable as last corrected and is refused for anything new.
+      expect(await exercise.getMenu(owner, created.menu_id)).toMatchObject({ status: "cancelled", revision: 3, name: "Leg day v2", items: [{ name: "Lunge", sets: 4, reps: null }] });
+      expect((await exercise.listMenus(owner, { status: "cancelled" })).items.map(value => value.id)).toEqual([created.menu_id]);
+      expect((await exercise.listMenus(owner, { status: "active" })).total).toBe(0);
+      const later = { ...entry, time: { kind: "duration", local_date: farDay, duration_minutes: 10 } };
+      await expect(exercise.createSession(owner, { operation_key: randomUUID(), ...later, menu_ref: retired.refs[0] })).rejects.toMatchObject({ code: "exercise_conflict" });
+      await expect(exercise.createSession(owner, { operation_key: randomUUID(), ...later, menu_ref: created.refs[0] })).rejects.toMatchObject({ code: "revision_conflict" });
+      await expect(exercise.correctMenu(owner, { operation_key: randomUUID(), menu_id: created.menu_id, expected_revisions: retired.refs, name: "Again", items: [{ name: "Lunge" }] })).rejects.toMatchObject({ code: "exercise_conflict" });
+      await expect(exercise.retireMenu(owner, { operation_key: randomUUID(), menu_id: created.menu_id, expected_revisions: retired.refs })).rejects.toMatchObject({ code: "exercise_conflict" });
+      // An earlier session is still corrected on its own items; the menu and the plan stay as they are.
+      const session = await exercise.getEntry(owner, direct.entry_id);
+      await exercise.correctEntry(owner, { operation_key: randomUUID(), entry_id: direct.entry_id, expected_revisions: session.decision_refs, ...entry, note: null,
+        items: [snapshot[0], { ...snapshot[1], distance_m: "4000" }], time: { kind: "duration", local_date: farDay, duration_minutes: 25 } });
+      expect(await exercise.getEntry(owner, direct.entry_id)).toMatchObject({ revision: 2, menu_ref: created.refs[0], items: [snapshot[0], { ...snapshot[1], distance_m: "4000.000" }] });
+      expect((await exercise.getMenu(owner, created.menu_id)).revision).toBe(3);
+      expect((await exercise.getEntry(owner, planned.entry_id)).items).toEqual(snapshot);
+      // Restore keeps snapshots that refer to an earlier version of the now retired menu.
+      const target = randomUUID();
+      await restoreLp2(store, target, await exportLp2(store, owner), owner);
+      expect(await exercise.getEntry(target, planned.entry_id)).toMatchObject({ items: snapshot, menu_ref: created.refs[0] });
+      expect(await exercise.getMenu(target, created.menu_id)).toMatchObject({ status: "cancelled", revision: 3 });
+    });
   });
 }
 
