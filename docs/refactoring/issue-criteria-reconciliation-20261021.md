@@ -69,8 +69,8 @@
 
 | 完了条件 | 判定 | 根拠 | 残り |
 | --- | --- | --- | --- |
-| 全メニューから2選択以内で到達。PC/360px/キーボードで直URL・Reload・Back/Forwardの対象とフィルタが一致 | 一部 | 新しい画面（取り込み、品目の整理、表示と許可、検索、振り返り）をメニューに追加: `src/features/lp2/Shell.tsx`、`lp2-time.spec.ts`。戻り先の検証: `src/features/lp2/model.ts`、`navigation-return.test.ts`、`time-ui.test.ts`。領域の固定は2件まで: `settings.test.ts`、`lp2-settings.spec.ts`（3幅・キーボード） | 全提供機能について、2選択以内で届くことを数えた記録は未照合 |
-| UX-05の中断・未保存の扱いと権限切れをE2Eで検証 | 一部 | 権限切れ後の同じ操作の再送: `lp2-household-relations.spec.ts`。保存の拒否後も入力を保持し、破棄を確認: `lp2-purchase-actions.spec.ts`。期限切れのログインをまたぐ応答消失の再送と、条件を変えても下書きが残ること: `lp2-wardrobe.spec.ts:459`、`:491`。保存中の移動・Back・ログアウト: `lp2-time.spec.ts:553`、`:712`、`:1097` | UX-05の項目ごとにE2Eを対応させた照合は未照合 |
+| 全メニューから2選択以内で到達。PC/360px/キーボードで直URL・Reload・Back/Forwardの対象とフィルタが一致 | ローカル合格 | 新しい画面（取り込み、品目の整理、表示と許可、検索、振り返り）をメニューに追加: `src/features/lp2/Shell.tsx`、`lp2-time.spec.ts`。戻り先の検証: `src/features/lp2/model.ts`、`navigation-return.test.ts`、`time-ui.test.ts`。領域の固定は2件まで: `settings.test.ts`、`lp2-settings.spec.ts`（3幅・キーボード） 。2026-10-22追加（PR #121）：`lp2-menu-reach.spec.ts` が `src/app/(lp2)` の全25画面について、1440pxでは1選択、360pxでは2選択で届くことを、ポインター操作とキーボード（Tabで辿ってEnter）で数えて記録。各画面でReload・Back/Forward・直URLの後もURL（対象とフィルタ）・現在地・見出しが変わらず、条件の入力欄がある9画面では表示される条件の値も変わらないことを確認（[照合記録](shell-reach-ux05-20261022.md)） | なし |
+| UX-05の中断・未保存の扱いと権限切れをE2Eで検証 | ローカル合格 | 権限切れ後の同じ操作の再送: `lp2-household-relations.spec.ts`。保存の拒否後も入力を保持し、破棄を確認: `lp2-purchase-actions.spec.ts`。期限切れのログインをまたぐ応答消失の再送と、条件を変えても下書きが残ること: `lp2-wardrobe.spec.ts:459`、`:491`。保存中の移動・Back・ログアウト: `lp2-time.spec.ts:553`、`:712`、`:1134` 。2026-10-22追加（PR #121）：UX-05の項目ごとのE2Eの対応を[照合記録](shell-reach-ux05-20261022.md)に記載し、ログアウトの確認で留まる場合（`lp2-time.spec.ts:1092`）と、未保存の範囲の表示・Reloadの前の確認・Reloadで保持しないこと（`:1113`）の試験を追加 | なし（原本解析失敗・未接続の表示はUX-05の項目だが#83の対象外で、取り込みの画面の範囲） |
 
 ### #88 Core 共通基盤
 
