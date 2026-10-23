@@ -16,6 +16,8 @@ export const timelineQuerySchema = z.object({
   from: z.string().max(10), to: z.string().max(10), tz: z.string().max(64),
   domains: z.array(z.enum(domains)).min(1).max(7).transform(v => [...new Set(v)].sort()).optional(),
   status: z.enum(timelineStatuses).default("active"),
+  // Only these record types, e.g. plans alone; omitted means both.
+  types: z.array(z.enum(recordTypes)).min(1).max(2).transform(v => [...new Set(v)].sort()).optional(),
   limit: z.number().int().min(1).max(maximumTimelineLimit).default(defaultTimelineLimit),
   cursor: z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/).optional(),
 }).strict();
@@ -69,7 +71,7 @@ export class Lp2TimelineService {
     if (from > to || (dateToMinute(to) - dateToMinute(from)) / 1440 + 1 > maximumPeriodDays) invalid("invalid_period", "期間は開始日から366日以内で指定してください。");
     const filter = query.domains ?? null;
     const statuses = query.status === "all" ? ["active", "cancelled"] : [query.status];
-    const fingerprint = createHash("sha256").update(canonical({ from, to, timezone, domains: filter, status: query.status })).digest("hex").slice(0, 16);
+    const fingerprint = createHash("sha256").update(canonical({ from, to, timezone, domains: filter, status: query.status, ...(query.types ? { types: query.types } : {}) })).digest("hex").slice(0, 16);
     const after = query.cursor === undefined ? null : decodeCursor(query.cursor, fingerprint);
     const windows = dayWindows(from, to, timezone);
     const periodStart = windows[0].start, periodEnd = windows[windows.length - 1].end;
@@ -92,7 +94,9 @@ export class Lp2TimelineService {
     const cursorCondition = after === null ? "" : `WHERE (k.sort_minute,k.rank,k.type,k.id)>(${p(after[0])}::float8,${p(after[1])}::int,${p(after[2])}::text,${p(after[3])}::uuid)`;
     // One more than the page tells whether another page exists without counting the rest.
     const limit = p(query.limit + 1);
-    const sql = `WITH k AS (${branch("activity", "activities", "a", "<>'interval'")} UNION ALL ${branch("schedule", "schedules", "s", "='date'")}),
+    const types = query.types ?? recordTypes;
+    const branches = [...(types.includes("activity") ? [branch("activity", "activities", "a", "<>'interval'")] : []), ...(types.includes("schedule") ? [branch("schedule", "schedules", "s", "='date'")] : [])];
+    const sql = `WITH k AS (${branches.join(" UNION ALL ")}),
       page AS (SELECT * FROM k ${cursorCondition} ORDER BY sort_minute,rank,type,id LIMIT ${limit}::int)
       SELECT p.type,p.id,p.sort_minute,p.rank,COALESCE(a.title,s.title) AS title,a.activity_kind,COALESCE(a.time_kind,s.time_kind) AS time_kind,
         extract(epoch FROM COALESCE(a.start_at,s.start_at))::float8 AS start_epoch,extract(epoch FROM COALESCE(a.end_at,s.end_at))::float8 AS end_epoch,

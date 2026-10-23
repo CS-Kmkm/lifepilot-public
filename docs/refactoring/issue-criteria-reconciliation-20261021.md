@@ -52,7 +52,7 @@
 
 | 完了条件 | 判定 | 根拠 | 残り |
 | --- | --- | --- | --- |
-| 子Issue #82〜#89と#108の必要成果を統合し、ACC-01/02/03/05/09a/10/11を実際の画面から通す | 一部 | 統合ブランチに各成果がある。画面からの証拠: ACC-01は `lp2-ingestion.spec.ts`、ACC-02は `lp2-food.spec.ts`、ACC-03は `lp2-time.spec.ts:178`（全体30・領域各30・時刻不明20、訂正・取消の追随。`final-10`）、ACC-05は `lp2-purchase-reconciliation.spec.ts`、ACC-10は `lp2-finance.spec.ts` と `lp2-product-lifecycle.spec.ts` の応答消失・`lp2-household-relations.spec.ts` の権限切れ、ACC-11は下記 | ACC-09a（汎用の学習Activity 45分→振り返り→次の計画の差分確認）を画面から通す試験は未照合 |
+| 子Issue #82〜#89と#108の必要成果を統合し、ACC-01/02/03/05/09a/10/11を実際の画面から通す | ローカル合格 | 統合ブランチに各成果がある。画面からの証拠: ACC-01は `lp2-ingestion.spec.ts`、ACC-02は `lp2-food.spec.ts`、ACC-03は `lp2-time.spec.ts:178`（全体30・領域各30・時刻不明20、訂正・取消の追随。`final-10`）、ACC-05は `lp2-purchase-reconciliation.spec.ts`、ACC-10は `lp2-finance.spec.ts` と `lp2-product-lifecycle.spec.ts` の応答消失・`lp2-household-relations.spec.ts` の権限切れ、ACC-11は下記。ACC-09aは `lp2-acc09a.spec.ts`（2026-10-23、PR #136。#87の節） | なし |
 | #89の手入力・確認・遷移の目標を測り、未実装の専門機能を#90の残件として示す | 一部 | `lp2-operation-burden.spec.ts` で6操作を計測（証拠記録の表）。2026-10-22更新（PR #125）：ユーザーの判断（B）により、見積の分数がある予定では実績の記録を「かかった時間だけ変える」と予定の分数で開くようにし、計測は入力1・選択0・確認1・遷移0（`lp2-operation-burden.spec.ts`）。時刻付き・見積なしの予定は従来どおり「予定どおり」で開く（`lp2-exercise.spec.ts` の「recording opens on the estimate's minutes…」） | 睡眠・衣服・家事の操作は計測していない（#90） |
 | ACC-11：限定規則の有効化後、別の新規購入は確認0。履歴と取消を提供し、本人訂正との衝突は確認待ち | ローカル合格 | `ingestion-residual.test.ts`（ACC11）、`ingestion.test.ts`（限定規則、上限衝突は確認待ち、取消、版の変化で本人編集を上書きしない）、`lp2-operation-burden.spec.ts`（自動反映は入力0・確認0） | なし。対象は在庫入庫なしの購入候補だけ |
 
@@ -139,8 +139,8 @@
 
 | 完了条件 | 判定 | 根拠 | 残り |
 | --- | --- | --- | --- |
-| ACC-05/09a/10を検証。不明を0にしない | 一部 | ACC-05: `purchase-reconciliation.test.ts`。ACC-10: `lp2-finance.spec.ts`（応答消失の再送）。不明・取消済みを表示し続ける: `review-search.test.ts` | ACC-09a（汎用の学習Activity 45分→振り返りで予定変更の差分確認）を通す試験は未照合 |
-| ACC-09aは#99の汎用学習活動、ACC-09bは#98で検証 | 一部 | ACC-09b: `review-search.test.ts`、`lp2-review-search.spec.ts`（3幅） | ACC-09a（同上） |
+| ACC-05/09a/10を検証。不明を0にしない | ローカル合格 | ACC-05: `purchase-reconciliation.test.ts`。ACC-10: `lp2-finance.spec.ts`（応答消失の再送）。不明・取消済みを表示し続ける: `review-search.test.ts`。ACC-09a: `lp2-acc09a.spec.ts`（2026-10-23、PR #136。内容は次の行） | なし |
+| ACC-09aは#99の汎用学習活動、ACC-09bは#98で検証 | ローカル合格 | ACC-09b: `review-search.test.ts`、`lp2-review-search.spec.ts`（3幅）。2026-10-23更新（PR #136）：ACC-09a は `lp2-acc09a.spec.ts` で画面から通した。記録の画面で学習の領域の汎用Activity（45分、Task・教材なし）を保存し、振り返りで時間だけの記録45分と、数えた活動のない6日（実施しなかった日とは限らないと表示）を示す。振り返りが数えた記録はそのActivityのRecordRef（版を含む）だけで、振り返りの「数えた活動」の一覧から同じActivityの詳細を開き、振り返りへ戻る。振り返りの「次の期間の予定」から予定を開き、見積30分→45分を変更前後の比較で確かめて訂正し、予定だけが版2になり、Activityと、分で測る学習の目標は変わらない。振り返りに、数えた活動の一覧（振り返りの集計と同じ記録）・数えた活動のない日・次の期間の予定の一覧（予定だけを読み、活動に押し出されない）を追加した。Taskは作成画面に指定がないため関連しない | なし |
 | 同じ事象の確認を重複表示せず、独立義務を消さない。元記録へ移動し、Backで文脈を復元 | ローカル合格 | 食事と金銭はそれぞれ1回だけ数える: `review-search.test.ts:79`。元記録へ移動して戻る: `lp2-review-search.spec.ts`、`navigation-return.test.ts`。健康・仕事の表示範囲は外部AI許可と別: `settings.test.ts`、`lp2-settings.spec.ts` | なし |
 
 ## 生活領域
