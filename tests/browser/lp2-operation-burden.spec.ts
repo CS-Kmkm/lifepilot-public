@@ -228,3 +228,100 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
   expect(learningCounts).toMatchObject({ input_fields: 3, choice_fields: 0, confirmations: 1, page_transitions: 0 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+// #108 Records, UX-04 「訂正開始から根拠と影響差分へ2選択以内、元フィルタへ戻って再検索不要」: a purchase applied from
+// ingestion, opened from a filtered search, corrected, and left through the detail's own back link (never browser Back).
+for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as const) test(`ingested purchase correction reaches its source and diff within two choices and returns to the filter (${width}px, ${keyboard ? "keyboard" : "pointer"})`, async ({ page }) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width, height: 1000 });
+  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } }); expect(login.status()).toBe(200);
+  const tag = crypto.randomUUID().slice(0, 8);
+  let timestamp = Date.UTC(2150, 0, 1) + Math.floor(Math.random() * 10000) * 86400000, day = "", free = false;
+  for (let attempt = 0; attempt < 20; attempt++, timestamp += 2 * 86400000) {
+    day = new Date(timestamp).toISOString().slice(0, 10);
+    const existing = await read<{ items: unknown[] }>(page, `/api/lp2/search?type=purchase&from=${day}&to=${day}&undated=false&limit=1`);
+    if (!existing.items.length) { free = true; break; }
+  }
+  expect(free, "find an independent synthetic date without existing purchases").toBe(true);
+  // The record arrives through ingestion and is applied, so its detail names a source (src/features/lp2/RecordProvenance.tsx).
+  const title = `根拠を確かめる購入-${tag}`, renamed = `根拠を確かめた購入-${tag}`, raw = `synthetic receipt ${tag}: 布巾 2枚 400円`;
+  const connection = await command<{ id: string }>(page, "ingestion.connection.save", { expected_revisions: [], name: `記録の訂正-${tag}`, method: "synthetic", authorized: true, auto_apply: false, external_send: false });
+  const received = await command<{ id: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: connection.id, external_id: tag, source_revision: "1", raw_text: raw, observed_on: day,
+    candidate: { kind: "purchase", content: { title, purchased_on: day, lines: [{ name: `布巾-${tag}`, unit: "枚", product_kind: "material", quantity: 2, amount: 400, domains: ["household"], stock_effect: "none" }] } } });
+  const preparation = await page.request.post("/api/lp2/ingestion", { headers: { origin: origin() }, data: { source_item_id: received.id } });
+  expect(preparation.status(), await preparation.text()).toBe(200);
+  const prepared = await preparation.json() as { refs: Ref[]; digest: string; conflict: boolean; similar: unknown[] };
+  expect(prepared).toMatchObject({ conflict: false, similar: [] });
+  await command(page, "ingestion.apply", { source_item_id: received.id, expected_revisions: prepared.refs, preview_digest: prepared.digest });
+  const purchaseId = (await read<{ effects: Ref[] }>(page, `/api/lp2/ingestion?id=${received.id}`)).effects.find(e => e.type === "purchase")!.id;
+  type Facts = { purchase: { title: string }; lines: { status: string; amount: number }[]; refs: Ref[] };
+  const before = await read<Facts>(page, `/api/lp2/purchases?id=${purchaseId}`);
+  // The list URL carries a non-default filter: this run's text, the purchase type and the synthetic day, dated records only.
+  const filter = `/search?${new URLSearchParams({ q: tag, type: "purchase", from: day, to: day, tz: "Asia/Tokyo", undated: "false" })}`;
+  await page.goto(filter);
+  await activate(page.getByRole("link", { name: title, exact: true }), keyboard);
+  await expect(page).toHaveURL(url => url.pathname === `/records/purchase/${purchaseId}`);
+  const correct = page.getByRole("button", { name: "訂正する", exact: true }); await expect(correct).toBeEnabled();
+  const evidence = page.getByRole("complementary", { name: "記録の取り込み元", exact: true });
+  const source = evidence.getByRole("link", { name: "取り込み元 1の原文と反映履歴を確認", exact: true });
+  const diff = page.getByRole("table", { name: "訂正前と訂正後", exact: true });
+  // What is counted (UX-04, docs/refactoring/experience-spec.md:56-64): measuring starts on a screen that already shows the
+  // target, and manual inputs, confirmations and page transitions are kept apart. Counting starts here, on the record's own
+  // detail opened from the filtered list, before the correction is started. A choice is what measure() records as one: an
+  // activation of a button, link or summary (a pointer click, or Enter, which the browser dispatches as a click) and every
+  // select, radio or checkbox the person changes. Typed fields are manual inputs (input_fields), not choices. The activation
+  // that starts the correction (訂正する) is itself counted, so the bound covers the whole way from the shown record until
+  // both are on the page: the evidence, the record's source panel (RecordProvenance.tsx, 記録の取り込み元) naming the source
+  // item it was applied from, and the impact diff, the 変更前/変更後 table (fields.tsx DiffTable, 訂正前と訂正後) with the
+  // changed name and paid amount. "On the page" is Playwright visibility, not both inside one viewport at 360px.
+  const reachCounts = await measure(page, "records-correction-evidence-diff-counts.json", ["purchase.correct"], async () => {
+    await activate(correct, keyboard);
+    await page.getByLabel("購入の名前（店名など）", { exact: true }).fill(renamed);
+    await page.getByRole("group", { name: "明細1", exact: true }).getByLabel("金額（円）", { exact: true }).fill("450");
+    await activate(page.getByRole("button", { name: "変更内容を確認", exact: true }), keyboard);
+    await expect(diff.getByRole("columnheader", { name: "変更前", exact: true })).toBeVisible();
+    await expect(diff.getByRole("columnheader", { name: "変更後", exact: true })).toBeVisible();
+    await expect(diff.getByRole("row", { name: /購入の名前/ })).toContainText(renamed);
+    const paid = diff.getByRole("row", { name: /支払い/ });
+    await expect(paid).toContainText("400円"); await expect(paid).toContainText("450円");
+    await expect(source).toBeVisible();
+    await expect(source).toHaveAttribute("href", new RegExp(`^/records/review\\?source=${received.id}(&|$)`));
+  });
+  expect(reachCounts.activations.length + reachCounts.choice_fields, "UX-04: choices from the start of the correction until its source and diff are shown").toBeLessThanOrEqual(2);
+  expect(reachCounts).toMatchObject({ input_fields: 2, choice_fields: 0, confirmations: 0, page_transitions: 0, activations: ["訂正する", "変更内容を確認"] });
+  await activate(page.getByRole("button", { name: "この内容で訂正", exact: true }), keyboard);
+  await expect(page.getByText("訂正しました。", { exact: false })).toBeVisible();
+  await expect(page.getByRole("heading", { name: new RegExp(renamed), level: 1 })).toBeVisible();
+  await expect(page.getByTestId("purchase-expense")).toHaveText("450円");
+  const after = await read<Facts>(page, `/api/lp2/purchases?id=${purchaseId}`);
+  expect(after.purchase.title).toBe(renamed);
+  expect(after.lines.filter(line => line.status === "active").map(line => line.amount)).toEqual([450]);
+  const revision = (facts: Facts) => facts.refs.find(ref => ref.id === purchaseId)!.revision;
+  expect(revision(after)).toBeGreaterThan(revision(before));
+  // The source panel is navigation metadata only (src/contracts/lp2-provenance.ts: no raw text). The raw text itself is
+  // counted apart and not against the bound above: it is on the source's review page, a link and a summary away.
+  const rawCounts = await measure(page, "records-source-raw-text-counts.json", [], async () => {
+    await activate(source, keyboard);
+    await expect(page).toHaveURL(url => url.pathname === "/records/review" && url.searchParams.get("source") === received.id);
+    const review = page.getByRole("region", { name: "取り込み内容の確認", exact: true });
+    await activate(review.getByText("保存した原文・版", { exact: true }), keyboard);
+    await expect(review.getByText(raw, { exact: true })).toBeVisible();
+  });
+  expect(rawCounts).toMatchObject({ input_fields: 0, choice_fields: 0, confirmations: 0, page_transitions: 1, activations: ["取り込み元 1の原文と反映履歴を確認", "保存した原文・版"] });
+  await activate(page.getByRole("link", { name: "元の画面へ戻る", exact: true }), keyboard);
+  await expect(page).toHaveURL(url => url.pathname === `/records/purchase/${purchaseId}`);
+  await expect(page.getByRole("heading", { name: new RegExp(renamed), level: 1 })).toBeVisible();
+  // The detail's own back link reopens the list exactly as filtered, showing the corrected revision: nothing is searched again.
+  const returnCounts = await measure(page, "records-return-to-filter-counts.json", [], async () => {
+    await activate(page.getByRole("link", { name: "← 戻る", exact: true }), keyboard);
+    await expect(page).toHaveURL(url => url.pathname + url.search === filter);
+    await expect(page.getByRole("link", { name: renamed, exact: true })).toBeVisible();
+  });
+  expect(returnCounts).toMatchObject({ input_fields: 0, choice_fields: 0, confirmations: 0, page_transitions: 1, activations: ["← 戻る"] });
+  await expect(page.getByLabel("内容・教材・メモ", { exact: true })).toHaveValue(tag);
+  await expect(page.getByLabel("記録の種類", { exact: true })).toHaveValue("purchase");
+  await expect(page.getByLabel("開始日", { exact: true })).toHaveValue(day);
+  await expect(page.getByLabel("終了日", { exact: true })).toHaveValue(day);
+  await expect(page.getByLabel("日付のない記録", { exact: true })).toHaveValue("false");
+  await expect(page.getByRole("link", { name: title, exact: true })).toHaveCount(0);
+});
