@@ -22,12 +22,14 @@ test("pending version selection, review undo and query-only navigation keep the 
   await login(page); const c = await connection(page), external = crypto.randomUUID();
   const receive = (revision: string, amount: number) => command<{ id: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: c.id, external_id: external, source_revision: revision, raw_text: `${external}/${revision}`, observed_on: null, candidate: { kind: "purchase", content: { title: external, purchased_on: null, lines: [{ name: external, unit: "個", product_kind: "material", quantity: 1, amount, domains: ["food"], stock_effect: "none" }] } } });
   const first = await receive("z", 100), second = await receive("a", 120);
-  await page.goto(`/capture?source=${second.id}`);
+  await page.goto(`/records/review?source=${second.id}`);
   const panel = page.getByRole("region", { name: "取り込み内容の確認" }); await expect(panel).toBeVisible();
-  await page.getByLabel("原文・短文", { exact: true }).fill("保持する入力");
-  await page.evaluate(id => history.pushState(null, "", `/capture?source=${id.toUpperCase()}`), second.id);
-  await expect(page.getByLabel("原文・短文", { exact: true })).toHaveValue("保持する入力");
-  await page.getByLabel("原文・短文", { exact: true }).fill("");
+  // A query-only move to the same source (only the id's case differs) keeps the person's unsaved edit in the review.
+  const amount = panel.getByLabel("品目 1 の金額（円）", { exact: true }); const original = await amount.inputValue();
+  await amount.fill("999");
+  await page.evaluate(id => history.pushState(null, "", `/records/review?source=${id.toUpperCase()}`), second.id);
+  await expect(amount).toHaveValue("999");
+  await amount.fill(original);
   await panel.getByRole("button", { name: "反映する差分を確認", exact: true }).click();
   const apply = panel.getByRole("button", { name: "確認した内容で反映", exact: true }); await expect(apply).toBeDisabled();
   await expect(panel.getByText("この候補を採用すると、この未反映の版を中止します。", { exact: true })).toBeVisible();
@@ -36,7 +38,7 @@ test("pending version selection, review undo and query-only navigation keep the 
   expect((await item(page, first.id)).state).toBe("rejected");
   const source = await item(page, second.id), purchase = source.effects.find(e => e.type === "purchase")!.id;
   const factsBefore = await read(page, `/api/lp2/purchases?id=${purchase}`);
-  const third = await receive("b", 130); await page.goto(`/capture?source=${third.id}`);
+  const third = await receive("b", 130); await page.goto(`/records/review?source=${third.id}`);
   await panel.getByRole("button", { name: "反映する差分を確認", exact: true }).click();
   await panel.getByRole("button", { name: "確認した既存の記録と照合済みにする（記録は変更しません）", exact: true }).click();
   await expect(panel.getByRole("button", { name: "既存の記録との照合を解除する", exact: true })).toBeVisible();
@@ -58,7 +60,7 @@ test("source Food cancellation displays canonical stock impact and blocks a cook
   const observation = await command<{ observation_id: string }>(page, "inventory.observation.record_current", { product_id: product.product_id, value: { kind: "exact", quantity: 8 }, covers_all_recorded_actuals: true, expected_revisions: impact.refs, impact_acknowledgement: impact.acknowledgement });
   const received = await command<{ id: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: c.id, external_id: crypto.randomUUID(), source_revision: "1", raw_text: name, observed_on: null, candidate: { kind: "food", content: { kind: "intake", title: name, occurred_on: null, items: [{ kind: "stock", product_id: product.product_id, quantity: 1, position: { kind: "after_observation", observation_id: observation.observation_id } }] } } });
   const p = await preview(page, received.id); await command(page, "ingestion.apply", { source_item_id: received.id, expected_revisions: p.refs, preview_digest: p.digest });
-  await page.goto(`/capture?source=${received.id}`); const panel = page.getByRole("region", { name: "取り込み内容の確認" });
+  await page.goto(`/records/review?source=${received.id}`); const panel = page.getByRole("region", { name: "取り込み内容の確認" });
   await panel.getByRole("button", { name: "反映した事実の取消を確認", exact: true }).click();
   await expect(panel.getByRole("region", { name: "食事の取消と在庫への影響" })).toContainText("現在量 7 → 8");
   await panel.getByRole("button", { name: "原文を残して事実を取り消す", exact: true }).click();
@@ -69,7 +71,7 @@ test("source Food cancellation displays canonical stock impact and blocks a cook
   const content = { kind: "intake", title: `${name}を食べる`, occurred_on: null, items: [{ kind: "stock", product_id: product.product_id, quantity: 1, position: { kind: "after_observation", observation_id: observation.observation_id }, cooking_id: entry }] };
   const fp = await page.request.post("/api/lp2/food-preview", { data: content, headers: { origin: origin() } }); expect(fp.status()).toBe(200);
   await command(page, "food.record", { ...content, expected_revisions: (await fp.json()).refs });
-  await page.goto(`/capture?source=${cooked.id}`); await panel.getByRole("button", { name: "反映した事実の取消を確認", exact: true }).click();
+  await page.goto(`/records/review?source=${cooked.id}`); await panel.getByRole("button", { name: "反映した事実の取消を確認", exact: true }).click();
   await expect(panel.getByRole("button", { name: "原文を残して事実を取り消す", exact: true })).toBeDisabled();
   await expect(panel.getByRole("alert")).toContainText("先にその摂取を訂正・取消してください");
   expect((await read<IngestionCancelPreview>(page, `/api/lp2/ingestion-cancel-preview?id=${cooked.id}`)).food?.blocking?.records.length).toBeGreaterThan(0);

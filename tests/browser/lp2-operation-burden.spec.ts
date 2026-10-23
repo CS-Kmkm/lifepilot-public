@@ -71,7 +71,7 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
   const line = (product_id: string, name: string, domain: string, amount: number) => ({ product_id, name: `${name}-${tag}`, unit: "個", product_kind: "material", quantity: 1, amount, domains: [domain], stock_effect: "receive", stock_position: position });
   const candidate = { kind: "purchase", content: { title: `混在-${tag}`, purchased_on: day, lines: [line(rice, "米", "food", 800), line(soap, "洗剤", "household", 200)] } };
   const received = await command<{ id: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: connection.id, external_id: tag, source_revision: "1", raw_text: "synthetic mixed receipt 800+200", observed_on: day, candidate });
-  await page.goto(`/capture?source=${received.id}`);
+  await page.goto(`/records/review?source=${received.id}`);
   const panel = page.getByRole("region", { name: "取り込み内容の確認" }); await expect(panel).toBeVisible();
   const purchaseCounts = await measure(page, "mixed-purchase-counts.json", ["ingestion.apply"], async () => {
     await activate(panel.getByRole("button", { name: "反映する差分を確認", exact: true }), keyboard);

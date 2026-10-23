@@ -56,6 +56,18 @@ describe("local acquisition and atomic reconciliation",()=>{
     const large=purchase("2026-10-22",product);if(large.kind==='purchase')large.content.lines[0].amount=501;
     const third=await receive(owner,c,large);expect(third.state).toBe("needs_review");expect((await exportLp2(store,owner)).tables.transactions).toHaveLength(2);
   });
+  it("lists received items newest first and continues by time and id without repeats or gaps",async()=>{
+    const owner=key(),c=await connection(owner),received=[];for(let n=0;n<5;n++)received.push((await receive(owner,c,purchase())).id);
+    const first=await ingestion.list(owner,{kind:'items',limit:2});expect(first.total_count).toBe(5);expect(first.has_more).toBe(true);
+    const second=await ingestion.list(owner,{kind:'items',limit:2,cursor:first.next_cursor!}),third=await ingestion.list(owner,{kind:'items',limit:2,cursor:second.next_cursor!});
+    expect([...first.items,...second.items,...third.items].map(i=>i.id)).toEqual([...received].reverse());expect(third.has_more).toBe(false);
+    // A continuation belongs to its query: another state filter or owner refuses it.
+    await expect(ingestion.list(owner,{kind:'items',state:'needs_review',limit:2,cursor:first.next_cursor!})).rejects.toMatchObject({status:422});
+    await expect(ingestion.list(key(),{kind:'items',limit:2,cursor:first.next_cursor!})).rejects.toMatchObject({status:422});
+    // Same query, impossible time: refused as a stale continuation, never sent to SQL.
+    const forged=(at:string)=>Buffer.from(JSON.stringify({...JSON.parse(Buffer.from(first.next_cursor!,'base64url').toString()),at})).toString('base64url');
+    for(const at of ['2026-99-99 99:99:99+99','2026-02-31 00:00:00+00','2026-10-22 24:00:00+09'])await expect(ingestion.list(owner,{kind:'items',limit:2,cursor:forged(at)})).rejects.toMatchObject({status:422,code:'invalid_input'});
+  });
   it("revocation blocks queued apply; rejection and retry preserve raw; other owner cannot read",async()=>{
     const owner=key(),c=await connection(owner),item=await receive(owner,c,purchase());const preview=await ingestion.preview(owner,{source_item_id:item.id});
     await ingestion.saveConnection(owner,{id:c,operation_key:key(),expected_revisions:preview.refs.filter(r=>r.type==='source_connection'),name:"停止",method:"synthetic",authorized:false,auto_apply:false,external_send:false});

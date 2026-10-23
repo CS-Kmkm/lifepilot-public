@@ -116,6 +116,7 @@ interface NavItem { path: string; label: string; icon: IconName; carry: Carry; m
 const home: NavItem = { path: "/home", label: "ホーム", icon: "home", carry: "zone", match: p => p === "/home" };
 const records: NavItem = { path: "/records", label: "記録", icon: "records", carry: "filters",
   match: p => p === "/records" || p.startsWith("/records/activity/") || (p.startsWith("/records/purchase/") && p !== "/records/purchase/new") };
+const reviewQueue: NavItem = { path: "/records/review", label: "確認待ち", icon: "records", carry: "none", match: p => p === "/records/review" };
 const calendar: NavItem = { path: "/manage/calendar", label: "予定", icon: "calendar", carry: "view", match: p => p === "/manage/calendar" || p.startsWith("/records/schedule/") };
 const quickItems: NavItem[] = [
   { path: "/records/new", label: "活動を記録", icon: "plus", carry: "view", match: p => p === "/records/new" },
@@ -123,7 +124,7 @@ const quickItems: NavItem[] = [
 ];
 // Plans are a whole-life view beside time, money and stock; the mobile bar keeps them as a shortcut.
 const groups: { label: string | null; items: NavItem[] }[] = [
-  { label: null, items: [home, records] },
+  { label: null, items: [home, records, reviewQueue] },
   { label: "生活領域", items: [
     { path: "/domains/food", label: "食事", icon: "food", carry: "period", match: p => p === "/domains/food" },
     { path: "/domains/sleep", label: "睡眠・体調", icon: "sleep", carry: "period", match: p => p === "/domains/sleep" || p.startsWith("/records/sleep/") || p.startsWith("/records/measurement/") },

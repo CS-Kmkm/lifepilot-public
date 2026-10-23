@@ -26,7 +26,7 @@ export function SearchResults({ items, here }: { items: SearchItem[]; here: stri
     <p className="lp2-meta">{item.domains.length ? item.domains.map(d => domainLabels[d as keyof typeof domainLabels] ?? d).join("・") : "領域は未分類"}</p>
     {item.activity_id && <Link href={`/records/activity/${item.activity_id}?return=${encodeURIComponent(here)}`}>共通の活動・時間を開く</Link>}
     {!item.href && <details><summary className="lp2-meta">この種類には専用の詳細画面がありません</summary><p className="lp2-meta">記録の識別子：{item.id}（版 {item.revision}）</p></details>}
-    {item.source_item_id && <p className="lp2-meta"><Link href={`/capture?${new URLSearchParams({source:item.source_item_id,return:here})}`}>取り込み元の原文と反映履歴を確認</Link></p>}
+    {item.source_item_id && <p className="lp2-meta"><Link href={`/records/review?${new URLSearchParams({source:item.source_item_id,return:here})}`}>取り込み元の原文と反映履歴を確認</Link></p>}
   </li>)}</ul>;
 }
 export function SearchView() {
