@@ -139,6 +139,7 @@ const groups: { label: string | null; items: NavItem[] }[] = [
     { path: "/capture", label: "取り込み", icon: "plus", carry: "none", match: p => p === "/capture" },
     { path: "/manage/products", label: "品目の整理", icon: "inventory", carry: "none", match: p => p === "/manage/products" },
     { path: "/settings", label: "表示と許可", icon: "records", carry: "none", match: p => p === "/settings" },
+    { path: "/settings/connections", label: "取得元と許可", icon: "records", carry: "none", match: p => p === "/settings/connections" },
     { path: "/search", label: "検索", icon: "records", carry: "view", match: p => p === "/search" },
     { path: "/review", label: "振り返り", icon: "leaf", carry: "view", match: p => p === "/review" },
     calendar,

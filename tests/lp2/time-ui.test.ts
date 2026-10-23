@@ -388,8 +388,8 @@ describe("display helpers", () => {
     // Anything not a plain decimal is shown as given, never parsed into a number.
     expect(formatQuantity("1e3")).toBe("1e3");
     const labels = ["/home", "/records", "/records/new", "/records/purchase/new", `/records/purchase/${id}`, `/records/activity/${id}`, `/records/schedule/${id}`,
-      "/manage/calendar", "/manage/time", "/manage/money", "/manage/inventory", "/domains/food", "/domains/household", "/capture", "/records/review", "/settings", "/manage/products"].map(destinationLabel);
-    expect(labels).toEqual(["ホーム", "記録", "記録の入力", "購入の記録", "購入の詳細", "活動の詳細", "予定の詳細", "予定", "時間", "お金", "在庫", "食事", "日用品", "取り込み", "確認待ち", "表示と許可", "品目の整理"]);
+      "/manage/calendar", "/manage/time", "/manage/money", "/manage/inventory", "/domains/food", "/domains/household", "/capture", "/records/review", "/settings", "/settings/connections", "/manage/products"].map(destinationLabel);
+    expect(labels).toEqual(["ホーム", "記録", "記録の入力", "購入の記録", "購入の詳細", "活動の詳細", "予定の詳細", "予定", "時間", "お金", "在庫", "食事", "日用品", "取り込み", "確認待ち", "表示と許可", "取得元と許可", "品目の整理"]);
     expect(destinationLabel("/somewhere")).toBe("次の画面");
   });
 });

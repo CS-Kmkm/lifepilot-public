@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { readIngestionLocation } from "../model";
 import type { IngestionCandidate, IngestionItem, IngestionPage, IngestionPreview, IngestionCancelPreview } from "@/contracts/lp2-ingestion";
 import type { ProductDto, ProductPage } from "@/contracts/lp2-products";
@@ -16,13 +17,28 @@ const pageShape=<T,>(p:IngestionPage<T>)=>({items:p.items,total:p.total_count,cu
 const keyOf=(p:{id:string})=>p.id;
 const stateNames:Record<string,string>={received:"取得済み",parsed:"解釈済み",needs_review:"確認待ち",ready:"反映可能",applied:"反映済み",reconciled:"既存の記録と照合済み",rejected:"中止・取消済み",failed:"再処理待ち"};
 const effectNames:Record<string,string>={purchase:"購入",purchase_line:"購入明細",transaction:"支出",allocation:"金額の配分",stock_movement:"在庫の動き",activity:"活動",food_entry:"食事",schedule:"予定",account_posting:"口座の出入金"};
-/** /capture: sources and permissions, and receiving raw text, files and candidates. Review happens at /records/review. */
+/** /capture: receiving raw text, files and candidates, with a source made on the spot. Permissions live at /settings/connections. */
 export function CaptureView(){
   const connections=usePaged<IngestionPage<Connection>,Connection>('/api/lp2/ingestion?kind=coverage&limit=30',pageShape,keyOf);
   const rows=connections.items,pending=rows.reduce((n,c)=>n+c.pending_count,0);
   return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">記録の入口</p><h1>取り込み</h1><p>原文と候補を保存します。内容の確認と反映は「確認待ち」で行います。</p><p className="lp2-hint">手入力・ファイル・合成データ専用。外部サービスやAIへの送信はありません。</p><p><Link href="/records/review" data-testid="capture-review-link">確認待ちを開く（{connections.hasMore?`${pending}件以上`:`${pending}件`}）</Link></p></header>
-    <ConnectionPanel rows={rows} done={connections.reload}/>{connections.hasMore&&<button className="lp2-button" disabled={connections.busy} onClick={()=>void connections.more()}>取得元の続きを表示</button>}
+    <section className="lp2-card lp2-stack" aria-labelledby="capture-sources-title"><h2 id="capture-sources-title">取得元の作成と管理</h2><p className="lp2-hint">取得の許可・停止・自動反映と取得範囲は<Link href="/settings/connections" data-testid="capture-connections-link">取得元と許可</Link>で管理します。新しい取得元はここでも作れます。</p><SourceCreateForm done={connections.reload}/>{connections.hasMore&&<button className="lp2-button" disabled={connections.busy} onClick={()=>void connections.more()}>取得元の続きを表示</button>}</section>
     <CaptureForm connections={rows} done={connections.reload}/>
+  </div>;
+}
+/** /settings/connections: each source's permission, automation and received range (UX-01 settings, #83/#107). A source acted on
+ * becomes the selected one (?source=), so it stays in view while the list reads again from its first page. */
+export function ConnectionsView(){
+  const {params,now}=useView(),{source,back}=readIngestionLocation("/settings/connections",params,now),router=useRouter();
+  const connections=usePaged<IngestionPage<Connection>,Connection>('/api/lp2/ingestion?kind=coverage&limit=30',pageShape,keyOf);
+  const selected=usePaged<IngestionPage<Connection>,Connection>(source?`/api/lp2/ingestion?kind=coverage&connection_id=${encodeURIComponent(source)}&limit=1`:null,pageShape,keyOf);
+  const reload=()=>{connections.reload();selected.reload();};
+  // Selecting stays on this page and keeps any typed source name: it replaces the URL instead of adding a step to leave.
+  const select=(id:string)=>{const query=new URLSearchParams({source:id,...(back?{return:back}:{})});router.replace(`/settings/connections?${query}`);};
+  return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">設定</p><h1>取得元と許可</h1><p>取得元ごとに、取得の許可と停止、限定規則による自動反映、受け取った原文の範囲を確認・変更します。</p><p className="lp2-hint">原文の取り込みは<Link href="/capture">取り込み</Link>、内容の確認は<Link href="/records/review">確認待ち</Link>で行います。</p></header>
+    {source&&<section className="lp2-card lp2-stack" aria-label="選んだ取得元"><h2>選んだ取得元</h2>{selected.failure&&<p role="alert">取得元を読み込めませんでした。</p>}<ConnectionList rows={selected.items} done={reload}/></section>}
+    <section className="lp2-card lp2-stack" aria-label="取得元の一覧"><h2>取得元</h2>{connections.loading&&<p>読み込み中…</p>}{connections.failure&&<p role="alert">取得元を読み込めませんでした。</p>}{!connections.loading&&!connections.failure&&connections.items.length===0&&<p>取得元はまだありません。</p>}<ConnectionList rows={connections.items.filter(c=>c.id!==source)} done={reload} acted={select}/>{connections.hasMore&&<button className="lp2-button" disabled={connections.busy} onClick={()=>void connections.more()}>取得元の続きを表示</button>}</section>
+    <section className="lp2-card lp2-stack" aria-label="取得元の作成"><h2>取得元を作成</h2><SourceCreateForm done={reload}/></section>
   </div>;
 }
 /** /records/review: the items waiting for the person, every received item as history, and the review of one of them. */
@@ -37,7 +53,7 @@ function ReviewWorkspace({selected,back}:{selected:string|null;back:string|null}
   const shown=detail.current?.kind==='ok'?detail.current.data:null;
   const reload=()=>{pending.reload();all.reload();detail.reload();};
   const open=(id:string)=>{navigate(hrefFor(id));};
-  return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">記録</p><h1>確認待ち</h1><p>取り込んだ原文と候補を、似た記録と差分を確認して購入・支払・活動・食事に反映します。</p><p className="lp2-hint">原文の取り込みと取得元の許可は<Link href="/capture">取り込み</Link>で行います。</p></header>
+  return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">記録</p><h1>確認待ち</h1><p>取り込んだ原文と候補を、似た記録と差分を確認して購入・支払・活動・食事に反映します。</p><p className="lp2-hint">原文の取り込みは<Link href="/capture">取り込み</Link>、取得の許可と停止は<Link href="/settings/connections">取得元と許可</Link>で行います。</p></header>
     <section className="lp2-card lp2-stack" aria-label="確認待ちの記録"><h2>確認待ち</h2><ItemList list={pending} open={open} empty="確認待ちの記録はありません。"/></section>
     <details className="lp2-card lp2-disclosure"><summary>取得した記録すべて（反映済み・中止を含む）</summary><ItemList list={all} open={open} empty="取得した記録はありません。"/></details>
     {shown&&<CandidateReview key={`${shown.id}:${shown.ref.revision}`} item={shown} done={reload} close={()=>{navigate(hrefFor(null));}}/>}
@@ -46,11 +62,18 @@ function ReviewWorkspace({selected,back}:{selected:string|null;back:string|null}
 function ItemList({list,open,empty}:{list:Paged<IngestionItem>;open(id:string):void;empty:string}) {
   return <div className="lp2-stack">{list.loading&&<p>読み込み中…</p>}{list.failure&&<p role="alert">取得した記録を読み込めませんでした。</p>}{!list.loading&&!list.failure&&list.items.length===0&&<p>{empty}</p>}{list.items.map(item=><article key={item.id}><h3>{item.candidate?.kind==='purchase'?item.candidate.content.title:item.candidate?.kind==='activity'?item.candidate.content.title??'活動':item.candidate?.kind==='food'?item.candidate.content.title:'支払・原文'}</h3><p>{item.connection_name} · {stateNames[item.state]??"確認待ち"} · {item.reason}</p><button className="lp2-button" onClick={()=>open(item.id)}>内容を確認</button></article>)}{list.hasMore&&<button className="lp2-button" disabled={list.busy} onClick={()=>void list.more()}>続きを表示</button>}{list.error&&<p role="alert">{list.error}</p>}</div>;
 }
-function ConnectionPanel({rows,done}:{rows:Connection[];done():void}) {
+function ConnectionList({rows,done,acted}:{rows:Connection[];done():void;acted?(id:string):void}) {
+  const command=useCommand();
+  // acted runs once the answer has settled (no send in flight), so selecting the source is not asked as leaving an unconfirmed send.
+  const settled=useRef<string|null>(null);
+  useEffect(()=>{const id=settled.current;if(id&&!command.locked){settled.current=null;acted?.(id);}},[command.phase,command.locked,acted]);
+  const save=(c:Connection,authorized:boolean,auto:boolean)=>{command.reset();return command.send('ingestion.connection.save',operation_key=>({operation_key,id:c.id,name:c.name,method:c.method,authorized,auto_apply:auto,external_send:false,expected_revisions:[{id:c.id,type:'source_connection',revision:c.revision}]}),()=>{done();settled.current=c.id;});};
+  return <div className="lp2-stack">{rows.map(c=><article key={c.id}><h3>{c.name}</h3><p>{c.authorized?'取得許可あり':'停止・再認可待ち'} · 確認待ち{c.pending_count}件 · 最終取得 {c.last_received_at??'未取得'}</p><p data-testid="source-coverage">取り込んだ原文 {c.received_count}件{c.observed_from?` · 原文の日付 ${c.observed_from}〜${c.observed_to}`:''}</p><p className="lp2-hint">範囲はここで受け取った原文だけです。その期間の外部の全件を取得したことは意味せず、件数が少なくても記録がなかったとは限りません。</p><div className="lp2-actions"><button className="lp2-button" disabled={command.locked} onClick={()=>save(c,!c.authorized,false)}>{c.authorized?'取得・反映を停止':'再認可する'}</button>{c.authorized&&<button className="lp2-button" disabled={command.locked} onClick={()=>save(c,true,!c.auto_apply)}>{c.auto_apply?'自動反映を停止':'限定規則の自動反映を許可'}</button>}</div></article>)}
+    <CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown}/></div>;
+}
+function SourceCreateForm({done}:{done():void}) {
   const [name,setName]=useState(''),command=useCommand();useUnsaved(name.length>0);
-  const save=(c:Connection,authorized:boolean,auto:boolean)=>command.send('ingestion.connection.save',operation_key=>({operation_key,id:c.id,name:c.name,method:c.method,authorized,auto_apply:auto,external_send:false,expected_revisions:[{id:c.id,type:'source_connection',revision:c.revision}]}),done);
-  return <section className="lp2-card lp2-stack"><h2>取得元と許可</h2>{rows.map(c=><article key={c.id}><h3>{c.name}</h3><p>{c.authorized?'取得許可あり':'停止・再認可待ち'} · 確認待ち{c.pending_count}件 · 最終取得 {c.last_received_at??'未取得'}</p><p data-testid="source-coverage">取り込んだ原文 {c.received_count}件{c.observed_from?` · 原文の日付 ${c.observed_from}〜${c.observed_to}`:''}</p><p className="lp2-hint">範囲はここで受け取った原文だけです。その期間の外部の全件を取得したことは意味せず、件数が少なくても記録がなかったとは限りません。</p><div className="lp2-actions"><button className="lp2-button" disabled={command.locked} onClick={()=>save(c,!c.authorized,false)}>{c.authorized?'取得・反映を停止':'再認可する'}</button>{c.authorized&&<button className="lp2-button" disabled={command.locked} onClick={()=>save(c,true,!c.auto_apply)}>{c.auto_apply?'自動反映を停止':'限定規則の自動反映を許可'}</button>}</div></article>)}
-    <form onSubmit={e=>{e.preventDefault();command.send('ingestion.connection.save',operation_key=>({operation_key,expected_revisions:[],name,method:'manual',authorized:true,auto_apply:false,external_send:false}),()=>{setName('');done();});}}><Field id="source-name" label="取得元の名前"><input id="source-name" required maxLength={200} value={name} disabled={command.locked} onChange={e=>setName(e.target.value)}/></Field><button className="lp2-button" disabled={command.locked}>取得元を作成・取得を許可</button></form><CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown}/></section>;
+  return <form className="lp2-stack" onSubmit={e=>{e.preventDefault();command.send('ingestion.connection.save',operation_key=>({operation_key,expected_revisions:[],name,method:'manual',authorized:true,auto_apply:false,external_send:false}),()=>{setName('');done();});}}><Field id="source-name" label="取得元の名前"><input id="source-name" required maxLength={200} value={name} disabled={command.locked} onChange={e=>setName(e.target.value)}/></Field><button className="lp2-button" disabled={command.locked}>取得元を作成・取得を許可</button><CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown} success="取得元を作成しました。"/></form>;
 }
 function CaptureForm({connections,done}:{connections:Connection[];done():void}) {
   const [connection,setConnection]=useState(''),[raw,setRaw]=useState(''),[date,setDate]=useState(''),[title,setTitle]=useState(''),[amount,setAmount]=useState(''),[quantity,setQuantity]=useState(''),[kind,setKind]=useState('purchase'),[minutes,setMinutes]=useState(''),[file,setFile]=useState<FileRow|null>(null),[batch,setBatch]=useState<FileRow[]|null>(null),[problem,setProblem]=useState('');

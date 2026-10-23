@@ -79,16 +79,16 @@ export function zoneQuery(state: ViewState): string {
 export const hrefWith =(path: string, state: ViewState, extra?: Record<string, string | undefined>) => `${path}?${viewQuery(state, extra)}`;
 
 const uuidPattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const returnablePath = new RegExp(`^(/home|/search|/review|/capture|/records/review|/settings|/manage/products|/records|/records/new|/records/purchase/new|/manage/goals|/manage/procedures|/manage/contexts|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe|/domains/chores`
+const returnablePath = new RegExp(`^(/home|/search|/review|/capture|/records/review|/settings/connections|/settings|/manage/products|/records|/records/new|/records/purchase/new|/manage/goals|/manage/procedures|/manage/contexts|/manage/tasks|/manage/time|/manage/calendar|/manage/money|/manage/inventory|/domains/food|/domains/household|/domains/sleep|/domains/exercise|/domains/work|/domains/learning|/domains/wardrobe|/domains/chores`
   + `|/records/household-chore/${uuidPattern}|/records/owned-item/${uuidPattern}|/records/outfit/${uuidPattern}|/records/wear/${uuidPattern}|/records/care/${uuidPattern}|/records/goal/${uuidPattern}|/records/procedure/${uuidPattern}|/records/context/${uuidPattern}|/records/work/${uuidPattern}|/records/learning/${uuidPattern}|/records/learning-material/${uuidPattern}|/records/task/${uuidPattern}|/records/routine/${uuidPattern}|/records/activity/${uuidPattern}|/records/schedule/${uuidPattern}|/records/purchase/${uuidPattern}|/records/sleep/${uuidPattern}|/records/measurement/${uuidPattern}|/records/exercise/${uuidPattern}|/records/exercise-menu/${uuidPattern}|/manage/inventory/${uuidPattern})$`);
 export const isUuid = (value: string) => new RegExp(`^${uuidPattern}$`).test(value);
 export const safeDeadlineCursor = (value: string | null) => value && value.length <= 1024 && /^[A-Za-z0-9_-]+$/.test(value) ? value : undefined;
-const managementPaths = new Set(["/capture", "/records/review", "/manage/products", "/settings"]);
+const managementPaths = new Set(["/capture", "/records/review", "/manage/products", "/settings", "/settings/connections"]);
 /** These workspaces read their own scalar conditions, never the general date/status filters.
  * Rebuild only known keys, reject duplicate/invalid selectors, and bound nested return hops.
  */
 function managementReturn(url: URL, now: Date, depth: number): string | null {
-  const selector = url.pathname === "/records/review" ? "source" : url.pathname === "/manage/products" ? "id" : null;
+  const selector = url.pathname === "/records/review" || url.pathname === "/settings/connections" ? "source" : url.pathname === "/manage/products" ? "id" : null;
   const allowed = new Set(["return", ...(selector ? [selector] : []), ...(url.pathname === "/manage/products" ? ["status"] : [])]);
   const keys = [...url.searchParams.keys()];
   if (url.hash || keys.some(k => !allowed.has(k)) || new Set(keys).size !== keys.length) return null;
@@ -108,8 +108,8 @@ function managementReturn(url: URL, now: Date, depth: number): string | null {
   }
   return `${url.pathname}${query.size ? `?${query}` : ""}`;
 }
-/** The review queue (/records/review) selects a source item; capture (/capture) only carries a validated return URL. */
-export function readIngestionLocation(path: "/records/review" | "/capture", params: { toString(): string }, now: Date = new Date()) {
+/** The review queue selects a source item and the connections page a source (both ?source=); capture only carries a validated return URL. */
+export function readIngestionLocation(path: "/records/review" | "/capture" | "/settings/connections", params: { toString(): string }, now: Date = new Date()) {
   const href = managementReturn(new URL(`${path}?${params}`, "http://lp2.invalid"), now, 0);
   const url = new URL(href ?? path, "http://lp2.invalid");
   return { source: url.searchParams.get("source"), back: url.searchParams.get("return"), href: url.pathname + url.search, invalid: href === null };
@@ -252,7 +252,7 @@ const destinations: [RegExp, string][] = [
   [/^\/manage\/calendar$/, "予定"], [/^\/manage\/time$/, "時間"], [/^\/manage\/money$/, "お金"], [/^\/manage\/inventory$/, "在庫"], [/^\/manage\/inventory\//, "在庫の品目"],
   [/^\/domains\/food$/, "食事"], [/^\/domains\/household$/, "日用品"], [/^\/search$/, "検索"], [/^\/review$/, "振り返り"],
   [/^\/domains\/chores$/, "家事"], [/^\/records\/household-chore\//, "家事の詳細"],
-  [/^\/capture$/, "取り込み"], [/^\/records\/review$/, "確認待ち"], [/^\/settings$/, "表示と許可"], [/^\/manage\/products$/, "品目の整理"],
+  [/^\/capture$/, "取り込み"], [/^\/records\/review$/, "確認待ち"], [/^\/settings\/connections$/, "取得元と許可"], [/^\/settings$/, "表示と許可"], [/^\/manage\/products$/, "品目の整理"],
 ];
 /** Short name of an LP2 page, for "moving to …" and the top bar. */
 export const destinationLabel = (pathname: string) => destinations.find(([pattern]) => pattern.test(pathname))?.[1] ?? "次の画面";
