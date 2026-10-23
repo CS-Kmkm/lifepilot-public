@@ -285,7 +285,7 @@ export class Lp2ExerciseService {
     return {
       id: row.id, kind: row.kind, title: canonical.title, note: row.note, items: await this.items(tx, owner, "exercise_entry_items", row.id),
       menu_ref: row.menu_id === null ? null : ref("exercise_menu", row.menu_id, row.menu_revision!),
-      from_plan_ref: parent === null ? null : entryRef(parent), outcome: plan && plan.actual.recorded_count > 0 ? "performed" : row.outcome,
+      from_plan_ref: parent === null ? null : entryRef(parent), outcome: plan && plan.actual.recorded_count > 0 ? "performed" : row.kind === "session" && canonical.certainty !== "user_confirmed" ? "pending" : row.outcome,
       time: canonical.time, planned_minutes: plan?.schedule.planned_minutes ?? null, actual, domains: canonical.domains, status: row.status, revision: row.revision,
       certainty: canonical.certainty, source_item_id: canonical.source_item_id,
       time_ref: timeRef, ref: entryRef(row), decision_refs: decisionRefs, cancel_refs: cancelRefs,
@@ -315,7 +315,8 @@ export class Lp2ExerciseService {
     const after = cursorAfter(query.cursor, scope);
     const values = [owner, from, to, timezone, query.status, query.kind ?? null, query.outcome ?? null];
     const effectiveOutcome = `CASE WHEN e.kind='plan' AND EXISTS(SELECT 1 FROM lp2.schedule_activity_links l JOIN lp2.records ar ON ar.owner_id=l.owner_id AND ar.id=l.activity_id
-      WHERE l.owner_id=e.owner_id AND l.schedule_id=e.schedule_id AND ar.status='active' AND ar.certainty='user_confirmed') THEN 'performed' ELSE e.outcome END`;
+      WHERE l.owner_id=e.owner_id AND l.schedule_id=e.schedule_id AND ar.status='active' AND ar.certainty='user_confirmed') THEN 'performed'
+      WHEN e.kind='session' AND NOT EXISTS(SELECT 1 FROM lp2.records sr WHERE sr.owner_id=e.owner_id AND sr.id=e.activity_id AND sr.certainty='user_confirmed') THEN 'pending' ELSE e.outcome END`;
     const base = `FROM lp2.exercise_entries e JOIN lp2.records r ON r.owner_id=e.owner_id AND r.id=e.id
       LEFT JOIN lp2.schedules s ON s.owner_id=e.owner_id AND s.id=e.schedule_id
       LEFT JOIN lp2.activities a ON a.owner_id=e.owner_id AND a.id=e.activity_id
@@ -323,8 +324,8 @@ export class Lp2ExerciseService {
       AND ($5='all' OR r.status=$5) AND ($6::text IS NULL OR e.kind=$6) AND ($7::text IS NULL OR ${effectiveOutcome}=$7)`;
     return this.store.read(owner, async tx => {
       const counts = (await tx.query<{ plans: number; sessions: number; pending: number; skipped: number; performed_plans: number; total: number }>(`SELECT count(*)::integer AS total,
-        count(*) FILTER(WHERE e.kind='plan')::integer AS plans,count(*) FILTER(WHERE e.kind='session')::integer AS sessions,
-        count(*) FILTER(WHERE ${effectiveOutcome}='pending')::integer AS pending,count(*) FILTER(WHERE ${effectiveOutcome}='skipped')::integer AS skipped,
+        count(*) FILTER(WHERE e.kind='plan')::integer AS plans,count(*) FILTER(WHERE e.kind='session' AND ${effectiveOutcome}<>'pending')::integer AS sessions,
+        count(*) FILTER(WHERE e.kind='plan' AND ${effectiveOutcome}='pending')::integer AS pending,count(*) FILTER(WHERE ${effectiveOutcome}='skipped')::integer AS skipped,
         count(*) FILTER(WHERE e.kind='plan' AND ${effectiveOutcome}='performed')::integer AS performed_plans ${base}`, values)).rows[0];
       const rows = (await tx.query<{ id: string }>(`SELECT e.id ${base} AND ($8::uuid IS NULL OR e.id>$8::uuid) ORDER BY e.id LIMIT $9`, [...values, after, query.limit + 1])).rows;
       const hasMore = rows.length > query.limit;

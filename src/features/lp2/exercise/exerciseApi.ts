@@ -21,7 +21,7 @@ export const menuStatuses = ["active", "cancelled", "all"] as const;
 export type MenuStatus = typeof menuStatuses[number];
 export const kindLabels: Record<EntryKind, string> = { plan: "予定", session: "実績" };
 export const outcomeLabels: Record<EntryOutcome, string> = { pending: "未実施", skipped: "見送り", performed: "実施済み" };
-export const outcomeFilterLabels: Record<EntryOutcome, string> = { pending: "未実施の予定", skipped: "見送りの予定", performed: "実施済み（実績と、実績のある予定）" };
+export const outcomeFilterLabels: Record<EntryOutcome, string> = { pending: "未実施の予定（と未確認の実績）", skipped: "見送りの予定", performed: "実施済み（実績と、実績のある予定）" };
 export const menuStatusLabels: Record<MenuStatus, string> = { active: "使えるメニュー", cancelled: "引退したメニュー", all: "すべてのメニュー" };
 
 // ---------- URLs ----------
@@ -214,7 +214,7 @@ export function seriesText(series: ExerciseActualSeries): string {
 // ---------- Status text ----------
 
 export function outcomeText(entry: ExerciseEntry): string {
-  if (entry.kind === "session") return entry.from_plan_ref ? "実施（予定から記録した実績）" : "実施（記録した実績）";
+  if (entry.kind === "session") return entry.outcome === "pending" ? "未確認（時間の記録が本人確認済みでないため、実績に数えていません）" : entry.from_plan_ref ? "実施（予定から記録した実績）" : "実施（記録した実績）";
   switch (entry.outcome) {
     case "performed": return "実施済み（確認済みの実績が1件以上あります）";
     case "skipped": return "見送り";
