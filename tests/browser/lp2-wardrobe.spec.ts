@@ -246,6 +246,18 @@ test("attributes, physical disposal and record cancellation stay separate; anoth
   expect({ ...afterLamp, name: before.name, revision: before.revision }).toEqual(before);
   expect(afterLamp.domains).toEqual(["household", "work"]);
   expect(afterLamp.images).toEqual(images);
+  // A registered image reference is removed by correcting the list: first one of two, then the last one.
+  for (const [kept, links] of [[[images[1]], 1], [[], 0]] as const) {
+    await page.getByRole("button", { name: "訂正する", exact: true }).click();
+    await page.getByLabel(/画像のURL/).fill(kept.join("\n"));
+    await page.getByRole("button", { name: "変更内容を確認", exact: true }).click();
+    await expect(page.getByTestId("item-confirm").locator("tr.lp2-changed")).toHaveCount(1);
+    if (!kept.length) await expect(page.getByTestId("item-confirm").locator("tr.lp2-changed")).toContainText("なし");
+    await page.getByRole("button", { name: "この内容で訂正", exact: true }).click();
+    await expect(page.getByTestId("item-message")).toBeVisible();
+    await expect(page.getByTestId("item-images").getByRole("link")).toHaveCount(links);
+    expect((await itemOf(page, lamp)).item.images).toEqual(kept);
+  }
   expect(errors).toEqual([]);
 });
 
