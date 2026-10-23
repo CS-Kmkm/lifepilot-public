@@ -76,3 +76,27 @@ test("source Food cancellation displays canonical stock impact and blocks a cook
   await expect(panel.getByRole("alert")).toContainText("先にその摂取を訂正・取消してください");
   expect((await read<IngestionCancelPreview>(page, `/api/lp2/ingestion-cancel-preview?id=${cooked.id}`)).food?.blocking?.records.length).toBeGreaterThan(0);
 });
+test("full erasure removes the raw text and candidate from the review, explains what is kept, and leaves the purchase", async ({ page }) => {
+  await login(page); const c = await connection(page), raw = `消去する原文 ${crypto.randomUUID()}`, title = `消去テストの購入 ${crypto.randomUUID().slice(0, 8)}`;
+  const received = await command<{ id: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: c.id, external_id: crypto.randomUUID(), source_revision: "1", raw_text: raw, observed_on: null,
+    candidate: { kind: "purchase", content: { title, purchased_on: null, lines: [{ name: title, unit: "個", product_kind: "material", quantity: 1, amount: 300, domains: [], stock_effect: "none" }] } } });
+  const prepared = await preview(page, received.id);
+  await command(page, "ingestion.apply", { source_item_id: received.id, expected_revisions: prepared.refs, preview_digest: prepared.digest, acknowledge_similar: true });
+  await page.goto(`/records/review?source=${received.id}`);
+  const panel = page.getByRole("region", { name: "取り込み内容の確認" }); await expect(panel).toBeVisible();
+  const retention = panel.getByTestId("ingestion-retention");
+  await retention.getByText("再取込を見分けるために残す情報", { exact: true }).click();
+  await expect(retention).toContainText("原文そのものではありません");
+  await expect(retention).toContainText("別の出来事として反映することもできます");
+  await expect(retention).toContainText("完全消去より前に出力したバックアップから復元すると、消去した原文と候補が戻ります。");
+  await retention.getByRole("button", { name: "原文と候補を完全消去", exact: true }).click();
+  await retention.getByRole("button", { name: "完全消去する", exact: true }).click();
+  await expect(panel.getByTestId("ingestion-erased")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "原文と候補を完全消去", exact: true })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "候補を訂正・再処理", exact: true })).toHaveCount(0);
+  const after = await item(page, received.id);
+  expect(after).toMatchObject({ raw_text: "", candidate: null, state: "applied" });
+  const purchase = after.effects.find(e => e.type === "purchase")!;
+  expect(purchase.status).toBe("active");
+  expect(JSON.stringify(await read(page, "/api/lp2/export"))).not.toContain(raw);
+});
