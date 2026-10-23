@@ -213,8 +213,8 @@
 
 | 完了条件 | 判定 | 根拠 | 残り |
 | --- | --- | --- | --- |
-| ACC-01/03/10のデータ例をERD・制約に落とし、同一owner FK・参照種別・一意性・原子性・削除をレビュー | 一部 | 追加族のスキーマと制約（`src/lp2/*-schema.ts`）。直接SQLの変更も拒否: `finance.test.ts`、`food.test.ts`、`product-lifecycle.test.ts`、`household.test.ts:446` | 物理スキーマ23に対応するERD・制約の文書と、そのレビューの記録は未照合 |
-| #101/#88/#107/#99が共通型を勝手に増やさず実装可能。破壊的切替の運用境界を明記 | 一部 | 型は `src/contracts/lp2-*.ts` に集約 | 破壊的切替の運用境界を書いた文書の箇所は未照合 |
+| ACC-01/03/10のデータ例をERD・制約に落とし、同一owner FK・参照種別・一意性・原子性・削除をレビュー | 文書 | 2026-10-22更新（PR #118）：[物理スキーマv23のERDと制約](physical-schema-erd-v23.md)。86表のキーと参照をDDLから抽出し、ACC-01/03/10の各段階で保存される行と効く制約、観点ごとのDB/Applicationの分担と根拠の試験、残るリスクを記載。独立レビューの記録は [.ai/reviews/lp2-100-erd-review-20261022.md](../../.ai/reviews/lp2-100-erd-review-20261022.md)。直接SQLの変更も拒否: `finance.test.ts`、`food.test.ts`、`product-lifecycle.test.ts`、`household.test.ts:446` | なし |
+| #101/#88/#107/#99が共通型を勝手に増やさず実装可能。破壊的切替の運用境界を明記 | 文書 | 型は `src/contracts/lp2-*.ts` に集約。2026-10-22更新（PR #118）：D1〜D6の共通の定義と、#101/#88/#107/#99がそれを読み込んでいることの対応は [ERD文書の「共通型と利用者」](physical-schema-erd-v23.md#共通型と利用者)。既知の重複はDomainの7値の直書き（新しい共通型ではなく同じ値の写し）。破壊的切替の運用境界は [共通データ契約のDATA-07](data-model-v2.md#data-07-新設計への切替)（本番切替・初期化は別の運用判断、既存データ・バックアップを削除しない、新形式のexport/restoreと版の検証、空の所有者だけへの復元） | なし |
 
 ### #101 D1 スキーマとexport/restore
 
