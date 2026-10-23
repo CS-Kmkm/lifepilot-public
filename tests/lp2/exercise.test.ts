@@ -9,6 +9,9 @@ import { EmbeddedLp2Store, PgLp2Store } from "../../src/lp2/store";
 import type { Lp2Store, RecordRef } from "../../src/lp2/types";
 
 const date = "2026-10-16";
+// Later cases use a random far-future day, so a shared database never gets their records on a real near date.
+const farDay = new Date(Date.UTC(2180, 0, 1) + Math.floor(Math.random() * 6000) * 86_400_000).toISOString().slice(0, 10);
+const farQuery = { from: farDay, to: farDay, tz: "Asia/Tokyo", status: "active" };
 const item = (name = "Walk") => ({ name, sets: 2, reps: 10, distance_m: "1.250", load_kg: "0.000" });
 const menu = (key = randomUUID()) => ({ operation_key: key, name: "Evening routine", items: [item()] });
 const plan = (key = randomUUID(), menu_ref?: RecordRef) => ({ operation_key: key, title: "Evening walk", ...(menu_ref ? { menu_ref } : { items: [item()] }),
@@ -200,6 +203,52 @@ function suite(name: string, factory: () => Lp2Store) {
       await expect(store.transact(owner, tx => tx.query("UPDATE lp2.exercise_menu_items SET distance_m=1.0001 WHERE owner_id=$1 AND menu_id=$2", [owner, createdMenu.menu_id]))).rejects.toThrow();
       expect((await exercise.getMenu(owner, createdMenu.menu_id)).items[0].distance_m).toBe("1.250");
       await expect(exercise.createPlan(randomUUID(), plan(randomUUID(), createdMenu.refs[0]))).rejects.toMatchObject({ code: "not_found", status: 404 });
+    });
+
+    it("keeps unknown item values null from menu to actual, correction and restore, and counts unknown time as performed without minutes", async () => {
+      const owner = randomUUID(), unknown = { note: null, sets: null, reps: null, distance_m: null, load_kg: null };
+      // Omitted values are unknown and stay null; a measured zero load is a value.
+      const pool = await exercise.createMenu(owner, { operation_key: randomUUID(), name: "Pool day", items: [{ name: "Swim" }, { name: "Plank", load_kg: "0" }] });
+      const snapshot = [{ name: "Swim", ...unknown }, { name: "Plank", ...unknown, load_kg: "0.000" }];
+      expect((await exercise.getMenu(owner, pool.menu_id)).items).toEqual(snapshot);
+      // Zero never stands in for an unknown count or distance, at the API or in the database.
+      for (const value of [{ sets: 0 }, { reps: 0 }, { distance_m: "0" }]) {
+        await expect(exercise.createMenu(owner, { operation_key: randomUUID(), name: "Zero", items: [{ name: "Swim", ...value }] })).rejects.toMatchObject({ code: "invalid_input", status: 422 });
+      }
+      await expect(store.transact(owner, tx => tx.query("UPDATE lp2.exercise_menu_items SET sets=0 WHERE owner_id=$1 AND menu_id=$2", [owner, pool.menu_id]))).rejects.toThrow();
+      // A plan with no estimate, recorded as planned, has unknown time: performed, and no minutes are invented.
+      const planned = await exercise.createPlan(owner, { operation_key: randomUUID(), title: "Pool", menu_ref: pool.refs[0], time: { kind: "date", local_date: farDay, estimated_minutes: null }, domains: ["exercise"] });
+      expect(await exercise.getEntry(owner, planned.entry_id)).toMatchObject({ outcome: "pending", planned_minutes: null, items: snapshot });
+      const recorded = await exercise.recordFromPlan(owner, { operation_key: randomUUID(), plan: planned.refs[0], schedule: planned.refs[1], linked_activities: [] });
+      expect(await exercise.getEntry(owner, recorded.entry_id)).toMatchObject({ kind: "session", outcome: "performed", time: { kind: "unknown", local_date: farDay }, items: snapshot, menu_ref: pool.refs[0] });
+      expect(await exercise.getEntry(owner, planned.entry_id)).toMatchObject({ outcome: "performed", planned_minutes: null,
+        actual: { recorded_count: 1, unknown_time_count: 1, duration_only_minutes: 0, interval_union_minutes: 0 } });
+      // A generic actual of a measured plan carries no items: no typed session and no copied sets, reps or load.
+      const legs = await exercise.createPlan(owner, { operation_key: randomUUID(), title: "Leg day", items: [{ name: "Squat", sets: 3, reps: 10, load_kg: "40" }],
+        time: { kind: "date", local_date: farDay, estimated_minutes: 30 }, domains: ["exercise"] });
+      const generic = await activities.recordFromSchedule(owner, { operation_key: randomUUID(), schedule: legs.refs[1], changes: { time: { kind: "unknown", local_date: farDay } } });
+      const legsView = await exercise.getEntry(owner, legs.entry_id);
+      expect(legsView).toMatchObject({ outcome: "performed", planned_minutes: 30, items: [{ name: "Squat", sets: 3, reps: 10, distance_m: null, load_kg: "40.000" }],
+        actual: { recorded_count: 1, unknown_time_count: 1, duration_only_minutes: 0, interval_union_minutes: 0 } });
+      expect(legsView.actual?.activities).toEqual([{ ref: generic.refs[0], title: "Leg day", time: { kind: "unknown", local_date: farDay }, status: "active", certainty: "user_confirmed", source_item_id: null, entry_ref: null }]);
+      // An unplanned workout with no menu or items is a generic exercise Activity; it adds no Exercise entry.
+      await activities.createActivity(owner, { operation_key: randomUUID(), title: "Stretch", time: { kind: "unknown", local_date: farDay }, domains: ["exercise"] });
+      expect(await count(store, owner, "exercise_entries")).toBe(3);
+      expect(await exercise.listEntries(owner, farQuery)).toMatchObject({ total: 3, summary: { plans: 2, sessions: 1, pending: 0, skipped: 0, performed_plans: 2 } });
+      expect((await activities.timeSummary(owner, { from: farDay, to: farDay, tz: "Asia/Tokyo" })).totals).toMatchObject({ recorded_count: 3, unknown_time_count: 3,
+        unknown_time_domain_counts: { exercise: 3 }, duration_only_minutes: 0, interval_union_minutes: 0 });
+      // A correction can make a measured value unknown again; the plan and the menu keep their snapshot.
+      const session = await exercise.getEntry(owner, recorded.entry_id);
+      await exercise.correctEntry(owner, { operation_key: randomUUID(), entry_id: recorded.entry_id, expected_revisions: session.decision_refs, title: "Pool", note: null,
+        items: [{ name: "Swim", distance_m: "400" }, { name: "Plank" }], time: session.time, domains: ["exercise"] });
+      const corrected = [{ name: "Swim", ...unknown, distance_m: "400.000" }, { name: "Plank", ...unknown }];
+      expect(await exercise.getEntry(owner, recorded.entry_id)).toMatchObject({ revision: 2, items: corrected, time: { kind: "unknown", local_date: farDay } });
+      expect((await exercise.getEntry(owner, planned.entry_id)).items).toEqual(snapshot);
+      expect((await exercise.getMenu(owner, pool.menu_id)).items).toEqual(snapshot);
+      const target = randomUUID();
+      await restoreLp2(store, target, await exportLp2(store, owner), owner);
+      expect((await exercise.getEntry(target, recorded.entry_id)).items).toEqual(corrected);
+      expect((await exercise.getEntry(target, planned.entry_id)).items).toEqual(snapshot);
     });
   });
 }
