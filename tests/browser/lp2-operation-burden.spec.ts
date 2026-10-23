@@ -142,5 +142,25 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
   expect(exerciseCounts).toMatchObject({ input_fields: 1, choice_fields: 0, confirmations: 1, page_transitions: 0 });
   const actual = await read<{ actual: { recorded_count: number; duration_only_minutes: number } }>(page, `/api/lp2/exercise?id=${exercise.entry_id}`);
   expect(actual.actual).toMatchObject({ recorded_count: 1, duration_only_minutes: 20 });
+  // #95: a new chore with a weekly cycle. The start date, timezone, Domain and the cycle's name come from the shown
+  // period and the chore's name, so the person types the name and picks the cycle and one weekday.
+  await page.goto(`/domains/chores?from=${day}&to=${day}&tz=Asia%2FTokyo`);
+  const open = page.getByTestId("household-actions").getByRole("button", { name: "家事を登録", exact: true }); await expect(open).toBeVisible();
+  const chore = page.getByTestId("household-create");
+  const check = async (target: Locator) => { if (keyboard) { await target.focus(); await target.press("Space"); } else await target.check(); };
+  // Measured from the chore list, so opening the form is one of the counted activations.
+  const cycleCounts = await measure(page, "weekly-chore-cycle-counts.json", ["household.chore.create"], async () => {
+    await activate(open, keyboard); await expect(chore).toBeVisible();
+    await chore.getByLabel("家事の名前", { exact: true }).fill(`掃除-${tag}`);
+    await check(chore.getByRole("radio", { name: "繰返しを作る", exact: true }));
+    await check(chore.getByRole("checkbox", { name: "月", exact: true }));
+    await activate(chore.getByRole("button", { name: "内容を確認", exact: true }), keyboard);
+    await activate(chore.getByRole("button", { name: "この内容で登録", exact: true }), keyboard);
+    await expect(chore.getByRole("link", { name: "登録した家事を開く", exact: true })).toBeVisible();
+  });
+  expect(cycleCounts).toMatchObject({ input_fields: 1, choice_fields: 2, confirmations: 1, page_transitions: 0, activations: ["家事を登録", "内容を確認", "この内容で登録"] });
+  const choreId = new URL(await chore.getByRole("link", { name: "登録した家事を開く", exact: true }).getAttribute("href") ?? "", origin()).pathname.split("/").at(-1)!;
+  const saved = await read<{ chore: { name: string }; current_routine: { routine: { title: string; rule_kind: string; weekdays: number[]; anchor_on: string; timezone: string; domains: string[] } } | null }>(page, `/api/lp2/household?id=${choreId}&as_of=${day}`);
+  expect(saved.current_routine?.routine).toMatchObject({ title: `掃除-${tag}`, rule_kind: "weekly", weekdays: [1], anchor_on: day, timezone: "Asia/Tokyo", domains: ["household"] });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
