@@ -178,6 +178,18 @@ function suite(name: string, factory: () => Lp2Store) {
       // The limit is not part of the conditions, so the same cursor continues with another page size.
       expect((await timeline.timeline(owner, { ...day(), limit: 5, cursor: page.next_cursor })).items).toHaveLength(1);
     });
+    it("lists plans alone when asked, so activities never push a plan off a page, and binds the cursor to that choice", async () => {
+      const owner = randomUUID();
+      for (let n = 0; n < 3; n++) await activities.createActivity(owner, duration(`活動${n}`, "2026-10-14", 10, []));
+      await schedules.createSchedule(owner, datePlan("予定だけ", "2026-10-14", 30, []));
+      const plans = await timeline.timeline(owner, { ...day(), types: ["schedule"], limit: 1 });
+      expect(plans.items.map(item => [item.type, item.title])).toEqual([["schedule", "予定だけ"]]);
+      expect(plans.has_more).toBe(false);
+      const mixed = await timeline.timeline(owner, { ...day(), limit: 1 });
+      expect(mixed.items[0].type).toBe("activity");
+      await expect(timeline.timeline(owner, { ...day(), types: ["schedule"], cursor: mixed.next_cursor })).rejects.toMatchObject({ code: "invalid_cursor" });
+      await expect(timeline.timeline(owner, { ...day(), types: ["purchase"] })).rejects.toMatchObject({ status: 422 });
+    });
   });
 }
 
