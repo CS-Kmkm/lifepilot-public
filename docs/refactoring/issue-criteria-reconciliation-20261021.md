@@ -188,7 +188,7 @@
 
 | 完了条件 | 判定 | 根拠 | 残り |
 | --- | --- | --- | --- |
-| ACC-04：Taskなしの45分作業が仕事と時間へ一度で反映。勤務条件から実働を作らない | 一部 | Taskなし45分: `work-learning.test.ts:36`（実PostgreSQLを含む）。計測は入力3・確認1・遷移0（`lp2-operation-burden.spec.ts`）。画面: `lp2-work-learning.spec.ts`（`final-10`） | 勤務条件から実働の時間を作らないことを確かめる試験は未照合 |
+| ACC-04：Taskなしの45分作業が仕事と時間へ一度で反映。勤務条件から実働を作らない | 一部 | Taskなし45分: `work-learning.test.ts:36`（実PostgreSQLを含む）。計測は入力3・確認1・遷移0（`lp2-operation-burden.spec.ts`）。画面: `lp2-work-learning.spec.ts`（`final-10`）。2026-10-23更新（PR #135）：LP2に勤務条件を別に保存する記録はなく、LP2で勤務条件を表せるのは仕事の領域の予定（勤務予定、Schedule）だけと判断した（[領域仕様](domain-spec.md)の「勤務予定から実働を捏造しない」）。勤務予定の作成・訂正・取消の各時点で、活動・仕事の記録・実績の時間が0のままで、予定の時間（作成540分、訂正600分、取消0分）だけが予定の系列に入ることを確かめた（`schedule.test.ts:371`、実PostgreSQLを含む）。設定・Context・繰返し・金銭の契約から実働を作る経路もない（独立監査で確認） | 勤務背景・保護枠（時間を占有しない予定、[予定の契約](schedule-contract.md)）の型は未実装。実装するときに、実働を作らないことと、予約した時間に数えないことを確かめる。旧画面の勤務形態（`workday.settings`）はLP2へ移していない |
 | 検索・ホームの表示範囲と外部AI許可を分け、元の活動・成果・Taskへ辿れる | ローカル合格 | 表示範囲と外部AI許可の分離: `src/lp2/settings.ts`、`settings.test.ts`、`lp2-settings.spec.ts`。Project・Context・Taskへの型付きの関連: `work-learning.test.ts:82` | なし（外部AIそのものは非実装で、条件は許可を分けることだけ） |
 
 ### #98 Learning
