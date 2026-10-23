@@ -30,6 +30,9 @@ describe("structured search and canonical review", () => {
     const owner = key(), result = await activity.createActivity(owner, { operation_key: key(), title: "不明な時間", domains: [], time: { kind: "unknown", local_date: day } });
     await store.transact(owner, tx => tx.query("UPDATE lp2.records SET certainty='unknown',status='cancelled' WHERE owner_id=$1 AND id=$2", [owner, result.activity_id]));
     expect((await service.search(owner, { certainty: "unknown", status: "cancelled" })).items).toHaveLength(1);
+    // Cancelled facts leave the default search (DATA-05) and stay reachable as history through the status filter.
+    expect((await service.search(owner, { q: "不明な時間" })).items).toHaveLength(0);
+    expect((await service.search(owner, { q: "不明な時間", status: "all" })).items.map(item => item.status)).toEqual(["cancelled"]);
     expect((await service.search(owner, { from: "2026-10-21", to: "2026-10-21", undated: false })).items).toHaveLength(0);
   });
   it("learning material + content + 45min enters the review once with specialist and canonical source links", async () => {

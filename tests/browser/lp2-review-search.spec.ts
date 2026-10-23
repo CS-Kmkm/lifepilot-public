@@ -82,3 +82,23 @@ test("food and money records are found by Japanese labels, open their source and
   await page.getByRole("link", { name: "← 予定に戻る", exact: true }).click();
   await expect(page).toHaveURL(/\/manage\/calendar\?/);
 });
+test("the search leaves cancelled records out by default and shows them as history when asked by keyboard", async ({ page }) => {
+  const origin = new URL(test.info().project.use.baseURL!).origin;
+  expect((await page.request.post("/api/auth/login", { data: { password }, headers: { origin } })).status()).toBe(200);
+  const command = async (kind: string, payload: object) => {
+    const response = await page.request.post("/api/lp2/commands", { data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } }, headers: { origin } });
+    expect(response.status(), await response.text()).toBe(200); return response.json();
+  };
+  const tag = `cancelled-${crypto.randomUUID().slice(0, 8)}`;
+  const created = await command("activity.create", { title: tag, domains: [], time: { kind: "duration", local_date: date, duration_minutes: 10 } });
+  const read = await (await page.request.get(`/api/lp2/activities?id=${created.activity_id}`)).json();
+  await command("activity.cancel", { activity_id: created.activity_id, expected_revisions: read.refs });
+  await page.goto(`/search?q=${tag}`);
+  await expect(page.getByLabel("状態", { exact: true })).toHaveValue("active");
+  await expect(page.getByText("条件に合う記録はありません。", { exact: true })).toBeVisible();
+  await page.getByLabel("状態", { exact: true }).selectOption("all");
+  await page.getByRole("button", { name: "検索する", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/status=all/);
+  await expect(page.locator(".lp2-search-results > li").filter({ hasText: tag })).toHaveCount(1);
+});
