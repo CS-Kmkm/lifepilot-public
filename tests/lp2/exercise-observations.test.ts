@@ -36,6 +36,24 @@ function suite(name: string, factory: () => Lp2Store) {
     const apply = (owner: string, preview: IngestionPreview, acknowledge_similar: boolean) =>
       ingestion.apply(owner, { operation_key: key(), source_item_id: preview.item.id, expected_revisions: preview.refs, preview_digest: preview.digest, acknowledge_similar });
 
+    it("offers same-day records across time kinds: an interval observation and a duration-only record, a duration observation and an interval session", async () => {
+      const owner = key(), watch = await connection(owner, "Watch");
+      const planned = await exercise.createPlan(owner, plan("Morning walk", 30));
+      const recorded = await exercise.recordFromPlan(owner, { operation_key: key(), plan: planned.refs[0], schedule: planned.refs[1], linked_activities: [], changes: { duration_minutes: 20 } });
+      const session = await exercise.createSession(owner, { operation_key: key(), title: "Run", items: [{ name: "Run" }], time: interval("18:00", "18:30"), domains: ["exercise"] });
+      const before = await activities.timeSummary(owner, period);
+      const timed = await ingestion.preview(owner, { source_item_id: (await receive(owner, watch, observation("Walk (watch)", interval("07:00", "07:22")), "watch walk")).id });
+      expect(similarIds(timed)).toEqual([activityOf(recorded)]);
+      await expect(apply(owner, timed, false)).rejects.toMatchObject({ code: "source_similar" });
+      const untimed = await ingestion.preview(owner, { source_item_id: (await receive(owner, watch, observation("Run (steps)", { kind: "duration", local_date: day, duration_minutes: 30 }), "steps run")).id });
+      expect(similarIds(untimed)).toEqual([activityOf(recorded), activityOf(session)].sort());
+      // Another local day is not offered.
+      const next = new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+      const elsewhere = await ingestion.preview(owner, { source_item_id: (await receive(owner, watch, observation("Walk (watch)", { kind: "interval", start: `${next}T07:00:00+09:00`, end: `${next}T07:20:00+09:00`, timezone: zone }), "watch next day")).id });
+      expect(elsewhere.similar).toEqual([]);
+      expect(await activities.timeSummary(owner, period)).toEqual(before);
+    });
+
     it("offers a same-day untimed exercise record to duration-only and unknown-time observations and changes nothing until the person decides", async () => {
       const owner = key(), steps = await connection(owner, "Steps");
       const planned = await exercise.createPlan(owner, plan("Evening walk", 30));
