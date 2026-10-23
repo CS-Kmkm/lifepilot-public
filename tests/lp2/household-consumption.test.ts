@@ -5,6 +5,7 @@ import { Lp2HouseholdService } from "../../src/lp2/household";
 import { Lp2HouseholdConsumptionService } from "../../src/lp2/household-consumption";
 import { Lp2InventoryService } from "../../src/lp2/inventory";
 import { Lp2ProductService } from "../../src/lp2/products";
+import { Lp2Service } from "../../src/lp2/service";
 import { Lp2TaskService } from "../../src/lp2/tasks";
 import { exportLp2, restoreLp2 } from "../../src/lp2/recovery";
 import { EmbeddedLp2Store, PgLp2Store } from "../../src/lp2/store";
@@ -112,6 +113,23 @@ function suite(name: string, factory: () => Lp2Store) {
       const page = await consumption.list(f.owner, { chore_id: f.chore.chore_id, limit: 1 }); expect(page.total_count).toBe(2); expect(page.has_more).toBe(true);
       expect((await consumption.list(f.owner, { chore_id: f.chore.chore_id, limit: 1, cursor: page.next_cursor })).items).toHaveLength(1);
       await expect(consumption.list(key(), { chore_id: f.chore.chore_id, cursor: page.next_cursor })).rejects.toMatchObject({ code: "invalid_cursor" });
+    });
+    it("follows one purchased consumable through its spending, stock and household use by the same Product", async () => {
+      const f = await fixture(), purchases = new Lp2Service(store);
+      const bought = await purchases.createPurchase(f.owner, { operation_key: key(), title: "ドラッグストア", purchased_on: date, lines: [{ product_id: f.product.product_id, name: "洗剤", unit: "ml", product_kind: "material", quantity: 500, amount: 300, domains: ["household"], stock_effect: "receive" }] });
+      const facts = await purchases.getPurchase(f.owner, bought.purchase_id), line = facts.lines[0];
+      expect(line).toMatchObject({ product_id: f.product.product_id, domains: ["household"] });
+      expect(facts.allocations.filter(a => a.purchase_line_id === line.id).map(a => Number(a.amount))).toEqual([300]);
+      const used = await record(f);
+      const t = (await exportLp2(store, f.owner)).tables;
+      // One expense, one receipt into stock and one actual use, all on the same Product; the use adds no money.
+      expect(t.transactions).toHaveLength(1);
+      const moves = t.stock_movements.map(m => ({ product_id: m.product_id, from_line: m.purchase_line_id ?? null }));
+      expect(moves).toHaveLength(2);
+      expect(moves).toEqual(expect.arrayContaining([{ product_id: f.product.product_id, from_line: line.id }, { product_id: f.product.product_id, from_line: null }]));
+      expect(used.consumptions[0]).toMatchObject({ quantity: "2" });
+      expect((await inventory.getInventory(f.owner, f.product.product_id)).projection.recorded.known_delta).toBe("498");
+      expect(await purchases.summary(f.owner)).toMatchObject({ total: 300, by_domain: { household: 300 } });
     });
   });
 }
