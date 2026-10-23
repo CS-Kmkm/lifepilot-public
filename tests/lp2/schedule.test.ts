@@ -3,6 +3,7 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Lp2ActivityService } from "../../src/lp2/activity";
 import { Lp2ScheduleService } from "../../src/lp2/schedule";
+import { Lp2WorkService } from "../../src/lp2/work";
 import { EmbeddedLp2Store, PgLp2Store } from "../../src/lp2/store";
 import { exportLp2, restoreLp2 } from "../../src/lp2/recovery";
 import type { Lp2Store, RecordRef, SqlConnection } from "../../src/lp2/types";
@@ -367,6 +368,26 @@ function suite(name: string, factory: () => Lp2Store) {
       await expect(restoreLp2(store, overTarget, busyBundle, busy)).rejects.toMatchObject({ code: "invalid_recovery_facts", status: 422 });
       expect(await count(store, overTarget, "records")).toBe(0);
     }, 60_000);
+    it("a work schedule (勤務予定) and its correction or cancellation never create worked time", async () => {
+      const owner = randomUUID(), work = new Lp2WorkService(store);
+      const shift = { operation_key: randomUUID(), title: "勤務", time: { kind: "interval", start: tokyo("09:00"), end: tokyo("18:00"), timezone: "Asia/Tokyo" }, domains: ["work"] };
+      const nothingWorked = async () => {
+        expect(await count(store, owner, "activities")).toBe(0);
+        expect(await count(store, owner, "work_sessions")).toBe(0);
+        expect((await work.listWork(owner, day)).total_count).toBe(0);
+        const summary = await activities.timeSummary(owner, day);
+        expect(summary.totals).toMatchObject({ recorded_count: 0, interval_union_minutes: 0, duration_only_minutes: 0, unknown_time_count: 0 });
+        return summary;
+      };
+      // Each state of the work plan is plan time in the work Domain only, never an actual.
+      const plan = await schedules.createSchedule(owner, shift);
+      expect((await nothingWorked()).plan.totals).toMatchObject({ interval_union_minutes: 540, interval_domain_minutes: { work: 540 } });
+      const corrected = await schedules.correctSchedule(owner, { ...shift, operation_key: randomUUID(), time: { ...shift.time, end: tokyo("19:00") }, schedule_id: plan.schedule_id, expected_revisions: plan.refs });
+      expect((await nothingWorked()).plan.totals).toMatchObject({ interval_union_minutes: 600, interval_domain_minutes: { work: 600 } });
+      expect((await schedules.getSchedule(owner, plan.schedule_id)).actual.recorded_count).toBe(0);
+      await schedules.cancelSchedule(owner, { operation_key: randomUUID(), schedule_id: plan.schedule_id, expected_revisions: corrected.refs });
+      expect((await nothingWorked()).plan.totals.interval_union_minutes).toBe(0);
+    });
   });
 }
 suite("LP2 embedded Schedule", () => new EmbeddedLp2Store());
