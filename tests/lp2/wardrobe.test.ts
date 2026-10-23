@@ -289,6 +289,22 @@ function suite(name: string, factory: () => Lp2Store) {
       for (const url of ["HTTPS://example.com/source.jpg", " https://example.com/source.jpg", "https://example.com/source.jpg "]) { const bad = structuredClone(bundle); bad.tables.owned_item_images[0].url = url; const empty = key(); await expect(restoreLp2(store, empty, bad, owner)).rejects.toMatchObject({ status: 422 }); expect(await count(empty, "records")).toBe(0); }
       const badZone = structuredClone(bundle); badZone.tables.care_records[0].timezone = "Imaginary/Zone"; await expect(restoreLp2(store, key(), badZone, owner)).rejects.toMatchObject({ status: 422 });
     });
+    it("removes a registered image reference by correction, keeps the rest in order and leaves no trace in export or restore", async () => {
+      const owner = key(), [a, b, c] = ["front", "side", "back"].map(name => `https://example.com/${key()}/${name}.jpg`);
+      const item = await owned.createOwnedItem(owner, { operation_key: key(), name: "画像の服", images: [a, b, c] });
+      // Removing the middle reference keeps the others in their order.
+      await editItem(owner, item.owned_item_id, { images: [a, c] });
+      expect((await owned.getOwnedItem(owner, item.owned_item_id)).item).toMatchObject({ images: [a, c], revision: 2 });
+      expect((await exportLp2(store, owner)).tables.owned_item_images).toMatchObject([{ owned_item_id: item.owned_item_id, position: 0, url: a }, { owned_item_id: item.owned_item_id, position: 1, url: c }]);
+      await editItem(owner, item.owned_item_id, { images: [] });
+      expect((await owned.getOwnedItem(owner, item.owned_item_id)).item).toMatchObject({ images: [], revision: 3, status: "active" });
+      const bundle = await exportLp2(store, owner);
+      expect(bundle.tables.owned_item_images).toEqual([]);
+      // No table of the export, operation results included, keeps any removed URL.
+      for (const url of [a, b, c]) expect(JSON.stringify(bundle)).not.toContain(url);
+      const target = key(); await restoreLp2(store, target, bundle, owner);
+      expect((await owned.getOwnedItem(target, item.owned_item_id)).item.images).toEqual([]);
+    });
   });
 }
 suite("wardrobe embedded typed store", () => new EmbeddedLp2Store());
