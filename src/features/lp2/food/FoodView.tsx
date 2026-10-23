@@ -4,17 +4,19 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { productChoiceLabel, type ProductDto, type ProductPage } from "@/contracts/lp2-products";
 import { postJson, type RecordRef } from "../api";
-import { CommandStatus, DiffTable, Field } from "../fields";
+import { CommandStatus, DiffTable, Field, TimeFields } from "../fields";
+import type { FieldErrors } from "../drafts";
+import { ActivityPicker } from "../household/parts";
 import { impactRows } from "../inventory/inventoryApi";
 import { useCommand, useLoad, useView } from "../hooks";
-import { hrefWith, safeReturn } from "../model";
+import { detailHref, hrefWith, safeReturn } from "../model";
 import { ResourceFilters } from "../resources/ResourceParts";
 import { GuardedLink as Link, useShell, useUnsaved } from "../Shell";
 import { foodFilterQuery } from "./filter";
 import { ProductBasis } from "./ProductBasis";
 import { ReadFailure, useFreshRead, usePaged } from "../wardrobe/hooks";
 import { PagedFooter, PagedState } from "../wardrobe/parts";
-import { blankStock, contentOf, duplicateOf, emptyFood, foodCommandContent, foodProductBasis, selectStockProduct, foodKinds, foodLabels, fromPlan, fromTemplate, type FoodContent, type FoodEntry, type FoodEntryHistory, type FoodKind, type FoodLink, type FoodPage, type FoodPreview, type FoodShoppingProposal, type IntakeInput, type Nutrition, type StockInput } from "./model";
+import { blankStock, contentOf, duplicateOf, emptyFood, foodCommandContent, foodProductBasis, selectStockProduct, foodKinds, foodLabels, fromPlan, fromTemplate, foodActivityBasis, foodActivityPayload, foodTimeDraft, foodTimeRow, foodTimeText, followDate, timedFood, type FoodContent, type FoodTimeAction, type FoodTimeDraft, type FoodEntry, type FoodEntryHistory, type FoodKind, type FoodLink, type FoodPage, type FoodPreview, type FoodShoppingProposal, type IntakeInput, type Nutrition, type StockInput } from "./model";
 import "../resources/resources.css";
 import "./food.css";
 
@@ -121,6 +123,8 @@ function ShoppingProposal({ from, to, here, link }: { from: string; to: string; 
 function FoodDetail({ entry, link, onEdit, onStart, done }: { entry: FoodEntry; link(id: string): string; onEdit(entry: FoodEntry): void; onStart(content: FoodContent, basis?: RecordRef[]): void; done(): void }) {
   const command = useCommand(), fresh = useFreshRead(), { state } = useView();
   const [preview, setPreview] = useState<FoodPreview | null>(null), [problem, setProblem] = useState("");
+  // Cancelling the food record keeps its time unless the person also asks to cancel the active Activity holding it.
+  const [cancelTime, setCancelTime] = useState(false);
   const here = link(entry.id);
   const prepare = async () => {
     const result = await fresh.run(async () => {
@@ -136,6 +140,7 @@ function FoodDetail({ entry, link, onEdit, onStart, done }: { entry: FoodEntry; 
     {entry.recipe_snapshot && <p>採用したレシピ：<Link href={link(entry.recipe_snapshot.id)}>{entry.recipe_snapshot.title}</Link>（採用した版 {entry.recipe_snapshot.revision}。その後の変更はこの記録に反映しません）</p>}
     {entry.plan && <p>実施した献立：<Link href={link(entry.plan.id)}>{linkText(entry.plan)}</Link></p>}
     {entry.kind === "plan" && <div className="lp2-stack lp2-stack-tight"><h3>この献立の実施</h3>{entry.fulfilled_by.length ? <ul className="lp2-food-list">{entry.fulfilled_by.map(item => <li key={item.id}><Link href={link(item.id)}>{linkText(item)}</Link></li>)}</ul> : <p className="lp2-hint">まだ調理・摂取として実施を記録していません。予定日を過ぎても、実施しなかったとは判断しません。</p>}</div>}
+    {timedFood(entry.kind) && <div className="lp2-stack lp2-stack-tight" data-testid="food-activity"><h3>時間（活動）</h3>{entry.activity ? <p>{foodTimeText(entry.activity)}{entry.activity.status === "active" ? "（有効）" : ""} <Link href={detailHref("activity", entry.activity.ref.id, state, here)}>時間の記録（活動）を開く</Link></p> : <p className="lp2-hint">時間は記録していません。</p>}</div>}
     {entry.schedule_ref && <Link href={`/records/schedule/${entry.schedule_ref.id}?return=${encodeURIComponent(here)}`}>同じ献立の予定（カレンダー）を見る</Link>}
     {entry.allocation && <p className="lp2-notice">作成 {entry.allocation.produced ?? "不明"} ／ この調理から食べた量 {entry.allocation.consumed ?? "不明"} ／ この調理から残り {entry.allocation.remaining ?? "不明"}<br /><span className="lp2-hint">品目全体の在庫は、他の調理や購入も含めて在庫画面で確認します。</span></p>}
     {entry.allocated_intakes.length > 0 && <div className="lp2-stack lp2-stack-tight"><h3>この調理から食べた記録</h3><ul className="lp2-food-list">{entry.allocated_intakes.map(item => <li key={item.id}><Link href={link(item.id)}>{linkText(item)}</Link></li>)}</ul></div>}
@@ -151,7 +156,8 @@ function FoodDetail({ entry, link, onEdit, onStart, done }: { entry: FoodEntry; 
     {problem && <p role="alert" className="lp2-notice lp2-warn">{problem}</p>}
     {preview && <div className="lp2-notice lp2-stack"><h3 tabIndex={-1}>取消の影響</h3><p>この記録が持つ在庫の出入り {preview.consequences.movement_count}件も取り消します。元の内容と履歴は残ります。</p>
       <FoodImpacts preview={preview} link={link} />
-      {!preview.blocking && <button type="button" className="lp2-button" disabled={command.locked} onClick={() => void command.send("food.cancel", operation_key => ({ operation_key, entry_id: entry.id, expected_revisions: preview.refs, impact_acknowledgement: preview.acknowledgement }), done)}>{preview.acknowledgement ? "在庫への影響を確認したうえで取消・使用終了" : "確認した内容で取消・使用終了"}</button>}
+      {entry.activity?.status === "active" && <><label className="lp2-chip"><input type="checkbox" checked={cancelTime} disabled={command.locked} onChange={e => { setCancelTime(e.target.checked); command.reset(); }} />時間の記録（活動）も取り消す</label><p className="lp2-hint">{cancelTime ? "活動も取り消し、時間の集計から外します。ほかの食事の記録が同じ活動を参照しているときは取り消せません。" : "活動は記録として残り、時間の集計にも残ります。"}</p></>}
+      {!preview.blocking && <button type="button" className="lp2-button" disabled={command.locked} onClick={() => void command.send("food.cancel", operation_key => ({ operation_key, entry_id: entry.id, expected_revisions: preview.refs, impact_acknowledgement: preview.acknowledgement, ...(cancelTime && entry.activity?.status === "active" ? { activity_action: "cancel" } : {}) }), done)}>{preview.acknowledgement ? "在庫への影響を確認したうえで取消・使用終了" : "確認した内容で取消・使用終了"}</button>}
       <button type="button" className="lp2-button lp2-quiet" disabled={command.locked} onClick={() => setPreview(null)}>取消をやめる</button></div>}
     <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} onReload={() => setPreview(null)} success="取り消しました。履歴から元の事実を確認できます。" />
     <FoodHistory entry={entry} />
@@ -188,21 +194,28 @@ function FoodEditor({ initial, entry, basis, link, close, onDone }: { initial: F
   const [draft, setDraft] = useState(initial), [preview, setPreview] = useState<FoodPreview | null>(null), [problem, setProblem] = useState("");
   const [basisRefs, setBasisRefs] = useState(basis), [latestPlan, setLatestPlan] = useState<FoodEntry | null>(null);
   const plan = !entry && draft.plan_id ? basisRefs.find(r => r.id === draft.plan_id) ?? null : null;
-  const command = useCommand(), fresh = useFreshRead();
+  const command = useCommand(), fresh = useFreshRead(), { state: view } = useView();
+  const [startTiming] = useState(() => foodTimeDraft(initial.occurred_on, !!entry?.activity, view.tz));
+  const [timing, setTiming] = useState<FoodTimeDraft>(startTiming), [timeErrors, setTimeErrors] = useState<FieldErrors>({});
   // Actual stock rows choose ledger identities: a retired or merged Product keeps its own stock and is labelled, never pooled.
   const products = usePaged<ProductPage, ProductDto>("/api/lp2/products?limit=100&status=active&purpose=stock", productShape, keyOf);
   const templates = usePaged<FoodPage, FoodEntry>("/api/lp2/food?limit=100&status=active", pageShape, keyOf);
   const busy = command.locked || fresh.busy;
   const completed = command.phase.kind === "done";
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial) || JSON.stringify(timing) !== JSON.stringify(startTiming);
   useUnsaved(dirty && !completed);
-  const set = (patch: Partial<FoodContent>) => { setDraft(value => ({ ...value, ...patch })); setPreview(null); setProblem(""); command.reset(); };
+  const set = (patch: Partial<FoodContent>) => { if ("occurred_on" in patch) setTiming(t => followDate(t, draft.occurred_on, patch.occurred_on ?? null)); setDraft(value => ({ ...value, ...patch })); setPreview(null); setProblem(""); command.reset(); };
+  const setTime = (next: FoodTimeDraft) => { setTiming(next); setTimeErrors({}); setPreview(null); setProblem(""); command.reset(); };
+  const activity = () => foodActivityPayload(draft.kind, timing, draft.title);
+  const timeOptions: { action: FoodTimeAction; label: string }[] = [...(entry?.activity ? [{ action: "keep" as const, label: "そのまま" }, { action: "unlink" as const, label: "関連を外す" }] : [{ action: "none" as const, label: "記録しない" }]), { action: "create", label: "新しく活動として記録する" }, { action: "existing", label: "記録済みの活動に付ける" }];
   const prepare = async (event: FormEvent) => {
     event.preventDefault();
+    const chosen = activity();
+    if (!chosen.ok) { setTimeErrors(chosen.errors); setProblem(chosen.message); return; }
     const result = await fresh.run(async () => {
       // A plan-derived draft previews against the plan version it was copied from; a newer plan is refused, never adopted silently.
-      const productRefs = foodProductBasis(draft);
-      const outcome = await postJson<FoodPreview>("/api/lp2/food-preview", { ...foodCommandContent(draft), ...(entry ? { action: "correct", entry_id: entry.id, basis_refs: [entry.ref, ...productRefs] } : { action: "record", basis_refs: [...basisRefs.filter(r => r.id === draft.plan_id), ...productRefs] }) });
+      const productRefs = [...foodProductBasis(draft), ...foodActivityBasis(entry, chosen.value)];
+      const outcome = await postJson<FoodPreview>("/api/lp2/food-preview", { ...foodCommandContent(draft), ...(chosen.value ? { activity: chosen.value } : {}), ...(entry ? { action: "correct", entry_id: entry.id, basis_refs: [entry.ref, ...productRefs] } : { action: "record", basis_refs: [...basisRefs.filter(r => r.id === draft.plan_id), ...productRefs] }) });
       if (outcome.kind !== "ok") throw new ReadFailure(outcome, "食事と在庫の影響");
       return outcome.data;
     });
@@ -223,6 +236,19 @@ function FoodEditor({ initial, entry, basis, link, close, onDone }: { initial: F
       {draft.recipe_id && <p className="lp2-hint">採用中のレシピ・定番：{templates.items.find(item => item.id === draft.recipe_id)?.title ?? entry?.recipe_snapshot?.title ?? "選択済み"}（版 {draft.recipe_revision ?? entry?.recipe_snapshot?.revision ?? "不明"}）<button type="button" className="lp2-button lp2-quiet" onClick={() => set({ recipe_id: null, recipe_revision: null })}>採用を外す</button></p>}
       {draft.kind !== "recipe" && <details><summary>レシピ・定番を使う</summary><p className="lp2-hint">材料・出来上がり・栄養を写し、採用した版を記録します。在庫との前後関係は未確定に戻します。</p><PagedState list={templates} noun="レシピと定番" /><div className="lp2-actions">{templates.items.filter(item => ["recipe", "preset"].includes(item.kind) && item.id !== entry?.id).map(item => <button type="button" className="lp2-button" key={item.id} onClick={() => set({ ...fromTemplate(item, draft.kind, draft.occurred_on), plan_id: draft.plan_id })}>{foodLabels[item.kind]}「{item.title}」（版 {item.ref.revision}）を採用</button>)}</div><PagedFooter list={templates} noun="レシピと定番" unit="件" /></details>}
       {(draft.kind === "cooking" || draft.kind === "intake") && <Field id="food-plan" label="実施した献立（任意）" hint="献立の予定日と実施日が違っても、日付から自動では結び付けません。"><select id="food-plan" value={draft.plan_id ?? ""} onChange={e => set({ plan_id: e.target.value || null })}><option value="">献立と結び付けない</option>{draft.plan_id && !templates.items.some(item => item.id === draft.plan_id) && <option value={draft.plan_id}>{entry?.plan?.title ?? "選択済みの献立"}</option>}{templates.items.filter(item => item.kind === "plan").map(item => <option key={item.id} value={item.id}>{item.title}（{item.occurred_on ?? "日付不明"}）</option>)}</select></Field>}
+      {timedFood(draft.kind) && <fieldset className="lp2-fieldset lp2-stack lp2-stack-tight" data-testid="food-time">
+        <legend>時間の記録</legend>
+        <p className="lp2-hint">かかった時間は活動として一度だけ記録し、この食事の記録はその活動を参照します。</p>
+        <div className="lp2-segmented">{timeOptions.map(option => <label key={option.action} htmlFor={`food-time-${option.action}`}><input id={`food-time-${option.action}`} type="radio" name="food-time" checked={timing.action === option.action} onChange={() => setTime({ ...timing, action: option.action })} /><span>{option.label}</span></label>)}</div>
+        {timing.action === "keep" && entry?.activity && <p className="lp2-hint">今の時間の記録：{foodTimeText(entry.activity)}。活動の題名や時間は、活動の記録から訂正します。</p>}
+        {timing.action === "unlink" && <p className="lp2-hint">活動は記録として残り、時間の集計にも残ります。この食事の記録からの参照だけを外します。</p>}
+        {timing.action === "create" && <div className="lp2-stack lp2-stack-tight" data-testid="food-time-new">
+          <TimeFields id="food-time" draft={timing.time} onChange={time => setTime({ ...timing, time })} modes={["duration", "interval", "unknown"]} errors={timeErrors} />
+          <Field id="food-time-title" label="活動の名前（任意）" hint={`空欄なら「${draft.title || "食事・料理の名前"}」で記録します。`}><input id="food-time-title" maxLength={500} value={timing.title} onChange={e => setTime({ ...timing, title: e.target.value })} /></Field>
+        </div>}
+        {timing.action === "existing" && <ActivityPicker id="food-existing" selected={timing.existing} onChange={existing => setTime({ ...timing, existing })} tz={view.tz} around={draft.occurred_on ?? ""}
+          hint="記録済みの汎用の活動に、この食事の時間を付けます。活動の題名・時間・ほかの領域は変えません（食事の領域がなければ加えます）。時間は活動の記録として一度だけ数えます。" />}
+      </fieldset>}
       <PagedState list={products} noun="品目" /><PagedFooter list={products} noun="品目" unit="件" /><Link href="/manage/inventory">品目・作り置きを登録する</Link>
       {draft.kind !== "intake" && <>{stockEditor("ingredients", "材料")}{stockEditor("outputs", "出来上がり品")}</>}
       {["intake", "cooking", "preset"].includes(draft.kind) && <section className="lp2-stack"><h3>食べた内容</h3>{draft.items.map((item, index) => <IntakeRow key={index} item={item} index={index} products={products.items} cookings={templates.items.filter(item => item.kind === "cooking")} disabled={busy || !!preview} onChange={item => set({ items: draft.items.map((old, i) => i === index ? item : old) })} remove={() => set({ items: draft.items.filter((_, i) => i !== index) })} />)}<div className="lp2-actions"><button className="lp2-button" type="button" onClick={() => set({ items: [...draft.items, { ...blankStock(), kind: "stock" }] })}>在庫から食べたものを追加</button><button className="lp2-button" type="button" onClick={() => set({ items: [...draft.items, { kind: "external", description: "", quantity: null, unit: null }] })}>外食・在庫にしない惣菜を追加</button></div></section>}
@@ -238,8 +264,9 @@ function FoodEditor({ initial, entry, basis, link, close, onDone }: { initial: F
       {latestPlan.status === "active" && <button type="button" className="lp2-button" disabled={busy} onClick={() => { setBasisRefs(refs => [...refs.filter(r => r.id !== plan.id), latestPlan.ref]); setLatestPlan(null); setProblem(""); command.reset(); }}>最新の献立（版 {latestPlan.ref.revision}）の実施として続ける</button>}
       <button type="button" className="lp2-button lp2-quiet" disabled={busy} onClick={() => setLatestPlan(null)}>比較を閉じる</button></section>}
     {preview && !completed && <div className="lp2-notice lp2-stack"><h3 tabIndex={-1}>保存する内容</h3><p>{draft.title} ／ {draft.occurred_on ?? "日付不明"} ／ {foodLabels[draft.kind]}</p><p>在庫の出入り {preview.consequences.movement_count}件をまとめて保存します。調理は材料を使い出来上がりを入れ、摂取は食べた品目だけを使います。</p>{entry && preview.consequences.movement_count > 0 && <p className="lp2-hint">訂正すると、元の在庫の出入りを取り消して新しい内容に置き換えます。元の版は履歴に残ります。</p>}
+      {timedFood(draft.kind) && <DiffTable rows={[foodTimeRow(entry, timing, draft.title)]} caption="時間の記録" />}
       <FoodImpacts preview={preview} link={link} />
-      {!preview.blocking && <button type="button" className="lp2-button lp2-primary" disabled={busy} onClick={() => void command.send(entry ? "food.correct" : "food.record", operation_key => ({ ...foodCommandContent(draft), operation_key, expected_revisions: preview.refs, ...(entry ? { entry_id: entry.id, impact_acknowledgement: preview.acknowledgement } : {}) }), onDone)}>{preview.acknowledgement ? "在庫への影響を確認したうえで保存" : "確認した内容で保存"}</button>}<button type="button" className="lp2-button" disabled={busy} onClick={() => setPreview(null)}>戻って編集</button></div>}
+      {!preview.blocking && <button type="button" className="lp2-button lp2-primary" disabled={busy} onClick={() => { const chosen = activity(); void command.send(entry ? "food.correct" : "food.record", operation_key => ({ ...foodCommandContent(draft), ...(chosen.ok && chosen.value ? { activity: chosen.value } : {}), operation_key, expected_revisions: preview.refs, ...(entry ? { entry_id: entry.id, impact_acknowledgement: preview.acknowledgement } : {}) }), onDone); }}>{preview.acknowledgement ? "在庫への影響を確認したうえで保存" : "確認した内容で保存"}</button>}<button type="button" className="lp2-button" disabled={busy} onClick={() => setPreview(null)}>戻って編集</button></div>}
     <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} onReload={() => setPreview(null)} success="食事を保存しました。履歴と在庫から同じ記録を確認できます。" />
     <button type="button" className="lp2-button lp2-quiet" disabled={busy} onClick={() => { if (completed || !dirty || window.confirm("入力した内容を破棄して閉じますか？")) close(); }}>{completed ? "閉じる" : "入力を閉じる"}</button>
   </section>;

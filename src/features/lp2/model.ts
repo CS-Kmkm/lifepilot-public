@@ -176,7 +176,7 @@ export function safeReturn(raw: string | null | undefined, now: Date = new Date(
   if (managementPaths.has(url.pathname)) return managementReturn(url, now, depth);
   const { state } = readPageState(url.pathname, key => url.searchParams.get(key), now);
   if (url.pathname === "/search" || url.pathname === "/review") return `${url.pathname}?${new URLSearchParams(Object.entries(reviewSearchReturn(url.pathname, url.searchParams)).filter(([, value]) => value !== undefined) as [string, string][])}`;
-  if (url.pathname === "/domains/food") return hrefWith(url.pathname, state, { ...foodFilterQuery(key => url.searchParams.get(key)), return: foodSourceReturn(url.searchParams.get("return"), now), entry: isUuid(url.searchParams.get("entry") ?? "") ? url.searchParams.get("entry")! : undefined });
+  if (url.pathname === "/domains/food") return hrefWith(url.pathname, state, { ...foodFilterQuery(key => url.searchParams.get(key)), return: foodEntryReturn(url.searchParams.get("return"), now, depth), entry: isUuid(url.searchParams.get("entry") ?? "") ? url.searchParams.get("entry")! : undefined });
   if (url.pathname === "/manage/money") return hrefWith(url.pathname, state, financeQuery(key => url.searchParams.get(key), now));
   if (url.pathname === "/domains/chores") {
     return hrefWith(url.pathname, { ...state, domains: [], status: "active" }, choreFilterQuery(readChoreFilter(key => url.searchParams.get(key)).filter));
@@ -213,7 +213,7 @@ export function viewIdentity(url: URL, now: Date = new Date()): string {
   const { state } = readPageState(url.pathname, get, now);
   if (managementPaths.has(url.pathname)) return managementReturn(url, now, 0) ?? `${url.pathname}?invalid=${encodeURIComponent(url.search)}`;
   if (url.pathname === "/search" || url.pathname === "/review") return `${url.pathname}?${new URLSearchParams(Object.entries(reviewSearchReturn(url.pathname, url.searchParams)).filter(([, value]) => value !== undefined) as [string, string][])}`;
-  if (url.pathname === "/domains/food") return hrefWith(url.pathname, state, { ...foodFilterQuery(key => url.searchParams.get(key)), return: foodSourceReturn(url.searchParams.get("return"), now), entry: isUuid(get("entry") ?? "") ? get("entry")! : undefined });
+  if (url.pathname === "/domains/food") return hrefWith(url.pathname, state, { ...foodFilterQuery(key => url.searchParams.get(key)), return: foodEntryReturn(url.searchParams.get("return"), now, 0), entry: isUuid(get("entry") ?? "") ? get("entry")! : undefined });
   if (url.pathname === "/manage/money") return hrefWith(url.pathname, state, financeQuery(get, now));
   // The Stock list and a Product detail are identified by exactly what their safe return keeps.
   const inventory = inventoryReturn(url, state, now);
@@ -357,6 +357,12 @@ export function coverageLines(coverage: readonly { from_date: string; to_date: s
 /** One flat hop back to the search, review or calendar view that opened a source record; never a chain. */
 function foodSourceReturn(raw: string | null, now: Date): string | undefined {
   return raw && (raw.startsWith("/search?") || raw.startsWith("/review?") || raw.startsWith("/manage/calendar?")) ? safeReturn(raw, now) ?? undefined : undefined;
+}
+const activityDetail = new RegExp(`^/records/activity/${uuidPattern}(?:[?]|$)`);
+/** A food entry opened from the Activity holding its time (#92) returns there; the hops stay bounded like other details. */
+function foodEntryReturn(raw: string | null, now: Date, depth: number): string | undefined {
+  if (raw && activityDetail.test(raw)) return depth < 3 ? safeReturn(raw, now, depth + 1) ?? undefined : undefined;
+  return foodSourceReturn(raw, now);
 }
 const financeTabs = ["accounts", "transactions", "budgets", "contracts", "bills", "purchases"];
 /** The Finance workspace keeps its validated tab, record, status filter and source return. */

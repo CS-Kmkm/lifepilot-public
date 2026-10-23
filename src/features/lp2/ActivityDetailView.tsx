@@ -26,13 +26,14 @@ export function ActivityDetailView({ id }: { id: string }) {
       <Notices notices={notices} />
       <RefreshProblem problem={problem} noun="活動" onReload={reload} />
       <LoadState outcome={current} noun="活動" back={back} onReload={reload}>
-        {view => <ActivityBody key={view.activity.id} view={view} reload={reload} stateTz={state.tz} planHref={planId => detailHref("schedule", planId, state, back)} />}
+        {view => <ActivityBody key={view.activity.id} view={view} reload={reload} stateTz={state.tz} planHref={planId => detailHref("schedule", planId, state, back)}
+          foodHref={entry => `/domains/food?${new URLSearchParams({ entry, return: hrefWith(`/records/activity/${view.activity.id}`, state, { return: params.get("return") ?? undefined }) })}`} />}
       </LoadState>
     </div>
   );
 }
 
-function ActivityBody({ view, reload, stateTz, planHref }: { view: ActivityView; reload(): void; stateTz: string; planHref(id: string): string }) {
+function ActivityBody({ view, reload, stateTz, planHref, foodHref }: { view: ActivityView; reload(): void; stateTz: string; planHref(id: string): string; foodHref(id: string): string }) {
   const activity = view.activity;
   const command = useCommand();
   const [step, setStep] = useState<Step>("view");
@@ -88,6 +89,15 @@ function ActivityBody({ view, reload, stateTz, planHref }: { view: ActivityView;
               {activity.schedules.map(plan => <li key={plan.id}><Link href={planHref(plan.id)}>予定を開く</Link> <StatusBadge status={plan.status} /></li>)}
             </ul>
           ) : <p className="lp2-muted">予定とは関連していません。</p>}
+        </section>
+        <section aria-labelledby="lp2-activity-foods">
+          <h2 id="lp2-activity-foods">関連する食事</h2>
+          {view.foods.length ? (
+            <ul className="lp2-list" data-testid="activity-foods">
+              {view.foods.map(food => <li key={food.id}><Link href={foodHref(food.id)}>{food.title}（{food.kind === "cooking" ? "調理" : "摂取"} · {food.occurred_on ?? "日付不明"}）</Link></li>)}
+            </ul>
+          ) : <p className="lp2-muted">食事の記録とは関連していません。</p>}
+          {view.foods.length >= 50 && <p className="lp2-hint">最初の50件だけを表示しています。</p>}
         </section>
         {activity.status === "active" && step === "view" && (
           <div className="lp2-actions">
