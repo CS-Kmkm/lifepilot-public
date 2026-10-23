@@ -251,8 +251,9 @@ test("attributes, physical disposal and record cancellation stay separate; anoth
     await page.getByRole("button", { name: "訂正する", exact: true }).click();
     await page.getByLabel(/画像のURL/).fill(kept.join("\n"));
     await page.getByRole("button", { name: "変更内容を確認", exact: true }).click();
-    await expect(page.getByTestId("item-confirm").locator("tr.lp2-changed")).toHaveCount(1);
-    if (!kept.length) await expect(page.getByTestId("item-confirm").locator("tr.lp2-changed")).toContainText("なし");
+    const changed = page.getByTestId("item-confirm").locator("tr.lp2-changed");
+    await expect(changed).toHaveCount(1); await expect(changed).toContainText("画像のURL");
+    await expect(changed).toContainText(kept.length ? kept[0] : "なし");
     await page.getByRole("button", { name: "この内容で訂正", exact: true }).click();
     await expect(page.getByTestId("item-message")).toBeVisible();
     await expect(page.getByTestId("item-images").getByRole("link")).toHaveCount(links);
