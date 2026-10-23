@@ -25,6 +25,15 @@ function suite(name: string, factory: () => Lp2Store) {
       await expect(service.getPurchase(randomUUID(), first.purchase_id)).rejects.toMatchObject({ status: 404 });
       await expect(service.operationResult(randomUUID(), request.operation_key)).rejects.toMatchObject({ status: 404 });
     });
+    it("counts money by confirmed Allocation domains, not by the line, and keeps a candidate-only Allocation unclassified", async () => {
+      const owner = randomUUID(); const created = await service.createPurchase(owner, input());
+      const facts = await service.getPurchase(owner, created.purchase_id); const soap = facts.allocations.find(a => a.amount === 200)!;
+      // The Soap line keeps its confirmed household Domain; only its Allocation is turned into an unconfirmed candidate.
+      await store.transact(owner, tx => tx.query("UPDATE lp2.domain_assignments SET basis='rule_candidate',confirmed=false WHERE owner_id=$1 AND record_id=$2", [owner, soap.id]));
+      expect((await service.getPurchase(owner, created.purchase_id)).lines.find(l => l.id === soap.purchase_line_id)!.domains).toEqual(["household"]);
+      expect(await service.summary(owner)).toMatchObject({ total: 1000, buckets: { single_domain: 800, unclassified_assigned: 200, multi_domain_unallocated: 0, amount_unallocated: 0 }, by_domain: { food: 800 } });
+      expect((await service.summary(owner)).by_domain).not.toHaveProperty("household");
+    });
     it("rolls back all earlier inserts when a later foreign product is rejected", async () => {
       const other = randomUUID(); const foreign = await service.createPurchase(other, input()); const product = (await service.getPurchase(other, foreign.purchase_id)).lines[1].product_id;
       const owner = randomUUID(); const base = input(); const request = { ...base, lines: [base.lines[0], { ...base.lines[1], product_id: product }] };

@@ -75,6 +75,16 @@ function suite(name: string, factory: () => Lp2Store) {
       const unrelated = await reads.overview(owner, { ...query, domains: ["learning"] });
       expect(unrelated.purchases.total).toBe(0); expect(unrelated.inventory.total).toBe(0); expect(unrelated.money.dated.totals.total).toBe(0); expect(unrelated.money.dated.totals.unresolved.total).toBe(50);
     });
+    it("shows a mixed purchase header as the union of its active lines' confirmed Domains only", async () => {
+      const owner = randomUUID(), base = input();
+      const created = await writes.createPurchase(owner, { ...base, lines: [line("食材", 800, ["food"]), line("衣類", 300, ["wardrobe"]), line("未分類", 100, [])] });
+      expect((await reads.overview(owner, query)).purchases.items[0].domains).toEqual(["food", "wardrobe"]);
+      // Correction cancels the wardrobe line; a candidate-only Domain on an active line must not reach the header either.
+      await writes.correctPurchase(owner, { ...base, operation_key: randomUUID(), purchase_id: created.purchase_id, expected_revisions: created.refs, lines: [line("食材", 800, ["food"]), line("未分類", 100, [])] });
+      const unclassified = (await writes.getPurchase(owner, created.purchase_id)).lines.find(l => l.status === "active" && l.name === "未分類")!;
+      await store.transact(owner, tx => tx.query("INSERT INTO lp2.domain_assignments(owner_id,record_id,domain,basis,confirmed) VALUES($1,$2,'learning','rule_candidate',false)", [owner, unclassified.id]));
+      expect((await reads.overview(owner, query)).purchases.items[0].domains).toEqual(["food"]);
+    });
     it("uses all matches for exact totals while independently bounding lists and deduplicating product sources", async () => {
       const owner = randomUUID(), base = input();
       const first = await writes.createPurchase(owner, { ...base, lines: [line("共通品", 100, ["food"], 0.1)] });
