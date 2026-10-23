@@ -106,6 +106,21 @@ function suite(name: string, factory: () => Lp2Store) {
       const second = await ingestion.list(owner, { kind: "connections", limit: 2, cursor: first.next_cursor! });
       expect(second.items).toHaveLength(1); expect(second.has_more).toBe(false);
     });
+    it("keeps a Domain the person changed after a re-import and its review, and in the recalculated money", async () => {
+      const owner = key(), c = await connection(owner), external = key();
+      const v1 = await receive(owner, c, { kind: "purchase", content: { title: "洗剤", purchased_on: "2026-10-20", lines: [line("洗剤", 300, "food")] } }, external, "1", "洗剤 300円");
+      const purchaseId = (await apply(owner, v1.id)).refs.find(r => r.type === "purchase")!.id, facts = await purchases.getPurchase(owner, purchaseId);
+      // The person moves the line from food to household.
+      await purchases.correctPurchase(owner, { operation_key: key(), purchase_id: purchaseId, title: facts.purchase.title, purchased_on: "2026-10-20", lines: facts.lines.map(l => ({ product_id: l.product_id, name: l.name, unit: l.unit, product_kind: l.product_kind as "material", quantity: l.quantity, amount: l.amount, domains: ["household" as const], stock_effect: l.stock_effect })), expected_revisions: facts.refs });
+      // A changed version of the same source, still saying food, is reviewed and linked; it never rewrites the facts.
+      const v2 = await receive(owner, c, { kind: "purchase", content: { title: "洗剤", purchased_on: "2026-10-20", lines: [line("洗剤", 300, "food")] } }, external, "2", "洗剤 300円（訂正版）");
+      const preview = await ingestion.preview(owner, { source_item_id: v2.id });
+      await ingestion.link(owner, { operation_key: key(), source_item_id: v2.id, expected_revisions: preview.refs, preview_digest: preview.digest });
+      const after = await purchases.getPurchase(owner, purchaseId);
+      expect(after.lines.filter(l => l.status === "active").map(l => l.domains)).toEqual([["household"]]);
+      expect(await purchases.summary(owner)).toMatchObject({ by_domain: { household: 300 } });
+      expect((await purchases.summary(owner)).by_domain).not.toHaveProperty("food");
+    });
   });
 }
 suite("LP2 ingestion residual acceptance (embedded)", () => new EmbeddedLp2Store());

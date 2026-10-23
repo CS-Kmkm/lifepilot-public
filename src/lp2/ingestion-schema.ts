@@ -59,7 +59,13 @@ CREATE OR REPLACE FUNCTION lp2.ingestion_rules_trigger() RETURNS trigger LANGUAG
  IF TG_TABLE_NAME='records' THEN FOR linked IN SELECT source_item_id FROM lp2.ingestion_effects WHERE owner_id=scope AND record_id=target UNION SELECT source_item_id FROM lp2.ingestion_links WHERE owner_id=scope AND record_id=target LOOP PERFORM lp2.check_ingestion_item(scope,linked); END LOOP; END IF;
  RETURN NULL; END $$;
 ${["ingestion_items", "ingestion_interpretations", "ingestion_effects", "ingestion_links", "ingestion_link_decisions", "ingestion_rule_applications", "source_items", "records"].map(table => `DROP TRIGGER IF EXISTS ingestion_rules ON lp2.${table}; CREATE CONSTRAINT TRIGGER ingestion_rules AFTER INSERT OR UPDATE OR DELETE ON lp2.${table} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.ingestion_rules_trigger();`).join("\n")}
-CREATE OR REPLACE FUNCTION lp2.keep_ingestion_interpretations() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'LP2 ingestion invariant: interpretations are immutable' USING ERRCODE='23514'; END $$;
+CREATE OR REPLACE FUNCTION lp2.keep_ingestion_interpretations() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+ -- Full erasure (ingestion.erase) may only empty an interpretation's candidate; every other change stays refused.
+ -- Nested so that NEW.candidate is read only on the table that has it.
+ IF TG_TABLE_NAME='ingestion_interpretations' AND TG_OP='UPDATE' THEN
+  IF NEW.candidate IS NULL AND NEW.owner_id=OLD.owner_id AND NEW.source_item_id=OLD.source_item_id AND NEW.revision=OLD.revision THEN RETURN NEW; END IF;
+ END IF;
+ RAISE EXCEPTION 'LP2 ingestion invariant: interpretations are immutable' USING ERRCODE='23514'; END $$;
 ${["ingestion_interpretations", "ingestion_links", "ingestion_link_decisions", "ingestion_rule_applications"].map(table => `DROP TRIGGER IF EXISTS ${table}_immutable ON lp2.${table};
 CREATE TRIGGER ${table}_immutable BEFORE UPDATE OR DELETE ON lp2.${table} FOR EACH ROW EXECUTE FUNCTION lp2.keep_ingestion_interpretations();`).join("\n")}
 `;
