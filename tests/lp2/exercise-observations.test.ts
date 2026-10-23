@@ -177,6 +177,10 @@ function suite(name: string, factory: () => Lp2Store) {
         expect(view.actual?.activities).toMatchObject([{ ref: { type: "activity", id: activity, revision: 1 }, status: "active", certainty: "observed" }]);
       }
       expect((await exercise.listEntries(target, { ...entries, kind: "plan" })).summary).toEqual({ plans: 2, sessions: 0, pending: 2, skipped: 0, performed_plans: 0 });
+      // The observed typed session is not a confirmed actual either: it shows pending and leaves the session count and the performed filter.
+      expect(await exercise.getEntry(target, run.entry_id)).toMatchObject({ kind: "session", outcome: "pending", certainty: "observed" });
+      expect((await exercise.listEntries(target, { ...entries, kind: "session" })).summary).toEqual({ plans: 0, sessions: 0, pending: 0, skipped: 0, performed_plans: 0 });
+      expect((await exercise.listEntries(target, { ...entries, outcome: "performed" })).total).toBe(0);
       // Only the confirmed record counts as time, and the observed ones form no overlap with it.
       expect(await activities.timeSummary(target, period)).toMatchObject({ totals: { recorded_count: 1, interval_union_minutes: 30 }, excluded: { cancelled: 0, not_user_confirmed: 2 },
         overlaps: [], records: [{ type: "activity", id: stretch.activity_id, revision: 1 }] });
@@ -188,6 +192,8 @@ function suite(name: string, factory: () => Lp2Store) {
         linked_activities: runView.decision_refs.filter(ref => ref.type === "activity"), changes: { time: interval("07:10", "07:40") } });
       expect(await exercise.getEntry(target, runPlan.entry_id)).toMatchObject({ outcome: "performed", actual: { recorded_count: 1, interval_union_minutes: 30, excluded: { cancelled: 0, not_user_confirmed: 1 } } });
       expect((await exercise.listEntries(target, { ...entries, kind: "plan" })).summary).toEqual({ plans: 2, sessions: 0, pending: 0, skipped: 1, performed_plans: 1 });
+      expect((await exercise.listEntries(target, entries)).summary).toEqual({ plans: 2, sessions: 1, pending: 0, skipped: 1, performed_plans: 1 });
+      expect((await exercise.listEntries(target, { ...entries, outcome: "performed" })).items.map(item => item.id).sort()).toEqual([runPlan.entry_id, confirmed.entry_id].sort());
       const after = await activities.timeSummary(target, period);
       expect(after.totals).toMatchObject({ recorded_count: 2, interval_union_minutes: 40 });
       expect(after.overlaps).toEqual([{ activity_ids: [activityOf(confirmed), stretch.activity_id], start: at("07:10"), end: at("07:50"), overlap_minutes: 20 }]);
