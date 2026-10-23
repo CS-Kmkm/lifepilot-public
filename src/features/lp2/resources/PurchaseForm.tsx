@@ -5,7 +5,7 @@ import { DomainPicker, Field } from "../fields";
 import { domainText, type Domain } from "../model";
 import { confirmDiscard, useUnsaved } from "../Shell";
 import {
-  buildPurchase, emptyLine, enteredTotal, maximumLines, receivingProducts, withEffect, withKind, withProduct,
+  buildPurchase, emptyLine, enteredTotal, maximumLines, parseAmount, receivingProducts, withEffect, withKind, withProduct,
   type LineDraft, type ProductChoice, type PurchaseContent, type PurchaseDraft, type PurchaseErrors,
 } from "./purchase";
 import { stockRefusalCodes } from "./purchaseStock";
@@ -112,6 +112,12 @@ function LineFields({ index, line, count, prefix, catalog, errors, locked, stock
  * initial counts as unsaved until saved is set. The stock basis of each existing receiving Product is
  * read and held here for the whole draft; refusal is the code of the last refused save, if any.
  */
+/** How the entered paid total relates to the line sum, for the running total. */
+function paidNote(paidTotal: string, lines: number): string {
+  const paid = paidTotal.trim() === "" ? null : parseAmount(paidTotal);
+  if (paid === null || paid === lines) return "";
+  return paid > lines ? `／支払った合計 ${formatYen(paid)}（${formatYen(paid - lines)}は明細に配分しません）` : `／支払った合計 ${formatYen(paid)}（値引き ${formatYen(lines - paid)}を明細の金額の比で配分）`;
+}
 export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains, submitLabel, locked, saved = false, mode = "create", refusal = null, onSubmit, cancelLabel, onCancel, children }: {
   id: string; initial: PurchaseDraft; catalog: readonly ProductChoice[]; catalogNote?: ReactNode; newLineDomains: readonly Domain[];
   submitLabel: string; locked: boolean; saved?: boolean; mode?: "create" | "correct"; refusal?: string | null;
@@ -188,10 +194,19 @@ export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains
           <button id={`${id}-add`} type="button" className="lp2-button" onClick={addLine} disabled={locked || draft.lines.length >= maximumLines}>明細を追加</button>
         </div>
       </section>
+      <details className="lp2-disclosure" open={draft.paidTotal !== "" || !!errors.paidTotal}>
+        <summary>税・手数料・値引きがあるとき</summary>
+        <Field id={`${id}-paid-total`} label="支払った合計（円・任意）" error={errors.paidTotal}
+          hint="明細の合計と違うときだけ入力します。多い分（税・手数料）は明細に配分しない金額として残し、少ない分（値引き）は明細の金額の比で配分します。割り切れない1円未満の端数は配分しません。空欄なら明細の合計です。">
+          <input id={`${id}-paid-total`} type="text" inputMode="numeric" autoComplete="off" value={draft.paidTotal} disabled={locked}
+            onChange={event => setDraft({ ...draft, paidTotal: event.target.value })} aria-invalid={!!errors.paidTotal}
+            aria-describedby={`${id}-paid-total-hint${errors.paidTotal ? ` ${id}-paid-total-error` : ""}`} />
+        </Field>
+      </details>
       <div className="lp2-purchase-footer">
         <p role="status" data-testid="purchase-total-preview">
           {preview.total === null ? "入力した金額の合計が扱える範囲を超えています。"
-            : `入力した金額の合計: ${formatYen(preview.total)}${preview.unreadable ? `（金額を確認できない明細が${preview.unreadable}行あります）` : ""}`}
+            : `入力した金額の合計: ${formatYen(preview.total)}${preview.unreadable ? `（金額を確認できない明細が${preview.unreadable}行あります）` : ""}${paidNote(draft.paidTotal, preview.total)}`}
         </p>
         {stockLoading && !locked && <p role="status" className="lp2-hint">品目の在庫の状態を読み込んでいます…</p>}
         {children}

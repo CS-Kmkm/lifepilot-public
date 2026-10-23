@@ -10,6 +10,7 @@ import { ReadFailure, useFreshRead } from "../wardrobe/hooks";
 import { GuardedLink as Link, useUnsaved } from "../Shell";
 import { useProductCatalog } from "./ProductCatalog";
 import { formatYen, purchaseUrl, quantityText, type PurchaseFacts, type PurchaseLineFact } from "./resourceApi";
+import { paidTotalOf } from "./purchase";
 
 type Placement = "" | "before_first" | "unresolved" | "after";
 /** One draft line: an old line kept (replaced) or removed, or a new line (replaces null). Values stay text until preview. */
@@ -50,6 +51,8 @@ function Editor({ basis: initial, close, saved }: { basis: PurchaseFacts; close(
   const needsPlacement = (row: Row) => !row.remove && row.stock_effect === "receive" && !inherits(row);
   const edit = (patch: (current: Row[]) => Row[]) => { setRows(patch); setPreview(null); setProblem(""); command.reset(); };
   const update = (key: string, patch: Partial<Row>) => edit(current => current.map(r => r.uid === key ? { ...r, ...patch } : r));
+  // The amount actually paid stays as recorded: reconciling lines never drops a tax or discount difference.
+  const paid = paidTotalOf(basis);
   const content = (): PurchaseReconciliationContent => {
     const kept = rows.filter(r => !r.remove);
     if (action === "cancel") return { action, purchase_id: basis.purchase.id, basis_refs: basis.refs, removed_line_ids: active(basis).map(l => l.id) };
@@ -61,7 +64,7 @@ function Editor({ basis: initial, close, saved }: { basis: PurchaseFacts; close(
         const position: StockPosition | undefined = !needsPlacement(r) ? undefined : r.placement === "after" ? { kind: "after_observation", observation_id: r.anchor! } : r.placement ? { kind: r.placement } : undefined;
         if (needsPlacement(r) && !position) throw new Error("入庫する明細の、残量確認との前後関係を選んでください。");
         return { product_id: r.product_id, replaces_line_id: r.replaces, quantity: r.quantity === "" ? null : Number(r.quantity), amount: Number(r.amount), domains: r.domains, stock_effect: r.stock_effect, ...(position ? { stock_position: position } : {}) };
-      }) };
+      }), ...(paid !== null ? { paid_total: paid } : {}) };
   };
   const check = async () => {
     if (busy) return;
@@ -98,6 +101,7 @@ function Editor({ basis: initial, close, saved }: { basis: PurchaseFacts; close(
   };
   const name = (id: string) => catalog.choices.find(c => c.id === id)?.name ?? basis.lines.find(l => l.product_id === id)?.name ?? "品目";
   return <div className="lp2-stack">
+    {paid !== null && action === "correct" && <p className="lp2-hint" data-testid="reconcile-paid-total">支払った合計 {formatYen(paid)} はこの照合では変えず、訂正後の明細へ同じ規則で配分し直します（多い分は配分せず、値引きは明細の金額の比で配分）。</p>}
     <fieldset className="lp2-stack" disabled={busy || !!preview}>
       <legend>照合する内容</legend>
       <Field id="reconcile-action" label="操作"><select id="reconcile-action" value={action} onChange={e => { setAction(e.target.value as "correct" | "cancel"); setPreview(null); command.reset(); }}><option value="correct">明細を訂正する</option><option value="cancel">購入を取り消す</option></select></Field>
