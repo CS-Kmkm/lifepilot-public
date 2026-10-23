@@ -31,6 +31,8 @@ Opus 5.5の実装・独立監査は上限解除後に完了し、重要指摘を
 
 以前の作業ツリー `lp2-concept-quality-20261015` は保持。ルートの別作業も変更していない。今回の統合先は `feat/lp2-feature-delivery-20261016`、作業ツリーは `C:\Users\user\lifepilot\.ai\worktrees\lp2-feature-delivery-20261016`。
 
+2026-10-22追記：統合先はPR [#116](https://github.com/CS-Kmkm/lifepilot/pull/116)（`d5bbd73`）でmainへマージした。上の2つの作業ツリーと統合ブランチは削除済み。統合用作業ツリーにあったGit管理外の証跡は、ルートのcheckoutの `.ai/test-results/lp2-feature-delivery-20261016/` へ内容を変えずに移した。
+
 ## 実装単位の登録
 
 ブランチ名の「予定」は未作成を意味する。必要な契約が揃った単位から作成し、実際のコミットと検証記録を追記する。表の状態を根拠なく進めない。

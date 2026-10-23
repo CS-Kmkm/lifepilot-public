@@ -2,6 +2,8 @@
 
 2026-10-21公開追記：機能別コミットを整理して4ブランチをpushし、実装 [#113](https://github.com/CS-Kmkm/lifepilot/pull/113)、取得経路 [#110](https://github.com/CS-Kmkm/lifepilot/pull/110)、派生検索 [#111](https://github.com/CS-Kmkm/lifepilot/pull/111)、AI Context [#112](https://github.com/CS-Kmkm/lifepilot/pull/112) を作成しました。28件のIssueを照合し、27件の進捗欄を更新・読み戻し済みです。#2の保留、元の完了条件・チェックボックス・open状態は維持しています。PRの基準は既存の統合ブランチで、mainへのマージ・Issue closeは行っていません。
 
+2026-10-22追記：上記4件のPRは統合ブランチへマージされ、統合ブランチは仕様PR [#104](https://github.com/CS-Kmkm/lifepilot/pull/104) と実装PR [#116](https://github.com/CS-Kmkm/lifepilot/pull/116)（`d5bbd73`）でmainへマージされました。統合・作業ブランチは削除済みで、27件の進捗欄の公開先もmainへ更新しました。この統合で以下の判定は変わりません。その後に条件を満たした行は、行ごとに更新日とPRを記します。
+
 対象は、未完了のIssue #2、#81〜#103、#106〜#109です。各Issue本文の「完了条件」を1項目ずつ、ローカルで実行済みの証拠に照らして判定しました。証拠には、今回追加した試験だけでなく、以前から受け入れていた既存の試験と文書も含めます。[残開発の実装と統合検証](remaining-delivery-verification-20261021.md)の結果は、その両方を含む最終ツリーに対するものです。
 
 判定には、元のIssueが求めていない条件を加えていません。
@@ -42,7 +44,7 @@
 | [#111](https://github.com/CS-Kmkm/lifepilot/pull/111) | `docs/lp2-derived-search-20261021` | #102 |
 | [#112](https://github.com/CS-Kmkm/lifepilot/pull/112) | `docs/lp2-ai-context-gates-20261021` | #103 |
 
-どのPRも、Issueを自動で閉じるキーワードを使いません。
+どのPRも、Issueを自動で閉じるキーワードを使いません。表のブランチは統合後に削除済みで、内容はmainにあります。
 
 ## Epic・横断
 
