@@ -136,3 +136,82 @@ test("external meal preserves unknown nutrition and works at 360 pixels", async 
   await save(page);
   await expect(page.getByRole("heading", { name: `訂正外食-${tag}`, exact: true })).toBeVisible();
 });
+
+/** #92: a far-future day whose week holds no food record and no Activity, so the list, the picker and the Activity see only this test's records. */
+async function freeDay(page: Page) {
+  let timestamp = Date.UTC(2190, 0, 1) + Math.floor(Math.random() * 6000) * 86400000;
+  for (let attempt = 0; attempt < 20; attempt++, timestamp += 8 * 86400000) {
+    const day = new Date(timestamp).toISOString().slice(0, 10), weekBefore = new Date(timestamp - 6 * 86400000).toISOString().slice(0, 10);
+    const food = await get<{ items: unknown[] }>(page, `/api/lp2/food?status=all&from=${weekBefore}&to=${day}&limit=1`);
+    const timeline = await get<{ items: unknown[] }>(page, `/api/lp2/timeline?from=${weekBefore}&to=${day}&tz=Asia%2FTokyo&limit=1`);
+    if (!food.items.length && !timeline.items.length) return day;
+  }
+  throw new Error("no free synthetic day for the food time test");
+}
+async function startExternalIntake(page: Page, title: string) {
+  await page.getByRole("button", { name: "摂取を記録", exact: true }).click();
+  const panel = page.getByRole("region", { name: "食事を入力" });
+  await panel.getByLabel("食事・料理の名前", { exact: true }).fill(title);
+  await panel.getByRole("button", { name: "外食・在庫にしない惣菜を追加", exact: true }).click();
+  await panel.getByLabel("食べた内容", { exact: true }).fill("定食");
+  return { panel, time: panel.getByRole("group", { name: "時間の記録", exact: true }) };
+}
+type FoodActivityView = { activity: { id: string; title: string | null; revision: number; domains: string[]; time: { kind: string; duration_minutes?: number } }; foods: { id: string; title: string }[] };
+test("#92 a meal's time is recorded as an Activity, food and Activity details link both ways, and a recorded Activity gains the food domain", async ({ page }) => {
+  test.setTimeout(120000);
+  await login(page);
+  const day = await freeDay(page), title = `時間つき-${tag}`;
+  await page.goto(`/domains/food?from=${day}&to=${day}&tz=Asia%2FTokyo&food-kind=intake`);
+  const { panel, time } = await startExternalIntake(page, title);
+  // Default: no time is recorded; the new Activity starts on its minutes and the meal's date.
+  await expect(time.getByRole("radio", { name: "記録しない", exact: true })).toBeChecked();
+  await time.getByRole("radio", { name: "新しく活動として記録する", exact: true }).check();
+  await expect(time.getByRole("radio", { name: "時間だけ（分）", exact: true })).toBeChecked();
+  await expect(time.getByLabel("日付", { exact: true })).toHaveValue(day);
+  await time.getByLabel("かかった時間（分）", { exact: true }).fill("30");
+  await panel.getByRole("button", { name: "在庫への影響を確認", exact: true }).click();
+  await expect(panel.getByRole("table", { name: "時間の記録" })).toContainText(`新しい活動「${title}」として記録します`);
+  await expect(panel.getByRole("table", { name: "時間の記録" })).toContainText("30分");
+  await panel.getByRole("button", { name: "確認した内容で保存", exact: true }).click();
+  await expect(panel.getByText("食事を保存しました。", { exact: false })).toBeVisible();
+  await panel.getByRole("button", { name: "閉じる", exact: true }).click();
+
+  await page.getByRole("link", { name: title, exact: true }).click();
+  const foodDetail = page.url(), entryId = new URL(foodDetail).searchParams.get("entry")!;
+  const detail = page.getByRole("region", { name: "食事の詳細" });
+  await expect(detail.getByTestId("food-activity")).toContainText("30分");
+  await detail.getByRole("link", { name: "時間の記録（活動）を開く", exact: true }).click();
+  await expect(page).toHaveURL(/\/records\/activity\/[0-9a-f-]{36}\?/);
+  const activityId = new URL(page.url()).pathname.split("/").at(-1)!;
+  await expect(page.getByTestId("activity-domains")).toHaveText("食事");
+  const related = page.getByTestId("activity-foods");
+  await related.getByRole("link", { name: `${title}（摂取 · ${day}）`, exact: true }).click();
+  // The food entry opened from the Activity returns to it, and the Activity returns to the filtered food list.
+  await expect(page.getByRole("region", { name: "食事の詳細" }).getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await page.getByRole("region", { name: "食事の詳細" }).getByRole("link", { name: "元の画面へ戻る", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/records/activity/${activityId}\?`));
+  await page.getByRole("link", { name: "← 一覧に戻る", exact: true }).click();
+  await expect(page).toHaveURL(/\/domains\/food\?/);
+  const back = new URL(page.url());
+  expect(Object.fromEntries(back.searchParams)).toMatchObject({ "food-kind": "intake", entry: entryId, from: day, to: day });
+  await expect(page.getByLabel("記録の種類", { exact: true })).toHaveValue("intake");
+  const created = await get<FoodActivityView>(page, `/api/lp2/activities?id=${activityId}`);
+  expect(created.activity).toMatchObject({ title, domains: ["food"], time: { kind: "duration", duration_minutes: 30 } });
+  expect(created.foods.map(f => f.id)).toEqual([entryId]);
+
+  // A recorded generic Activity, created through the API, is attached with the picker; only the food domain is added.
+  const lunch = await command<{ activity_id: string; refs: Ref[] }>(page, "activity.create", { title: `昼休み-${tag}`, time: { kind: "duration", local_date: day, duration_minutes: 40 }, domains: ["household"] });
+  const attached = await startExternalIntake(page, `付ける-${tag}`);
+  await attached.time.getByRole("radio", { name: "記録済みの活動に付ける", exact: true }).check();
+  const picker = page.getByTestId("food-existing-picker");
+  await picker.getByRole("button", { name: /までの7日間の活動から選ぶ/ }).click();
+  await picker.getByRole("radio", { name: new RegExp(`昼休み-${tag}`) }).check();
+  await attached.panel.getByRole("button", { name: "在庫への影響を確認", exact: true }).click();
+  await expect(attached.panel.getByRole("table", { name: "時間の記録" })).toContainText(`記録済みの活動「昼休み-${tag}」`);
+  await attached.panel.getByRole("button", { name: "確認した内容で保存", exact: true }).click();
+  await expect(attached.panel.getByText("食事を保存しました。", { exact: false })).toBeVisible();
+  const gained = await get<FoodActivityView>(page, `/api/lp2/activities?id=${lunch.activity_id}`);
+  expect(gained.activity).toMatchObject({ title: `昼休み-${tag}`, revision: 2, time: { kind: "duration", duration_minutes: 40 } });
+  expect([...gained.activity.domains].sort()).toEqual(["food", "household"]);
+  expect(gained.foods.map(f => f.title)).toEqual([`付ける-${tag}`]);
+});
