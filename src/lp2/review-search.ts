@@ -85,6 +85,10 @@ export class Lp2ReviewSearchService {
       // Reuse the canonical time computation and the same committed snapshot.
       const snapshot: Lp2Store = { ...this.store, initialize: async () => {}, close: async () => {}, transact: async () => fail("read_only", "読み取り専用です。"), read: async (_owner, fn) => fn(tx), query: async (_owner, sql, values) => tx.query(sql, values) };
       const time = await new Lp2ActivityService(snapshot).timeSummary(owner, { from: period.from, to: period.to, tz: timezone });
+      // The very Activities behind the counted time, so the review opens the same records it counted.
+      const countedIds = time.records.map(record => record.id);
+      const counted = (await tx.query<{ id: string; revision: number; title: string | null }>(`SELECT a.id,r.revision,a.title FROM lp2.activities a JOIN lp2.records r USING(owner_id,id)
+        WHERE a.owner_id=$1 AND a.id=ANY($2::uuid[]) ORDER BY COALESCE(a.start_at,a.local_date::timestamp AT TIME ZONE $3),a.id LIMIT 30`, [owner, countedIds, timezone])).rows;
       const learning = await new Lp2ReviewSearchService(snapshot).search(owner, { type: "learning_session", from: period.from, to: period.to, tz: timezone, undated: false, status: "active" });
       const goals = (await tx.query<ReviewGoal>(`SELECT g.id,g.title,g.state,g.goal_kind,g.target_quantity::float8,g.measure_unit,p.value::float8,p.recorded_on::text,p.id AS progress_id
         FROM lp2.goals g JOIN lp2.records r ON r.owner_id=g.owner_id AND r.id=g.id
@@ -93,7 +97,7 @@ export class Lp2ReviewSearchService {
           ORDER BY p.recorded_on DESC,pr.created_at DESC,p.id DESC LIMIT 1) p ON true
         WHERE g.owner_id=$1 AND r.status='active' ORDER BY g.id LIMIT 31`, [owner, period.to])).rows;
       const families = await this.families(tx, owner, period.from, period.to);
-      return { period: { ...period, kind: q.period, timezone }, time, learning, goals: { items: goals.slice(0, 30), has_more: goals.length > 30 }, families, completeness: "記録された範囲のみ。未記録を0・未達としません。時間だけで理解や目標達成を判定しません。" };
+      return { period: { ...period, kind: q.period, timezone }, time, counted: { items: counted, total: countedIds.length }, learning, goals: { items: goals.slice(0, 30), has_more: goals.length > 30 }, families, completeness: "記録された範囲のみ。未記録を0・未達としません。時間だけで理解や目標達成を判定しません。" };
     });
   }
   /** Specialist facts of the period from their own canonical tables, each counted once; time stays the Activity summary's. */
