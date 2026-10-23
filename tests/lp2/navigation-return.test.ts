@@ -24,6 +24,9 @@ describe("navigation identity and strict workspace returns", () => {
     const calendarBack = new URL(factBack, "http://lp2.invalid").searchParams.get("return")!;
     expect(new URL(calendarBack, "http://lp2.invalid").searchParams.get("deadlines_cursor")).toBe("YWJj");
     expect(safeReturn("/settings", now)).toBe("/settings");
+    // The connections page selects one source and keeps a validated return URL; capture selects none.
+    expect(readIngestionLocation("/settings/connections", new URLSearchParams(`source=${a}&return=${encodeURIComponent(products)}`), now)).toMatchObject({ source: a, back: products, invalid: false });
+    expect(readIngestionLocation("/settings/connections", new URLSearchParams("source=bad"), now)).toMatchObject({ source: null, invalid: true });
     // Capture keeps only its return URL: it selects no source item since review moved to /records/review.
     expect(readIngestionLocation("/capture", new URLSearchParams(`return=${encodeURIComponent(products)}`), now)).toMatchObject({ source: null, back: products, invalid: false });
     expect(readIngestionLocation("/capture", new URLSearchParams(`source=${a}`), now)).toMatchObject({ source: null, invalid: true });

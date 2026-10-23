@@ -19,6 +19,13 @@ Desktopはホーム/記録/生活領域/全体管理/振り返り・計画をグ
 
 typeは #100 の公開Record種別の許可リスト。record詳細はDomainへ戻るリンクを持ち、未実装専門画面には空の入口を出さない。旧 /today、hash、APIとの互換は非要件。
 
+URL表と実装の対応（2026-10-23。仕様の変更理由の記録、#106）：
+
+- `/records/review`（確認待ち）と `/settings/connections`（取得元と許可）は表どおりに実装した。`/capture`（取り込み）は原文・候補の入力と、その場での取得元の作成を受け持つ。
+- `/plan` は独立した画面にしていない。振り返り（`/review`）の「次の計画へ」と、目標（`/manage/goals`）・タスク・習慣（`/manage/tasks`）で計画を扱う。理由：振り返りから計画へ同じ画面で続けられ、計画の正本（Task・Goal）の画面を二重に持たないため。
+- `/domains/health/measurements` は独立した画面にしていない。体調・計測は睡眠・体調（`/domains/sleep`）の中で記録・一覧し、詳細は `/records/measurement/:id`。理由：睡眠と体調を一つの入口で扱え、メニューの項目を増やさないため。
+- 家事の領域は、日用品（`/domains/household`、消耗品・購入）と家事（`/domains/chores`、周期と実施）の2画面に分けた。Domainキーは `household` の一つのまま。理由：消耗品の管理と家事の周期は操作の対象が違い、一画面に置くと入力欄が増えるため。
+
 対象期間はfrom/to（暦日、両端含む）、tz、domains（複数）、context、statusでURLに保持。フィルタ→詳細→Backで元の一覧・選択を復元。戻り先はアプリ内部の検証済みURLだけ。記録が削除済みなら失効/削除状態を示し別IDへ誘導しない。Reload、Back/Forward、直URL認証後にも同じ対象を開く。
 
 ## UX-02 日常の画面

@@ -11,7 +11,7 @@ export function RecordProvenance() {
   const raw = params.size ? `${pathname}?${params}` : pathname, now = shownAt(raw), here = safeReturn(raw, now);
   const recordId = provenanceRecordId(pathname, params);
   const load = useLoad<RecordProvenanceView>(recordId ? `/api/lp2/provenance?id=${recordId}` : null);
-  if (pathname === "/capture" || pathname === "/records/review") {
+  if (pathname === "/capture" || pathname === "/records/review" || pathname === "/settings/connections") {
     const location = readIngestionLocation(pathname, params, now);
     return <>{location.invalid && <p role="alert">取り込みの対象・戻り先を確認できませんでした。</p>}{location.back && <p><Link href={location.back}>元の画面へ戻る</Link></p>}</>;
   }
