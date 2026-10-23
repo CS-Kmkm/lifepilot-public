@@ -64,13 +64,13 @@ Context manifestにはpurpose、owner、期間/領域、選択したRecordRefと
 
 問い:「来週（10/26〜11/1）の献立で買い足す物は？ 冷蔵庫の鶏むね肉を使う日を1日足したい。先週のたんぱく質はどうだった？」
 
-合成データ: 献立P1（10/26「豚汁」: 豚こま200 g、味噌は分量未入力、r1）とP2（10/28「親子丼」: 鶏もも肉250 g、卵3個、r1）。在庫の現在値は、鶏むね肉300 g（在庫状態r7）・鶏もも肉100 g・卵6個が確定値、味噌は目安「少ない」（`level`）、豚こまは確認記録なし（`not_observed`）。先週（10/19〜10/25）の摂取は5件（すべて`intake`）で、たんぱく質が分かるのは3件。設定は`external_ai_health=true`（初期値はfalse: `src/contracts/lp2-settings.ts:15`。設定画面は健康に食事を含むと示す: `src/features/lp2/settings/SettingsView.tsx:40`）。許可は、用途=献立・買い物の相談、領域=食事、期間=10/19〜11/1、宛先=外部、期限=10/25 23:59。
+合成データ: 献立P1（10/26「豚汁」: 豚こま200 g、味噌は分量未入力、r1）とP2（10/28「親子丼」: 鶏もも肉250 g、卵3個、r1）。在庫の現在値は、鶏むね肉300 g（在庫状態r7）・鶏もも肉100 g・卵6個が確定値、味噌は目安「少ない」（`level`）、豚こまは確認記録なし（`not_observed`）。先週（10/19〜10/25）の摂取は5件（すべて`intake`）で、たんぱく質が分かるのは3件。同じ期間に調理（`cooking`）の記録はない。設定は`external_ai_health=true`（初期値はfalse: `src/contracts/lp2-settings.ts:15`。設定画面は健康に食事を含むと示す: `src/features/lp2/settings/SettingsView.tsx:40`）。許可は、用途=献立・買い物の相談、領域=食事、期間=10/19〜11/1、宛先=外部、期限=10/25 23:59。
 
 | 材料 | 読むQuery | 渡すフィールド | 出所と欠測 |
 | --- | --- | --- | --- |
-| 買い足し | `GET /api/lp2/food?summary=shopping&from=2026-10-26&to=2026-11-01` | 品目名・単位、`planned_known`、`planned_unknown_count`、`current`（statusと数量または目安）、`shortage`、献立の題名・日付 | 集計は版を返さない（`src/contracts/lp2-food.ts:51-60`）。献立は`GET /api/lp2/food?id=`の`ref`（P1 r1、P2 r1）と`decision_refs`（材料の品目・在庫状態の版）で記録する |
+| 買い足し | `GET /api/lp2/food?summary=shopping&from=2026-10-26&to=2026-11-01` | 品目名・単位、`planned_known`、`planned_unknown_count`、`current`（statusと数量または目安）、`shortage`、献立の題名・日付 | 集計は版を返さない（`src/contracts/lp2-food.ts:51-60`）。献立は`GET /api/lp2/food?id=`の`ref`（P1 r1、P2 r1）で記録する。`shortage`は現在の在庫から計算され、献立の`decision_refs`（献立を作った時の判断根拠）とは別なので、各品目の現在の版は`GET /api/lp2/inventory?id=`の`product.ref`と`state.ref`で記録する。適用の直前の照合（手順5）は、集計の値（`planned_known`・`current`・`shortage`）の一致と、献立と各品目の`ref`の一致で行う。集計自体が根拠のRecordRefを返すことは後続の要件とする |
 | 鶏むね肉 | `GET /api/lp2/inventory?id=`（鶏むね肉の品目） | 品目名・単位、`projection.current`（確定300 g） | `product.ref`（r1）、`state.ref`（r7） |
-| たんぱく質 | `GET /api/lp2/food?summary=nutrition&from=2026-10-19&to=2026-10-25` | `recorded_intakes`（5）、`protein_g`の`known_sum`（62）・`known_count`（3）・`unknown_count`（2） | 集計はRecordRefを返さない（`src/contracts/lp2-food.ts:63-64`）。根拠は`GET /api/lp2/food?kind=intake&status=active&from=2026-10-19&to=2026-10-25`の5件の`ref`だけを使う |
+| たんぱく質 | `GET /api/lp2/food?summary=nutrition&from=2026-10-19&to=2026-10-25` | `recorded_intakes`（5）、`protein_g`の`known_sum`（62）・`known_count`（3）・`unknown_count`（2） | 集計はRecordRefを返さない（`src/contracts/lp2-food.ts:63-64`）。根拠は`GET /api/lp2/food?kind=intake&status=active&from=2026-10-19&to=2026-10-25`の5件の`ref`を使う。集計は調理で食べた分も数える（`src/lp2/food.ts:342`）ため、期間に調理の記録があれば`kind=cooking`の`ref`も根拠に加える |
 | 渡さない | — | メモ（`note`）、外食の説明文、購入の金額・店名、食事以外の領域 | 食事の取得範囲（Coverage）を返すQueryはなく、記録されていない食事の有無は不明 |
 
 回答の形: (1) 買い足しは`shortage`のある品目だけを量で示す（鶏もも肉150 g、卵は不足なし）。`shortage:null`の品目は理由を添えて「判断できない」とする（豚こま: 在庫の確認記録なし。味噌: 献立の分量が未入力で、在庫は目安だけ）。(2) 提案は候補1件「10/29に鶏むね肉300 gを使う献立を追加」。確認すると献立と同じ日付の予定ができ、在庫は変わらない（献立は在庫を消費しない: `src/lp2/food.ts:229-236`）。(3) たんぱく質は、記録された摂取5件のうち分かる3件の合計62 g、不明2件とする。(4) 各値にRecordRefを付け、不明の一覧を添える。「豚こま・味噌は買わなくてよい」、たんぱく質の1日平均や目標との比較、「食事の記録はそろっている」は出さない。
@@ -87,7 +87,7 @@ Context manifestにはpurpose、owner、期間/領域、選択したRecordRefと
 | 来週の予定 | `GET /api/lp2/schedules?id=`（S2） | 題名、`local_date`、`estimated_minutes`（60）、確定領域 | `refs`（S2 r1）。次の`expected_revisions`になる（`schedule-contract.md:68`） |
 | 渡さない | — | 学習以外の領域の値、仕事・健康の領域にも関わる記録 | 該当する記録があれば記録ごと除く。領域別の値は加算できず（`activity-contract.md:50`）、除いた後の値を返すQueryもないため、その期間の集計は外部へ送らずに理由を示す |
 
-回答の形: (1) 先週（10/19〜10/25、Asia/Tokyo）に記録された学習は、時刻のある記録が105分、時間だけの記録が30分、時間不明が1件で、取消済みの1件は数えない。(2) 取得範囲の登録がなく、記録されていない学習があったかは分からない。記録のない日（10/19・10/21・10/25）を「学習しなかった日」としない。(3) 提案は、S2の見積を60分から45分にする予定1件の訂正。題名・日付・領域は今の値のままにする（`schedule.correct`は全置換: `schedule-contract.md:44`）。(4) 各値に`records`とS2のRecordRefを付ける。「合計135分」、記録率や達成率は出さない。
+回答の形: (1) 先週（10/19〜10/25、Asia/Tokyo）に記録された学習は、時刻のある記録が105分、時間だけの記録が30分、時間不明が1件で、取消済みの1件は数えない。(2) 取得範囲の登録がなく、記録されていない学習があったかは分からない。記録のない日（10/19・10/21・10/25）を「学習しなかった日」としない。(3) 60分が多すぎるかは、目標・空き時間・本人の希望が材料にないため「判断できない」と答え、先週の記録の値だけを並べる。本人が「45分にする」と指定した場合だけ、S2の見積を60分から45分にする予定1件の訂正を候補にする。題名・日付・領域は今の値のままにする（`schedule.correct`は全置換: `schedule-contract.md:44`）。(4) 各値に`records`とS2のRecordRefを付ける。「合計135分」、記録率や達成率は出さない。
 
 #### 7事象の挙動
 
@@ -129,7 +129,7 @@ AIの評価は合成入力と期待差分で、必須項目の抽出、未知の
 | 検索中に取消・領域非表示・別owner同名 | スニペット/件数を含め古い/非許可結果を返さず、正本へ安全に戻る |
 | AI候補の訂正後に同じ原文を再解析 | 本人訂正を上書きせず、候補版と差分・根拠を追跡できる |
 
-用途ごとの評価は次の表とする。方法はいずれも上の合成入力と期待差分で、モデルの出力は固定の合成応答に置き換えて試験する。実モデルの品質は、上のとおり別途検証する。
+用途ごとの評価は次の表とする。方法はいずれも上の合成入力と期待差分で、モデルの出力は固定の合成応答に置き換えて試験する。実モデルの品質は、上のとおり別途検証する。訂正時間と操作負担は、[UX-04](experience-spec.md#ux-04-操作負担の判定)のとおり、提案（候補）を表示した画面から反映か拒否が終わるまでの手入力項目数・確認回数・画面遷移数・完了時間を分けて記録し、本人訂正と版競合は通常系と別に測る。
 
 | 用途 | 合成入力 | 合格条件 |
 | --- | --- | --- |
