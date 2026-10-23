@@ -539,7 +539,8 @@ describe("response classification", () => {
     }
   });
   it("lets every refusal the purchase service throws settle a key, read from its source; the read-only summary's refusal is not a Command's", () => {
-    const source = readFileSync(new URL("../../src/lp2/service.ts", import.meta.url), "utf8");
+    // The purchase Commands throw from the service and from the shared amount calculation it calls.
+    const source = ["../../src/lp2/service.ts", "../../src/lp2/purchase-amounts.ts"].map(path => readFileSync(new URL(path, import.meta.url), "utf8")).join("\n");
     const thrown = [...source.matchAll(/(fail|new DomainError)\("([a-z_]+)",\s*"[^"]*"(?:,\s*(\d{3}))?\)/g)]
       .map(([, how, code, status]) => ({ code, status: Number(status ?? (how === "fail" ? 409 : 422)) }));
     expect(thrown.map(entry => entry.code)).toEqual(expect.arrayContaining(["invalid_amount", "not_found", "product_conflict", "purchase_conflict", "inventory_reconciliation_required",

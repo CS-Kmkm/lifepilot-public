@@ -6,6 +6,7 @@ import { Lp2Service } from "./service";
 import { anchorRows, bumpStates, checkedAnchor, confirmDomains, insertMovement, observationRefOf, productRefOf, projectionFacts, stateRefOf, stateRows } from "./inventory-store";
 import { project } from "./inventory-projection";
 import { quantityToScaled } from "./quantities";
+import { purchaseAmounts } from "./purchase-amounts";
 import type { Lp2Store, RecordRef, SqlConnection } from "./types";
 import type { StockPosition } from "../contracts/lp2-inventory";
 type Receipt = { id: string; purchase_line_id: string; product_id: string; quantity: number | null; position_kind: StockPosition["kind"]; anchor_observation_id: string | null; coverage_revision: number; introduction_revision: number };
@@ -43,8 +44,9 @@ export class Lp2PurchaseReconciliationService {
     const complete = [...selected, ...removed];
     if (new Set(complete).size !== complete.length || complete.length !== lines.length || complete.some(id => !lines.some(l => l.id === id))) conflict("元の各明細を1回ずつ差替え先または削除へ明示的に対応付けてください。分割・統合はこの照合では扱えません。");
     if (c.action === "cancel" && removed.length !== lines.length) conflict("取消する元明細をすべて確認してください。");
-    const total = c.action === "cancel" ? 0n : sum(c.lines.map(l => l.amount));
-    if (total > BigInt(Number.MAX_SAFE_INTEGER)) fail("invalid_amount", "合計金額が上限を超えています。",422);
+    // The paid total, when given, is the expense; the lines share it as in an ordinary purchase (purchase-amounts.ts).
+    const amounts = c.action === "cancel" ? { amount: 0, allocations: [] as number[] } : purchaseAmounts(c.lines.map(l => l.amount), c.paid_total);
+    const total = BigInt(amounts.amount);
     if (c.action === "cancel") {
       if (money.some(m => m.kind === "posting")) conflict("口座に記帳した支払い・返金があります。購入の取消では記帳を変更しません。口座の記帳を確認してください。");
       if (matched > 0n) conflict("請求に照合した支払いです。請求の照合を解除してから取り消してください。");
@@ -75,7 +77,7 @@ export class Lp2PurchaseReconciliationService {
       if (c.action === "correct" && !plan) conflict("返金を配分した明細は削除できません。差替え先の明細を指定してください。");
       return { refund: r, plan: plan ?? null };
     });
-    for (const p of plans) if (sum(moves.filter(m => m.plan === p).map(m => m.refund.amount)) > BigInt(p.line.amount)) conflict("返金済みの額が訂正後の明細金額を超えます。");
+    for (const p of plans) if (sum(moves.filter(m => m.plan === p).map(m => m.refund.amount)) > BigInt(amounts.allocations[p.index])) conflict("返金済みの額が訂正後の明細に配分する金額を超えます。");
     const affected = [...new Map([...receipts.map(m => states.get(m.product_id)!), ...plans.filter(p => p.line.stock_effect === "receive").map(p => p.product)].map(s => [s.product_id,s])).values()];
     const allAnchors = await anchorRows(tx, owner, [...receipts.flatMap(m => m.anchor_observation_id ? [m.anchor_observation_id] : []), ...plans.flatMap(p => p.position?.kind === "after_observation" ? [p.position.observation_id] : [])]);
     const projection = await projectionFacts(tx, owner, affected.map(s => s.product_id));
@@ -95,7 +97,7 @@ export class Lp2PurchaseReconciliationService {
       warning:"残量確認の値は書き換えません。独立した使用・返品は残ります。元の明細・入庫・返金の配分は履歴として残ります。" };
     const acknowledgement = createHash("sha256").update(canonical({owner,content:c,...result})).digest("hex");
     const preview: PurchaseReconciliationPreview = { ...result, acknowledgement };
-    return { facts,lines,expense,refunds,allocations,moves,receipts,plans,affected,preview };
+    return { facts,lines,expense,refunds,allocations,moves,receipts,plans,affected,preview,amounts };
   }
   reconcile(owner: string, raw: unknown) {
     const input = parse(reconciliationCommand, raw);
@@ -115,7 +117,7 @@ export class Lp2PurchaseReconciliationService {
         await confirmDomains(tx,owner,id,l.domains);
         if (l.replaces_line_id) await tx.query("INSERT INTO lp2.purchase_line_replacements(owner_id,purchase_id,old_line_id,new_line_id) VALUES($1,$2,$3,$4)",[owner,c.purchase_id,l.replaces_line_id,id]);
         const allocation = await registerRecord(tx,owner,"allocation");
-        await tx.query("INSERT INTO lp2.allocations(owner_id,id,transaction_id,purchase_line_id,amount) VALUES($1,$2,$3,$4,$5)",[owner,allocation,p.expense.id,id,l.amount]); await confirmDomains(tx,owner,allocation,l.domains);
+        await tx.query("INSERT INTO lp2.allocations(owner_id,id,transaction_id,purchase_line_id,amount) VALUES($1,$2,$3,$4,$5)",[owner,allocation,p.expense.id,id,p.amounts.allocations[plan.index]]); await confirmDomains(tx,owner,allocation,l.domains);
         if (l.stock_effect === "receive") await insertMovement(tx,owner,{product_id:l.product_id,kind:"receive",quantity:l.quantity,position:plan.position!,introduction_revision:revisions.get(l.product_id)!,coverage_revision:plan.previous?.coverage_revision ?? revisions.get(l.product_id)!,purchase_line_id:id,supersedes_id:plan.previous?.id,occurred_on:null,domains:l.domains});
         created.set(plan.index, { line: id, allocation });
       }

@@ -5,6 +5,7 @@ import type { StockEffect, StockPosition } from "../contracts/lp2-inventory";
 import { domains, type Lp2Store, type RecordRef, type SqlConnection } from "./types";
 import { assertRevisions, compare, expectedRevisions, fail, operationKey, operationResult, parse, recordRef, registerRecord, requestLabels, runCommand, text, uuid, type RequestLabel } from "./kernel";
 import { stockEffect } from "./inventory-schema";
+import { purchaseAmounts } from "./purchase-amounts";
 import { anchorRows, bumpStates, checkedAnchor, createInventoryState, insertMovement, stateRows, stockPositionInput, type StateRow } from "./inventory-store";
 
 const money = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -15,7 +16,8 @@ const line = z.object({ product_id: uuid.optional(), name: text(500), unit: text
   stock_effect: stockEffect.optional(), stock_position: stockPositionInput.optional() }).strict();
 /** Exact inventory-state refs of existing receiving Products: required once a Product has any observation row. */
 const inventoryStates = z.array(recordRef).max(200).transform(v => [...v].sort((a, b) => compare(a.id, b.id)));
-const purchaseFields = { operation_key: operationKey, title: text(500), purchased_on: z.iso.date().nullable(), lines: z.array(line).min(1).max(200), inventory_states: inventoryStates.optional() };
+// paid_total: what was actually paid, when tax, fees or a discount make it differ from the line sum (purchase-amounts.ts).
+const purchaseFields = { operation_key: operationKey, title: text(500), purchased_on: z.iso.date().nullable(), lines: z.array(line).min(1).max(200), inventory_states: inventoryStates.optional(), paid_total: money.nullable().optional() };
 export const purchaseInputSchema = z.object(purchaseFields).strict();
 export const correctPurchaseInputSchema = z.object({ ...purchaseFields, purchase_id: uuid, expected_revisions: expectedRevisions }).strict();
 export const cancelPurchaseInputSchema = z.object({ operation_key: operationKey, purchase_id: uuid, expected_revisions: expectedRevisions }).strict();
@@ -30,7 +32,7 @@ interface TransactionFact { status: string; id: string; purchase_id: string; acc
 interface AllocationFact { status: string; id: string; transaction_id: string; purchase_line_id: string; refund_of_allocation_id: string | null; amount: number | string }
 interface MovementFact { status: string; id: string; product_id: string; purchase_line_id: string; quantity: number | string | null }
 interface LinePlan { input: LineInput; effect: StockEffect; existing: StateRow | null; position: StockPosition }
-function total(lines: PurchaseInput["lines"]): number { const sum = lines.reduce((n, l) => n + l.amount, 0); if (!Number.isSafeInteger(sum)) fail("invalid_amount", "合計金額が扱える範囲を超えています。", 422); return sum; }
+const amountsOf = (input: Pick<PurchaseInput, "lines" | "paid_total">) => purchaseAmounts(input.lines.map(l => l.amount), input.paid_total);
 const effectOf = (l: LineInput): StockEffect => l.stock_effect ?? (l.product_kind === "durable" ? "none" : "receive");
 const stateRef = (id: string, revision: number): RecordRef => ({ type: "inventory_state", id, revision });
 
@@ -84,9 +86,9 @@ export class Lp2Service {
     return plans;
   }
   /** Writes planned lines; each receive line gets exactly one owned receipt at its Product's single post-bump revision. */
-  private async addLines(tx: SqlConnection, owner: string, purchase: string, transaction: string, plans: LinePlan[], revisions: Map<string, number>): Promise<RecordRef[]> {
+  private async addLines(tx: SqlConnection, owner: string, purchase: string, transaction: string, plans: LinePlan[], revisions: Map<string, number>, allocated: readonly number[]): Promise<RecordRef[]> {
     const created: RecordRef[] = [];
-    for (const { input: l, effect, existing, position } of plans) {
+    for (const [index, { input: l, effect, existing, position }] of plans.entries()) {
       let product = existing?.product_id, introduction = existing ? revisions.get(existing.product_id) : 1;
       if (!product) {
         product = await this.record(tx, owner, "product"); await tx.query("INSERT INTO lp2.products(owner_id,id,name,unit,product_kind) VALUES($1,$2,$3,$4,$5)", [owner, product, l.name, l.unit, l.product_kind]);
@@ -97,7 +99,7 @@ export class Lp2Service {
       const lineId = await this.record(tx, owner, "purchase_line");
       await tx.query("INSERT INTO lp2.purchase_lines(owner_id,id,purchase_id,product_id,quantity,amount,stock_effect) VALUES($1,$2,$3,$4,$5,$6,$7)", [owner, lineId, purchase, product, l.quantity, l.amount, effect]);
       const allocation = await this.record(tx, owner, "allocation");
-      await tx.query("INSERT INTO lp2.allocations(owner_id,id,transaction_id,purchase_line_id,amount) VALUES($1,$2,$3,$4,$5)", [owner, allocation, transaction, lineId, l.amount]);
+      await tx.query("INSERT INTO lp2.allocations(owner_id,id,transaction_id,purchase_line_id,amount) VALUES($1,$2,$3,$4,$5)", [owner, allocation, transaction, lineId, allocated[index]]);
       for (const domain of l.domains) for (const record of [lineId, allocation]) await tx.query("INSERT INTO lp2.domain_assignments(owner_id,record_id,domain,basis,confirmed) VALUES($1,$2,$3,'user',true)", [owner, record, domain]);
       if (effect === "receive") await insertMovement(tx, owner, { product_id: product, kind: "receive", quantity: l.quantity, position, introduction_revision: introduction!, coverage_revision: introduction!, purchase_line_id: lineId, occurred_on: null, domains: l.domains });
     }
@@ -107,21 +109,21 @@ export class Lp2Service {
     return [...rows.map(row => stateRef(row.state_id!, revisions.get(row.product_id)!)), ...created].sort((a, b) => compare(a.id, b.id));
   }
   async createPurchase(owner: string, raw: unknown): Promise<Result> {
-    const input = parse(purchaseInputSchema, raw); const amount = total(input.lines);
-    return this.command(owner, requestLabels["purchase.create"], input, tx => this.applyCreatePurchase(tx, owner, input, amount));
+    const input = parse(purchaseInputSchema, raw); const amounts = amountsOf(input);
+    return this.command(owner, requestLabels["purchase.create"], input, tx => this.applyCreatePurchase(tx, owner, input, amounts));
   }
   /** Compose a canonical Purchase under the caller's owner transaction and single operation journal. */
   async createPurchaseInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown): Promise<Result> {
     const content = parse(purchaseInputSchema.omit({ operation_key: true }), rawWithoutOperationKey);
-    return this.applyCreatePurchase(tx, owner, { ...content, operation_key: "composed" }, total(content.lines));
+    return this.applyCreatePurchase(tx, owner, { ...content, operation_key: "composed" }, amountsOf(content));
   }
-  private async applyCreatePurchase(tx: SqlConnection, owner: string, input: PurchaseInput, amount: number): Promise<Result> {
+  private async applyCreatePurchase(tx: SqlConnection, owner: string, input: PurchaseInput, amounts: ReturnType<typeof purchaseAmounts>): Promise<Result> {
       const plans = await this.plan(tx, owner, input.lines, input.inventory_states);
       const receiving = [...new Map(plans.flatMap(p => p.effect === "receive" && p.existing ? [[p.existing.product_id, p.existing] as const] : [])).values()];
       const purchase = await this.record(tx, owner, "purchase"); await tx.query("INSERT INTO lp2.purchases(owner_id,id,title,purchased_on) VALUES($1,$2,$3,$4)", [owner, purchase, input.title, input.purchased_on]);
-      const transaction = await this.record(tx, owner, "transaction"); await tx.query("INSERT INTO lp2.transactions(owner_id,id,purchase_id,account_id,kind,amount,refund_of) VALUES($1,$2,$3,NULL,'expense',$4,NULL)", [owner, transaction, purchase, amount]);
+      const transaction = await this.record(tx, owner, "transaction"); await tx.query("INSERT INTO lp2.transactions(owner_id,id,purchase_id,account_id,kind,amount,refund_of) VALUES($1,$2,$3,NULL,'expense',$4,NULL)", [owner, transaction, purchase, amounts.amount]);
       const revisions = await bumpStates(tx, owner, receiving);
-      const created = await this.addLines(tx, owner, purchase, transaction, plans, revisions);
+      const created = await this.addLines(tx, owner, purchase, transaction, plans, revisions, amounts.allocations);
       return { purchase_id: purchase, transaction_id: transaction, refs: (await this.facts(tx, owner, purchase)).refs, inventory_refs: this.bumpedRefs(receiving, revisions, created) };
   }
   private async editable(tx: SqlConnection, owner: string, purchase: string, expected: RecordRef[]) {
@@ -141,7 +143,7 @@ export class Lp2Service {
   }
   private async retire(tx: SqlConnection, owner: string, ids: string[]) { await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=ANY($2::uuid[])", [owner, ids]); }
   async correctPurchase(owner: string, raw: unknown): Promise<Result> {
-    const input = parse(correctPurchaseInputSchema, raw); const amount = total(input.lines);
+    const input = parse(correctPurchaseInputSchema, raw); const amounts = amountsOf(input);
     return this.command(owner, requestLabels["purchase.correct"], input, async tx => {
       const old = await this.editable(tx, owner, input.purchase_id, input.expected_revisions); const transaction = old.transactions[0].id;
       const receipts = old.stock_movements.filter(m => m.status === "active");
@@ -153,10 +155,10 @@ export class Lp2Service {
       const affected = [...new Map([...(await stateRows(tx, owner, receipts.map(m => m.product_id))).values(), ...plans.flatMap(p => p.effect === "receive" && p.existing ? [p.existing] : [])].map(row => [row.product_id, row] as const)).values()];
       await this.retire(tx, owner, [...old.lines.map(l => l.id), ...receipts.map(m => m.id), ...old.allocations.map(a => a.id)]);
       await tx.query("UPDATE lp2.purchases SET title=$3,purchased_on=$4 WHERE owner_id=$1 AND id=$2", [owner, input.purchase_id, input.title, input.purchased_on]);
-      await tx.query("UPDATE lp2.transactions SET amount=$3 WHERE owner_id=$1 AND id=$2", [owner, transaction, amount]);
+      await tx.query("UPDATE lp2.transactions SET amount=$3 WHERE owner_id=$1 AND id=$2", [owner, transaction, amounts.amount]);
       await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=ANY($2::uuid[])", [owner, [input.purchase_id, transaction]]);
       const revisions = await bumpStates(tx, owner, affected);
-      const created = await this.addLines(tx, owner, input.purchase_id, transaction, plans, revisions);
+      const created = await this.addLines(tx, owner, input.purchase_id, transaction, plans, revisions, amounts.allocations);
       return { purchase_id: input.purchase_id, transaction_id: transaction, refs: (await this.facts(tx, owner, input.purchase_id)).refs, inventory_refs: this.bumpedRefs(affected, revisions, created) };
     });
   }
@@ -191,7 +193,13 @@ export class Lp2Service {
       const id = await this.record(tx, owner, "transaction");
       await tx.query("INSERT INTO lp2.transactions(owner_id,id,purchase_id,account_id,kind,amount,refund_of) VALUES($1,$2,$3,$4,'refund',$5,$6)", [owner, id, original.purchase_id, original.account_id, input.amount, original.id]);
       const selected = input.allocations ?? [];
-      if (new Set(selected.map(a => a.allocation_id)).size !== selected.length || (input.allocations && selected.reduce((n, a) => n + a.amount, 0) !== input.amount)) fail("invalid_refund_allocation", "返金配分の合計と対象を確認してください。", 422);
+      // With explicit allocations, any rest of the refund returns money outside the lines (tax, fees left unallocated)
+      // and may not exceed what of it is still unrefunded; without them the whole refund stays unallocated as before.
+      const allocatedTo = (transaction: string) => facts.allocations.filter(a => a.status === "active" && a.transaction_id === transaction).reduce((n, a) => n + Number(a.amount), 0);
+      const outside = Number(original.amount) - allocatedTo(original.id)
+        - facts.transactions.filter(t => t.status === "active" && t.refund_of === original.id).reduce((n, t) => n + Number(t.amount) - allocatedTo(t.id), 0);
+      const rest = input.amount - selected.reduce((n, a) => n + a.amount, 0);
+      if (new Set(selected.map(a => a.allocation_id)).size !== selected.length || (input.allocations && (rest < 0 || rest > Math.max(0, outside)))) fail("invalid_refund_allocation", "返金配分の合計と対象を確認してください。", 422);
       for (const requested of selected) {
         const allocation = facts.allocations.find(a => a.id === requested.allocation_id && a.transaction_id === original.id);
         if (!allocation) throw new DomainError("invalid_refund_allocation", "元の支払い配分が見つかりません。", 422);

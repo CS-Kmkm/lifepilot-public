@@ -34,6 +34,34 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(await service.summary(owner)).toMatchObject({ total: 1000, buckets: { single_domain: 800, unclassified_assigned: 200, multi_domain_unallocated: 0, amount_unallocated: 0 }, by_domain: { food: 800 } });
       expect((await service.summary(owner)).by_domain).not.toHaveProperty("household");
     });
+    it("records a paid total above the lines as unallocated tax and below them as a discount shared in proportion", async () => {
+      const owner = randomUUID();
+      // Tax or fees: the lines keep their full allocations and the difference stays unallocated.
+      const taxed = await service.createPurchase(owner, { ...input(), paid_total: 1080 });
+      const taxedFacts = await service.getPurchase(owner, taxed.purchase_id);
+      expect(taxedFacts.transactions[0].amount).toBe(1080);
+      expect(taxedFacts.allocations.map(a => a.amount).sort((a, b) => a - b)).toEqual([200, 800]);
+      expect(taxedFacts.lines.map(l => l.amount).sort((a, b) => a - b)).toEqual([200, 800]);
+      expect(await service.summary(owner)).toMatchObject({ total: 1080, buckets: { single_domain: 1000, amount_unallocated: 80 }, by_domain: { food: 800, household: 200 } });
+      // A full refund returns each line's allocation and the 80 outside the lines; more than 80 outside is refused.
+      const [rice, soap] = [...taxedFacts.allocations].sort((a, b) => b.amount - a.amount);
+      await expect(service.refund(owner, { operation_key: randomUUID(), transaction_id: taxed.transaction_id, amount: 1081, allocations: [{ allocation_id: rice.id, amount: 800 }, { allocation_id: soap.id, amount: 200 }], expected_revisions: taxed.refs })).rejects.toMatchObject({ status: 409 });
+      await expect(service.refund(owner, { operation_key: randomUUID(), transaction_id: taxed.transaction_id, amount: 300, allocations: [{ allocation_id: rice.id, amount: 100 }], expected_revisions: taxed.refs })).rejects.toMatchObject({ code: "invalid_refund_allocation" });
+      await service.refund(owner, { operation_key: randomUUID(), transaction_id: taxed.transaction_id, amount: 1080, allocations: [{ allocation_id: rice.id, amount: 800 }, { allocation_id: soap.id, amount: 200 }], expected_revisions: taxed.refs });
+      expect(await service.summary(owner)).toMatchObject({ total: 0, buckets: { single_domain: 0, amount_unallocated: 0 } });
+      // A discount: 1000 of lines paid as 500 are shared 166/166/167; the one yen that cannot be split stays unallocated.
+      const other = randomUUID(), base = input();
+      const discounted = await service.createPurchase(other, { ...base, paid_total: 500, lines: [{ ...base.lines[0], amount: 333 }, { ...base.lines[0], name: "Beans", amount: 333 }, { ...base.lines[1], amount: 334 }] });
+      const discountedFacts = await service.getPurchase(other, discounted.purchase_id);
+      expect(discountedFacts.transactions[0].amount).toBe(500);
+      expect(discountedFacts.allocations.map(a => a.amount).sort((a, b) => a - b)).toEqual([166, 166, 167]);
+      expect(await service.summary(other)).toMatchObject({ total: 500, buckets: { single_domain: 499, amount_unallocated: 1 } });
+      // A correction without a paid total goes back to the line sum; with one, it takes the new total.
+      const corrected = await service.correctPurchase(other, { ...base, operation_key: randomUUID(), purchase_id: discounted.purchase_id, expected_revisions: discounted.refs, paid_total: 900 });
+      expect((await service.getPurchase(other, corrected.purchase_id)).allocations.filter(a => a.status === "active").map(a => a.amount).sort((a, b) => a - b)).toEqual([180, 720]);
+      await service.correctPurchase(other, { ...base, operation_key: randomUUID(), purchase_id: discounted.purchase_id, expected_revisions: corrected.refs });
+      expect(await service.summary(other)).toMatchObject({ total: 1000, buckets: { single_domain: 1000, amount_unallocated: 0 } });
+    });
     it("rolls back all earlier inserts when a later foreign product is rejected", async () => {
       const other = randomUUID(); const foreign = await service.createPurchase(other, input()); const product = (await service.getPurchase(other, foreign.purchase_id)).lines[1].product_id;
       const owner = randomUUID(); const base = input(); const request = { ...base, lines: [base.lines[0], { ...base.lines[1], product_id: product }] };

@@ -68,6 +68,19 @@ describe("local acquisition and atomic reconciliation",()=>{
     const forged=(at:string)=>Buffer.from(JSON.stringify({...JSON.parse(Buffer.from(first.next_cursor!,'base64url').toString()),at})).toString('base64url');
     for(const at of ['2026-99-99 99:99:99+99','2026-02-31 00:00:00+00','2026-10-22 24:00:00+09'])await expect(ingestion.list(owner,{kind:'items',limit:2,cursor:forged(at)})).rejects.toMatchObject({status:422,code:'invalid_input'});
   });
+  it("judges a candidate with a paid total by what was paid: the rule cap and the similar-purchase check",async()=>{
+    const owner=key(),c=await connection(owner,true),products=new Lp2ProductService(store);
+    const product=(await products.createProduct(owner,{operation_key:key(),name:"米",unit:"袋",product_kind:"material",domains:["food"]})).product_id;
+    const first=await receive(owner,c,purchase("2026-10-20",product));await apply(owner,first.id);
+    await ingestion.saveRule(owner,{operation_key:key(),expected_revisions:[],connection_id:c,product_ids:[product],max_amount:500,max_quantity:1,valid_from:"2026-10-01",valid_to:"2026-10-31",enabled:true});
+    // 500 of lines paid as 540 exceeds the 500 cap: it waits for review instead of applying automatically.
+    const taxed=purchase("2026-10-21",product);if(taxed.kind==='purchase')taxed.content.paid_total=540;
+    const received=await receive(owner,c,taxed);expect(received.state).toBe("needs_review");
+    await apply(owner,received.id);
+    // The stored 540 expense is found as similar for another 540 paid on the same day, not compared with its 500 of lines.
+    const again=await receive(owner,c,taxed);const preview=await ingestion.preview(owner,{source_item_id:again.id});
+    expect(preview.similar.some(s=>s.amount==="540")).toBe(true);
+  });
   it("revocation blocks queued apply; rejection and retry preserve raw; other owner cannot read",async()=>{
     const owner=key(),c=await connection(owner),item=await receive(owner,c,purchase());const preview=await ingestion.preview(owner,{source_item_id:item.id});
     await ingestion.saveConnection(owner,{id:c,operation_key:key(),expected_revisions:preview.refs.filter(r=>r.type==='source_connection'),name:"停止",method:"synthetic",authorized:false,auto_apply:false,external_send:false});
