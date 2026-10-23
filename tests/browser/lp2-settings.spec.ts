@@ -35,3 +35,28 @@ for (const width of [1440, 390, 360]) test(`persisted display settings, keyboard
     expect((await(await page.request.get('/api/lp2/settings')).json()).config).toMatchObject({pinned_domains:['work','learning'],home_work:false,search_work:false,external_ai_work:true});
   } finally { await save(before.config); }
 });
+test("a new-format export shows its period and limits before a restore, which refuses a target with records", async ({ page }) => {
+  const origin = new URL(test.info().project.use.baseURL!).origin;
+  expect((await page.request.post('/api/auth/login',{data:{password:process.env.LIFEPILOT_TEST_PASSWORD??'lifepilot-local'},headers:{origin}})).status()).toBe(200);
+  await page.goto('/settings');
+  const panel = page.getByRole('region', { name: 'バックアップ（新形式）', exact: true });
+  const downloaded = page.waitForEvent('download');
+  await panel.getByRole('button', { name: '新形式で出力する', exact: true }).click();
+  const file = await (await downloaded).path();
+  await panel.getByLabel('復元するファイル', { exact: true }).setInputFiles(file);
+  const preview = panel.getByTestId('backup-preview');
+  await expect(preview.getByTestId('backup-exported-at')).toContainText('（UTC）');
+  await expect(preview.getByTestId('backup-period')).toContainText('（記録を作った日）');
+  await expect(preview.getByTestId('backup-count')).toContainText('件');
+  await expect(preview.getByTestId('backup-limits')).toContainText('出力した時刻より後に消去・取消した情報も、このファイルから復元すると戻ります。');
+  const restore = preview.getByRole('button', { name: 'このファイルから復元する', exact: true });
+  await expect(restore).toBeDisabled();
+  await preview.getByLabel('上の期間と注意点を確認しました').check();
+  // The owner mapping is its own explicit confirmation, naming the file's source owner.
+  await expect(restore).toBeDisabled();
+  const owner = await preview.getByTestId('backup-source-owner').innerText();
+  await preview.getByLabel(`出力元の所有者「${owner}」の記録を、いまログインしている所有者へ復元します`).check();
+  await restore.click();
+  // This synthetic owner already has records, so the restore is refused and nothing changes.
+  await expect(panel.getByRole('alert')).toHaveText('記録がすでにあるため、復元していません。復元できるのは記録のない状態だけです。');
+});
