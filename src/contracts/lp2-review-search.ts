@@ -3,7 +3,7 @@ import { domains } from "../lp2/types";
 
 export const structuredSearchQuery = z.object({
   q: z.string().trim().max(200).default(""), type: z.string().max(50).optional(),
-  status: z.enum(["all", "active", "cancelled", "deleted"]).default("all"),
+  status: z.enum(["all", "active", "cancelled", "deleted"]).default("active"),
   certainty: z.enum(["unknown", "estimated", "observed", "user_confirmed"]).optional(),
   domain: z.enum([...domains, "unclassified"]).optional(), context: z.uuid().optional(),
   from: z.string().max(10).optional(), to: z.string().max(10).optional(), tz: z.string().max(64).default("Asia/Tokyo"),
