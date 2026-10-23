@@ -215,5 +215,16 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
   } finally {
     for (const undo of cleanup) await undo();
   }
+  // #90 learning: a 45-minute session without material, on the synthetic day — content, date and minutes, as for work.
+  await page.goto(`/domains/learning?from=${day}&to=${day}&tz=Asia%2FTokyo`);
+  const learning = page.getByRole("region", { name: "学習を記録", exact: true }); await expect(learning).toBeVisible();
+  const learningCounts = await measure(page, "duration-learning-counts.json", ["learning.record"], async () => {
+    await learning.getByLabel("学習の内容").fill(`英単語-${tag}`);
+    await learning.getByLabel("日付", { exact: true }).fill(day);
+    await learning.getByLabel("かかった時間（分）").fill("45");
+    await activate(learning.getByRole("button", { name: "学習を記録する", exact: true }), keyboard);
+    await expect(learning.getByText("学習を記録しました。", { exact: false })).toBeVisible();
+  });
+  expect(learningCounts).toMatchObject({ input_fields: 3, choice_fields: 0, confirmations: 1, page_transitions: 0 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
