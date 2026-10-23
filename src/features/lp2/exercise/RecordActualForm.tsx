@@ -25,8 +25,12 @@ export function RecordActualForm({ plan, tz, locked, busy, onSubmit, onCancel }:
   plan: ExerciseEntry; tz: string; locked: boolean; busy: boolean; onSubmit(changes: RecordChanges): void; onCancel(): void;
 }) {
   const date = entryDate(plan.time);
+  // UX-04 "運動短縮": a dated plan with an estimate opens on its minutes, so a shorter session is one changed
+  // field and no extra choice; confirming it unchanged records the same duration as "予定どおり". A timed or
+  // unestimated plan opens as planned, so its clock times or unknown length are never replaced by a guess.
+  const estimate = plan.time.kind === "date" ? plan.time.estimated_minutes : null;
   const [initial] = useState<Draft>(() => ({
-    choice: "planned", minutes: "",
+    choice: estimate === null ? "planned" : "minutes", minutes: estimate === null ? "" : String(estimate),
     time: plan.time.kind === "interval" ? draftFromTime(plan.time, tz)
       : { ...emptyTimeDraft("duration", date, tz), minutes: plan.time.kind === "date" && plan.time.estimated_minutes !== null ? String(plan.time.estimated_minutes) : "" },
     title: plan.title ?? "", note: plan.note ?? "", items: draftItems(plan.items),
@@ -34,6 +38,8 @@ export function RecordActualForm({ plan, tz, locked, busy, onSubmit, onCancel }:
   const [draft, setDraft] = useState(initial);
   const [errors, setErrors] = useState<Errors>(noErrors);
   const [extras, setExtras] = useState(false);
+  // Typed minutes are the person's actual, even when they equal the estimate; only the untouched prefill means "as planned".
+  const [typedMinutes, setTypedMinutes] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const dirty = signature(draft) !== signature(initial);
   useUnsaved(dirty);
@@ -45,7 +51,9 @@ export function RecordActualForm({ plan, tz, locked, busy, onSubmit, onCancel }:
     if (draft.choice === "minutes") {
       const minutes = parseMinutes(draft.minutes.normalize("NFKC"));
       if (minutes === null) next.minutes = "実際にかかった時間を1〜1440の分数で入力してください。";
-      else changes.duration_minutes = minutes;
+      // The untouched estimate is "as planned": no change is sent, so a plan re-compared after its estimate
+      // was corrected elsewhere records the latest estimate rather than the one this form opened with.
+      else if (typedMinutes || minutes !== estimate) changes.duration_minutes = minutes;
     }
     if (draft.choice === "time") {
       const built = buildTime(draft.time);
@@ -96,7 +104,7 @@ export function RecordActualForm({ plan, tz, locked, busy, onSubmit, onCancel }:
         <Field id="record-minutes" label="実際にかかった時間（分）" error={errors.minutes}
           hint={`${formatDate(date)}の、時刻なし・時間だけの実績になります。終わった時刻から実際の時刻は推測しません。予定の時間（${plannedText(plan.planned_minutes)}）はそのまま残ります。`}>
           <input id="record-minutes" type="text" inputMode="numeric" autoComplete="off" value={draft.minutes} disabled={locked}
-            onChange={event => set({ minutes: event.target.value })} aria-invalid={!!errors.minutes} aria-describedby={minutesDescribed} />
+            onChange={event => { setTypedMinutes(true); set({ minutes: event.target.value }); }} aria-invalid={!!errors.minutes} aria-describedby={minutesDescribed} />
         </Field>
       )}
       {draft.choice === "time" && <TimeFields id="record-time" draft={draft.time} onChange={time => set({ time })} modes={["duration", "interval", "unknown"]} errors={errors.time} disabled={locked} />}
