@@ -2,6 +2,8 @@
 
 2026-10-22。対象は main（`d5bbd73`）の [共通DDL](../../src/lp2/schema.ts) と各族の `src/lp2/*-schema.ts` で、物理版 `physicalSchemaVersion = 23`、86テーブルです。#100 の完了条件「ACC-01/03/10のデータ例をERD/制約に落とし、同一owner FK・参照種別・一意性・原子性・削除をレビュー」に対応します。論理契約は [共通データと集計の契約](data-model-v2.md)、購入基盤の実装は [購入基盤の最初の実装](core-contract.md) です。本番DDLと旧データ移行は#100の非対象です。
 
+> 物理版24（#92）は `food_versions.activity_id` を加えます。任意の列で、`(owner_id, activity_id)` → `activities(owner_id, id)` の `ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED` 参照、索引 `(owner_id, activity_id)`、`lp2.check_food` による「調理・摂取以外の版の非NULLを拒否」を持ちます。出力形式は22です。差分と物理版24の表一覧は [物理スキーマv24の差分](physical-schema-erd-v24.md) にあり、この文書の数値と付録は物理版23の時点の値のままです。
+
 数値と付録の表は、DDLをPGlite（`@electric-sql/pglite` 0.3.14）に適用し、`pg_constraint` と `pg_trigger` から取り出したものです。手で数えた値ではありません。生成と照合は [schema-inventory.test.ts](../../tests/lp2/schema-inventory.test.ts) が行い、DDLと付録がずれると `pnpm test` で失敗します。DDLを変えたら、環境変数 `LIFEPILOT_UPDATE_SCHEMA_INVENTORY=1` を付けてこの試験を実行し、付録を作り直します。本文の数値も合わせます。PowerShellでは `$env:LIFEPILOT_UPDATE_SCHEMA_INVENTORY='1'; pnpm test tests/lp2/schema-inventory.test.ts; Remove-Item Env:LIFEPILOT_UPDATE_SCHEMA_INVENTORY`、Git Bashでは `LIFEPILOT_UPDATE_SCHEMA_INVENTORY=1 pnpm test tests/lp2/schema-inventory.test.ts` です。
 
 ERDの基数は、物理制約で保証するものだけを表します。「購入には明細が1件以上」のようにApplicationが保証する基数は、各節の表に書きます。
