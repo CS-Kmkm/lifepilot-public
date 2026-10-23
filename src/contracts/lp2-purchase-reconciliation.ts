@@ -7,7 +7,7 @@ const position = z.discriminatedUnion("kind", [z.object({ kind: z.literal("befor
 export const reconciliationLine = z.object({ product_id: z.uuid(), replaces_line_id: z.uuid().nullable(), quantity: z.number().positive().refine(v => quantityToScaled(v) !== null).nullable(), amount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), domains: z.array(z.enum(domains)).max(7), stock_effect: z.enum(["receive", "none"]), stock_position: position.optional() }).strict();
 const common = { purchase_id: z.uuid(), basis_refs: z.array(ref).max(2000), removed_line_ids: z.array(z.uuid()).max(200) };
 export const reconciliationContent = z.discriminatedUnion("action", [
-  z.object({ ...common, action: z.literal("correct"), title: z.string().trim().min(1).max(500).refine(v => !v.includes("\0")), purchased_on: z.iso.date().nullable(), lines: z.array(reconciliationLine).min(1).max(200) }).strict(),
+  z.object({ ...common, action: z.literal("correct"), title: z.string().trim().min(1).max(500).refine(v => !v.includes("\0")), purchased_on: z.iso.date().nullable(), lines: z.array(reconciliationLine).min(1).max(200), paid_total: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional() }).strict(),
   z.object({ ...common, action: z.literal("cancel") }).strict(),
 ]);
 export const reconciliationCommand = z.object({ operation_key: z.string().min(1).max(200), content: reconciliationContent, expected_revisions: z.array(ref).max(3000), impact_acknowledgement: z.string().regex(/^[0-9a-f]{64}$/) }).strict();

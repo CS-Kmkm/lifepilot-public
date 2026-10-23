@@ -29,7 +29,7 @@ const catalog = new Map([rice, twin, coat].map(item => [item.id, item]));
 const ready = (id: string, revision: number, observations: number, settled = true): StockBasisState =>
   ({ kind: "ready", ref: { type: "inventory_state", id, revision }, observations, settled });
 const draftOf = (lines: Partial<LineDraft>[]): PurchaseDraft =>
-  ({ title: "店", dateKnown: true, date: "2026-10-20", lines: lines.map((line, index) => ({ ...emptyLine(`l${index}`, []), name: "品", quantity: "1", amount: "100", ...line })) });
+  ({ title: "店", dateKnown: true, date: "2026-10-20", paidTotal: "", lines: lines.map((line, index) => ({ ...emptyLine(`l${index}`, []), name: "品", quantity: "1", amount: "100", ...line })) });
 /** A line on an existing Product as the form makes it; its uid comes from its place in draftOf. */
 function onExisting(product: ProductChoice, patch: Partial<LineDraft> = {}): Partial<LineDraft> {
   const { uid: _uid, ...line } = withProduct(emptyLine("x", []), product);
@@ -145,6 +145,24 @@ describe("purchase stock decisions against the real Commands (embedded database)
     const impact = await inventory.previewImpact(owner, { action: "observation.record_current", product_id: productId, value });
     return (await inventory.recordCurrentObservation(owner, { operation_key: randomUUID(), product_id: productId, covers_all_recorded_actuals: true, value, expected_revisions: impact.refs, impact_acknowledgement: impact.acknowledgement })).observation_id;
   };
+  it("carries a paid total from the form to the Command and back into a correction draft", async () => {
+    const owner = randomUUID(), draft = { ...draftOf([{ amount: "800", stockEffect: "none" }, { amount: "200", stockEffect: "none" }]), paidTotal: "950" };
+    expect(buildPurchase({ ...draft, paidTotal: "九百" }, catalog)).toMatchObject({ ok: false, errors: { paidTotal: expect.any(String) } });
+    const content = built(draft);
+    expect(content.paid_total).toBe(950);
+    const result = await service.createPurchase(owner, wire(purchaseCreatePayload(randomUUID(), content)));
+    const facts = await service.getPurchase(owner, result.purchase_id) as unknown as PurchaseFacts;
+    expect(facts.transactions[0].amount).toBe(950);
+    // A correction starts from the paid total as stored, so an untouched form keeps the discount.
+    const again = draftFromPurchase(facts, "2026-10-20");
+    expect(again.paidTotal).toBe("950");
+    expect(purchaseCorrectPayload(randomUUID(), built(again, new Map(), "correct", new Map(productsOfLines(facts.lines).map(item => [item.id, item]))), result.purchase_id, facts.refs)).toMatchObject({ paid_total: 950 });
+    // Without a difference, the draft leaves the field empty and the payload omits it.
+    const plain = await service.createPurchase(owner, wire(purchaseCreatePayload(randomUUID(), built(draftOf([{ amount: "300", stockEffect: "none" }])))));
+    const plainFacts = await service.getPurchase(owner, plain.purchase_id) as unknown as PurchaseFacts, plainDraft = draftFromPurchase(plainFacts, "2026-10-20");
+    expect(plainDraft.paidTotal).toBe("");
+    expect(purchaseCreatePayload("k", built(plainDraft, new Map(), "correct", new Map(productsOfLines(plainFacts.lines).map(item => [item.id, item]))))).not.toHaveProperty("paid_total");
+  });
   const cancelObservation = async (owner: string, id: string) => {
     const impact = await inventory.previewImpact(owner, { action: "observation.cancel", observation_id: id });
     await inventory.cancelObservation(owner, { operation_key: randomUUID(), observation_id: id, expected_revisions: impact.refs, impact_acknowledgement: impact.acknowledgement });

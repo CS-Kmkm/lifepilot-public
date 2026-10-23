@@ -23,13 +23,14 @@ export interface LineDraft {
   /** The explicit placement of a receipt into an existing Product; null until chosen, never derived from a date. Always null on none. */
   position: StockPosition | null;
 }
-export interface PurchaseDraft { title: string; dateKnown: boolean; date: string; lines: LineDraft[] }
+/** paidTotal: what was actually paid when tax, fees or a discount make it differ from the lines; empty means the line sum. */
+export interface PurchaseDraft { title: string; dateKnown: boolean; date: string; lines: LineDraft[]; paidTotal: string }
 export interface LineContent {
   origin: string | null; product_id: string | null; name: string; unit: string; product_kind: ProductKind; quantity: number | null; amount: number; domains: Domain[];
   stock_effect: StockEffect; stock_position?: StockPosition;
 }
 /** inventory_states: the one original state ref of each distinct existing Product that receives; never Product or anchor refs. */
-export interface PurchaseContent { title: string; purchased_on: string | null; lines: LineContent[]; inventory_states: RecordRef[] }
+export interface PurchaseContent { title: string; purchased_on: string | null; lines: LineContent[]; inventory_states: RecordRef[]; paid_total: number | null }
 export type PurchaseErrors = Record<string, string>;
 export type BuiltPurchase = { ok: true; value: PurchaseContent } | { ok: false; errors: PurchaseErrors };
 
@@ -67,7 +68,7 @@ export function receivingProducts(lines: readonly LineDraft[], catalog: Readonly
   return ids;
 }
 export const emptyPurchaseDraft = (date: string, lineDomains: readonly Domain[]): PurchaseDraft =>
-  ({ title: "", dateKnown: true, date, lines: [emptyLine("l0", lineDomains)] });
+  ({ title: "", dateKnown: true, date, lines: [emptyLine("l0", lineDomains)], paidTotal: "" });
 /** A Domain set in the fixed Domain order: the order a list was written in is not a fact. */
 export const domainSet = (values: readonly Domain[]) => domains.filter(domain => values.includes(domain));
 
@@ -161,8 +162,10 @@ export function buildPurchase(draft: PurchaseDraft, catalog: ReadonlyMap<string,
     });
   }
   if (!errors.lines && !Number.isSafeInteger(lines.reduce((sum, line) => sum + line.amount, 0))) errors.lines = "合計金額が扱える範囲を超えています。";
+  const paid = draft.paidTotal.trim() === "" ? null : parseAmount(draft.paidTotal);
+  if (draft.paidTotal.trim() !== "" && paid === null) errors.paidTotal = "支払った合計は0以上の整数（円）で入力するか、空欄にしてください。";
   if (Object.keys(errors).length) return { ok: false, errors };
-  return { ok: true, value: { title: draft.title.trim(), purchased_on: draft.dateKnown ? draft.date : null, lines, inventory_states: [...states.values()] } };
+  return { ok: true, value: { title: draft.title.trim(), purchased_on: draft.dateKnown ? draft.date : null, lines, inventory_states: [...states.values()], paid_total: paid } };
 }
 
 const lineInput = (line: LineContent) => ({
@@ -176,14 +179,15 @@ const exactRefs = (refs: readonly RecordRef[]) => refs.map(({ type, id, revision
 export const purchaseCreatePayload = (key: string, content: PurchaseContent) => ({
   operation_key: key, title: content.title, purchased_on: content.purchased_on, lines: content.lines.map(lineInput),
   ...(content.inventory_states.length ? { inventory_states: exactRefs(content.inventory_states) } : {}),
+  ...(content.paid_total !== null ? { paid_total: content.paid_total } : {}),
 });
 export const purchaseCorrectPayload = (key: string, content: PurchaseContent, id: string, refs: readonly RecordRef[]) =>
   ({ ...purchaseCreatePayload(key, content), purchase_id: id, expected_revisions: exactRefs(refs) });
 export const purchaseCancelPayload = (key: string, id: string, refs: readonly RecordRef[]) =>
   ({ operation_key: key, purchase_id: id, expected_revisions: exactRefs(refs) });
-/** A refund split over the original expense's line allocations; its amount is exactly their sum. */
-export const refundPayload = (key: string, transactionId: string, parts: readonly { allocation_id: string; amount: number }[], refs: readonly RecordRef[]) =>
-  ({ operation_key: key, transaction_id: transactionId, amount: parts.reduce((sum, part) => sum + part.amount, 0), allocations: [...parts], expected_revisions: exactRefs(refs) });
+/** A refund split over the original expense's line allocations, plus any part outside them (tax, fees) left unallocated. */
+export const refundPayload = (key: string, transactionId: string, parts: readonly { allocation_id: string; amount: number }[], refs: readonly RecordRef[], unallocated = 0) =>
+  ({ operation_key: key, transaction_id: transactionId, amount: parts.reduce((sum, part) => sum + part.amount, unallocated), allocations: [...parts], expected_revisions: exactRefs(refs) });
 
 /** The stored effect of a line; a durable line is none whatever an older read says. */
 const effectOfFact = (line: PurchaseLineFact): StockEffect => line.product_kind === "durable" ? "none" : line.stock_effect;
@@ -200,7 +204,13 @@ export function draftFromPurchase(facts: PurchaseFacts, fallbackDate: string, po
       quantity: line.quantity === null ? "" : String(line.quantity), quantityUnknown: line.quantity === null, amount: String(line.amount), domains: domainSet(line.domains),
       stockEffect: effectOfFact(line), position: effectOfFact(line) === "receive" ? positions.get(line.id) ?? null : null,
     })),
+    paidTotal: paidTotalOf(facts) === null ? "" : String(paidTotalOf(facts)),
   };
+}
+/** The paid total of a purchase when it differs from its active lines (tax, fees, a discount), else null. */
+export function paidTotalOf(facts: PurchaseFacts): number | null {
+  const expense = purchaseAbilities(facts).expense, lines = activeLines(facts).reduce((sum, line) => sum + line.amount, 0);
+  return expense && expense.amount !== lines ? expense.amount : null;
 }
 /** The Products of the active lines, so a correction can keep each line's own Product even beyond the listed cap. */
 export const productsOfLines = (lines: readonly PurchaseLineFact[]): ProductChoice[] =>
@@ -224,6 +234,19 @@ export function refundableTotal(facts: PurchaseFacts): number {
   return expense.amount - facts.transactions.filter(item => item.status === "active" && item.refund_of === expense.id).reduce((sum, item) => sum + item.amount, 0);
 }
 
+/**
+ * How much of the expense outside its line allocations (tax, fees left unallocated) is not yet refunded: the expense
+ * less its allocations, less what earlier refunds returned beyond their own allocations.
+ */
+export function unallocatedRefundable(facts: PurchaseFacts): number {
+  const expense = purchaseAbilities(facts).expense;
+  if (!expense) return 0;
+  const live = facts.allocations.filter(item => item.status === "active");
+  const allocated = live.filter(item => item.transaction_id === expense.id).reduce((sum, item) => sum + item.amount, 0);
+  const refunds = facts.transactions.filter(item => item.status === "active" && item.refund_of === expense.id);
+  const refundedOutside = refunds.reduce((sum, refund) => sum + refund.amount - live.filter(item => item.transaction_id === refund.id).reduce((total, item) => total + item.amount, 0), 0);
+  return Math.max(0, expense.amount - allocated - refundedOutside);
+}
 export const purchaseDateText = (date: string | null) => date === null ? "購入日不明" : formatDate(date);
 type LineFacts = { name: string; unit: string; quantity: number | null; amount: number; domains: readonly Domain[] };
 const domainNames = (values: readonly Domain[]) => values.length ? domainSet(values).map(domain => domainLabels[domain]).join("＋") : "未分類";
@@ -249,11 +272,11 @@ const stockOfContent = (line: LineContent) => stockSummary(line.stock_effect, li
  */
 export function purchaseDiffRows(facts: PurchaseFacts, after: PurchaseContent, positions: ReadonlyMap<string, StockPosition> = new Map()): DiffRow[] {
   const before = activeLines(facts), expense = purchaseAbilities(facts).expense;
-  const afterTotal = after.lines.reduce((sum, line) => sum + line.amount, 0);
+  const afterTotal = after.paid_total ?? after.lines.reduce((sum, line) => sum + line.amount, 0);
   const rows: DiffRow[] = [
     { label: "購入の名前", before: facts.purchase.title, after: after.title, changed: facts.purchase.title !== after.title },
     { label: "購入日", before: purchaseDateText(facts.purchase.purchased_on), after: purchaseDateText(after.purchased_on), changed: facts.purchase.purchased_on !== after.purchased_on },
-    { label: "支払い（明細金額の合計）", before: expense ? formatYen(expense.amount) : "支払いなし", after: formatYen(afterTotal), changed: expense?.amount !== afterTotal },
+    { label: after.paid_total === null ? "支払い（明細金額の合計）" : "支払い（支払った合計）", before: expense ? formatYen(expense.amount) : "支払いなし", after: formatYen(afterTotal), changed: expense?.amount !== afterTotal },
     { label: "領域ごとの明細金額", before: domainBreakdown(before), after: domainBreakdown(after.lines), changed: domainBreakdown(before) !== domainBreakdown(after.lines) },
   ];
   before.forEach((line, index) => {

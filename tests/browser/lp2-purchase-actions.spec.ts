@@ -414,3 +414,50 @@ for (const existingReceipt of [true, false]) test(`a stock observation after ${e
   expect(await facts(page, id)).toEqual(original);
   expect(await api<InventoryDetailDto>(page, `/api/lp2/inventory?id=${productId}`)).toEqual(observed);
 });
+
+test("a paid total below the lines is a discount shared by the lines, kept by an untouched correction", async ({ page }) => {
+  const day = dayAt(3), title = `値引きのある買い物 ${tag}`;
+  await useSession(page);
+  await page.goto(`/records/purchase/new?${view(day)}`);
+  await page.getByLabel("購入の名前（店名など）").fill(title);
+  await page.getByLabel("日付", { exact: true }).fill(day);
+  const first = lineGroup(page, 1);
+  await first.getByLabel("品名", { exact: true }).fill(`食材 ${tag}`);
+  await quantityField(first).fill("1");
+  await first.getByLabel("金額（円）").fill("1000");
+  // The optional field stays folded until asked for; the running total explains what the difference does.
+  const paid = page.getByLabel("支払った合計（円・任意）");
+  await expect(paid).toBeHidden();
+  await page.getByText("税・手数料・値引きがあるとき", { exact: true }).click();
+  await paid.fill("950");
+  await expect(page.getByTestId("purchase-total-preview")).toContainText("値引き 50円を明細の金額の比で配分");
+  await page.getByRole("button", { name: "購入を保存" }).click();
+  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}/);
+  await expect(page.getByTestId("purchase-expense")).toHaveText("950円");
+  await expect(page.getByTestId("purchase-line-total")).toContainText("1,000円");
+  const id = /\/records\/purchase\/([0-9a-f-]{36})/.exec(page.url())![1];
+  const facts = await api<{ transactions: { amount: number }[]; allocations: { amount: number; status: string }[] }>(page, `/api/lp2/purchases?id=${id}`);
+  expect(facts.transactions.map(t => t.amount)).toEqual([950]);
+  expect(facts.allocations.filter(a => a.status === "active").map(a => a.amount)).toEqual([950]);
+  // A correction opens with the stored total, so saving it untouched keeps the discount.
+  await page.getByRole("button", { name: "訂正する" }).click();
+  await expect(page.getByLabel("支払った合計（円・任意）")).toHaveValue("950");
+});
+
+test("a refund of a taxed purchase returns the lines and the tax outside them", async ({ page }) => {
+  const day = dayAt(4);
+  await useSession(page);
+  const { purchase_id: id } = await command(page, "purchase.create", { title: `税込みの買い物 ${tag}`, purchased_on: day, paid_total: 1080,
+    lines: [{ name: `日用品 ${tag}`, unit: "個", product_kind: "material", quantity: 1, amount: 1000, domains: ["household"], stock_effect: "none" }] });
+  await page.goto(`/records/purchase/${id}?${view(day)}`);
+  await expect(page.getByTestId("purchase-expense")).toHaveText("1,080円");
+  await page.getByRole("button", { name: "返金を記録", exact: true }).click();
+  await page.getByLabel(/^日用品 .*（返金できる額 1,000円）$/).fill("1000");
+  await page.getByLabel("明細に配分していない金額（税・手数料など。返金できる額 80円）").fill("80");
+  await expect(page.getByTestId("refund-total")).toHaveText("返金の合計: 1,080円");
+  await page.getByRole("button", { name: "返金内容を確認" }).click();
+  await page.getByRole("button", { name: "返金を記録する" }).click();
+  await expect(page.getByText("返金を記録しました。", { exact: false })).toBeVisible();
+  const facts = await api<{ transactions: { kind: string; amount: number; status: string }[] }>(page, `/api/lp2/purchases?id=${id}`);
+  expect(facts.transactions.filter(t => t.status === "active" && t.kind === "refund").map(t => t.amount)).toEqual([1080]);
+});

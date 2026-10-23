@@ -9,7 +9,7 @@ import { domainText, hrefWith, isUuid, safeReturn, todayIn, type ViewState } fro
 import { confirmDiscard, GuardedLink as Link, useUnsaved } from "../Shell";
 import {
   domainSet, draftFromPurchase, lineSummary, parseAmount, productsOfLines, purchaseCancelPayload, purchaseCorrectPayload, purchaseDateText, purchaseDiffRows,
-  refundableTotal, refundPayload, refundTargets, type PurchaseContent,
+  paidTotalOf, refundableTotal, refundPayload, refundTargets, unallocatedRefundable, type PurchaseContent,
 } from "./purchase";
 import { PurchaseForm, useProductCatalog } from "./PurchaseForm";
 import { PurchaseReconciliation } from "./PurchaseReconciliation";
@@ -135,13 +135,16 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
     const amount = parseAmount(refunds[allocation.id] ?? "");
     return amount ? [{ allocation_id: allocation.id, amount }] : [];
   });
-  const refundTotal = refundParts.reduce((sum, part) => sum + part.amount, 0);
+  // Tax or fees left unallocated are refunded on their own, outside any line.
+  const outside = unallocatedRefundable(target), outsideKey = "outside";
+  const outsideAmount = parseAmount(refunds[outsideKey] ?? "") ?? 0;
+  const refundTotal = refundParts.reduce((sum, part) => sum + part.amount, outsideAmount);
   const checkRefund = () => {
-    const unreadable = targets.some(({ allocation }) => (refunds[allocation.id] ?? "").trim() !== "" && parseAmount(refunds[allocation.id]) === null);
-    const over = targets.some(({ allocation, remaining }) => (parseAmount(refunds[allocation.id] ?? "") ?? 0) > remaining);
+    const unreadable = [...targets.map(({ allocation }) => allocation.id), outsideKey].some(id => (refunds[id] ?? "").trim() !== "" && parseAmount(refunds[id]) === null);
+    const over = targets.some(({ allocation, remaining }) => (parseAmount(refunds[allocation.id] ?? "") ?? 0) > remaining) || outsideAmount > outside;
     const error = unreadable ? "返金額は整数（円）で入力してください。"
       : over ? "明細ごとの返金額は、まだ返金していない金額以下にしてください。"
-      : !refundParts.length ? "返金する明細の金額を1つ以上入力してください。"
+      : !refundParts.length && !outsideAmount ? "返金する金額を1つ以上入力してください。"
       : !Number.isSafeInteger(refundTotal) || refundTotal > refundableTotal(target) ? "返金の合計が、まだ返金していない支払いを超えています。" : "";
     setRefundError(error);
     if (!error) { command.reset(); setStep("refund-confirm"); }
@@ -149,7 +152,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
   const confirmRefund = () => {
     const original = purchaseAbilities(target).expense;
     if (!base || !original) return;
-    void command.send("transaction.refund", key => refundPayload(key, original.id, refundParts, base.refs),
+    void command.send("transaction.refund", key => refundPayload(key, original.id, refundParts, base.refs, outsideAmount),
       finished("返金を記録しました。金銭の画面では、元の購入日の支出から差し引いて表示します。在庫の数量は変わりません。"));
   };
   const status = (
@@ -173,7 +176,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
   const refundRows: DiffRow[] = refundParts.map(part => {
     const entry = targets.find(item => item.allocation.id === part.allocation_id);
     return { label: entry?.line ? `明細「${entry.line.name}」` : "明細", before: `返金できる額 ${formatYen(entry?.remaining ?? 0)}`, after: `返金 ${formatYen(part.amount)}`, changed: true };
-  });
+  }).concat(outsideAmount ? [{ label: "明細に配分していない金額（税・手数料など）", before: `返金できる額 ${formatYen(outside)}`, after: `返金 ${formatYen(outsideAmount)}`, changed: true }] : []);
 
   return (
     <>
@@ -184,6 +187,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
         <dl className="lp2-facts">
           <div><dt>購入日</dt><dd data-testid="purchase-date">{purchaseDateText(purchase.purchased_on)}</dd></div>
           <div><dt>支払い</dt><dd data-testid="purchase-expense">{expense ? formatYen(expense.amount) : "有効な支払いはありません"}</dd></div>
+          {paidTotalOf(facts) !== null && <div><dt>明細の合計</dt><dd data-testid="purchase-line-total">{formatYen(activeLines(facts).reduce((sum, line) => sum + line.amount, 0))}（支払いとの差は税・手数料・値引きとして扱います）</dd></div>}
           {refundEntries.map(entry => <div key={entry.id}><dt>返金</dt><dd data-testid="purchase-refund">{formatYen(-entry.amount)}</dd></div>)}
           <div><dt>領域</dt><dd data-testid="purchase-domains">{lines.length ? domainText(lineDomains) : "有効な明細はありません"}</dd></div>
           <div><dt>状態</dt><dd data-testid="purchase-status">{purchase.status === "active" ? "有効（購入内容を集計に含めます）" : "取消済み（購入内容を集計に含めません）"}</dd></div>
@@ -325,6 +329,12 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
                   onChange={event => setRefunds({ ...refunds, [allocation.id]: event.target.value })} />
               </Field>
             ))}
+            {outside > 0 && (
+              <Field id="refund-outside" label={`明細に配分していない金額（税・手数料など。返金できる額 ${formatYen(outside)}）`}>
+                <input id="refund-outside" type="text" inputMode="numeric" autoComplete="off" value={refunds[outsideKey] ?? ""}
+                  onChange={event => setRefunds({ ...refunds, [outsideKey]: event.target.value })} />
+              </Field>
+            )}
           </fieldset>
           <p role="status" data-testid="refund-total">返金の合計: {formatYen(refundTotal)}</p>
           {refundError && <p role="alert" className="lp2-error">{refundError}</p>}

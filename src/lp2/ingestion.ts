@@ -10,6 +10,7 @@ import { Lp2FinanceService } from "./finance";
 import { checkLocalDate, minuteMs } from "./time";
 import type { Lp2Store, RecordRef, SqlConnection } from "./types";
 import { quantityToScaled } from "./quantities";
+import { purchaseAmounts } from "./purchase-amounts";
 
 const hash = (value: unknown) => createHash("sha256").update(canonical(value)).digest("hex");
 const ref = (id: string, revision: number, type = "source_item"): RecordRef => ({ id, revision, type });
@@ -112,7 +113,7 @@ export class Lp2IngestionService {
     if(changed.rows.length) return null;
     const rules=(await tx.query<{id:string;revision:number;max_amount:number;max_quantity:string;valid_from:string;valid_to:string;product_ids:string[]}>("SELECT q.id,r.revision,q.max_amount,q.max_quantity::text,q.valid_from::text,q.valid_to::text,ARRAY(SELECT p.product_id FROM lp2.source_rule_products p WHERE p.owner_id=q.owner_id AND p.rule_id=q.id ORDER BY p.product_id) AS product_ids FROM lp2.source_rules q JOIN lp2.records r USING(owner_id,id) WHERE q.owner_id=$1 AND q.connection_id=$2 AND q.enabled AND r.status='active' AND $3::date BETWEEN q.valid_from AND q.valid_to ORDER BY q.id",[owner,connection,c.purchased_on])).rows;
     for(const rule of rules) {
-      if(c.lines.every(l=>rule.product_ids.includes(l.product_id!))&&c.lines.reduce((s,l)=>s+BigInt(l.amount),0n)<=BigInt(rule.max_amount)&&c.lines.reduce((s,l)=>s+quantityToScaled(l.quantity!)!,0n)<=quantityToScaled(Number(rule.max_quantity))!)
+      if(c.lines.every(l=>rule.product_ids.includes(l.product_id!))&&BigInt(purchaseAmounts(c.lines.map(l=>l.amount),c.paid_total).amount)<=BigInt(rule.max_amount)&&c.lines.reduce((s,l)=>s+quantityToScaled(l.quantity!)!,0n)<=quantityToScaled(Number(rule.max_quantity))!)
         return {rule_id:rule.id,rule_revision:rule.revision,max_amount:Number(rule.max_amount),max_quantity:Number(rule.max_quantity),valid_from:rule.valid_from,valid_to:rule.valid_to,product_ids:rule.product_ids,connection_id:connection};
     } return null;
   }
@@ -161,7 +162,7 @@ export class Lp2IngestionService {
     const hasPriorFacts=versions.some(v=>v.effects.length>0||v.links.length>0),version_selection_required=changedVersion&&!hasPriorFacts;
     if(changedVersion&&(hasPriorFacts||latest_version_id!==id)) conflict=true;
     if(candidate.kind==="purchase") {
-      const rows=(await tx.query<{id:string;title:string;amount:string;revision:number}>("SELECT p.id,p.title,t.amount::text,r.revision FROM lp2.purchases p JOIN lp2.transactions t ON t.owner_id=p.owner_id AND t.purchase_id=p.id AND t.kind='expense' JOIN lp2.records r ON r.owner_id=p.owner_id AND r.id=p.id WHERE p.owner_id=$1 AND r.status='active' AND (p.purchased_on=$2::date AND t.amount=$3) ORDER BY p.id LIMIT 50",[owner,candidate.content.purchased_on,candidate.content.lines.reduce((s,l)=>s+l.amount,0)])).rows;
+      const rows=(await tx.query<{id:string;title:string;amount:string;revision:number}>("SELECT p.id,p.title,t.amount::text,r.revision FROM lp2.purchases p JOIN lp2.transactions t ON t.owner_id=p.owner_id AND t.purchase_id=p.id AND t.kind='expense' JOIN lp2.records r ON r.owner_id=p.owner_id AND r.id=p.id WHERE p.owner_id=$1 AND r.status='active' AND (p.purchased_on=$2::date AND t.amount=$3) ORDER BY p.id LIMIT 50",[owner,candidate.content.purchased_on,purchaseAmounts(candidate.content.lines.map(l=>l.amount),candidate.content.paid_total).amount])).rows;
       for(const row of rows) {similar.push({...row,href:`/records/purchase/${row.id}`});refs.push(ref(row.id,row.revision,"purchase"));}
       const ids=candidate.content.lines.flatMap(l=>l.product_id?[l.product_id]:[]);
       const targets=(await tx.query<{id:string;record_type:string;revision:number}>("SELECT id,record_type,revision FROM lp2.records WHERE owner_id=$1 AND (id=ANY($2::uuid[]) OR id IN (SELECT id FROM lp2.inventory_states WHERE owner_id=$1 AND product_id=ANY($2::uuid[]))) ORDER BY id",[owner,ids])).rows;
