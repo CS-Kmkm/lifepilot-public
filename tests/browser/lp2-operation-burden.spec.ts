@@ -162,5 +162,58 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
   const choreId = new URL(await chore.getByRole("link", { name: "登録した家事を開く", exact: true }).getAttribute("href") ?? "", origin()).pathname.split("/").at(-1)!;
   const saved = await read<{ chore: { name: string }; current_routine: { routine: { title: string; rule_kind: string; weekdays: number[]; anchor_on: string; timezone: string; domains: string[] } } | null }>(page, `/api/lp2/household?id=${choreId}&as_of=${day}`);
   expect(saved.current_routine?.routine).toMatchObject({ title: `掃除-${tag}`, rule_kind: "weekly", weekdays: [1], anchor_on: day, timezone: "Asia/Tokyo", domains: ["household"] });
+  // #90 sleep, wardrobe: these forms default to the real today, so they are measured from today's view and everything
+  // they create is cancelled again, also after a failure, to leave today's views of the shared test data as they were.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const created = (kind: string) => page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/lp2/commands" && response.request().postDataJSON()?.kind === kind && response.status() === 200);
+  const cleanup: (() => Promise<unknown>)[] = [];
+  try {
+    // Sleep: last night's hours; the date is the day of waking up, bed time and quality are optional.
+    await page.goto(`/domains/sleep?from=${today}&to=${today}&tz=Asia%2FTokyo`);
+    const sleep = page.getByRole("region", { name: "記録する" }); await expect(sleep).toBeVisible();
+    await expect(sleep.getByLabel("睡眠の日付（起きた日）", { exact: true })).toHaveValue(today);
+    const sleepSent = created("sleep.create");
+    const sleepCounts = await measure(page, "sleep-hours-counts.json", ["sleep.create"], async () => {
+      await sleep.getByLabel("眠った時間（時間）").fill("7");
+      await activate(sleep.getByRole("button", { name: "睡眠を保存", exact: true }), keyboard);
+      await expect(sleep.getByText("睡眠を記録しました。")).toBeVisible();
+    });
+    const slept = await sleepSent, sleepId = (await slept.json() as { sleep_id: string }).sleep_id;
+    cleanup.push(async () => command(page, "sleep.cancel", { sleep_id: sleepId, expected_revisions: (await read<{ refs: Ref[] }>(page, `/api/lp2/sleep?id=${sleepId}`)).refs }));
+    expect(sleepCounts).toMatchObject({ input_fields: 1, choice_fields: 0, confirmations: 1, page_transitions: 0 });
+    expect(slept.request().postDataJSON().payload).toMatchObject({ sleep_date: today, sleep_minutes: 420, bed: null });
+    // Wardrobe: an owned garment by its name alone, then today's wear of it found by name.
+    await page.goto("/domains/wardrobe?tz=Asia%2FTokyo");
+    const wardrobeActions = page.getByTestId("wardrobe-actions"); await expect(wardrobeActions).toBeVisible();
+    const garment = `シャツ-${tag}`, itemSent = created("owned_item.create");
+    const itemCounts = await measure(page, "owned-item-name-counts.json", ["owned_item.create"], async () => {
+      await activate(wardrobeActions.getByRole("button", { name: "持ち物を登録", exact: true }), keyboard);
+      await page.getByTestId("wardrobe-create").getByLabel("名前", { exact: true }).fill(garment);
+      await activate(page.getByTestId("wardrobe-create").getByRole("button", { name: "登録する", exact: true }), keyboard);
+      await expect(page.getByTestId("create-saved")).toContainText(`「${garment}」を登録しました`);
+    });
+    const itemId = (await (await itemSent).json() as { owned_item_id: string }).owned_item_id;
+    cleanup.push(async () => command(page, "owned_item.cancel", { owned_item_id: itemId, expected_revisions: (await read<{ refs: Ref[] }>(page, `/api/lp2/owned-items?id=${itemId}`)).refs }));
+    expect(itemCounts).toMatchObject({ input_fields: 1, choice_fields: 0, confirmations: 1, page_transitions: 0, activations: ["持ち物を登録", "登録する"] });
+    await page.goto("/domains/wardrobe?tz=Asia%2FTokyo&tab=wear");
+    await expect(wardrobeActions).toBeVisible();
+    const wearSent = created("wear.create");
+    const wearCounts = await measure(page, "wear-today-counts.json", ["wear.create"], async () => {
+      await activate(wardrobeActions.getByRole("button", { name: "着用を記録", exact: true }), keyboard);
+      const wear = page.getByTestId("wear-create");
+      await expect(wear.getByLabel("着用日", { exact: true })).toHaveValue(today);
+      await wear.getByTestId("wear-create-items-picker").getByLabel("服を名前で探す", { exact: true }).fill(garment);
+      await activate(wear.getByTestId("wear-create-items-picker").getByRole("button", { name: "この条件で探す", exact: true }), keyboard);
+      await check(wear.getByTestId("wear-create-items-options").getByLabel(garment, { exact: false }));
+      await activate(wear.getByRole("button", { name: "着用を記録", exact: true }), keyboard);
+      await expect(page.getByTestId("create-saved")).toContainText("服1点");
+    });
+    const wearId = (await (await wearSent).json() as { wear_id: string }).wear_id;
+    // The wear goes before the garment it snapshots.
+    cleanup.splice(1, 0, async () => command(page, "wear.cancel", { wear_id: wearId, expected_revisions: (await read<{ refs: Ref[] }>(page, `/api/lp2/wear?id=${wearId}`)).refs }));
+    expect(wearCounts).toMatchObject({ input_fields: 1, choice_fields: 1, confirmations: 1, page_transitions: 0, activations: ["着用を記録", "この条件で探す", "着用を記録"] });
+  } finally {
+    for (const undo of cleanup) await undo();
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
