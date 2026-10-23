@@ -252,6 +252,19 @@ export class Lp2IngestionService {
     await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2",[owner,item.id]);
     return {id:item.id,refs:[ref(item.id,item.ref.revision+1)]};
   });}
+  /**
+   * Full erasure of one received item (DATA-05): its raw text and every interpreted candidate are emptied; the identity
+   * kept to recognize a re-import (connection, external id, version, content hash) and the confirmed facts stay. LP2
+   * keeps no derived search index or cache of this text, and operation results never contain it. A waiting item is
+   * closed as rejected, since nothing is left to review.
+   */
+  erase(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,'ingestion.erase',p,async tx=>{
+    const item=await this.load(tx,owner,p.source_item_id);assertRevisions([item.ref],p.expected_revisions);assertRevisable(item.ref.revision);
+    await tx.query("UPDATE lp2.source_items SET raw_text='',state=CASE WHEN state IN ('received','parsed','needs_review','ready','failed') THEN 'rejected' ELSE state END WHERE owner_id=$1 AND id=$2",[owner,item.id]);
+    await tx.query("UPDATE lp2.ingestion_interpretations SET candidate=NULL WHERE owner_id=$1 AND source_item_id=$2 AND candidate IS NOT NULL",[owner,item.id]);
+    await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2",[owner,item.id]);
+    return {id:item.id,refs:[ref(item.id,item.ref.revision+1)]};
+  });}
   private async cancellation(tx:SqlConnection,owner:string,id:string) {
     const item=await this.load(tx,owner,id);if(item.state!=='applied'||!item.effects.length) return fail('source_conflict','反映済みの記録を指定してください。');
     // A user's later correction is preserved, even if the cancellation caller knows its current revision.
@@ -283,7 +296,7 @@ export class Lp2IngestionService {
     await this.touch(tx,owner,preview.item,'rejected','反映した事実を取消（原文保持）');return {id:preview.item.id,state:'rejected',refs:[ref(preview.item.id,preview.item.ref.revision+1)]};
   });}
   reject(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,"ingestion.reject",p,async tx=>{const item=await this.load(tx,owner,p.source_item_id);assertRevisions([item.ref],p.expected_revisions);if(item.state==='reconciled') fail('source_conflict','先に既存の記録との照合を解除してください。');if(item.state==='applied'||item.effects.length) fail("source_conflict","反映済みの事実は各記録の詳細から取り消してください。原文の削除とは別操作です。");await this.touch(tx,owner,item,'rejected','候補の反映を中止');return {id:item.id,refs:[ref(item.id,item.ref.revision+1)]};});}
-  retry(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,"ingestion.retry",p,async tx=>{const item=await this.load(tx,owner,p.source_item_id);assertRevisions([item.ref],p.expected_revisions);if(item.state==='applied'||item.state==='reconciled'||item.effects.length) fail("source_conflict","反映済みの結果を開いてください。");if(!(await this.connection(tx,owner,item.connection_id)).authorized) fail("source_stopped","取得元を再認可してください。");if(p.candidate) await this.interpret(tx,owner,item,p.candidate);await this.touch(tx,owner,item,'needs_review','再処理の内容を確認してください');return {id:item.id,refs:[ref(item.id,item.ref.revision+1)]};});}
+  retry(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,"ingestion.retry",p,async tx=>{const item=await this.load(tx,owner,p.source_item_id);assertRevisions([item.ref],p.expected_revisions);if(item.state==='applied'||item.state==='reconciled'||item.effects.length) fail("source_conflict","反映済みの結果を開いてください。");if(!(await this.connection(tx,owner,item.connection_id)).authorized) fail("source_stopped","取得元を再認可してください。");if(!p.candidate&&!item.raw_text&&!item.candidate) fail("source_empty","原文も候補も残っていないため、再処理できません。",409);if(p.candidate) await this.interpret(tx,owner,item,p.candidate);await this.touch(tx,owner,item,'needs_review','再処理の内容を確認してください');return {id:item.id,refs:[ref(item.id,item.ref.revision+1)]};});}
   get(owner:string,id:string) {parse(uuid,id);return this.store.read(owner,tx=>this.load(tx,owner,id));}
   /** Received items page newest first, the other kinds by id; each cursor is query-bound and totals are exact counts, never a materialized owner list. */
   list(owner:string,raw:unknown) {const p=parse(ingestionListInput,raw);return this.store.read(owner,async tx=>{

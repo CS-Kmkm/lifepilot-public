@@ -34,6 +34,7 @@ const handlers = {
   "ingestion.retry": (s, owner, payload) => s.ingestion.retry(owner, payload),
   "ingestion.cancel": (s, owner, payload) => s.ingestion.cancel(owner, payload),
   "ingestion.raw.redact": (s, owner, payload) => s.ingestion.redact(owner, payload),
+  "ingestion.erase": (s, owner, payload) => s.ingestion.erase(owner, payload),
   "ingestion.link": (s, owner, payload) => s.ingestion.link(owner, payload),
   "ingestion.unlink": (s, owner, payload) => s.ingestion.unlink(owner, payload),
   "product.lifecycle": (s, owner, payload) => s.products.lifecycle(owner, payload),

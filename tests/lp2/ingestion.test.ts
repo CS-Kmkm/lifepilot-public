@@ -110,6 +110,42 @@ describe("local acquisition and atomic reconciliation",()=>{
     expect(await new Lp2Service(store).summary(owner)).toEqual(before);
     expect((await readRecordProvenance(store,owner,purchased.id)).sources.find(s=>s.id===item.id)).toMatchObject({raw_available:false});
   });
+  it("fully erases a received item: raw text and candidates go, the re-import identity and confirmed facts stay",async()=>{
+    const owner=key(),c=await connection(owner),external=key(),raw=`秘密の原文 ${key()}`;
+    const item=await receive(owner,c,purchase(),external,"1",raw);await apply(owner,item.id);
+    const applied=await ingestion.get(owner,item.id),before=await new Lp2Service(store).summary(owner);
+    await ingestion.erase(owner,{operation_key:key(),source_item_id:item.id,expected_revisions:[applied.ref]});
+    const erased=await ingestion.get(owner,item.id);
+    expect(erased).toMatchObject({raw_text:"",candidate:null,state:"applied",external_id:external,source_revision:"1",content_hash:applied.content_hash});
+    expect(erased.effects.every(e=>e.status==="active")).toBe(true);
+    expect(await new Lp2Service(store).summary(owner)).toEqual(before);
+    // No copy of the raw text remains anywhere in the owner's data, including interpretations and operation results.
+    const bundle=await exportLp2(store,owner);
+    expect(bundle.tables.ingestion_interpretations.filter(v=>v.source_item_id===item.id).every(v=>v.candidate===null)).toBe(true);
+    expect(JSON.stringify(bundle)).not.toContain(raw);
+    const results=await store.read(owner,tx=>tx.query<{result:unknown}>("SELECT result FROM lp2.operations WHERE owner_id=$1",[owner]));
+    expect(results.rows.length).toBeGreaterThan(0);expect(JSON.stringify(results.rows)).not.toContain(raw);
+    // The kept identity still recognizes the same source: it replays the stored item instead of a second purchase.
+    expect(await receive(owner,c,purchase(),external,"1",raw)).toMatchObject({id:item.id,duplicate:true});
+    expect((await exportLp2(store,owner)).tables.transactions).toHaveLength(1);
+    // A waiting item has nothing left to review once erased: it is closed as rejected.
+    const waiting=await receive(owner,c,purchase());const pending=await ingestion.get(owner,waiting.id);
+    await ingestion.erase(owner,{operation_key:key(),source_item_id:waiting.id,expected_revisions:[pending.ref]});
+    expect(await ingestion.get(owner,waiting.id)).toMatchObject({state:"rejected",raw_text:"",candidate:null});
+    // Nothing is left to reprocess: a retry without a new candidate is refused instead of reopening an empty review.
+    const closed=await ingestion.get(owner,waiting.id);
+    await expect(ingestion.retry(owner,{operation_key:key(),source_item_id:waiting.id,expected_revisions:[closed.ref]})).rejects.toMatchObject({code:"source_empty"});
+    // Without an identifier the kept hash only warns about the same content; it does not prevent a second item.
+    const anonymous=`識別子なし ${key()}`,first=await ingestion.receive(owner,{operation_key:key(),expected_revisions:[],connection_id:c,external_id:null,source_revision:null,raw_text:anonymous,observed_on:"2026-10-20",candidate:purchase()});
+    const firstItem=await ingestion.get(owner,first.id);await ingestion.erase(owner,{operation_key:key(),source_item_id:first.id,expected_revisions:[firstItem.ref]});
+    const again=await ingestion.receive(owner,{operation_key:key(),expected_revisions:[],connection_id:c,external_id:null,source_revision:null,raw_text:anonymous,observed_on:"2026-10-20",candidate:purchase()});
+    expect(again.id).not.toBe(first.id);expect((await ingestion.get(owner,again.id)).reason).toContain("同じ内容の取得があります");
+    // Only emptying a candidate passes the immutability rule; any other change is still refused by the database.
+    await expect(store.transact(owner,tx=>tx.query("UPDATE lp2.ingestion_interpretations SET candidate='{}'::jsonb WHERE owner_id=$1 AND source_item_id=$2",[owner,item.id]))).rejects.toThrow(/immutable/);
+    // The erased bundle restores as it is.
+    const target=key();await restoreLp2(store,target,bundle,owner);
+    expect(await ingestion.get(target,item.id)).toMatchObject({raw_text:"",candidate:null});
+  });
   it("pages source coverage truthfully and binds continuation to owner and family",async()=>{
     const owner=key();await connection(owner);await connection(owner);const first=await ingestion.list(owner,{kind:'coverage',limit:1});expect(first.total_count).toBe(2);expect(first.items).toHaveLength(1);expect(first.has_more).toBe(true);const second=await ingestion.list(owner,{kind:'coverage',limit:1,cursor:first.next_cursor});expect(second.items).toHaveLength(1);expect(second.items[0].id).not.toBe(first.items[0].id);await expect(ingestion.list(owner,{kind:'rules',cursor:first.next_cursor})).rejects.toMatchObject({code:'invalid_input'});
   });
