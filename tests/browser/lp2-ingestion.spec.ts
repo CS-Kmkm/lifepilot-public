@@ -5,7 +5,11 @@ test('manual receipt review preserves raw and creates one expense at desktop and
   await page.goto('/capture');await expect(page.getByRole('heading',{name:'取り込み',exact:true})).toBeVisible();
   const name=`取り込みテスト-${crypto.randomUUID()}`;
   await page.getByLabel('取得元の名前',{exact:true}).fill(name);await page.getByRole('button',{name:'取得元を作成・取得を許可'}).click();
-  await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
+  // Retained synthetic sources may sort before this one: follow the sources' continuation until it is listed.
+  const created=page.getByRole('heading',{name,exact:true}),moreSources=page.getByRole('button',{name:'取得元の続きを表示',exact:true});
+  await expect.poll(async()=>await created.count()>0||await moreSources.count()>0).toBe(true);
+  while(await created.count()===0){await expect(moreSources).toBeEnabled();await moreSources.click();await expect.poll(async()=>await created.count()>0||await moreSources.isEnabled()).toBe(true);}
+  await expect(created).toBeVisible();
   await page.getByLabel('取得元',{exact:true}).selectOption({label:name});await page.getByLabel('原文・短文',{exact:true}).fill(`テスト品 ${Math.floor(Date.now()/1000)}円`);
   await page.getByRole('button',{name:'原文と候補を保存',exact:true}).click();await expect(page.getByText('候補を保存しました。「確認待ち」で内容を確認してください。')).toBeVisible();
   // Capture keeps no review list: the person moves to the review queue (/records/review), which reads the list fresh.
