@@ -1,5 +1,5 @@
 import type { InventoryProjection, StockPosition } from "./lp2-inventory";
-import type { RecordRef } from "../lp2/types";
+import type { Domain, RecordRef } from "../lp2/types";
 
 export const foodKinds = ["recipe", "preset", "plan", "cooking", "intake"] as const;
 export type FoodKind = typeof foodKinds[number];
@@ -19,7 +19,10 @@ export interface FoodPartView { role: FoodPartRole; product_id: string | null; d
 /** A linked Food entry as it stands now, for source navigation. */
 export interface FoodLink { id: string; kind: FoodKind; title: string; occurred_on: string | null; status: "active" | "cancelled" }
 /** One immutable content version; cancellation adds the last version without owned movements. */
-export interface FoodVersion { revision: number; title: string; occurred_on: string | null; note: string; recipe: { id: string; revision: number; title: string } | null; plan_id: string | null; parts: FoodPartView[]; nutrition: boolean }
+export interface FoodVersion { revision: number; title: string; occurred_on: string | null; note: string; recipe: { id: string; revision: number; title: string } | null; plan_id: string | null; activity_id: string | null; parts: FoodPartView[]; nutrition: boolean }
+export type FoodActivityTime = { kind: "interval"; start: string; end: string; timezone: string; minutes: number } | { kind: "duration"; local_date: string; duration_minutes: number } | { kind: "unknown"; local_date: string };
+/** The Activity that holds a cooking's or intake's time, as it stands now; the food record never copies its time. */
+export interface FoodActivity { ref: RecordRef; status: string; title: string | null; time: FoodActivityTime; domains: Domain[] }
 export interface FoodEntry extends Required<Omit<FoodContent, "recipe_id">> {
   parts: FoodPartView[];
   id: string; recipe_snapshot: { id: string; revision: number; title: string } | null;
@@ -31,6 +34,8 @@ export interface FoodEntry extends Required<Omit<FoodContent, "recipe_id">> {
   plan: FoodLink | null; fulfilled_by: FoodLink[];
   /** Active intakes that explicitly ate from this cooking; they block its cancellation. */
   allocated_intakes: FoodLink[];
+  /** The Activity the current version references (cooking and intake only), or null. Its ref is one of the decision refs. */
+  activity: FoodActivity | null;
 }
 export interface FoodEntryHistory { entry_id: string; versions: FoodVersion[] }
 export interface FoodStockImpact {
@@ -59,6 +64,7 @@ export interface FoodShoppingLine {
 }
 export interface FoodShoppingProposal { from: string; to: string; lines: FoodShoppingLine[]; plan_count: number; unplanned_ingredient_plans: number }
 export interface FoodPage { items: FoodEntry[]; total_count: number; has_more: boolean; next_cursor: string | null }
-export interface FoodResult { entry_id: string; refs: RecordRef[]; inventory_refs: RecordRef[] }
+/** activity_id: the Activity the saved version references, or null. */
+export interface FoodResult { entry_id: string; activity_id: string | null; refs: RecordRef[]; inventory_refs: RecordRef[] }
 export interface FoodNutrientSummary { known_sum: string; known_count: number; unknown_count: number }
 export interface FoodNutritionSummary { recorded_intakes: number; nutrients: Record<"energy_kcal" | "protein_g" | "fat_g" | "carbohydrate_g", FoodNutrientSummary> }

@@ -54,6 +54,13 @@ describe("independent fresh-database restoration of all seven domains and new fa
     const plan = await record({ kind: "plan", title: "夕食", occurred_on: date, recipe_id: recipe.entry_id, recipe_revision: 1, ingredients: [{ product_id: material, quantity: 2, position: before }], outputs: [{ product_id: meal, quantity: 3, position: before }] });
     const cooked = await record({ kind: "cooking", title: "ご飯", occurred_on: date, plan_id: plan.entry_id, recipe_id: recipe.entry_id, recipe_revision: 1, ingredients: [{ product_id: material, quantity: 2, position: before }], outputs: [{ product_id: meal, quantity: 3, position: before }] });
     await record({ kind: "intake", title: "夕食", occurred_on: date, items: [{ kind: "stock", product_id: meal, quantity: 1, position: before, cooking_id: cooked.entry_id }] });
+    // #92: a cooking and an intake holding their time in one Activity, on a far-future synthetic day.
+    const timedOn = "2093-05-14", timed = { action: "create" as const, value: { title: "作り置き", time: { kind: "duration", local_date: timedOn, duration_minutes: 30 }, domains: [] } };
+    const timedCooking: FoodContent = { kind: "cooking", title: "作り置き", occurred_on: timedOn, outputs: [{ product_id: meal, quantity: 2, position: before }] };
+    const timedCooked = await food.record(owner, { ...timedCooking, activity: timed, operation_key: key(), expected_revisions: (await food.preview(owner, { ...timedCooking, activity: timed })).refs });
+    const timedIntake: FoodContent = { kind: "intake", title: "作り置きを食べる", occurred_on: timedOn, items: [{ kind: "stock", product_id: meal, quantity: 1, position: before, cooking_id: timedCooked.entry_id }] };
+    const attach = { action: "existing" as const, activity: { type: "activity", id: timedCooked.activity_id!, revision: 1 } };
+    const timedEaten = await food.record(owner, { ...timedIntake, activity: attach, operation_key: key(), expected_revisions: (await food.preview(owner, { ...timedIntake, activity: attach })).refs });
     // Household actual consumption.
     const household = new Lp2HouseholdService(source), consumption = new Lp2HouseholdConsumptionService(source);
     const chore = await household.createChore(owner, { operation_key: key(), name: "掃除" }), soap = await products.createProduct(owner, { operation_key: key(), name: "洗剤", unit: "ml", product_kind: "material", domains: ["household"] });
@@ -133,6 +140,11 @@ describe("independent fresh-database restoration of all seven domains and new fa
     expect(await new Lp2LearningService(target).getLearning(owner, learned.learning_id)).toEqual(await learning.getLearning(owner, learned.learning_id));
     expect(await new Lp2WardrobeService(target).getWear(owner, worn.wear_id)).toEqual(await wardrobe.getWear(owner, worn.wear_id));
     expect(await new Lp2FoodService(target).get(owner, cooked.entry_id)).toEqual(await food.get(owner, cooked.entry_id));
+    for (const id of [timedCooked.entry_id, timedEaten.entry_id]) expect(await new Lp2FoodService(target).get(owner, id)).toEqual(await food.get(owner, id));
+    expect((await food.get(owner, timedEaten.entry_id)).activity?.ref.id).toBe(timedCooked.activity_id);
+    const timedView = await activities.getActivity(owner, timedCooked.activity_id!);
+    expect(timedView.foods.map(f => f.id).sort()).toEqual([timedCooked.entry_id, timedEaten.entry_id].sort());
+    expect(await new Lp2ActivityService(target).getActivity(owner, timedCooked.activity_id!)).toEqual(timedView);
     expect(await new Lp2HouseholdService(target).getChore(owner, chore.chore_id, date)).toEqual(await household.getChore(owner, chore.chore_id, date));
     const period = { from: date, to: date, tz: "Asia/Tokyo" };
     expect(await new Lp2ActivityService(target).timeSummary(owner, period)).toEqual(await activities.timeSummary(owner, period));

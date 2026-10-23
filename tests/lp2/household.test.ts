@@ -53,15 +53,15 @@ function suite(name: string, factory: () => Lp2Store) {
       scheduling: { mode: "keep" }, expected_revisions: [...view.action_refs.correct, ...added], ...change,
     });
 
-    it("registers Household chores and actual consumptions at physical 23 and export 21, keeping prior families", async () => {
-      expect(physicalSchemaVersion).toBe(23); expect(exportFormatVersion).toBe(21);
+    it("registers Household chores and actual consumptions at physical 24 and export 22, keeping prior families", async () => {
+      expect(physicalSchemaVersion).toBe(24); expect(exportFormatVersion).toBe(22);
       expect(Object.entries(detailTypes).filter(([, type]) => type.startsWith("household"))).toEqual([["household_chores", "household_chore"], ["household_consumptions", "household_consumption"]]);
       const owner = key();
-      expect(Number((await store.query<{ version: number }>(owner, "SELECT version FROM lp2.schema_version")).rows[0].version)).toBe(23);
+      expect(Number((await store.query<{ version: number }>(owner, "SELECT version FROM lp2.schema_version")).rows[0].version)).toBe(24);
       const found = (await store.query<{ tablename: string }>(owner, "SELECT tablename FROM pg_tables WHERE schemaname='lp2' AND tablename LIKE 'household%'")).rows.map(row => row.tablename).sort();
       expect(found).toEqual(["household_chore_routines", "household_chores", "household_consumptions", "household_product_links", "household_task_links", "household_task_product_links"]);
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(21);
+      expect(bundle.schema_version).toBe(22);
       for (const table of found) expect(bundle.tables[table as keyof typeof bundle.tables]).toEqual([]);
       for (const table of ["tasks", "routines", "activities", "products", "goals", "procedures", "sleep_observations", "exercise_entries", "work_sessions", "learning_sessions", "owned_items", "wears"]) expect(bundle.tables).toHaveProperty(table);
       expect(requestLabels["task.complete"]).toBe("task.complete");
@@ -506,7 +506,7 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(beforeMain.routines.map(item => item.current).sort()).toEqual([false, true]);
       expect(beforeMain.products).toMatchObject([{ id: cloth.id < detergent.id ? cloth.id : detergent.id }, { id: cloth.id < detergent.id ? detergent.id : cloth.id }]);
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(21);
+      expect(bundle.schema_version).toBe(22);
       expect(bundle.tables.household_chore_routines).toHaveLength(2);
       expect(bundle.tables.household_task_links).toHaveLength(2);
       expect(bundle.tables.household_task_product_links).toHaveLength(2);

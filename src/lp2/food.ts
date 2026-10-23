@@ -1,25 +1,27 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { FoodEntry, FoodEntryHistory, FoodKind, FoodLink, FoodNutritionSummary, FoodPage, FoodPreview, FoodResult, FoodShoppingProposal, FoodStockImpact } from "../contracts/lp2-food";
+import type { FoodActivity, FoodEntry, FoodEntryHistory, FoodKind, FoodLink, FoodNutritionSummary, FoodPage, FoodPreview, FoodResult, FoodShoppingProposal, FoodStockImpact } from "../contracts/lp2-food";
 import { foodKinds } from "../contracts/lp2-food";
 import { DomainError } from "../contracts/domain";
+import { Lp2ActivityService } from "./activity";
 import { assertRevisable } from "./fields";
-import { foodCancelInput, foodContentInput, foodCorrectInput, foodNutritionInput, foodPreviewInput, foodRecordInput } from "./food-schema";
+import { foodCancelInput, foodContentInput, foodCorrectInput, foodNutritionInput, foodPreviewInput, foodRecordInput, type FoodActivityChoice } from "./food-schema";
 import { project, type ProjectionMovement } from "./inventory-projection";
 import { anchorRows, bumpStates, checkedAnchor, confirmDomains, insertMovement, observationRefOf, productRefOf, projectionFacts, stateRefOf, stateRows, stockTarget, type AnchorRow, type StateRow } from "./inventory-store";
 import { assertRevisions, canonical, fail, parse, registerRecord, runCommand, uuid } from "./kernel";
 import { decimalToScaled, quantityToScaled, scaledToDecimal } from "./quantities";
 import { checkLocalDate } from "./time";
-import type { Lp2Store, RecordRef, SqlConnection } from "./types";
+import type { Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
 
 type Content = z.infer<typeof foodContentInput>;
+type ActivityRead = Awaited<ReturnType<Lp2ActivityService["getInTransaction"]>>;
 type Part = { entry_id: string; entry_revision: number; ordinal: number; role: "ingredient" | "output" | "stock_intake" | "external"; product_id: string | null; quantity: string | null; unit: string | null; description: string; position_kind: "before_first" | "after_observation" | "unresolved" | null; anchor_observation_id: string | null; cooking_id: string | null; movement_id: string | null; coverage_revision: number | null; introduction_revision: number | null };
-type EntryRow = { id: string; kind: FoodKind; schedule_id: string | null; schedule_revision: number | null; status: "active" | "cancelled"; revision: number; title: string; note: string; occurred_on: string | null; recipe_id: string | null; recipe_revision: number | null; recipe_title: string | null; plan_id: string | null };
+type EntryRow = { id: string; kind: FoodKind; schedule_id: string | null; schedule_revision: number | null; status: "active" | "cancelled"; revision: number; title: string; note: string; occurred_on: string | null; recipe_id: string | null; recipe_revision: number | null; recipe_title: string | null; plan_id: string | null; activity_id: string | null };
 type PlannedPart = { role: Part["role"]; product_id: string | null; quantity: number | null; unit: string | null; description: string; position_kind: Part["position_kind"]; anchor_observation_id: string | null; cooking_id: string | null };
 const uniqueRefs = (refs: RecordRef[]) => [...new Map(refs.map(r => [r.id, r])).values()].sort((a, b) => a.id.localeCompare(b.id));
 const ref = (row: { id: string; revision: number }): RecordRef => ({ type: "food_entry", id: row.id, revision: row.revision });
 const link = (row: EntryRow): FoodLink => ({ id: row.id, kind: row.kind, title: row.title, occurred_on: row.occurred_on, status: row.status });
-const entrySql = `SELECT e.id,e.kind,e.schedule_id,sr.revision AS schedule_revision,r.status,r.revision,v.title,v.note,v.occurred_on::text,v.recipe_id,v.recipe_revision,v.recipe_title,v.plan_id FROM lp2.food_entries e JOIN lp2.records r USING(owner_id,id) JOIN lp2.food_versions v ON v.owner_id=e.owner_id AND v.entry_id=e.id AND v.revision=r.revision LEFT JOIN lp2.records sr ON sr.owner_id=e.owner_id AND sr.id=e.schedule_id`;
+const entrySql = `SELECT e.id,e.kind,e.schedule_id,sr.revision AS schedule_revision,r.status,r.revision,v.title,v.note,v.occurred_on::text,v.recipe_id,v.recipe_revision,v.recipe_title,v.plan_id,v.activity_id FROM lp2.food_entries e JOIN lp2.records r USING(owner_id,id) JOIN lp2.food_versions v ON v.owner_id=e.owner_id AND v.entry_id=e.id AND v.revision=r.revision LEFT JOIN lp2.records sr ON sr.owner_id=e.owner_id AND sr.id=e.schedule_id`;
 /** Active entries whose current version carries this relation; the source of plan fulfilment and allocation links. */
 const currentPartsOf = (column: "cooking_id") => `${entrySql} WHERE e.owner_id=$1 AND r.status='active' AND e.id<>$2 AND EXISTS(SELECT 1 FROM lp2.food_parts p WHERE p.owner_id=e.owner_id AND p.entry_id=e.id AND p.entry_revision=r.revision AND p.${column}=$2) ORDER BY v.occurred_on NULLS LAST,e.id`;
 const partsSql = `SELECT p.*,p.quantity::text AS quantity,m.coverage_revision,m.introduction_revision FROM lp2.food_parts p LEFT JOIN lp2.stock_movements m ON m.owner_id=p.owner_id AND m.id=p.movement_id WHERE p.owner_id=$1 AND p.entry_id=$2 AND p.entry_revision=$3 ORDER BY p.ordinal`;
@@ -88,7 +90,8 @@ async function dependents(tx: SqlConnection, owner: string, row: EntryRow, parts
   }
   return [...ids].sort();
 }
-type Preparation = { refs: RecordRef[]; parts: PlannedPart[]; states: Map<string, StateRow>; recipe: RecipeSnapshot | null; old: EntryRow | null; oldParts: Part[]; dependentIds: string[]; reconciliation: boolean; impacts: FoodStockImpact[]; acknowledgement: string | null; blocking: FoodPreview["blocking"] };
+/** linked: the Activity the entry's current version references; target: the recorded Activity an existing choice names. */
+type Preparation = { refs: RecordRef[]; parts: PlannedPart[]; states: Map<string, StateRow>; recipe: RecipeSnapshot | null; old: EntryRow | null; oldParts: Part[]; dependentIds: string[]; reconciliation: boolean; impacts: FoodStockImpact[]; acknowledgement: string | null; blocking: FoodPreview["blocking"]; linked: ActivityRead | null; target: ActivityRead | null };
 const movementKindOf = (role: Part["role"]) => role === "output" ? "receive" as const : "use" as const;
 /**
  * The exact stock consequence of replacing (or, without content, cancelling) the entry's owned movements: the
@@ -114,11 +117,17 @@ async function stockImpacts(tx: SqlConnection, owner: string, oldParts: Part[], 
     return { product_id: productId, name: state.name, unit: state.unit, before, after, changes: { base: canonical(before.base) !== canonical(after.base), current: canonical(before.current) !== canonical(after.current), unresolved_count: after.unresolved_count - before.unresolved_count, post_base_count: after.post_base.count - before.post_base.count } };
   });
 }
-async function prepare(tx: SqlConnection, owner: string, content: Content | null, entryId?: string, withImpacts = true): Promise<Preparation> {
+/** choice: the requested Activity for the time of a cooking or intake; omitted keeps the current link (none for a new entry). */
+async function prepare(tx: SqlConnection, owner: string, activities: Lp2ActivityService, content: Content | null, entryId?: string, withImpacts = true, choice?: FoodActivityChoice): Promise<Preparation> {
   if (content) validateContent(content);
+  if (content && choice && choice.action !== "none" && !["cooking", "intake"].includes(content.kind)) fail("food_conflict", "時間（活動）を記録できるのは調理と摂取だけです。", 422);
   const old = entryId ? await rowOf(tx, owner, entryId) : null;
   if (old && old.status !== "active") fail("food_conflict", "取消済みの記録は変更できません。");
   if (old && content && old.kind !== content.kind) fail("food_conflict", "記録の種類は変更できません。");
+  // The Activity the entry holds its time in, as it stands now, and a recorded one to attach: both are decided against.
+  const linked = old?.activity_id ? await activities.getInTransaction(tx, owner, old.activity_id) : null;
+  const target = choice?.action === "existing" ? await activities.getInTransaction(tx, owner, choice.activity.id) : null;
+  if (target && (target.activity.status !== "active" || target.activity.activity_kind !== "generic")) fail("food_conflict", "時間を記録済みの有効な汎用の活動を選んでください。");
   const oldParts = old ? await partsOf(tx, owner, old) : [];
   const planned = content ? await plannedParts(tx, owner, content, old?.kind === "cooking" ? old.id : null) : { parts: [], states: new Map<string, StateRow>(), anchors: new Map() };
   const oldStates = await stateRows(tx, owner, oldParts.flatMap(p => p.product_id ? [p.product_id] : []));
@@ -128,6 +137,7 @@ async function prepare(tx: SqlConnection, owner: string, content: Content | null
   const oldAnchors = await anchorRows(tx, owner, oldParts.flatMap(p => p.anchor_observation_id ? [p.anchor_observation_id] : []));
   oldAnchors.forEach(a => refs.push(observationRefOf(a)));
   if (old) { refs.push(ref(old)); if (old.schedule_id) refs.push({ type: "schedule", id: old.schedule_id, revision: old.schedule_revision! }); }
+  refs.push(...linked?.refs ?? [], ...target?.refs ?? []);
   const keepRecipe = content?.recipe_id === old?.recipe_id && (content?.recipe_revision === null || content?.recipe_revision === old?.recipe_revision);
   // Carrying out a plan keeps the recipe version the plan adopted; the plan ref, not the recipe's latest revision, is the basis.
   const planRow = content?.plan_id && content.recipe_id && !keepRecipe ? await rowOf(tx, owner, content.plan_id) : null;
@@ -165,7 +175,7 @@ async function prepare(tx: SqlConnection, owner: string, content: Content | null
   const impacts = withImpacts && old && hasStock ? await stockImpacts(tx, owner, oldParts, actual ? planned.parts : [], planned.anchors, states) : [];
   const unique = uniqueRefs(refs);
   const acknowledgement = (reconciliation || dependentIds.length > 0) && !blocking ? createHash("sha256").update(canonical({ action: content ? "food.correct" : "food.cancel", entry_id: old!.id, refs: unique, dependent_ids: dependentIds, impacts })).digest("hex").slice(0, 32) : null;
-  return { refs: unique, parts: planned.parts, states, recipe, old, oldParts, dependentIds, reconciliation, impacts, acknowledgement, blocking };
+  return { refs: unique, parts: planned.parts, states, recipe, old, oldParts, dependentIds, reconciliation, impacts, acknowledgement, blocking, linked, target };
 }
 /** The reviewed consequence is recomputed under the same refs: refusal first, then the exact acknowledged impact. */
 function checkImpact(p: Preparation, acknowledged: string | null) {
@@ -184,44 +194,60 @@ async function allocation(tx: SqlConnection, owner: string, row: EntryRow, parts
   return { produced: output.quantity, consumed: consumed === null ? null : scaledToDecimal(consumed), remaining: produced === null || consumed === null ? null : scaledToDecimal(produced - consumed) };
 }
 const partView = ({ role, product_id, description, quantity, unit, cooking_id, movement_id }: Part) => ({ role, product_id, description, quantity, unit, cooking_id, movement_id });
-async function detail(tx: SqlConnection, owner: string, row: EntryRow): Promise<FoodEntry> {
+const activityView = ({ activity, refs }: ActivityRead): FoodActivity => ({ ref: refs[0], status: activity.status, title: activity.title, time: activity.time, domains: activity.domains });
+async function detail(tx: SqlConnection, owner: string, activities: Lp2ActivityService, row: EntryRow): Promise<FoodEntry> {
   const content = await contentOf(tx, owner, row), parts = await partsOf(tx, owner, row);
   // The current decision basis; a since-retired Product leaves only the entry's own ref, never a failed read.
-  const decision = row.status === "active" ? await prepare(tx, owner, content, row.id, false).catch(error => { if (error instanceof DomainError) return null; throw error; }) : null;
+  const decision = row.status === "active" ? await prepare(tx, owner, activities, content, row.id, false).catch(error => { if (error instanceof DomainError) return null; throw error; }) : null;
+  const linked = row.activity_id ? decision?.linked ?? await activities.getInTransaction(tx, owner, row.activity_id) : null;
   const plan =row.plan_id ? link(await rowOf(tx, owner, row.plan_id)) : null;
   const fulfilled = row.kind === "plan" ? (await tx.query<EntryRow>(`${entrySql} WHERE e.owner_id=$1 AND r.status='active' AND v.plan_id=$2 ORDER BY v.occurred_on NULLS LAST,e.id LIMIT 50`, [owner, row.id])).rows : [];
   const allocated = row.kind === "cooking" && row.status === "active" ? (await tx.query<EntryRow>(currentPartsOf("cooking_id"), [owner, row.id])).rows : [];
   return { ...content, parts: parts.map(partView), id: row.id, recipe_snapshot: row.recipe_id ? { id: row.recipe_id, revision: row.recipe_revision!, title: row.recipe_title! } : null,
     schedule_ref: row.schedule_id ? { type: "schedule", id: row.schedule_id, revision: row.schedule_revision! } : null, status: row.status, ref: ref(row), decision_refs: decision?.refs ?? [ref(row)], movement_ids: parts.flatMap(p => p.movement_id ? [p.movement_id] : []), allocation: await allocation(tx, owner, row, parts),
-    plan, fulfilled_by: fulfilled.map(link), allocated_intakes: allocated.map(link) };
+    plan, fulfilled_by: fulfilled.map(link), allocated_intakes: allocated.map(link), activity: linked ? activityView(linked) : null };
 }
 type RecipeSnapshot = { id: string; revision: number; title: string };
 /** The adopted recipe snapshot: a newly resolved one, else the old version's only while the content still names that recipe. */
-async function saveVersion(tx: SqlConnection, owner: string, id: string, revision: number, c: Content, recipe: RecipeSnapshot | null, old?: EntryRow | null) {
+async function saveVersion(tx: SqlConnection, owner: string, id: string, revision: number, c: Content, recipe: RecipeSnapshot | null, activityId: string | null, old?: EntryRow | null) {
   const kept = !recipe && c.recipe_id !== null && old?.recipe_id === c.recipe_id ? { id: old.recipe_id, revision: old.recipe_revision!, title: old.recipe_title! } : null;
   const snapshot = recipe ?? kept;
-  await tx.query("INSERT INTO lp2.food_versions(owner_id,entry_id,revision,title,note,occurred_on,recipe_id,recipe_revision,recipe_title,plan_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", [owner, id, revision, c.title, c.note, c.occurred_on, snapshot?.id ?? null, snapshot?.revision ?? null, snapshot?.title ?? null, c.plan_id]);
+  await tx.query("INSERT INTO lp2.food_versions(owner_id,entry_id,revision,title,note,occurred_on,recipe_id,recipe_revision,recipe_title,plan_id,activity_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [owner, id, revision, c.title, c.note, c.occurred_on, snapshot?.id ?? null, snapshot?.revision ?? null, snapshot?.title ?? null, c.plan_id, activityId]);
   if (c.nutrition) { const n = c.nutrition; await tx.query("INSERT INTO lp2.food_nutrition(owner_id,entry_id,entry_revision,basis_quantity,basis_unit,source,certainty,energy_kcal,protein_g,fat_g,carbohydrate_g) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [owner, id, revision, n.basis_quantity, n.basis_unit, n.source, n.certainty, n.energy_kcal, n.protein_g, n.fat_g, n.carbohydrate_g]); }
 }
 export class Lp2FoodService {
-  constructor(private readonly store: Lp2Store) {}
+  private readonly activities: Lp2ActivityService;
+  constructor(private readonly store: Lp2Store) { this.activities = new Lp2ActivityService(store); }
   preview(owner: string, input: unknown): Promise<FoodPreview> {
     const p = parse(foodPreviewInput, input);
     if (p.action === "correct" && !p.entry_id) fail("food_conflict", "訂正する記録を指定してください。", 422);
-    return this.store.read(owner, async tx => { const plan = await prepare(tx, owner, p.action === "cancel" ? null : p, "entry_id" in p ? p.entry_id : undefined);
+    return this.store.read(owner, async tx => { const plan = await prepare(tx, owner, this.activities, p.action === "cancel" ? null : p, "entry_id" in p ? p.entry_id : undefined, true, p.action === "cancel" ? undefined : p.activity);
       if (new Set(p.basis_refs.map(r => r.id)).size !== p.basis_refs.length || p.basis_refs.some(b => !plan.refs.some(r => r.id === b.id && r.type === b.type && r.revision === b.revision))) fail("revision_conflict", "表示していた記録が更新されています。入力は残したまま最新の内容と比べてください。");
       return { refs: plan.refs, consequences: { movement_count: p.action === "cancel" ? plan.oldParts.filter(p => p.movement_id).length : p.kind === "cooking" || p.kind === "intake" ? plan.parts.filter(p => p.product_id).length : 0, dependent_ids: plan.dependentIds, requires_reconciliation: plan.reconciliation || plan.dependentIds.length > 0 },
         impacts: plan.impacts, acknowledgement: plan.acknowledgement, blocking: plan.blocking }; });
   }
   /** Exact decision refs in the caller's snapshot, for a source owner that records or cancels inside its own transaction. */
-  async cancelRefsInTransaction(tx: SqlConnection, owner: string, id: string) { return (await prepare(tx, owner, null, id)).refs; }
-  async refsInTransaction(tx: SqlConnection, owner: string, input: unknown) { const c = parse(foodContentInput, input); return (await prepare(tx, owner, c)).refs; }
+  async cancelRefsInTransaction(tx: SqlConnection, owner: string, id: string) { return (await prepare(tx, owner, this.activities, null, id)).refs; }
+  async refsInTransaction(tx: SqlConnection, owner: string, input: unknown) { const c = parse(foodContentInput, input); return (await prepare(tx, owner, this.activities, c)).refs; }
   /** Caller owns the outer owner transaction and operation; no nested Command or commit. */
   recordInTransaction(tx: SqlConnection, owner: string, input: unknown) { const c = parse(foodRecordInput.omit({ operation_key: true }), input); return this.write(tx, owner, c); }
   record(owner: string, input: unknown) { const c = parse(foodRecordInput, input); return runCommand(this.store, owner, "food.record", c, tx => this.write(tx, owner, c)); }
   correct(owner: string, input: unknown) { const c = parse(foodCorrectInput, input); return runCommand(this.store, owner, "food.correct", c, tx => this.write(tx, owner, c, c.entry_id, c.impact_acknowledgement)); }
-  private async write(tx: SqlConnection, owner: string, c: Content & { expected_revisions: RecordRef[] }, entryId?: string, acknowledged: string | null = null): Promise<FoodResult> {
-    const p = await prepare(tx, owner, c, entryId); assertRevisions(p.refs, c.expected_revisions);
+  /**
+   * The Activity the new version references. create records a generic Activity with a confirmed food Domain in this
+   * Command; existing adds a missing food Domain through the canonical correction, keeping its title, time and other
+   * Domains. Omitted keeps the current link; nothing here edits an Activity's time or title.
+   */
+  private async linkActivity(tx: SqlConnection, owner: string, p: Preparation, choice: FoodActivityChoice | undefined): Promise<string | null> {
+    if (!choice) return p.old?.activity_id ?? null;
+    if (choice.action === "none") return null;
+    if (choice.action === "create") return (await this.activities.createInTransaction(tx, owner, { ...choice.value, activity_kind: "generic", domains: [...new Set<Domain>([...choice.value.domains, "food"])] })).activity_id;
+    const shared = p.target!.activity, time = shared.time.kind === "interval" ? { kind: "interval", start: shared.time.start, end: shared.time.end, timezone: shared.time.timezone } : shared.time;
+    if (!shared.domains.includes("food")) await this.activities.correctInTransaction(tx, owner, { activity_id: shared.id, expected_revisions: p.target!.refs, title: shared.title, activity_kind: "generic", time, domains: [...shared.domains, "food"] });
+    return shared.id;
+  }
+  private async write(tx: SqlConnection, owner: string, c: Content & { expected_revisions: RecordRef[]; activity?: FoodActivityChoice }, entryId?: string, acknowledged: string | null = null): Promise<FoodResult> {
+    const p = await prepare(tx, owner, this.activities, c, entryId, true, c.activity); assertRevisions(p.refs, c.expected_revisions);
     checkImpact(p, acknowledged);
     const id = p.old?.id ?? await registerRecord(tx, owner, "food_entry"), revision = p.old ? p.old.revision + 1 : 1;
     if (p.old) { assertRevisable(p.old.revision); await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, id]); }
@@ -231,7 +257,8 @@ export class Lp2FoodService {
       else { assertRevisable(p.old!.schedule_revision!); await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, scheduleId]); await tx.query("UPDATE lp2.schedules SET title=$3,local_date=$4 WHERE owner_id=$1 AND id=$2", [owner, scheduleId, c.title, c.occurred_on]); }
     }
     if (!p.old) { await tx.query("INSERT INTO lp2.food_entries(owner_id,id,kind,schedule_id) VALUES($1,$2,$3,$4)", [owner, id, c.kind, scheduleId]); await confirmDomains(tx, owner, id, ["food"]); }
-    await saveVersion(tx, owner, id, revision, c, p.recipe, p.old);
+    const activityId = await this.linkActivity(tx, owner, p, c.activity);
+    await saveVersion(tx, owner, id, revision, c, p.recipe, activityId, p.old);
     const actual = ["cooking", "intake"].includes(c.kind);
     const changedStates = actual ? [...p.states.values()] : [];
     const bumped = await bumpStates(tx, owner, changedStates);
@@ -250,7 +277,7 @@ export class Lp2FoodService {
       await tx.query("INSERT INTO lp2.food_parts(owner_id,entry_id,entry_revision,ordinal,role,product_id,quantity,unit,description,position_kind,anchor_observation_id,cooking_id,movement_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)", [owner, id, revision, ordinal, part.role, part.product_id, part.quantity, part.unit, part.description, part.position_kind, part.anchor_observation_id, part.cooking_id, movement]);
     }
     const refs = [ref({ id, revision }), ...(scheduleId ? [{ type: "schedule", id: scheduleId, revision: p.old ? p.old.schedule_revision! + 1 : 1 }] : [])];
-    return { entry_id: id, refs, inventory_refs: changedStates.map(s => ({ type: "inventory_state", id: s.state_id!, revision: bumped.get(s.product_id)! })) };
+    return { entry_id: id, activity_id: activityId, refs, inventory_refs: changedStates.map(s => ({ type: "inventory_state", id: s.state_id!, revision: bumped.get(s.product_id)! })) };
   }
   cancel(owner: string, input: unknown): Promise<FoodResult> {
     const c = parse(foodCancelInput, input);
@@ -259,28 +286,34 @@ export class Lp2FoodService {
   /** Caller owns the outer owner transaction and operation; the same refs and impact checks as the public cancellation. */
   async cancelInTransaction(tx: SqlConnection, owner: string, raw: unknown): Promise<FoodResult> {
     const c = parse(foodCancelInput, { ...raw as object, operation_key: "internal" });
-    const p = await prepare(tx, owner, null, c.entry_id); assertRevisions(p.refs, c.expected_revisions);
+    const p = await prepare(tx, owner, this.activities, null, c.entry_id); assertRevisions(p.refs, c.expected_revisions);
     checkImpact(p, c.impact_acknowledgement);
     const row = p.old!; assertRevisable(row.revision);
+    // By default the time stays recorded. Cancelling it never takes the time from another active food entry.
+    if (c.activity_action === "cancel" && p.linked?.activity.status === "active") {
+      const sharing = (await tx.query<{ id: string }>("SELECT e.id FROM lp2.food_entries e JOIN lp2.records r USING(owner_id,id) JOIN lp2.food_versions v ON v.owner_id=e.owner_id AND v.entry_id=e.id AND v.revision=r.revision WHERE e.owner_id=$1 AND r.status='active' AND v.activity_id=$2 AND e.id<>$3 LIMIT 1", [owner, row.activity_id, row.id])).rows;
+      if (sharing.length) fail("food_conflict", "この活動はほかの食事の記録からも時間として参照されています。活動は残して取り消すか、先にほかの記録との関連を外してください。");
+      await this.activities.cancelInTransaction(tx, owner, { activity_id: row.activity_id, expected_revisions: p.linked.refs });
+    }
     const content = await contentOf(tx, owner, row);
     const bumped = await bumpStates(tx, owner, p.oldParts.some(p => p.movement_id) ? [...p.states.values()] : []);
     for (const old of p.oldParts.filter(p => p.movement_id)) await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, old.movement_id]);
     // Cancellation adds a content version; the previous immutable version retains all owned movements.
-    await saveVersion(tx, owner, row.id, row.revision + 1, content, null, row);
+    await saveVersion(tx, owner, row.id, row.revision + 1, content, null, row.activity_id, row);
     await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, row.id]);
     if (row.schedule_id) { assertRevisable(row.schedule_revision!); await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, row.schedule_id]); }
-    return { entry_id: row.id, refs: [ref({ id: row.id, revision: row.revision + 1 })], inventory_refs: [...p.states.values()].filter(s => bumped.has(s.product_id)).map(s => ({ type: "inventory_state", id: s.state_id!, revision: bumped.get(s.product_id)! })) };
+    return { entry_id: row.id, activity_id: row.activity_id, refs: [ref({ id: row.id, revision: row.revision + 1 })], inventory_refs: [...p.states.values()].filter(s => bumped.has(s.product_id)).map(s => ({ type: "inventory_state", id: s.state_id!, revision: bumped.get(s.product_id)! })) };
   }
-  get(owner: string, id: string) { parse(uuid, id); return this.store.read(owner, async tx => detail(tx, owner, await rowOf(tx, owner, id))); }
+  get(owner: string, id: string) { parse(uuid, id); return this.store.read(owner, async tx => detail(tx, owner, this.activities, await rowOf(tx, owner, id))); }
   /** Every immutable version with its own parts, newest first: what each correction and the cancellation kept. */
   history(owner: string, id: string): Promise<FoodEntryHistory> {
     parse(uuid, id);
     return this.store.read(owner, async tx => {
       await rowOf(tx, owner, id);
-      const versions = (await tx.query<{ revision: number; title: string; occurred_on: string | null; note: string; recipe_id: string | null; recipe_revision: number | null; recipe_title: string | null; plan_id: string | null; nutrition: boolean }>(
-        "SELECT v.revision,v.title,v.occurred_on::text,v.note,v.recipe_id,v.recipe_revision,v.recipe_title,v.plan_id,EXISTS(SELECT 1 FROM lp2.food_nutrition n WHERE n.owner_id=v.owner_id AND n.entry_id=v.entry_id AND n.entry_revision=v.revision) AS nutrition FROM lp2.food_versions v WHERE v.owner_id=$1 AND v.entry_id=$2 ORDER BY v.revision DESC", [owner, id])).rows;
+      const versions = (await tx.query<{ revision: number; title: string; occurred_on: string | null; note: string; recipe_id: string | null; recipe_revision: number | null; recipe_title: string | null; plan_id: string | null; activity_id: string | null; nutrition: boolean }>(
+        "SELECT v.revision,v.title,v.occurred_on::text,v.note,v.recipe_id,v.recipe_revision,v.recipe_title,v.plan_id,v.activity_id,EXISTS(SELECT 1 FROM lp2.food_nutrition n WHERE n.owner_id=v.owner_id AND n.entry_id=v.entry_id AND n.entry_revision=v.revision) AS nutrition FROM lp2.food_versions v WHERE v.owner_id=$1 AND v.entry_id=$2 ORDER BY v.revision DESC", [owner, id])).rows;
       const parts = (await tx.query<Part>("SELECT p.*,p.quantity::text AS quantity FROM lp2.food_parts p WHERE p.owner_id=$1 AND p.entry_id=$2 ORDER BY p.entry_revision,p.ordinal", [owner, id])).rows;
-      return { entry_id: id, versions: versions.map(v => ({ revision: Number(v.revision), title: v.title, occurred_on: v.occurred_on, note: v.note, recipe: v.recipe_id ? { id: v.recipe_id, revision: Number(v.recipe_revision), title: v.recipe_title! } : null, plan_id: v.plan_id, nutrition: v.nutrition, parts: parts.filter(p => Number(p.entry_revision) === Number(v.revision)).map(partView) })) };
+      return { entry_id: id, versions: versions.map(v => ({ revision: Number(v.revision), title: v.title, occurred_on: v.occurred_on, note: v.note, recipe: v.recipe_id ? { id: v.recipe_id, revision: Number(v.recipe_revision), title: v.recipe_title! } : null, plan_id: v.plan_id, activity_id: v.activity_id, nutrition: v.nutrition, parts: parts.filter(p => Number(p.entry_revision) === Number(v.revision)).map(partView) })) };
     });
   }
   /**
@@ -332,7 +365,7 @@ export class Lp2FoodService {
       const total = Number((await tx.query<{ count: string }>(`SELECT count(*) FROM (${entrySql} WHERE ${where}) x`, values)).rows[0].count);
       const rows = (await tx.query<EntryRow>(`${entrySql} WHERE ${where} AND ($6::uuid IS NULL OR e.id>$6) ORDER BY e.id LIMIT $7`, [...values, cursor, q.limit + 1])).rows;
       const has_more = rows.length > q.limit, selected = rows.slice(0, q.limit), items = [];
-      for (const row of selected) items.push(await detail(tx, owner, row));
+      for (const row of selected) items.push(await detail(tx, owner, this.activities, row));
       return { items, total_count: total, has_more, next_cursor: has_more ? Buffer.from(JSON.stringify({ scope, id: selected.at(-1)!.id })).toString("base64url") : null };
     });
   }

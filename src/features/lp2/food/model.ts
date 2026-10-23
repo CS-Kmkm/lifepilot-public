@@ -1,4 +1,5 @@
-import type { RecordRef } from "../api";
+import type { ActivityTime, RecordRef } from "../api";
+import type { Domain } from "../model";
 import type { StockPosition } from "@/contracts/lp2-inventory";
 import type { FoodEntryHistory, FoodLink, FoodPreview, FoodShoppingProposal, FoodStockImpact } from "@/contracts/lp2-food";
 import type { ProductDto } from "@/contracts/lp2-products";
@@ -18,7 +19,10 @@ export interface FoodEntry extends FoodContent {
   recipe_snapshot: { id: string; revision: number; title: string } | null;
   schedule_ref: RecordRef | null; allocation: { produced: string | null; consumed: string | null; remaining: string | null } | null;
   plan: FoodLink | null; fulfilled_by: FoodLink[]; allocated_intakes: FoodLink[];
+  /** The Activity holding a cooking's or intake's time, as it stands now. */
+  activity: FoodActivity | null;
 }
+export interface FoodActivity { ref: RecordRef; status: string; title: string | null; time: ActivityTime; domains: Domain[] }
 export interface FoodPage { items: FoodEntry[]; total_count: number; has_more: boolean; next_cursor: string | null }
 export const emptyFood = (date: string, kind: FoodKind = "intake"): FoodContent => ({ kind, title: "", occurred_on: date, note: "", ingredients: [], outputs: [], items: [], recipe_id: null, recipe_revision: null, plan_id: null, nutrition: null });
 export const selectStockProduct = (row: StockInput, product: ProductDto): StockInput => ({ ...row, product_id: product.id, product_basis: { ref: product.ref, name: product.name, unit: product.unit } });

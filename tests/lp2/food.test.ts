@@ -2,21 +2,30 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FoodContent } from "../../src/contracts/lp2-food";
+import { Lp2ActivityService } from "../../src/lp2/activity";
 import { Lp2FoodService } from "../../src/lp2/food";
+import { foodCancelInput, foodContentInput, foodCorrectInput, foodRecordInput } from "../../src/lp2/food-schema";
 import { Lp2InventoryService } from "../../src/lp2/inventory";
+import { expectedRevisions, operationKey, requestHash } from "../../src/lp2/kernel";
 import { Lp2ProductService } from "../../src/lp2/products";
 import { exportLp2, restoreLp2 } from "../../src/lp2/recovery";
 import { EmbeddedLp2Store, PgLp2Store } from "../../src/lp2/store";
-import type { Lp2Store } from "../../src/lp2/types";
+import type { Lp2Store, RecordRef, SqlConnection } from "../../src/lp2/types";
 
 const key = () => randomUUID();
 const position = { kind: "before_first" as const };
 const base = { title: "夕食", occurred_on: "2026-10-20" };
 const external: FoodContent = { kind: "intake", ...base, items: [{ kind: "external", description: "定食", quantity: 1, unit: "食" }] };
+// #92: far-future synthetic dates, so nothing lands on a real day of the shared database.
+const day = "2093-05-14", nextDay = "2093-05-15";
+const duration = (duration_minutes: number, local_date = day) => ({ kind: "duration" as const, local_date, duration_minutes });
+const create = (title: string, minutes = 30, domains: string[] = []) => ({ action: "create" as const, value: { title, time: duration(minutes), domains } });
+const existing = (activity: RecordRef) => ({ action: "existing" as const, activity });
+const meal = (title: string): FoodContent => ({ kind: "intake", title, occurred_on: day, items: [{ kind: "external", description: title, quantity: 1, unit: "食" }] });
 function suite(name: string, factory: () => Lp2Store) {
   describe(name, () => {
-    let store: Lp2Store, food: Lp2FoodService, inventory: Lp2InventoryService, products: Lp2ProductService;
-    beforeAll(async () => { store = factory(); await store.initialize(); food = new Lp2FoodService(store); inventory = new Lp2InventoryService(store); products = new Lp2ProductService(store); }, 120000);
+    let store: Lp2Store, food: Lp2FoodService, inventory: Lp2InventoryService, products: Lp2ProductService, activities: Lp2ActivityService;
+    beforeAll(async () => { store = factory(); await store.initialize(); food = new Lp2FoodService(store); inventory = new Lp2InventoryService(store); products = new Lp2ProductService(store); activities = new Lp2ActivityService(store); }, 120000);
     afterAll(async () => { await store?.close(); });
     const product = async (owner: string, kind: "material" | "prepared") => (await products.createProduct(owner, { operation_key: key(), name: kind === "material" ? "米" : "ご飯", unit: "食", product_kind: kind, domains: ["food"] })).product_id;
     const record = async (owner: string, content: FoodContent) => food.record(owner, { ...content, operation_key: key(), expected_revisions: (await food.preview(owner, content)).refs });
@@ -183,6 +192,184 @@ function suite(name: string, factory: () => Lp2Store) {
         const tampered = structuredClone(bundle); mutate(tampered);
         await expect(restoreLp2(store, key(), tampered, owner)).rejects.toMatchObject({ code: "invalid_recovery_facts" });
       }
+    });
+
+    /** #92: record or correct with an Activity choice, against exactly the refs a preview of the same request returns. */
+    const linked = async (owner: string, content: FoodContent, activity?: object, entryId?: string) => {
+      const request = { ...content, ...(activity ? { activity } : {}) };
+      const refs = (await food.preview(owner, { ...request, ...(entryId ? { action: "correct", entry_id: entryId } : {}) })).refs;
+      return entryId ? food.correct(owner, { ...request, entry_id: entryId, operation_key: key(), expected_revisions: refs }) : food.record(owner, { ...request, operation_key: key(), expected_revisions: refs });
+    };
+    const cancel = async (owner: string, id: string, activity_action?: "keep" | "cancel") => {
+      const p = await food.preview(owner, { action: "cancel", entry_id: id });
+      return food.cancel(owner, { operation_key: key(), entry_id: id, expected_revisions: p.refs, impact_acknowledgement: p.acknowledgement, ...(activity_action ? { activity_action } : {}) });
+    };
+    const summary = (owner: string) => activities.timeSummary(owner, { from: day, to: day, tz: "Asia/Tokyo" });
+
+    it("#92 records a cooking with a new Activity for its time, links both ways and counts the minutes once under food", async () => {
+      const owner = key(), prepared = await product(owner, "prepared");
+      const cooking: FoodContent = { kind: "cooking", title: "カレーを作る", occurred_on: day, outputs: [{ product_id: prepared, quantity: 2, position }] };
+      const result = await linked(owner, cooking, create("カレーを作る"));
+      expect(result.activity_id).toEqual(expect.any(String));
+      const view = await activities.getActivity(owner, result.activity_id!);
+      expect(view.activity).toMatchObject({ title: "カレーを作る", activity_kind: "generic", status: "active", revision: 1, certainty: "user_confirmed", domains: ["food"], time: duration(30) });
+      expect(view.refs).toEqual([{ type: "activity", id: result.activity_id, revision: 1 }]);
+      expect(view.foods).toEqual([{ id: result.entry_id, kind: "cooking", title: "カレーを作る", occurred_on: day, status: "active" }]);
+      const entry = await food.get(owner, result.entry_id);
+      expect(entry.activity).toEqual({ ref: view.refs[0], status: "active", title: "カレーを作る", time: duration(30), domains: ["food"] });
+      expect(entry.decision_refs).toContainEqual(view.refs[0]);
+      expect((await food.preview(owner, { ...cooking, action: "correct", entry_id: result.entry_id })).refs).toContainEqual(view.refs[0]);
+      expect((await food.preview(owner, { action: "cancel", entry_id: result.entry_id })).refs).toContainEqual(view.refs[0]);
+      expect((await summary(owner)).totals).toMatchObject({ recorded_count: 1, duration_only_minutes: 30, duration_only_domain_minutes: { food: 30 } });
+      // The food record copies no time: its version holds only the reference.
+      expect((await exportLp2(store, owner)).tables.food_versions).toMatchObject([{ entry_id: result.entry_id, activity_id: result.activity_id }]);
+    });
+    it("#92 attaches an intake to a recorded Activity, adding food once, and refuses stale, inactive, foreign and non-actual targets", async () => {
+      const owner = key();
+      const lunch = await activities.createActivity(owner, { operation_key: key(), title: "昼休み", time: duration(40), domains: ["household"] });
+      const first = await linked(owner, meal("昼食"), existing(lunch.refs[0]));
+      expect(first.activity_id).toBe(lunch.activity_id);
+      const added = await activities.getActivity(owner, lunch.activity_id);
+      // Only the missing food Domain is added, through the canonical correction; the title and time stay.
+      expect(added.activity).toMatchObject({ title: "昼休み", time: duration(40), domains: ["food", "household"], revision: 2 });
+      const second = await linked(owner, meal("おやつ"), existing(added.refs[0]));
+      const kept = await activities.getActivity(owner, lunch.activity_id);
+      expect(kept.activity.revision).toBe(2);
+      expect(kept.foods.map(f => f.id).sort()).toEqual([first.entry_id, second.entry_id].sort());
+      // Several food entries may share one Activity; its minutes still count once.
+      expect((await summary(owner)).totals).toMatchObject({ recorded_count: 1, duration_only_minutes: 40, duration_only_domain_minutes: { food: 40, household: 40 } });
+      const refused = (activity: RecordRef, expected: RecordRef[], code: string, status: number) =>
+        expect(food.record(owner, { ...meal("拒否"), activity: existing(activity), operation_key: key(), expected_revisions: expected })).rejects.toMatchObject({ code, status });
+      await refused(lunch.refs[0], lunch.refs, "revision_conflict", 409);
+      await expect(food.preview(owner, { ...meal("拒否"), activity: existing(added.refs[0]), basis_refs: lunch.refs })).rejects.toMatchObject({ code: "revision_conflict" });
+      const gone = await activities.createActivity(owner, { operation_key: key(), title: "取消済み", time: duration(10), domains: [] });
+      await activities.cancelActivity(owner, { operation_key: key(), activity_id: gone.activity_id, expected_revisions: gone.refs });
+      const goneRef = (await activities.getActivity(owner, gone.activity_id)).refs[0];
+      await refused(goneRef, [goneRef], "food_conflict", 409);
+      const bed = await activities.createActivity(owner, { operation_key: key(), title: null, activity_kind: "bed_interval", time: { kind: "interval", start: `${day}T23:00:00+09:00`, end: `${nextDay}T07:00:00+09:00`, timezone: "Asia/Tokyo" }, domains: ["sleep"] });
+      await refused(bed.refs[0], bed.refs, "food_conflict", 409);
+      const foreign = await activities.createActivity(key(), { operation_key: key(), title: "別の所有者", time: duration(15), domains: [] });
+      await refused(foreign.refs[0], foreign.refs, "not_found", 404);
+      await expect(food.preview(owner, { ...meal("拒否"), activity: existing(foreign.refs[0]) })).rejects.toMatchObject({ code: "not_found", status: 404 });
+      // Only an actual cooking or intake has a time: a recipe, preset or plan refuses any choice but none.
+      await expect(food.preview(owner, { kind: "recipe", title: "レシピ", occurred_on: null, activity: existing(added.refs[0]) })).rejects.toMatchObject({ code: "food_conflict", status: 422 });
+      await expect(food.record(owner, { kind: "plan", title: "献立", occurred_on: day, activity: create("献立"), operation_key: key(), expected_revisions: [] })).rejects.toMatchObject({ code: "food_conflict", status: 422 });
+      await expect(food.record(owner, { kind: "preset", title: "定番", occurred_on: null, activity: create("定番"), operation_key: key(), expected_revisions: [] })).rejects.toMatchObject({ code: "food_conflict", status: 422 });
+      expect((await linked(owner, { kind: "recipe", title: "時間なし", occurred_on: null }, { action: "none" })).activity_id).toBeNull();
+      // No refusal left an entry or changed the shared Activity.
+      expect((await food.list(owner, { status: "all", limit: 100 })).total_count).toBe(3);
+      expect((await activities.getActivity(owner, lunch.activity_id)).refs).toEqual(kept.refs);
+    });
+    it("#92 keeps the link on a correction unless told otherwise, unlinks without cancelling, and switches to a new or recorded Activity", async () => {
+      const owner = key(), prepared = await product(owner, "prepared");
+      const cooking: FoodContent = { kind: "cooking", title: "炊飯", occurred_on: day, outputs: [{ product_id: prepared, quantity: 1, position }] };
+      const recorded = await linked(owner, cooking, create("炊飯", 20));
+      const kept = await linked(owner, { ...cooking, title: "炊飯（訂正）" }, undefined, recorded.entry_id);
+      expect(kept.activity_id).toBe(recorded.activity_id);
+      expect((await food.history(owner, recorded.entry_id)).versions.map(v => [v.revision, v.activity_id])).toEqual([[2, recorded.activity_id], [1, recorded.activity_id]]);
+      // The Activity's own title and time stay; only activity.correct changes them.
+      expect((await activities.getActivity(owner, recorded.activity_id!)).activity).toMatchObject({ title: "炊飯", revision: 1, time: duration(20) });
+      expect((await linked(owner, cooking, { action: "none" }, recorded.entry_id)).activity_id).toBeNull();
+      expect((await food.get(owner, recorded.entry_id)).activity).toBeNull();
+      const left = await activities.getActivity(owner, recorded.activity_id!);
+      expect(left.activity.status).toBe("active"); expect(left.foods).toEqual([]);
+      const created = await linked(owner, cooking, create("炊き直し", 25), recorded.entry_id);
+      expect(created.activity_id).not.toBe(recorded.activity_id);
+      expect((await food.get(owner, recorded.entry_id)).activity).toMatchObject({ title: "炊き直し", time: duration(25), domains: ["food"] });
+      const other = await activities.createActivity(owner, { operation_key: key(), title: "台所", time: duration(15), domains: ["food"] });
+      expect((await linked(owner, cooking, existing(other.refs[0]), recorded.entry_id)).activity_id).toBe(other.activity_id);
+      expect((await activities.getActivity(owner, other.activity_id)).activity.revision).toBe(1);
+      expect((await activities.getActivity(owner, created.activity_id!)).foods).toEqual([]);
+      expect((await activities.getActivity(owner, other.activity_id)).foods.map(f => f.id)).toEqual([recorded.entry_id]);
+      expect((await food.history(owner, recorded.entry_id)).versions.map(v => v.activity_id)).toEqual([other.activity_id, created.activity_id, null, recorded.activity_id, recorded.activity_id]);
+      // A correction is decided against the linked Activity as it stands now.
+      const seen = (await food.get(owner, recorded.entry_id)).decision_refs;
+      await activities.correctActivity(owner, { operation_key: key(), activity_id: other.activity_id, expected_revisions: other.refs, title: "台所（訂正）", activity_kind: "generic", time: duration(16), domains: ["food"] });
+      await expect(food.correct(owner, { ...cooking, entry_id: recorded.entry_id, operation_key: key(), expected_revisions: seen })).rejects.toMatchObject({ code: "revision_conflict" });
+    });
+    it("#92 cancels a food entry keeping its Activity by default, cancels the Activity on request and never the time of another active entry", async () => {
+      const owner = key();
+      const breakfast = await linked(owner, meal("朝食"), create("朝食", 15));
+      expect((await cancel(owner, breakfast.entry_id)).activity_id).toBe(breakfast.activity_id);
+      const stays = await activities.getActivity(owner, breakfast.activity_id!);
+      expect(stays.activity.status).toBe("active"); expect(stays.foods).toEqual([]);
+      expect(await food.get(owner, breakfast.entry_id)).toMatchObject({ status: "cancelled", activity: { ref: stays.refs[0], status: "active" } });
+      expect((await food.history(owner, breakfast.entry_id)).versions.map(v => v.activity_id)).toEqual([breakfast.activity_id, breakfast.activity_id]);
+      const snack = await linked(owner, meal("間食"), existing(stays.refs[0]));
+      await cancel(owner, snack.entry_id, "keep");
+      expect((await activities.getActivity(owner, breakfast.activity_id!)).activity.status).toBe("active");
+      // On request the same Command cancels the time, and the summary no longer counts it.
+      const dinner = await linked(owner, meal("夕食"), create("夕食", 45));
+      expect((await summary(owner)).totals.duration_only_minutes).toBe(60);
+      await cancel(owner, dinner.entry_id, "cancel");
+      expect((await activities.getActivity(owner, dinner.activity_id!)).activity.status).toBe("cancelled");
+      const after = await summary(owner);
+      expect(after.totals.duration_only_minutes).toBe(15); expect(after.excluded.cancelled).toBe(1);
+      const shared = await linked(owner, meal("共有する食事"), create("共有", 20));
+      const sharing = await linked(owner, meal("同じ時間の食事"), existing((await activities.getActivity(owner, shared.activity_id!)).refs[0]));
+      await expect(cancel(owner, shared.entry_id, "cancel")).rejects.toMatchObject({ code: "food_conflict", status: 409 });
+      expect((await food.get(owner, shared.entry_id)).status).toBe("active");
+      expect((await activities.getActivity(owner, shared.activity_id!)).activity.status).toBe("active");
+      await cancel(owner, sharing.entry_id);
+      await cancel(owner, shared.entry_id, "cancel");
+      expect((await activities.getActivity(owner, shared.activity_id!)).activity.status).toBe("cancelled");
+    });
+    it("#92 replays a linked record by its operation key and keeps the parse and hash of a request without the new fields", async () => {
+      const owner = key(), content = { ...meal("再送"), activity: create("再送") };
+      const input = { ...content, operation_key: key(), expected_revisions: (await food.preview(owner, content)).refs };
+      const first = await food.record(owner, input);
+      expect(await food.record(owner, input)).toEqual(first);
+      expect((await exportLp2(store, owner)).tables.activities).toHaveLength(1);
+      await expect(food.record(owner, { ...input, activity: create("別の内容") })).rejects.toMatchObject({ code: "operation_conflict" });
+      const before92 = foodContentInput.extend({ operation_key: operationKey, expected_revisions: expectedRevisions });
+      const plain = { ...external, operation_key: "same", expected_revisions: [] }, parsed = foodRecordInput.parse(plain);
+      expect("activity" in parsed).toBe(false);
+      expect(parsed).toEqual(before92.parse(plain));
+      expect(requestHash("food.record", parsed)).toBe(requestHash("food.record", before92.parse(plain)));
+      expect("activity" in foodCorrectInput.parse({ ...plain, entry_id: key() })).toBe(false);
+      expect("activity_action" in foodCancelInput.parse({ operation_key: "same", expected_revisions: [], entry_id: key() })).toBe(false);
+    });
+    it("#92 the database refuses an Activity on a plan version and an Activity of another owner", async () => {
+      const owner = key(), plan = await record(owner, { kind: "plan", title: "献立", occurred_on: day });
+      const own = await activities.createActivity(owner, { operation_key: key(), title: "調理", time: duration(10), domains: [] });
+      const version = (entry: string, title: string, activity: string) => async (tx: SqlConnection) => {
+        await tx.query("INSERT INTO lp2.food_versions(owner_id,entry_id,revision,title,note,occurred_on,activity_id) VALUES($1,$2,2,$3,'',$4,$5)", [owner, entry, title, day, activity]);
+        await tx.query("UPDATE lp2.records SET revision=2 WHERE owner_id=$1 AND id=$2", [owner, entry]);
+      };
+      await expect(store.transact(owner, version(plan.entry_id, "献立", own.activity_id))).rejects.toThrow(/food invariant: activity time/);
+      const intake = await record(owner, meal("外食"));
+      const foreign = await activities.createActivity(key(), { operation_key: key(), title: "別の所有者", time: duration(10), domains: [] });
+      const withPart = (activity: string) => async (tx: SqlConnection) => {
+        await version(intake.entry_id, "外食", activity)(tx);
+        await tx.query("INSERT INTO lp2.food_parts(owner_id,entry_id,entry_revision,ordinal,role,quantity,unit,description) VALUES($1,$2,2,0,'external',1,'食','外食')", [owner, intake.entry_id]);
+      };
+      await expect(store.transact(owner, withPart(foreign.activity_id))).rejects.toThrow(/foreign key/);
+      // The same rows with the owner's own Activity are accepted: only the reference was refused.
+      await store.transact(owner, withPart(own.activity_id));
+      expect((await food.get(owner, intake.entry_id)).activity?.ref.id).toBe(own.activity_id);
+    });
+    it("#92 restores linked cooking and intake with their Activity and refuses a link to anything but an Activity of an actual", async () => {
+      const owner = key(), prepared = await product(owner, "prepared");
+      const cooked = await linked(owner, { kind: "cooking", title: "煮物", occurred_on: day, outputs: [{ product_id: prepared, quantity: 2, position }] }, create("煮物", 50));
+      const eaten = await linked(owner, { kind: "intake", title: "煮物を食べる", occurred_on: day, items: [{ kind: "stock", product_id: prepared, quantity: 1, position, cooking_id: cooked.entry_id }] }, existing((await activities.getActivity(owner, cooked.activity_id!)).refs[0]));
+      const recipe = await record(owner, { kind: "recipe", title: "煮物", occurred_on: null });
+      const bundle = await exportLp2(store, owner), destination = key();
+      expect(bundle.schema_version).toBe(22);
+      await restoreLp2(store, destination, bundle, owner);
+      for (const id of [cooked.entry_id, eaten.entry_id]) expect(await food.get(destination, id)).toEqual(await food.get(owner, id));
+      expect(await activities.getActivity(destination, cooked.activity_id!)).toEqual(await activities.getActivity(owner, cooked.activity_id!));
+      expect((await food.history(destination, eaten.entry_id)).versions[0].activity_id).toBe(cooked.activity_id);
+      for (const mutate of [
+        (b: typeof bundle) => { b.tables.food_versions.find(v => v.entry_id === eaten.entry_id)!.activity_id = prepared; },
+        (b: typeof bundle) => { b.tables.food_versions.find(v => v.entry_id === recipe.entry_id)!.activity_id = cooked.activity_id; },
+      ]) {
+        const tampered = structuredClone(bundle); mutate(tampered);
+        await expect(restoreLp2(store, key(), tampered, owner)).rejects.toMatchObject({ code: "invalid_recovery_facts" });
+      }
+      // Only the current export format is read: a format 21 bundle, or a version row without the column, is refused, never converted.
+      await expect(restoreLp2(store, key(), { ...bundle, schema_version: 21 }, owner)).rejects.toMatchObject({ code: "invalid_recovery_bundle", status: 422 });
+      const { activity_id: _column, ...format21Row } = bundle.tables.food_versions[0]; void _column;
+      await expect(restoreLp2(store, key(), { ...bundle, tables: { ...bundle.tables, food_versions: [format21Row, ...bundle.tables.food_versions.slice(1)] } }, owner)).rejects.toMatchObject({ code: "invalid_recovery_bundle", status: 422 });
     });
   });
 }
