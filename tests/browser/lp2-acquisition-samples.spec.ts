@@ -63,6 +63,8 @@ const same = (a: unknown, b: unknown) => {
   return normalizeText(a) === normalizeText(b);
 };
 const sameInstant = (a: unknown, b: unknown) => typeof a === "string" && typeof b === "string" ? Date.parse(a) === Date.parse(b) : (a ?? null) === (b ?? null);
+/** An interval's timezone is compared as the exact zone name; its start and end as instants (the offset a reader prints may differ). */
+const sameExactly = (a: unknown, b: unknown) => (a ?? null) === (b ?? null);
 
 /* ---------- accuracy: the candidate before review against the answer, field by field (procedure 「判定と指標」) ---------- */
 type FieldResult = { field: string; answer: unknown; candidate: unknown; result: "match" | "mismatch" | "miss" | "guess" | "unknown_kept" | "extra" };
@@ -85,7 +87,7 @@ function answerFields(answer: Answer): [string, unknown, ((a: unknown, b: unknow
   if (answer.kind === "activity") {
     const c = answer.content, t = c.time;
     return [["title", c.title], ["activity_kind", c.activity_kind], ["time.kind", t.kind],
-      ...(t.kind === "interval" ? [["time.start", t.start, sameInstant], ["time.end", t.end, sameInstant], ["time.timezone", t.timezone]] as [string, unknown, (a: unknown, b: unknown) => boolean][] : [["time.local_date", t.local_date], ...(t.kind === "duration" ? [["time.duration_minutes", t.duration_minutes] as [string, unknown]] : [])] as [string, unknown][])];
+      ...(t.kind === "interval" ? [["time.start", t.start, sameInstant], ["time.end", t.end, sameInstant], ["time.timezone", t.timezone, sameExactly]] as [string, unknown, (a: unknown, b: unknown) => boolean][] : [["time.local_date", t.local_date], ...(t.kind === "duration" ? [["time.duration_minutes", t.duration_minutes] as [string, unknown]] : [])] as [string, unknown][])];
   }
   if (answer.kind === "food") {
     const c = answer.content;
