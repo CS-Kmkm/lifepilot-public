@@ -1,6 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { IngestionItem } from "../../src/contracts/lp2-ingestion";
-import type { ResourceMoneyTotals } from "../../src/contracts/lp2-resources";
 
 // #108 Records (PC/360px/keyboard): among several received candidates, only the exception is corrected, with the keyboard
 // alone, in the review queue at /records/review. Setup uses the canonical HTTP Commands; every date is a far-future synthetic day.
@@ -110,19 +109,25 @@ for (const width of [1440, 360]) test(`the keyboard alone corrects only the inge
     expect(interpreted[1]).toMatchObject({ name: stranger, quantity: null, domains: [] });
     expect(interpreted[1].product_id).toBeUndefined();
     const purchaseId = applied.effects.find(effect => effect.type === "purchase")!.id;
-    type Facts = { purchase: { title: string; purchased_on: string | null; status: string }; lines: { status: string; product_id: string; name: string; quantity: number | null; amount: number; domains: string[] }[]; transactions: { kind: string; amount: number; status: string }[] };
+    type Facts = { purchase: { title: string; purchased_on: string | null; status: string }; lines: { id: string; status: string; product_id: string; name: string; quantity: number | null; amount: number; domains: string[] }[]; transactions: { id: string; kind: string; amount: number; status: string }[]; allocations: { transaction_id: string; purchase_line_id: string; amount: number; status: string }[] };
     const facts = await read<Facts>(page, `/api/lp2/purchases?id=${purchaseId}`);
     expect(facts.purchase).toMatchObject({ title: misread, purchased_on: day, status: "active" });
     const lines = facts.lines.filter(line => line.status === "active");
     expect(lines).toHaveLength(2);
-    expect(lines.find(line => line.product_id === soap)).toMatchObject({ amount: 398, quantity: 1, domains: ["household"] });
+    const soapLine = lines.find(line => line.product_id === soap)!;
+    expect(soapLine).toMatchObject({ amount: 398, quantity: 1, domains: ["household"] });
     const unknown = lines.find(line => line.product_id !== soap)!;
     expect(unknown).toMatchObject({ name: stranger, amount: 120, quantity: null, domains: [] });
     expect([rice, soap]).not.toContain(unknown.product_id);
-    expect(facts.transactions.filter(entry => entry.status === "active")).toEqual([expect.objectContaining({ kind: "expense", amount: 518 })]);
-    // Canonical money keeps the unknown line's 120円 unclassified instead of giving it a Domain.
-    const money = await read<{ money: { dated: { totals: ResourceMoneyTotals } } }>(page, `/api/lp2/resources?from=${day}&to=${day}&tz=Asia%2FTokyo&limit=100`);
-    expect(money.money.dated.totals).toMatchObject({ all_domains_total: 518, named: { by_domain: { household: 398 } }, unresolved: { unclassified_assigned: 120 } });
+    const expenses = facts.transactions.filter(entry => entry.status === "active");
+    expect(expenses).toEqual([expect.objectContaining({ kind: "expense", amount: 518 })]);
+    // This purchase's own money, read by id (other runs may record money on the same day): the expense is split per line, so
+    // the corrected 398円 goes to the household line and the unknown line's 120円 stays on a line with no Domain (unclassified).
+    const allocations = facts.allocations.filter(entry => entry.status === "active");
+    expect(allocations).toHaveLength(2);
+    expect(allocations.every(entry => entry.transaction_id === expenses[0].id)).toBe(true);
+    expect(allocations.find(entry => entry.purchase_line_id === soapLine.id)).toMatchObject({ amount: 398 });
+    expect(allocations.find(entry => entry.purchase_line_id === unknown.id)).toMatchObject({ amount: 120 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   } finally {
     // Leave the shared queue as it was: whatever this run left waiting is withdrawn (its raw text and history stay).
