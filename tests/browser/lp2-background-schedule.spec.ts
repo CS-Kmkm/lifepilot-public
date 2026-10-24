@@ -19,8 +19,9 @@ test("a background work schedule shows its label, offers no actual and leaves th
   const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } });
   expect(login.status()).toBe(200);
   const tag = crypto.randomUUID().slice(0, 8);
-  // A far-future day with no plans or records yet, so every figure below is this test's own.
-  let timestamp = Date.UTC(2190, 0, 1) + Math.floor(Math.random() * 6000) * 86_400_000, day = "", free = false;
+  // A far-future day with no plans or records yet, so every figure below is this test's own. The start
+  // is at most 2180-01-01 + 2999 days and 20 retries add at most 38 days: always before 2189, never past 2199-12-31.
+  let timestamp = Date.UTC(2180, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000, day = "", free = false;
   for (let attempt = 0; attempt < 20 && !free; attempt++, timestamp += 2 * 86_400_000) {
     day = new Date(timestamp).toISOString().slice(0, 10);
     free = !(await read<{ items: unknown[] }>(page, `/api/lp2/timeline?${view(day)}&status=all&limit=1`)).items.length;
@@ -37,6 +38,7 @@ test("a background work schedule shows its label, offers no actual and leaves th
   await page.getByLabel("時間を占有しない（勤務の背景・保護枠）").check();
   // No estimate for a background plan.
   await expect(page.getByLabel("見積（分・任意）")).toHaveCount(0);
+  await expect(page.getByTestId("new-record-after")).not.toContainText("予定どおり");
   await page.getByLabel("時間帯を予約").check();
   await page.getByLabel("開始日").fill(day);
   await page.getByLabel("開始時刻").fill("09:00");
