@@ -80,3 +80,55 @@ test("a background work schedule shows its label, offers no actual and leaves th
   expect(after.plan.excluded.background).toBe(1);
   expect(after.totals).toEqual(before.totals);
 });
+
+test("more background plans than a page never push a reserved plan off Home's or Review's next plans", async ({ page }) => {
+  test.setTimeout(180_000);
+  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } });
+  expect(login.status()).toBe(200);
+  const tag = crypto.randomUUID().slice(0, 8);
+  // A far-future week after the review's anchor week, free of any record. The anchor starts at most at
+  // 2180-01-01 + 2999 days and 20 retries add at most 140 days, plus one week: always before 2189.
+  let timestamp = Date.UTC(2180, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000, anchor = "", next = "", free = false;
+  for (let attempt = 0; attempt < 20 && !free; attempt++, timestamp += 7 * 86_400_000) {
+    anchor = new Date(timestamp).toISOString().slice(0, 10);
+    next = (await read<{ period: { next: string } }>(page, `/api/lp2/review?anchor=${anchor}&period=week&tz=${encodeURIComponent(zone)}`)).period.next;
+    const last = new Date(Date.parse(`${next}T00:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10);
+    free = !(await read<{ items: unknown[] }>(page, `/api/lp2/timeline?from=${next}&to=${last}&tz=${encodeURIComponent(zone)}&status=all&limit=1`)).items.length;
+  }
+  expect(free, "find an independent synthetic week").toBe(true);
+  // 21 background shifts from 06:00, one more than Review's 20 slots, all before the reserved meeting at 20:00.
+  const at = (time: string) => `${next}T${time}:00+09:00`;
+  for (let index = 0; index < 21; index++) {
+    await command(page, "schedule.create", { title: `勤務 ${tag} ${String(index).padStart(2, "0")}`, occupancy: "background", domains: ["work"], time: { kind: "interval", start: at(`06:${String(index).padStart(2, "0")}`), end: at("18:00"), timezone: zone } });
+  }
+  const meeting = `会議 ${tag}`;
+  const created = await command<{ schedule_id: string }>(page, "schedule.create", { title: meeting, domains: ["work"], time: { kind: "interval", start: at("20:00"), end: at("21:00"), timezone: zone } });
+  // One plans-only page in time order holds background plans alone: reordering it could not show the meeting.
+  const mixed = await read<{ items: { occupancy: string }[]; has_more: boolean }>(page, `/api/lp2/timeline?${view(next)}&types=schedule&limit=20`);
+  expect(mixed.items.every(item => item.occupancy === "background")).toBe(true);
+  expect(mixed.has_more).toBe(true);
+
+  // Home: the meeting first, background plans labelled in the remaining 3 of 4 slots, and a continuation.
+  await page.goto(`/home?${view(next)}`);
+  const home = page.locator(".lp2-next li");
+  await expect(home).toHaveCount(4);
+  await expect(home.first()).toContainText(meeting);
+  await expect(home.first().getByRole("link", { name: meeting, exact: true })).toHaveAttribute("href", new RegExp(`/records/schedule/${created.schedule_id}\?`));
+  await expect(home.first().getByTestId("home-plan-background")).toHaveCount(0);
+  await expect(page.getByTestId("home-plan-background")).toHaveCount(3);
+  await expect(home.nth(1)).toContainText(`勤務 ${tag} 00`);
+  await expect(page.getByTestId("home-plans-hint")).toBeVisible();
+  await expect(page.locator(".lp2-hero-plans").getByRole("link", { name: "予定の一覧で続きを見る" })).toBeVisible();
+
+  // Review: the next period's 20 slots start with the meeting, then 19 labelled background plans, and offer the rest.
+  await page.goto(`/review?anchor=${anchor}&period=week&tz=${encodeURIComponent(zone)}`);
+  const review = page.getByTestId("review-next-plans");
+  const rows = review.locator("li");
+  await expect(rows).toHaveCount(20);
+  await expect(rows.first().getByRole("link", { name: meeting, exact: true })).toHaveAttribute("href", new RegExp(`/records/schedule/${created.schedule_id}\?`));
+  await expect(rows.first()).not.toContainText(label);
+  await expect(rows.nth(1)).toContainText(`勤務 ${tag} 00`);
+  await expect(rows.nth(1)).toContainText(label);
+  await expect(rows.last()).toContainText(`勤務 ${tag} 18`);
+  await expect(review.getByRole("link", { name: "次の期間の予定をすべて見る" })).toBeVisible();
+});

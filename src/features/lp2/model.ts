@@ -1,6 +1,7 @@
 import { foodFilterQuery } from "./food/filter";
 import { sanitizeReturn as reviewSearchReturn } from "./review-search/filters";
 import type { ResourceMoneyTotals, ResourceView } from "@/contracts/lp2-resources";
+import type { Outcome } from "./api";
 import { domains, type Domain } from "@/lp2/types";
 import { isValidTimezone, localDateOf } from "./zoned";
 import { choreFilterQuery, readChoreFilter } from "./household/filter";
@@ -340,9 +341,23 @@ export const unconfirmedBadge = (record: { status: string; certainty: string }) 
   inclusionOf(record) === "not_user_confirmed" ? `本人の確認なし（${certaintyName(record.certainty)}）・集計外` : null;
 /** How a background or protected-time plan (#97) is named wherever it is listed or shown. */
 export const backgroundPlanLabel = "背景・保護枠（予定の時間に数えません）";
-/** Reserved plans first, background plans (#97) after them, each keeping its order: a shift never crowds out a real plan. */
-export function reservedFirst<T extends { occupancy?: string | null }>(items: readonly T[]): T[] {
-  return [...items.filter(item => item.occupancy !== "background"), ...items.filter(item => item.occupancy === "background")];
+/**
+ * The timeline query of one occupancy's active plans (#97). Reserved and background plans are read
+ * as separate pages, so however many background plans the period has, they never push a reserved one off.
+ */
+export function planQuery(state: ViewState, occupancy: "reserved" | "background", limit: number): string {
+  return viewQuery({ ...state, status: "active" }, { limit: String(limit), types: "schedule", occupancy });
+}
+/**
+ * Up to count plans: the reserved page first, then background plans filling what is left, each in the
+ * timeline's order. has_more says plans were left out. While either page loads it is null; a failed
+ * page is the outcome, reserved first, so a partial list is never shown as the whole.
+ */
+export function reservedThenBackground<T>(reserved: Outcome<{ items: T[]; has_more: boolean }> | null, background: Outcome<{ items: T[]; has_more: boolean }> | null, count: number): Outcome<{ items: T[]; has_more: boolean }> | null {
+  for (const outcome of [reserved, background]) if (outcome !== null && outcome.kind !== "ok") return outcome;
+  if (reserved?.kind !== "ok" || background?.kind !== "ok") return null;
+  const all = [...reserved.data.items, ...background.data.items];
+  return { kind: "ok", data: { items: all.slice(0, count), has_more: reserved.data.has_more || background.data.has_more || all.length > count } };
 }
 /** The canonical exclusion counts of one series, each with its own reason; zero counts are omitted. */
 export function exclusionNotes(excluded: { cancelled: number; not_user_confirmed: number; background?: number }, noun: string): string[] {

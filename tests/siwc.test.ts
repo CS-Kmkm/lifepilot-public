@@ -46,7 +46,10 @@ it.each(["scope","nonce","subject","access-scope"])("rejects invalid %s after ex
   await expect(finishSiwc(f.callback,f.start.cookie,binding,config,f.fetcher,verifier,now)).rejects.toBeDefined();
 });
 const output={reply:"合成の次の一歩",next_step:"用紙を探す",reason:"短い作業",actions:[]};
-function stream(events:unknown[],crlf=false){const raw=events.map(e=>`data: ${JSON.stringify(e)}\n\n`).join("");return new Response(new ReadableStream({start(c){const bytes=new TextEncoder().encode(crlf?raw.replaceAll("\n","\r\n"):raw);for(let i=0;i<bytes.length;i+=7)c.enqueue(bytes.slice(i,i+7));c.close();}}),{headers:{"Content-Type":"text/event-stream"}});}
+// Chunks are produced on demand: enqueuing tens of thousands of small chunks up front makes Node's stream queue,
+// not the parser, take seconds (measured on Node 22.18: 72,858 chunks took 11 s queued and 0.2 s pulled).
+function stream(events:unknown[],crlf=false,step=7){const raw=events.map(e=>`data: ${JSON.stringify(e)}\n\n`).join(""),bytes=new TextEncoder().encode(crlf?raw.replaceAll("\n","\r\n"):raw);let i=0;
+  return new Response(new ReadableStream({pull(c){if(i>=bytes.length)return c.close();c.enqueue(bytes.slice(i,i+step));i+=step;}}),{headers:{"Content-Type":"text/event-stream"}});}
 const completed=(value:unknown=output)=>({type:"response.completed",response:{status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify(value)}]}]}});
 async function session(){const f=await flow();return (await finishSiwc(f.callback,f.start.cookie,binding,config,f.fetcher,f.verifier,now)).session;}
 it("uses fixed Responses transport with no tools, paid key, retries or unsupported knobs",async()=>{
@@ -54,6 +57,9 @@ it("uses fixed Responses transport with no tools, paid key, retries or unsupport
   expect(fetcher).toHaveBeenCalledTimes(1);expect(fetcher.mock.calls[0][0]).toBe("https://api.openai.com/v1/responses");
   const body=JSON.parse(fetcher.mock.calls[0][1]!.body as string);expect(body).toMatchObject({store:false,stream:true});
   for(const field of ["tools","temperature","max_output_tokens","previous_response_id"])expect(body).not.toHaveProperty(field);
+});
+it("parses CRLF and LF frames split at every chunk edge",async()=>{
+  for(const crlf of [false,true])for(let step=1;step<=9;step++)expect(await siwcInfer(await session(),config.model,"",{},vi.fn<typeof fetch>().mockResolvedValue(stream([{type:"response.output_text.delta",delta:"合"},completed()],crlf,step)))).toEqual(output);
 });
 it("accepts a realistic delta envelope larger than 256 KiB and preserves the typed output limit",async()=>{
   const candidate={...output,reply:"合".repeat(3000)};

@@ -190,6 +190,43 @@ function suite(name: string, factory: () => Lp2Store) {
       await expect(timeline.timeline(owner, { ...day(), types: ["schedule"], cursor: mixed.next_cursor })).rejects.toMatchObject({ code: "invalid_cursor" });
       await expect(timeline.timeline(owner, { ...day(), types: ["purchase"] })).rejects.toMatchObject({ status: 422 });
     });
+    it("lists plans of one occupancy when asked, so background plans never push a reserved plan off a page (#97)", async () => {
+      const owner = randomUUID(), other = randomUUID();
+      const background = (title: string, extra: Record<string, unknown>) => schedules.createSchedule(owner, { operation_key: randomUUID(), title, domains: ["work"], occupancy: "background", ...extra });
+      // Background plans sort before the reserved one: a dated plan at the start of the day and intervals from 07:00.
+      const shifts = [await background("保護枠", { time: { kind: "date", local_date: "2026-10-14" } })];
+      for (let n = 0; n < 3; n++) shifts.push(await background(`勤務${n}`, { time: { kind: "interval", start: at("2026-10-14", `0${7 + n}:00`), end: at("2026-10-14", "18:00"), timezone: "Asia/Tokyo" } }));
+      const meeting = await schedules.createSchedule(owner, interval("会議", at("2026-10-14", "15:00"), at("2026-10-14", "16:00"), ["work"]));
+      const cancelled = await schedules.createSchedule(owner, interval("取り消した会議", at("2026-10-14", "16:00"), at("2026-10-14", "17:00"), ["work"]));
+      await schedules.cancelSchedule(owner, { operation_key: randomUUID(), schedule_id: cancelled.schedule_id, expected_revisions: cancelled.refs });
+      await activities.createActivity(owner, duration("作業", "2026-10-14", 30, ["work"]));
+      await schedules.createSchedule(other, interval("他人の会議", at("2026-10-14", "10:00"), at("2026-10-14", "11:00"), ["work"]));
+      const plans = { ...day(), types: ["schedule"] };
+      // Without the condition the first page holds background plans only.
+      const mixed = await timeline.timeline(owner, { ...plans, limit: 2 });
+      expect(mixed.items.map(item => item.occupancy)).toEqual(["background", "background"]);
+      const reserved = await timeline.timeline(owner, { ...plans, occupancy: "reserved", limit: 2 });
+      expect(reserved.items.map(item => [item.id, item.occupancy])).toEqual([[meeting.schedule_id, "reserved"]]);
+      expect(reserved).toMatchObject({ has_more: false, next_cursor: null });
+      expect((await timeline.timeline(owner, { ...plans, occupancy: "reserved", status: "all" })).items.map(item => item.id)).toEqual([meeting.schedule_id, cancelled.schedule_id]);
+      expect((await timeline.timeline(owner, { ...plans, occupancy: "reserved", domains: ["learning"] })).items).toEqual([]);
+      // Background plans page in the same order with a cursor bound to the occupancy.
+      const first = await timeline.timeline(owner, { ...plans, occupancy: "background", limit: 3 });
+      expect(first.items.every(item => item.occupancy === "background")).toBe(true);
+      expect(first.has_more).toBe(true);
+      const rest = await timeline.timeline(owner, { ...plans, occupancy: "background", limit: 3, cursor: first.next_cursor });
+      expect([...first.items, ...rest.items].map(item => item.id)).toEqual(shifts.map(shift => shift.schedule_id));
+      expect(rest.has_more).toBe(false);
+      for (const query of [{ ...plans, occupancy: "reserved" }, plans, { ...day() }]) {
+        await expect(timeline.timeline(owner, { ...query, cursor: first.next_cursor })).rejects.toMatchObject({ code: "invalid_cursor", status: 422 });
+      }
+      await expect(timeline.timeline(owner, { ...plans, occupancy: "background", cursor: mixed.next_cursor })).rejects.toMatchObject({ code: "invalid_cursor", status: 422 });
+      // An Activity has no occupancy, so the condition needs plans alone; other values are refused.
+      for (const bad of [{ ...day(), occupancy: "reserved" }, { ...day(), types: ["activity", "schedule"], occupancy: "reserved" }, { ...day(), types: ["activity"], occupancy: "background" }, { ...plans, occupancy: "free" }, { ...plans, occupancy: ["reserved"] }, { ...plans, occupancy: null }]) {
+        await expect(timeline.timeline(owner, bad)).rejects.toMatchObject({ code: "invalid_input", status: 422 });
+      }
+      expect((await timeline.timeline(other, { ...plans, occupancy: "background" })).items).toEqual([]);
+    });
   });
 }
 
@@ -243,5 +280,19 @@ describe("LP2 timeline route", () => {
     expect(next).toMatchObject({ has_more: false, next_cursor: null });
     expect(JSON.stringify([page, next])).not.toContain("owner_id");
     expect((await get(`${base}&limit=1&cursor=${page.next_cursor}`)).status).toBe(422);
+  });
+
+  it("passes the occupancy condition through the HTTP boundary only with plans alone (#97)", async () => {
+    const schedules = new Lp2ScheduleService(store);
+    const base = "from=2026-10-21&to=2026-10-21&tz=Asia/Tokyo&types=schedule";
+    await schedules.createSchedule(owner, { operation_key: randomUUID(), title: "勤務", time: { kind: "interval", start: at("2026-10-21", "09:00"), end: at("2026-10-21", "18:00"), timezone: "Asia/Tokyo" }, domains: ["work"], occupancy: "background" });
+    const meeting = await schedules.createSchedule(owner, interval("会議", at("2026-10-21", "15:00"), at("2026-10-21", "16:00"), ["work"]));
+    const page = await (await get(`${base}&occupancy=reserved&limit=1`)).json();
+    expect(page.items.map((item: { id: string; occupancy: string }) => [item.id, item.occupancy])).toEqual([[meeting.schedule_id, "reserved"]]);
+    expect(page.has_more).toBe(false);
+    expect((await (await get(`${base}&occupancy=background`)).json()).items.map((item: { title: string }) => item.title)).toEqual(["勤務"]);
+    for (const query of [`${base}&occupancy=free`, `${base}&occupancy=`, `${base}&occupancy=reserved&occupancy=reserved`, `${base}&occupancy=reserved,background`, "from=2026-10-21&to=2026-10-21&tz=Asia/Tokyo&occupancy=reserved"]) {
+      expect((await get(query)).status, query).toBe(422);
+    }
   });
 });

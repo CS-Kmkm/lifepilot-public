@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { classify, commandBody, commandOutcome, getJson, isDomainRefusal, sendCommand, settles, type Outcome, type TimelineItem } from "../../src/features/lp2/api";
 import { activityCorrectPayload, activityCreatePayload, buildContent, buildTime, describeTime, diffRows, draftFromTime, emptyTimeDraft, parseMinutes, newPlanNotes, recordFromPlanPayload, scheduleCreatePayload, unsavedInput, type Content, type TimeDraft } from "../../src/features/lp2/drafts";
-import { reservedFirst } from "../../src/features/lp2/model";
+import { planQuery, reservedThenBackground } from "../../src/features/lp2/model";
 import { certaintyLabel, clockFor, coverageLines, destinationLabel, detailHref, exclusionNotes, formatMinutes, formatQuantity, formatYen, hasUnresolved, inclusionOf, inclusionText, readPageState, readViewState, resourceChecks, safeReturn, unconfirmedBadge, viewIdentity, viewQuery, type ShownClock } from "../../src/features/lp2/model";
 import type { ResourceInventory, ResourceMoneyTotals, ResourceView } from "../../src/contracts/lp2-resources";
 import { Lp2InventoryService } from "../../src/lp2/inventory";
@@ -140,9 +140,20 @@ describe("Command payloads", () => {
     expect(newPlanNotes(false).after).toContain("予定どおり記録");
     expect(Object.values(newPlanNotes(true)).join("")).not.toContain("予定どおり");
     expect(newPlanNotes(true).after).toContain("実績は記録しません");
-    // Next-plan slots list reserved plans first; background plans keep their order after them.
-    const slots = [{ id: "a", occupancy: "background" }, { id: "b", occupancy: "reserved" }, { id: "c", occupancy: "background" }, { id: "d", occupancy: "reserved" }];
-    expect(reservedFirst(slots).map(item => item.id)).toEqual(["b", "d", "a", "c"]);
+    // Next-plan slots read each occupancy's active plans apart and list the reserved page first;
+    // background plans fill what is left in their order, and anything left out is reported.
+    const state = { from: "2026-10-14", to: "2026-10-20", tz: "Asia/Tokyo", domains: ["work" as const], status: "all" as const };
+    expect(Object.fromEntries(new URLSearchParams(planQuery(state, "reserved", 4)))).toEqual({ from: "2026-10-14", to: "2026-10-20", tz: "Asia/Tokyo", domains: "work", limit: "4", types: "schedule", occupancy: "reserved" });
+    const ok = (ids: string[], has_more = false) => ({ kind: "ok" as const, data: { items: ids, has_more } });
+    expect(reservedThenBackground(ok(["b", "d"]), ok(["a", "c", "e"]), 4)).toEqual(ok(["b", "d", "a", "c"], true));
+    expect(reservedThenBackground(ok(["b", "d"]), ok(["a"]), 4)).toEqual(ok(["b", "d", "a"]));
+    expect(reservedThenBackground(ok(["b", "d", "f", "g"]), ok([]), 4)).toEqual(ok(["b", "d", "f", "g"]));
+    expect(reservedThenBackground(ok(["b"], true), ok([]), 4)).toEqual(ok(["b"], true));
+    expect(reservedThenBackground(ok([]), ok(["a"], true), 4)).toEqual(ok(["a"], true));
+    const failed = { kind: "unknown" as const, message: "x" };
+    expect(reservedThenBackground(ok(["b"]), null, 4)).toBeNull();
+    expect(reservedThenBackground(null, failed, 4)).toBe(failed);
+    expect(reservedThenBackground(failed, ok(["a"]), 4)).toBe(failed);
   });
   it("records from a plan as planned with no changes, or with only the changed duration", () => {
     const ref = { type: "schedule", id, revision: 1 };

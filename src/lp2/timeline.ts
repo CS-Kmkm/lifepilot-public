@@ -12,15 +12,19 @@ export const timelineStatuses = ["active", "cancelled", "all"] as const;
 export const defaultTimelineLimit = 30;
 export const maximumTimelineLimit = 100;
 const recordTypes = ["activity", "schedule"] as const;
+export const timelineOccupancies = ["reserved", "background"] as const;
 export const timelineQuerySchema = z.object({
   from: z.string().max(10), to: z.string().max(10), tz: z.string().max(64),
   domains: z.array(z.enum(domains)).min(1).max(7).transform(v => [...new Set(v)].sort()).optional(),
   status: z.enum(timelineStatuses).default("active"),
   // Only these record types, e.g. plans alone; omitted means both.
   types: z.array(z.enum(recordTypes)).min(1).max(2).transform(v => [...new Set(v)].sort()).optional(),
+  // Plans of one occupancy only (#97), so background plans never push reserved ones off a page.
+  // Allowed only with types=[schedule]: an Activity has no occupancy. Omitted means both.
+  occupancy: z.enum(timelineOccupancies).optional(),
   limit: z.number().int().min(1).max(maximumTimelineLimit).default(defaultTimelineLimit),
   cursor: z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/).optional(),
-}).strict();
+}).strict().refine(q => q.occupancy === undefined || (q.types?.length === 1 && q.types[0] === "schedule"), { message: "occupancy requires types=[schedule]", path: ["occupancy"] });
 // The cursor is the last returned sort key plus a fingerprint of the conditions it belongs to.
 const cursorSchema = z.object({
   v: z.literal(1), f: z.string().regex(/^[0-9a-f]{16}$/),
@@ -73,7 +77,7 @@ export class Lp2TimelineService {
     if (from > to || (dateToMinute(to) - dateToMinute(from)) / 1440 + 1 > maximumPeriodDays) invalid("invalid_period", "期間は開始日から366日以内で指定してください。");
     const filter = query.domains ?? null;
     const statuses = query.status === "all" ? ["active", "cancelled"] : [query.status];
-    const fingerprint = createHash("sha256").update(canonical({ from, to, timezone, domains: filter, status: query.status, ...(query.types ? { types: query.types } : {}) })).digest("hex").slice(0, 16);
+    const fingerprint = createHash("sha256").update(canonical({ from, to, timezone, domains: filter, status: query.status, ...(query.types ? { types: query.types } : {}), ...(query.occupancy ? { occupancy: query.occupancy } : {}) })).digest("hex").slice(0, 16);
     const after = query.cursor === undefined ? null : decodeCursor(query.cursor, fingerprint);
     const windows = dayWindows(from, to, timezone);
     const periodStart = windows[0].start, periodEnd = windows[windows.length - 1].end;
@@ -83,21 +87,22 @@ export class Lp2TimelineService {
     const lookback = p(iso(periodStart - maximumIntervalMinutes)), end = p(iso(periodEnd)), start = p(iso(periodStart));
     const days = p(windows.map(w => w.date)), starts = p(windows.map(w => w.start)), status = p(statuses);
     const domainCondition = (alias: string) => (surface ? ` AND ${displayAllowedSql(alias, surface)}` : "") + (filter === null ? "" : ` AND EXISTS(SELECT 1 FROM lp2.domain_assignments d WHERE d.owner_id=${alias}.owner_id AND d.record_id=${alias}.id AND d.confirmed AND d.domain=ANY(${p(filter)}::text[]))`);
-    const branch = (type: "activity" | "schedule", table: string, alias: string, datedKind: string) => `
+    const occupancyCondition = query.occupancy === undefined ? "" : ` AND s.occupancy=${p(query.occupancy)}::text`;
+    const branch = (type: "activity" | "schedule", table: string, alias: string, datedKind: string, extra = "") => `
       SELECT '${type}'::text AS type,${alias}.id,floor(extract(epoch FROM ${alias}.start_at)/60)::float8 AS sort_minute,1 AS rank
         FROM lp2.${table} ${alias} JOIN lp2.records r ON r.owner_id=${alias}.owner_id AND r.id=${alias}.id
         WHERE ${alias}.owner_id=$1 AND ${alias}.time_kind='interval' AND ${alias}.start_at>=${lookback}::timestamptz AND ${alias}.start_at<${end}::timestamptz AND ${alias}.end_at>${start}::timestamptz
-          AND r.status=ANY(${status}::text[])${domainCondition(alias)}
+          AND r.status=ANY(${status}::text[])${domainCondition(alias)}${extra}
       UNION ALL
       SELECT '${type}'::text,${alias}.id,w.start_minute,0
         FROM lp2.${table} ${alias} JOIN lp2.records r ON r.owner_id=${alias}.owner_id AND r.id=${alias}.id
         JOIN unnest(${days}::date[],${starts}::float8[]) AS w(local_day,start_minute) ON w.local_day=${alias}.local_date
-        WHERE ${alias}.owner_id=$1 AND ${alias}.time_kind${datedKind} AND r.status=ANY(${status}::text[])${domainCondition(alias)}`;
+        WHERE ${alias}.owner_id=$1 AND ${alias}.time_kind${datedKind} AND r.status=ANY(${status}::text[])${domainCondition(alias)}${extra}`;
     const cursorCondition = after === null ? "" : `WHERE (k.sort_minute,k.rank,k.type,k.id)>(${p(after[0])}::float8,${p(after[1])}::int,${p(after[2])}::text,${p(after[3])}::uuid)`;
     // One more than the page tells whether another page exists without counting the rest.
     const limit = p(query.limit + 1);
     const types = query.types ?? recordTypes;
-    const branches = [...(types.includes("activity") ? [branch("activity", "activities", "a", "<>'interval'")] : []), ...(types.includes("schedule") ? [branch("schedule", "schedules", "s", "='date'")] : [])];
+    const branches = [...(types.includes("activity") ? [branch("activity", "activities", "a", "<>'interval'")] : []), ...(types.includes("schedule") ? [branch("schedule", "schedules", "s", "='date'", occupancyCondition)] : [])];
     const sql = `WITH k AS (${branches.join(" UNION ALL ")}),
       page AS (SELECT * FROM k ${cursorCondition} ORDER BY sort_minute,rank,type,id LIMIT ${limit}::int)
       SELECT p.type,p.id,p.sort_minute,p.rank,COALESCE(a.title,s.title) AS title,a.activity_kind,COALESCE(a.time_kind,s.time_kind) AS time_kind,

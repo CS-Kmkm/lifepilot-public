@@ -1,12 +1,12 @@
 "use client";
 import { useMemo, useState } from "react";
 import type { SearchPage, ReviewGoal, ReviewFamilies } from "@/contracts/lp2-review-search";
-import type { TimeSummary, TimelineView } from "../api";
+import type { TimeSummary, TimelineItem, TimelineView } from "../api";
 import { LoadState, Exclusions } from "../detail";
 import { Field } from "../fields";
 import { yenText } from "../finance/model";
 import { useCommand, useLoad, useView } from "../hooks";
-import { backgroundPlanLabel, coverageLines, detailHref, formatDate, hrefWith, reservedFirst, todayIn, viewQuery, type ViewState } from "../model";
+import { backgroundPlanLabel, coverageLines, detailHref, formatDate, hrefWith, planQuery, reservedThenBackground, todayIn, type ViewState } from "../model";
 import { GuardedLink as Link } from "../Shell";
 import { ActualNumbers, PlanNumbers } from "../TimeView";
 import { TaskForm } from "../planning/forms";
@@ -68,14 +68,17 @@ function nextPeriodEnd(next: string, kind: string) {
   if (kind === "month") { end.setUTCMonth(end.getUTCMonth() + 1); end.setUTCDate(0); } else end.setUTCDate(end.getUTCDate() + 6);
   return end.toISOString().slice(0, 10);
 }
+const nextPlanCount = 20;
 /** The next period's active plans: each opens its detail, where a change is compared with the current plan before it is saved. */
 function NextPlans({ next, kind, state, here }: { next: string; kind: string; state: ViewState; here: string }) {
   const period = { ...state, from: next, to: nextPeriodEnd(next, kind), domains: [], status: "active" as const };
-  // Plans only, so activities never push a plan off the first page.
-  const load = useLoad<TimelineView>(`/api/lp2/timeline?${viewQuery(period, { limit: "20", types: "schedule" })}`);
+  // Plans only, one page per occupancy (#97): neither activities nor background plans push a reserved plan off.
+  const reserved = useLoad<TimelineView>(`/api/lp2/timeline?${planQuery(period, "reserved", nextPlanCount)}`);
+  const background = useLoad<TimelineView>(`/api/lp2/timeline?${planQuery(period, "background", nextPlanCount)}`);
+  const outcome = reservedThenBackground<TimelineItem>(reserved.outcome, background.outcome, nextPlanCount);
   return <div className="lp2-stack" data-testid="review-next-plans"><h3>次の期間の予定（{formatDate(period.from)}〜{formatDate(period.to)}）</h3>
-    <LoadState outcome={load.outcome} noun="次の期間の予定" back={here} onReload={load.reload}>{view => {
-      const plans = reservedFirst(view.items);
+    <LoadState outcome={outcome} noun="次の期間の予定" back={here} onReload={() => { reserved.reload(); background.reload(); }}>{view => {
+      const plans = view.items;
       return <>
         {!plans.length && !view.has_more && <p>次の期間の予定はまだありません。</p>}
         {plans.length > 0 && <><ul className="lp2-search-results">{plans.map(item => <li key={item.id}><Link href={detailHref("schedule", item.id, period, here)}>{item.title ?? "（内容なし）"}</Link><p className="lp2-meta">{itemTimeLabel(item, state.tz)}{item.occupancy === "background" ? `・${backgroundPlanLabel}` : ""}</p></li>)}</ul>
