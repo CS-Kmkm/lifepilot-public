@@ -7,7 +7,7 @@ import { Lp2Service } from "./service";
 import { Lp2ActivityService } from "./activity";
 import { Lp2FoodService } from "./food";
 import { Lp2FinanceService } from "./finance";
-import { checkLocalDate, minuteMs } from "./time";
+import { checkLocalDate, localDateAt, minuteMs } from "./time";
 import type { Lp2Store, RecordRef, SqlConnection } from "./types";
 import { quantityToScaled } from "./quantities";
 import { purchaseAmounts } from "./purchase-amounts";
@@ -136,14 +136,21 @@ export class Lp2IngestionService {
       return {id,refs:[ref(id,current?current.revision+1:1,"source_rule")]};
     });
   }
-  /** Active Activities whose time this candidate would count again: overlapping intervals, or untimed facts of the same day. */
+  /**
+   * Active Activities that may be the same event as this candidate: overlapping intervals, untimed facts of the same day,
+   * and across time kinds an untimed fact on a local day an interval touches (an interval's days are read in its own
+   * timezone). Only a decision is asked for; nothing is merged or excluded from the time summary.
+   */
   private async overlapping(tx: SqlConnection, owner: string, candidate: Extract<IngestionCandidate, { kind: "activity" }>) {
     const time=candidate.content.time;
-    let start:string|null=null,end:string|null=null,day:string|null=null;
-    if(time.kind==="interval") {const t=normalizeInterval(time);start=new Date(t.start*minuteMs).toISOString();end=new Date(t.end*minuteMs).toISOString();}
+    let start:string|null=null,end:string|null=null,first:string|null=null,last:string|null=null,day:string|null=null;
+    if(time.kind==="interval") {const t=normalizeInterval(time);start=new Date(t.start*minuteMs).toISOString();end=new Date(t.end*minuteMs).toISOString();first=localDateAt(t.start,t.timezone);last=localDateAt(t.end-1,t.timezone);}
     else day=checkLocalDate(time.local_date);
     return (await tx.query<{id:string;title:string|null;revision:number}>(`SELECT a.id,a.title,r.revision FROM lp2.activities a JOIN lp2.records r ON r.owner_id=a.owner_id AND r.id=a.id WHERE a.owner_id=$1 AND r.status='active'
-      AND (($2::timestamptz IS NOT NULL AND a.time_kind='interval' AND a.start_at<$3::timestamptz AND a.end_at>$2::timestamptz) OR ($4::date IS NOT NULL AND a.time_kind<>'interval' AND a.local_date=$4::date)) ORDER BY a.id LIMIT 20`,[owner,start,end,day])).rows;
+      AND (($2::timestamptz IS NOT NULL AND a.time_kind='interval' AND a.start_at<$3::timestamptz AND a.end_at>$2::timestamptz)
+      OR ($2::timestamptz IS NOT NULL AND a.time_kind<>'interval' AND a.local_date BETWEEN $5::date AND $6::date)
+      OR ($4::date IS NOT NULL AND a.time_kind<>'interval' AND a.local_date=$4::date)
+      OR ($4::date IS NOT NULL AND a.time_kind='interval' AND (a.start_at AT TIME ZONE a.timezone)::date<=$4::date AND ((a.end_at-interval '1 minute') AT TIME ZONE a.timezone)::date>=$4::date)) ORDER BY a.id LIMIT 20`,[owner,start,end,day,first,last])).rows;
   }
   private async previewInTransaction(tx: SqlConnection, owner: string, id: string, override?: IngestionCandidate): Promise<IngestionPreview> {
     const item=await this.load(tx,owner,id),candidate=override??item.candidate;

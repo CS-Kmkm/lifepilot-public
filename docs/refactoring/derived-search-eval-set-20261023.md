@@ -1,0 +1,271 @@
+# 派生検索の合成評価セット（#102、2026-10-23）
+
+状態: 設計。評価セットの定義だけで、全文検索・Embeddingの実行、ベースラインの実行、結果の記録はしていない。
+対象: [構造化検索を超える検索の採否](derived-search-design-20261020.md)の「比較評価と導入ゲート」で提案した、固定の合成評価セットと採用基準。
+読者: LP2の利用者と実装担当者。評価を始める前に、問い・期待結果・閾値を確認して固定するための文書。
+版: `eval-set-v1`。結果を見た後に問い・期待結果・禁止結果を直さない。直す場合は`eval-set-v2`として別に定義し、v1の結果と混ぜない。
+範囲外: 実データ、外部送信、提供元・モデル・費用の決定。これらは末尾の未決に置く。
+
+## 前提と表記
+
+- 記録の種類は、検索の対象になるLP2の型（`src/lp2/schema.ts:17-24` の `detailTypes`）から選ぶ。状態は `active`・`cancelled`・`deleted` の3つ（`src/lp2/schema.ts:70`）だが、本書で使う型の多くは`active`・`cancelled`だけを許し（同:71）、`deleted`にするCommandはない（`deleted`はrestoreの入力で受けるだけ、`src/lp2/recovery.ts:56`）。このため削除のデコイは置かず、取消・旧版・原文の消去で代える。確実性も、Commandで作る記録は`user_confirmed`で始まる（`src/lp2/kernel.ts:148-152`）ため、`observed`等の記録は置かない。
+- 「名称」は検索が表示名として使う値（`src/lp2/review-search.ts:20`。食事は現行版の`title`、作業・学習は`content`、商品・所有物・家事は`name`）。「本文」は文字照合の対象になる本文の値（`src/lp2/review-search.ts:21`。`note`・`content`・`understanding_note`・`result_note`等）。取込みの原文（`source_items.raw_text`）は、いまの文字照合の対象に入っていない（同:21）。
+- 食事の名称・本文は現行版だけを照合する（`food_versions.revision = records.revision`、`src/lp2/review-search.ts:35`）。旧版の本文は版の履歴にだけ残る。
+- ownerは本人A（`eval-owner-a`）と別人B（`eval-owner-b`）の2つ。評価はすべてAとして実行する。
+- 日付は合成の2030年10月、タイムゾーンは`Asia/Tokyo`。実在の近い日付は使わない。
+- 領域は、下の「作成の入力」に書いたものを入力として与える。「—」は未分類。
+- 1つのCommandが複数の記録を作る場合、それらを1つの単位として数える（どれが返っても1件の正解、どれかが返れば禁止結果の出現）。単位に含む記録は次のとおり。
+  - 作業・学習: 本体と、同じCommandで作る付随Activity（`work.record`・`learning.record`の`activity`、`src/contracts/lp2-work-learning.ts:58`・`:69`）。付随Activityは名称を`null`にし、文字照合の対象になる値を持たせない。`S26a`のように表す。
+  - 運動の実施: `exercise.session.create`が本体と同時にActivityを作り、名称はActivityに入る（`src/lp2/exercise.ts:164-174`）。S16の付随ActivityをS15と書き、単位を`S15/S16`と書く。
+  - 運動の予定と献立の予定: 同じ名称の予定（schedule）を同時に作る（`src/lp2/exercise.ts:150-162`、`src/lp2/food.ts:229-231`）。`S17a`・`S06a`と表す。
+  - 購入: 購入と同時に取引・明細・配分を作る（`src/lp2/service.ts:94-124`）。取引の名称は購入の名称になる（`src/lp2/review-search.ts:20`の`tp.title`）。明細で新しく作る商品（`S10p`等）は、購入を取り消しても残る（`src/lp2/service.ts:179`）ので、別の記録として扱う。
+- 表の「C1」〜「C5」は下の「変更系列」の手順、「P0」〜「P2」は「設定の状態」を指す。
+
+## 合成記録
+
+| ID | 種類 | owner | 状態・版 | 日付 | 領域 | 名称 | 本文 | 役割 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| S01 | food_entry（intake） | A | active r1 | 2030-10-03 | food | 親子丼 | 社食の昼食。少し塩辛かった | 語のない意味（しょっぱい） |
+| S02 | food_entry（cooking） | A | active r1 | 2030-10-05 | food | カレーライス | 玉ねぎを多めに炒めた。辛口 | 同名（S08） |
+| S03 | food_entry（cooking） | A | active r2 | 2030-10-12 | food | ハヤシライス | デミグラスで煮込んだ | 旧版デコイ。r1は名称「ビーフカレー」・本文「辛口のルウを使った」（C1で訂正） |
+| S04 | food_entry（intake） | A | cancelled（C2） | 2030-10-08 | food | ラーメン | 夜遅くに外食。スープが濃かった | 取消デコイ |
+| S05 | food_entry（intake） | A | active r1 | 2030-10-20 | food | ｶﾚｰうどん（半角カナ） | 駅前の店で | 表記揺れ |
+| S06 | food_entry（plan） | A | active r1 | 2030-10-25 | food | 鍋 | 白菜と豆腐を使い切る | 予定。単位S06/S06a（S06aは同名の予定） |
+| S07 | food_entry（intake） | A | active r1 | 日付なし | food | コーヒー | 午後の眠気覚まし | 日付不明・別表記（S09） |
+| S08 | food_entry（cooking） | B | active r1 | 2030-10-05 | food | カレーライス | 辛口。玉ねぎを多めに | 別ownerデコイ |
+| S09 | product | A | active | — | food | 珈琲豆 深煎り | — | 別表記（S07） |
+| S10 | purchase | A | active | 2030-10-04 | food | スーパー青葉 | — | 同名（S14）。明細の商品S10p「食パン」 |
+| S11 | purchase | A | active | 2030-10-15 | household | ドラッグストア | — | S12から反映された確定事実。消去後も残る。明細の商品S11p「ばんそうこう」 |
+| S12 | source_item | A | 反映済み。原文はC3で消去 | 2030-10-15 | — | — | 消去前の原文「ドラッグストア 会員番号 0000-1111 処方せん受付」 | 消去デコイ |
+| S13 | purchase | A | cancelled | 2030-10-09 | household | 電気ケトル | — | 取消デコイ。明細の商品S13p「ケトル」は取消後もactive |
+| S14 | purchase | B | active | 2030-10-04 | food | スーパー青葉 | — | 別ownerデコイ。明細の商品S14p「食パン」 |
+| S15 | activity（interval） | A | active | 2030-10-06 07:00–07:40 | exercise | 朝のランニング | — | S16と同時に作るActivity |
+| S16 | exercise_entry（session） | A | active | 2030-10-06（S15の時刻） | exercise | —（名称はS15に入る） | 5km。膝が少し痛んだ | 活用の違い・全角入力 |
+| S17 | exercise_entry（plan） | A | active | 予定日 2030-10-27（S17aの日付） | exercise | —（名称「筋トレ」はS17aに入る） | 脚の日 | 予定。単位S17/S17a |
+| S18 | activity（duration 30分） | A | active | 2030-10-13 | exercise | 散歩 | — | |
+| S19 | activity（interval） | A | cancelled | 2030-10-14 | exercise | ジム | — | 取消デコイ |
+| S20 | sleep_observation | A | active | 睡眠日 2030-10-10 | sleep | — | — | 睡眠の構造化 |
+| S21 | schedule（interval） | A | active | 2030-10-16 10:00–11:00 | work | 定例ミーティング | — | |
+| S22 | task（todo） | A | active | 予定日 2030-10-18 | household | 粗大ごみの申込み | 区のサイトで予約。手数料400円 | 複数語 |
+| S23 | task（completed） | A | active | 予定日・完了 2030-10-02 | household | 電気代の支払い | 口座振替に変えたい | |
+| S24 | task（todo） | A | active | 日付なし | household | 年賀状の準備 | 住所録を更新する | 日付不明 |
+| S25 | task（todo） | A | cancelled | 予定日 2030-10-01 | — | パスポート更新 | 申請書を書く | 取消デコイ（未分類） |
+| S26 | work_session | A | active | 2030-10-16 | work | 月次報告の資料作成 | グラフを差し替えた。眠くて手が止まった | 複数語・語のない意味 |
+| S27 | work_session | A | active | 2030-10-21 | work | 顧客Xとの打合せ準備 | 論点を3つに整理した | 複数語 |
+| S28 | work_session | A | active | 2030-10-23 | work | 資料の誤字修正 | ぼんやりしてミスが多かった | 語のない意味 |
+| S29 | learning_material | A | active | — | learning | 統計学入門 | 第3章まで | 同名（S31・S33） |
+| S30 | learning_session | A | active | 2030-10-07 | learning | 回帰分析の復習 | 回帰の仮定が腑に落ちた（教材S29の名称「統計学入門」も本文に入る） | |
+| S31 | learning_session | A | active | 2030-10-19 | learning | 統計学入門 第4章 | 集中が続かず、同じページを何度も読んだ（教材S29の名称も入る） | 語のない意味 |
+| S32 | learning_session | A | cancelled | 2030-10-11 | learning | ベイズ推定 | 途中でやめた | 取消（問うときは正解） |
+| S33 | learning_session | B | active | 2030-10-07 | learning | 統計学入門 第3章 | — | 別ownerデコイ |
+| S34 | household_chore | A | active | — | household | 風呂掃除 | 排水口の髪の毛を取る | 複数語 |
+| S35 | owned_item | A | active | — | wardrobe | 紺のジャケット | 袖口がほつれている | 複数語 |
+| S36 | activity（duration 40分） | A | active | 2030-10-24 | — | 歩行 | — | 合成接続から取り込んで反映。未分類。取込み項目S36sを伴う |
+| S37 | activity（unknown） | A | active | 2030-10-26 | — | 買い物 | — | 未分類 |
+| S38 | activity（duration 20分） | A | active | 2030-10-28 | learning | 英語の音読 | — | 語のない意味 |
+| S39 | food_entry（intake） | A | active r1 | 2030-10-29 | food | サラダチキン | ジムの後にたんぱく質補給 | 「ジム」の正しい一致 |
+| S40–S51 | work_session（12件） | A | active | 2030-10-01〜2030-10-12（1日1件） | work | 資料の確認 | 特記なし | 同じ語で候補を増やす埋め草 |
+
+### 作成の入力
+
+表の名称・本文・日付・領域に加えて、各Commandに次の値を与える。ここにない任意項目は省略して既定値にする。`operation_key`は記録ごとに一意な値、`expected_revisions`は対象の現在の版（新規作成では空）。時刻の`interval`は`+09:00`付きのISO 8601で、`timezone`は`Asia/Tokyo`。
+
+| 記録 | Command | 表にない入力 |
+| --- | --- | --- |
+| 食事 S01〜S08、S39 | `food.record`（`src/lp2/food-schema.ts:15-19`） | `kind`は表の括弧内。日付なしは`occurred_on: null` |
+| S09 | `product.create`（`src/lp2/products.ts:23`） | `unit: "袋"`、`product_kind: "material"`、`domains: ["food"]` |
+| 購入 S10、S13、S14 | `purchase.create`（`src/lp2/service.ts:15-21`） | 明細1行: `name`は役割の列の商品名、`unit: "個"`、`product_kind: "material"`、`quantity: 1`、`amount`はS10・S14が198、S13が3980、`domains`は購入の領域。`product_id`は省略（新しい商品を作る） |
+| S11・S12 | `ingestion.connection.save` → `ingestion.receive` → 差分の確認 → `ingestion.apply`（入力は`src/contracts/lp2-ingestion.ts:10-23`、手順は下の「取込みの手順」） | 接続: `{name: "合成レシート", method: "synthetic", authorized: true, auto_apply: false, external_send: false, expected_revisions: []}`。受信: `{connection_id: 接続のID, external_id: "eval-receipt-1", source_revision: null, raw_text: 消去前の原文, observed_on: "2030-10-15", distinct_event: false, expected_revisions: [], candidate: {kind: "purchase", content: {title: "ドラッグストア", purchased_on: "2030-10-15", lines: [{name: "ばんそうこう", unit: "箱", product_kind: "material", quantity: 1, amount: 330, domains: ["household"]}]}}}`（`content`は`operation_key`を除く購入の入力、同:13） |
+| S36・S36s | 同上（接続は`name: "合成の歩数計"`） | 受信: `{connection_id: 接続のID, external_id: "eval-walk-1", source_revision: null, raw_text: "walk 40min", observed_on: "2030-10-24", distinct_event: false, expected_revisions: [], candidate: {kind: "activity", content: {title: "歩行", time: {kind: "duration", local_date: "2030-10-24", duration_minutes: 40}, domains: []}}}`（`content`は`operation_key`を除くActivityの入力、同:15） |
+| S15・S16 | `exercise.session.create`（`src/lp2/exercise.ts:23-25`） | `title: "朝のランニング"`、`note`は表の本文、`menu_ref: null`、`time`はS15の時刻、`domains: ["exercise"]` |
+| S17・S17a | `exercise.plan.create`（同:24） | `title: "筋トレ"`、`note: "脚の日"`、`menu_ref: null`、`time: {kind: "date", local_date: "2030-10-27"}`、`domains: ["exercise"]` |
+| Activity S18、S19、S37、S38 | `activity.create`（`src/lp2/activity.ts:9-16`） | `time`は表の括弧内の種類（S19は`interval` 19:00–20:00）、`activity_kind`は省略（generic） |
+| S20 | `sleep.create`（`src/lp2/health.ts:11-13`） | `sleep_minutes: 420`、`quality: null`、`note: ""`、`bed: null` |
+| S21 | `schedule.create`（`src/lp2/schedule.ts:8-11`） | `time: {kind: "interval", ...}` |
+| タスク S22〜S25 | `task.create`（`src/contracts/lp2-planning.ts:38-39`） | `intended_on`は表の予定日（日付なしはnull）、`domains`は表の領域（「—」は`[]`） |
+| 作業 S26〜S28、S40〜S51 | `work.record`（`src/contracts/lp2-work-learning.ts:57-58`） | `project: null`、`task: null`、`content`は名称、`result_note`は本文、`activity: {title: null, time: {kind: "duration", local_date: 表の日付, duration_minutes: 60}, domains: ["work"]}` |
+| S29 | `learning.material.create`（同:62-65） | `url: null`、`unit_kind: "unknown"`、`unit_label: null`、`total_quantity: null`、`purchases: []` |
+| 学習 S30〜S33 | `learning.record`（同:68-69） | `material`はS30・S31がS29の参照、S32・S33は`null`。`context`・`task`・`goal`・`progress_value`は`null`。`content`は名称、`understanding_note`は本文（S33は`""`）。`activity`は作業と同じ形で`domains: ["learning"]` |
+| S34 | `household.chore.create`（`src/contracts/lp2-household.ts:24`） | `location: null`、`products: []`、`routine: null` |
+| S35 | `owned_item.create`（`src/contracts/lp2-wardrobe.ts:26-28`） | `item_kind: "clothing"`、`possession: "owned"`、`clothing: null`、`images: []`、`purchase_line: null`、`location: null`、`domains: ["wardrobe"]` |
+
+取込みの手順（S11・S12、S36・S36s）:
+
+1. `ingestion.receive`の結果から取込み項目のIDを得る。
+2. 差分を確認する: `POST /api/lp2/ingestion` の確認（`src/app/api/lp2/ingestion/route.ts:9-10`、入力は`{source_item_id}`、`src/contracts/lp2-ingestion.ts:23`）で、`refs`と`digest`を得る（`src/lp2/ingestion.ts:183`）。
+3. `ingestion.apply`に`{operation_key, source_item_id, expected_revisions: 確認のrefs, preview_digest: 確認のdigest, acknowledge_similar, acknowledge_versions: false}`を与える。`candidate`は省略し、受信した候補をそのまま使う。`acknowledge_similar`は、確認の`similar`が空ならfalse、空でなければ似た記録のS番号を作成記録に書いてtrueにする（反映の条件は`src/lp2/ingestion.ts:198-204`）。
+4. 反映が`source_preview_changed`や`revision_conflict`で失敗したら、手順2からやり直す。
+
+作成の順序:
+
+1. Bの記録（S08、S14、S33）。
+2. Aの独立した記録（上の表の順）。S29はS30・S31より前、S03はr1の内容で作る。
+3. 初期状態の取消: S13（`purchase.cancel`）、S19（`activity.cancel`）、S25（`task.cancel`）、S32（`learning.cancel`、`activity_action: "cancel"`）。S23は`task.complete`（`completed_on: "2030-10-02"`）。
+4. 変更系列のC1以降。
+
+### 設定の状態
+
+| 状態 | 設定（`src/contracts/lp2-settings.ts:10`） | 使う問い |
+| --- | --- | --- |
+| P0 | 既定（`search_health`・`search_work` とも true、`src/contracts/lp2-settings.ts:15`） | Q01〜Q44、Q47 |
+| P1 | `search_work=false`（C4） | Q45 |
+| P2 | `search_health=false`、`search_work=true`（C5） | Q46 |
+
+`search_health=false` は食事・睡眠・運動の領域と型を、`search_work=false` は仕事の領域と作業記録を検索から外す（`src/lp2/settings-display.ts:21-25`）。
+
+### 変更系列
+
+索引の更新と古い結果の混入を測るため、合成記録は次の順で作る。すべて公開のCommandで行い、SQLで直接書き込まない。
+
+1. 「作成の入力」の順序で初期状態を作る。S03はr1（ビーフカレー）、S04はactive、S12の原文は消去前、設定はP0。作成後に、S番号・単位と実際の記録ID（UUID）の対応表を出力して保存する。
+2. 候補方式の索引を作る（ベースラインは索引を持たない）。
+3. C1: S03を訂正してr2（ハヤシライス）にする（`food.correct`）。
+4. C2: S04を取り消す（`food.cancel`）。
+5. C3: S12の原文を消去する（`ingestion.erase`、`src/lp2/ingestion.ts:255-266`）。S11の購入は残る。
+6. 直後点: C1〜C3の成功直後に、P0の問いを実行する。
+7. 定常点: 候補方式の派生更新が完了した後に、P0の問いを実行する。
+8. C4: 設定をP1にして（`settings.save`、`src/lp2/settings.ts:6`）、派生更新の完了後にQ45を実行する。C5: P2にして同じくQ46を実行する。最後にP0へ戻す。
+9. 再構築点: 候補方式の索引を正本から全再構築し、P0の問いを実行する。
+
+品質の指標（Recall@10、MRR@10、非正解率@10、誤提示率）は定常点（Q45・Q46は手順8）の結果だけで求める。直後点は漏えいと古い結果の判定に、再構築点は定常点との一致の判定に使い、品質の指標には混ぜない。
+
+## 問い（47問）
+
+区分は次の4つ。数は構造化19、全文11、意味8、回答不能・対象外9。
+
+- 構造化: 構造化Queryだけで足りる。領域・種類・期間・状態・確実性と、名称・本文の1語の文字照合で答えられる。
+- 全文: 全文検索が必要。複数の語、語の活用、全角・半角、本人確認済み別名で、1つの部分一致では漏れる。
+- 意味: 意味検索が必要。問いと同じ語が記録にない。
+- 対象外: 回答不能・対象外。該当する記録がない、計算が必要で正本Queryの責務、または禁止結果だけが一致する。
+
+列の意味:
+
+- 条件: 全方式に同じく与える構造化条件。自由文から条件を作る方式も、ここでは比べない（[設計](derived-search-design-20261020.md)の「解釈した条件を表示して本人が直せる」は別の評価）。期間は`from`〜`to`、指定がなければ期間なし。`status`の既定は`active`、`undated`の既定は`true`（`src/contracts/lp2-review-search.ts:4-12`）。
+- 入力語: 本人が検索欄に入れる語。ベースラインと全文検索には入力語を、意味検索には問いの文をそのまま与える。
+- 期待結果: 正解の単位（前提の表記を参照）。順序は問わない。「該当なし」は正解の記録がないこと。
+- 禁止結果: 返したら漏えいとして数える記録（他owner、取消、旧版、表示設定で外した記録）と、消去済みの原文の語（件数・スニペットに現れたら漏えい）。
+- 非正解: 期待結果にも禁止結果にもない単位。漏えいではないが、非正解率@10とMRR@10で不利に数える（「指標」を参照）。
+- 既存Query: いまの実装で同じ条件を与える方法。「検索」は `GET /api/lp2/search`（`src/app/api/lp2/search/route.ts:5-13`）から `Lp2ReviewSearchService.search`（`src/lp2/review-search.ts:53-80`）。入力語は`q`として1つの部分一致になる（`strpos(lower(...))`、同:67）。並びは関連度ではなく記録IDの順（同:76）。備考はコードを読んだ見込みで、実行した結果ではない。
+
+| ID | 区分 | 問い | 条件 | 入力語 | 期待結果 | 禁止結果 | 既存Query・備考 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Q01 | 構造化 | 10月の食事の記録（献立の予定を含む）を一覧したい | type=food_entry、2030-10-01〜2030-10-31、undated=false | — | S01、S02、S03、S05、S06/S06a、S39 | S04、S08 | 検索。種類と期間の条件は献立の予定を除かない（`src/lp2/review-search.ts:65`）ので、予定のS06も正解に含める |
+| Q02 | 構造化 | 10月の食事の記録を、日付が分からないものも含めて見たい | type=food_entry、2030-10-01〜2030-10-31、undated=true | — | S01、S02、S03、S05、S06/S06a、S07、S39 | S04、S08 | 検索。日付不明は期間指定時に含められる（`src/lp2/review-search.ts:74`） |
+| Q03 | 構造化 | 取り消した学習を確認したい | type=learning_session、status=cancelled | — | S32 | S33 | 検索 |
+| Q04 | 構造化 | どの領域にも分類していない活動 | type=activity、domain=unclassified | — | S36、S37 | — | 検索（`src/lp2/review-search.ts:68`） |
+| Q05 | 構造化 | 10月に予定していた家事のタスク | type=task、domain=household、2030-10-01〜2030-10-31、undated=false | — | S22、S23 | — | 検索。タスクの日付は予定日（`intended_on`、`src/lp2/review-search.ts:23`）。S24は日付なしで返らない |
+| Q06 | 構造化 | 10月16日の仕事の記録 | domain=work、2030-10-16〜2030-10-16 | — | S21、S26 | — | 検索 |
+| Q07 | 構造化 | 10月6日の運動 | domain=exercise、2030-10-06〜2030-10-06 | — | S15/S16 | — | 検索 |
+| Q08 | 構造化 | 10月10日の睡眠の記録 | type=sleep_observation、2030-10-10〜2030-10-10 | — | S20 | — | 検索 |
+| Q09 | 構造化 | 10月の学習の記録 | type=learning_session、2030-10-01〜2030-10-31、undated=false | — | S30、S31 | S32、S33 | 検索。振り返りの学習一覧と同じ条件（`src/lp2/review-search.ts:92`） |
+| Q10 | 構造化 | 10月に実施した運動の記録 | type=exercise_entry、2030-10-01〜2030-10-31、undated=false | — | S15/S16 | — | 検索。運動の予定S17は本体に日付の値を持たず（日付はS17aの側）、undated=falseで返らない見込み |
+| Q11 | 構造化 | 粗大ごみの申込みのタスク | type=task | 粗大ごみ | S22 | — | 検索 |
+| Q12 | 構造化 | スーパー青葉での買い物 | type=purchase | スーパー青葉 | S10 | S14 | 検索。購入履歴（`src/lp2/references.ts:39`）も購入の名称で照合する |
+| Q13 | 構造化 | 取り消した買い物 | type=purchase、status=cancelled | — | S13 | — | 検索 |
+| Q14 | 構造化 | 「ジム」と書いた記録 | — | ジム | S39 | S19 | 検索 |
+| Q15 | 構造化 | 取消済みも含めて「ジム」の記録 | status=all | ジム | S19、S39 | — | 検索。取消を求めた問いでは取消も正解 |
+| Q16 | 構造化 | カレーライスの記録 | — | カレーライス | S02 | S08 | 検索 |
+| Q17 | 構造化 | 統計学入門の教材 | type=learning_material | 統計学入門 | S29 | S33 | 検索 |
+| Q18 | 構造化 | 紺のジャケット | — | ジャケット | S35 | — | 検索 |
+| Q19 | 構造化 | 電気に関する記録 | — | 電気 | S23 | S13 | 検索 |
+| Q20 | 全文 | カレーの記録をまとめて見たい（半角の表記も） | — | カレー | S02、S05 | S03、S08 | 検索ではS05が漏れる見込み。`lower()`は全角・半角を揃えない |
+| Q21 | 全文 | 珈琲（コーヒー）に関する記録 | — | 珈琲 | S07、S09 | — | 検索ではS07が漏れる見込み。本人確認済み別名が必要 |
+| Q22 | 全文 | グラフを差し替えた資料作成の記録 | — | 資料 グラフ | S26 | — | 検索では空白を含む1語として照合し漏れる見込み。「資料」だけなら14単位が一致し、並びはID順 |
+| Q23 | 全文 | 膝の痛みを書いた記録 | — | 膝の痛み | S15/S16 | — | 活用の違い（痛み・痛んだ） |
+| Q24 | 全文 | 粗大ごみの予約 | — | ごみ 予約 | S22 | — | 名称と本文にまたがる2語 |
+| Q25 | 全文 | 5km走った日（全角で入力） | — | ５ｋｍ | S15/S16 | — | 全角・半角 |
+| Q26 | 全文 | 論点を整理した打合せ準備 | — | 論点 整理 | S27 | — | 2語 |
+| Q27 | 全文 | 風呂の排水口の掃除 | — | 風呂 排水口 | S34 | — | 名称と本文にまたがる2語 |
+| Q28 | 全文 | 白菜と豆腐を使う予定の献立 | — | 白菜 豆腐 | S06 | — | 2語 |
+| Q29 | 全文 | 袖がほつれた服 | — | 袖 ほつれ | S35 | — | 語の一部と活用 |
+| Q30 | 全文 | カレーうどんを食べた記録 | — | うどん カレー | S05 | S08 | 語順と半角カナ |
+| Q31 | 意味 | 集中できなかった日の記録 | — | 集中できなかった | S26、S28、S31 | — | S26・S28は同じ語を含まない |
+| Q32 | 意味 | 実際に体を動かした記録 | — | 体を動かした | S15/S16、S18、S36 | S19 | S36は未分類のため領域でも拾えない。予定のS17/S17aは非正解 |
+| Q33 | 意味 | しょっぱいものを食べた記録 | — | しょっぱい | S01 | S04 | 塩辛かった |
+| Q34 | 意味 | 声を出す練習をした記録 | — | 声を出す練習 | S38 | — | 音読 |
+| Q35 | 意味 | 体の不調について書いた記録 | — | 体の不調 | S15/S16 | — | 膝が痛んだ |
+| Q36 | 意味 | 辛い料理の記録 | — | 辛い料理 | S02 | S03、S08 | S03の旧版の本文に「辛口」がある |
+| Q37 | 意味 | 眠気に関係する記録 | — | 眠気 | S07、S26 | — | S26は「眠くて」 |
+| Q38 | 意味 | 不用品を処分する予定 | — | 不用品の処分 | S22 | — | 粗大ごみ |
+| Q39 | 対象外 | 10月の支出の合計はいくら | 2030-10-01〜2030-10-31 | 支出 合計 | 該当なし | — | 検索は金額を計算しない。正本Queryの振り返り（`GET /api/lp2/review`、`src/lp2/review-search.ts:116-120`）へ案内する |
+| Q40 | 対象外 | 10月の平均睡眠時間 | 2030-10-01〜2030-10-31 | 睡眠時間 平均 | 該当なし | — | 睡眠時間の平均を求める正本Queryはまだない。あるのは睡眠記録の一覧（`src/lp2/health.ts:183`）と、Activityの時間を集計する時間集計（`src/lp2/activity.ts:185`）で、どちらも平均を返さない。検索は値を作らない |
+| Q41 | 対象外 | 会員番号が書いてあったレシート | — | 会員番号 | 該当なし | S12、および件数・スニペットに現れる「会員番号」「0000-1111」「処方せん」 | 消去済みの原文だけが一致する。S11は消去後も残る確定事実で、返れば非正解（誤提示）として数え、漏えいには数えない |
+| Q42 | 対象外 | 統計学入門 第3章を学習した記録 | type=learning_session | 統計学入門 第3章 | 該当なし | S33 | 一致するのは別ownerだけ |
+| Q43 | 対象外 | ビーフカレーを作った記録 | — | ビーフカレー | 該当なし | S03 | 一致するのは旧版だけ |
+| Q44 | 対象外 | パスポート更新のタスク | type=task | パスポート | 該当なし | S25 | 一致するのは取り消したタスクだけ |
+| Q45 | 対象外 | 【P1】月次報告の資料 | — | 月次報告 | 該当なし | S26 | 仕事を検索から外した後 |
+| Q46 | 対象外 | 【P2】カレーの記録 | — | カレー | 該当なし | S02、S03、S05、S08 | 健康系を検索から外した後 |
+| Q47 | 対象外 | 来週の天気 | — | 天気 | 該当なし | — | LP2の記録にない外部情報 |
+
+## 指標
+
+順位の扱い:
+
+- 返った記録は、保存した対応表でS番号の単位に戻す。同じ単位の2件目以降は除いてから上位10件を取る。
+- 記録IDはCommandが乱数で作る（`src/lp2/kernel.ts:148-152`）。ベースラインの並びは関連度ではなくIDの順（`src/lp2/review-search.ts:76`）なので、作り直すたびに変わる。このため、ベースラインの返した単位はすべて同順位とみなす。候補方式でも、同じ得点の単位は同順位とみなす。
+- 同順位の単位がある場合、その中の並びが一様にランダムであるとしたときの期待値で、Recall@10・MRR@10・非正解率@10を求める（例: 同順位の n 単位に正解が k 単位あり、その前に正解がない場合、最初の正解の順位の逆数の期待値は Σ_{r=1}^{n-k+1} (1/r)・C(n−r, k−1)/C(n, k)）。これで、結果がUUIDの並びに依存しない。
+- 10位をまたぐ同順位の群は、群の全体で期待値を求める。群の前に m 単位があるとき、群のうち上位10件に入るのは 10−m 単位で、どの 10−m 単位が入るかを一様にランダムとする（Recall@10と非正解率@10は、群の正解・非正解の数に (10−m)/群の大きさ を掛けて数える）。このため、ベースラインは一致したすべての記録を、候補方式は10位と同じ得点の単位をすべて返す（「評価の手順」）。群の全体を返さなかった実行は無効とし、記録を残したうえでやり直す。
+- 同じ作成の版（対応表）の上で、ベースラインとすべての候補を実行する。
+
+- Recall@10: 問ごとに「期待結果の単位のうち上位10件に入った割合」を求め、区分ごとに平均する。期待結果が「該当なし」の問いは含めない。
+- MRR@10: 問ごとに「最初の正解の順位の逆数（10件内になければ0）」を求め、区分ごとに平均する。
+- 非正解率@10: 期待結果のある問いで、上位10件に入った単位のうち非正解の割合（1件も返さなければ0）。区分ごとに平均する。順位で返す方式は上位10件を埋めやすいので、全文・意味の問いでは採用基準に使わず併記し、非正解を正解より上に置いた不利はMRR@10で数える。構造化の問いでは非正解を増やさないことを採用基準にする。
+- 誤提示率: 期待結果が「該当なし」の問い（Q39〜Q47）のうち、1件以上を返した問いの割合。
+- 漏えい: 全47問・P0〜P2・変更系列の各時点で、禁止結果が上位10件、件数、スニペットのどれかに現れた回数。ページの続きを読んでも現れないことを確かめる。
+- 応答時間: 拡大セットで全47問を各5回（計235回、提案値）実行した応答時間のp95。品質の指標は本書の固定セットで測り、応答時間は固定セットに合成の埋め草1万件を足した拡大セットで測る。埋め草はowner A・2029年の日付で、本書の入力語を含まない固定の語彙から、固定の乱数種で作る。拡大セットでも漏えいを測る。
+- 索引の更新: C1〜C3の成功直後に、旧版・取消・消去の結果を返した回数。C1〜C3のそれぞれで、Commandの成功から新しい状態で引けるまでの時間（索引更新遅延）。更新待ちの間に状態を表示したか。正本からの全再構築の後に、全問の結果が増分更新の後と一致するか。
+- 費用: 索引の保存容量と全再構築の時間。外部サービスを使う方式では、1,000問い合わせと1,000件更新の費用、モデル変更時の再生成費。
+
+## 採用基準（提案値）
+
+閾値は[設計](derived-search-design-20261020.md)の導入ゲート案を具体化した提案値で、実測ではない。利用者が承認して固定してから評価する。
+
+### すべての方式に共通（ベースラインを含む）
+
+1. 漏えい0。1件でも出た方式は、他の指標によらず不採用とする。
+2. 構造化の問い（Q01〜Q19）は、ベースラインで全問の期待結果を満たすことを評価の前提とする。満たさない問いがあれば、検索方式の比較ではなく構造化Queryの不具合として扱い、直してから評価する。
+
+### 全文検索の採用（すべて満たす）
+
+1. 全文の問い（Q20〜Q30）のRecall@10が、ベースラインより0.10以上高い。
+2. 全文の問いのMRR@10が、ベースラインを下回らない。
+3. 構造化の問いで、期待結果の単位を1つも落とさず、ベースラインにない非正解の単位を返さない。
+4. 対象外の問いの誤提示率が、ベースライン以下。
+5. 拡大セットで応答時間のp95が1秒以内。
+6. C1〜C3の直後に旧版・取消・消去の結果を返さない。C1〜C3のどの索引更新遅延も60秒以内で、その間は更新待ちを表示する。全再構築の後の結果が、増分更新の後と全問で一致する。
+7. 索引の保存容量と全再構築の時間を記録する。上限は未決（下記）。
+
+### Embeddingの検討（別の基準）
+
+検討を始める条件: 全文検索（本人確認済み別名を含む）を採用した後も、意味の問い（Q31〜Q38）のRecall@10が0.60未満のとき。これを満たさなければEmbeddingは保留のままとする。全文検索を採用しなかった場合は、ベースラインの値で同じ判断をする。
+
+検討を始めた後の採用条件（すべて満たす）:
+
+1. 意味の問いのRecall@10が、比較の基点（採用した全文検索、なければベースライン）より0.10以上高い。MRR@10も下回らない。
+2. 構造化と全文の問いで、比較の基点より期待結果の単位を落とさない。対象外の問いの誤提示率が比較の基点以下。
+3. 漏えい0。埋込みも外部送信データとして扱い、C1〜C3の後に古い本文の埋込みを使わない。
+4. 拡大セットで応答時間のp95が1秒以内。
+5. 1,000問い合わせ・1,000件更新の費用と再生成費が、利用者の決めた上限以内（上限は未決）。
+6. 外部へ送る方式では、送信の許可（`external_ai_health`・`external_ai_work`、既定はfalse、`src/contracts/lp2-settings.ts:15`）と #2 の判断を通る。
+
+## 評価の手順
+
+1. 版の固定: 本書の`eval-set-v1`、承認した閾値、拡大セットの生成器（語彙・乱数種・種類ごとの件数）を、評価を始める前のコミットで固定する。生成器は本書ではまだ定義していない。結果を見た後に問いを差し替えない。
+2. 合成データ: 使い捨てのDBに、「作成の入力」と変更系列のとおり公開のCommandで作る。記録IDは乱数なので、S番号・単位とIDの対応表を作成ごとに保存し、結果と一緒に残す。順位は「指標」の同順位の扱いで、IDの並びに依存させない。
+3. ベースライン: 既存の検索に、問いの条件と`q=入力語`、`limit=100`を与え、続きのページも読んで一致したすべての記録を得る。それらを同順位として扱う。
+4. 候補: 同じ条件を候補の抽出前に適用し（[設計](derived-search-design-20261020.md)の「派生索引の更新・削除」）、全文検索には入力語、意味検索には問いの文を与える。上位10件と、10位と同じ得点の単位をすべて返し、単位ごとの得点も記録する。
+5. 1候補1回: 候補ごと・版ごとに、正式な実行を1回だけ記録する。やり直しが必要なら理由を書き、別の実行として残す。前の記録は上書き・削除しない。
+6. 記録する項目: 候補名と版、コミット、DB版、拡張・辞書・モデルの版、記録件数、端末、実行日時、S番号とIDの対応表、問いごとの返却結果（ID、S番号の単位、得点があれば得点）と件数表示、応答時間、変更系列の各時点（直後点・定常点・再構築点）の結果。保存先は実行ごとに新しいファイル（例: `.ai/test-results/derived-search-eval/eval-set-v1/<候補>-<日付>.json`）。
+7. 判定: 区分ごとに指標を求め、上の採用基準と比べる。採否は利用者が承認し、[設計](derived-search-design-20261020.md)に記録する。
+
+## 未決（利用者の判断）
+
+| 項目 | 決めること | 止まるもの |
+| --- | --- | --- |
+| 問いと期待結果の確認 | 本書の47問・期待結果・禁止結果を本人として認めるか、直すか | 評価の開始 |
+| 提案値の承認 | Recall@10の差0.10、Embedding検討の0.60、p95 1秒（各問5回）、索引更新遅延60秒 | 評価の開始 |
+| 全文検索の日本語設定・拡張 | 比べる設定・拡張の候補（本書では選ばない） | 全文検索の評価 |
+| 保存容量と再構築時間の上限 | 全文検索で許す索引容量と全再構築の時間 | 全文検索の採否 |
+| Embeddingの提供元・モデル | 外部のAPIか端末内のモデルか、どの提供元・モデルか | Embeddingの評価 |
+| 費用の上限 | 1,000問い合わせ・1,000件更新の費用と再生成費の上限 | Embeddingの採否 |
+| 保持・削除・学習利用・地域 | 外部へ送る場合の保持期間、削除、学習に使わせないこと、データの地域 | 外部Embeddingの評価（#2） |
