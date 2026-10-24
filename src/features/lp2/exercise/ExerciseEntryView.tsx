@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { BackLink, Exclusions, LoadState, Missing, MovedOn, RefreshProblem, StatusBadge, UnconfirmedBadge } from "../detail";
 import { describeTime, draftFromTime, type DiffRow, type TimeInput } from "../drafts";
 import { CommandStatus, DiffTable, Notices } from "../fields";
+import { CorrectionEvidence } from "../CorrectionEvidence";
 import { useCommand, useLoad, useView } from "../hooks";
 import { certaintyLabel, detailHref, domainText, formatMinutes, hrefWith, inclusionText, isUuid, safeReturn, type ViewState } from "../model";
 import { GuardedLink as Link } from "../Shell";
@@ -214,6 +215,8 @@ function EntryBody({ entry, fresh, reload, state, here }: { entry: ExerciseEntry
         <section className="lp2-card lp2-stack" aria-labelledby="exercise-correct-title">
           <FocusHeading id="exercise-correct-title" focusKey={step}>{step === "correct" ? "運動の記録を訂正" : "訂正の内容を確認"}</FocusHeading>
           <p className="lp2-muted">同じ記録を書き換えます。共通の{plan ? "予定" : "活動"}の内容・時間・領域も同時に書き換わります。{plan ? "関連する実績は変わりません。" : entry.from_plan_ref ? "元の予定は変わりません。" : ""}</p>
+          {/* The shared Activity this correction rewrites may come from ingestion (UX-04 evidence). */}
+          <CorrectionEvidence recordId={entry.time_ref.id} />
           {movedOn}
           <div hidden={step !== "correct"}>
             <EntryForm key={correctSerial} id="entry-correct" kind={first.kind} mode="correct" initial={correctInitial} baseline={correctionBaseline ?? undefined} keptTime={correctSeed?.time ?? timeInputOf(first.time)} locked={command.locked} busy={command.locked}

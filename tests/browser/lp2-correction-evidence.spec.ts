@@ -16,7 +16,7 @@ async function read<T>(page: Page, url: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-for (const width of [1440, 360]) test(`correction shows the source text as its evidence, never erased text, and nothing for a manual record (${width}px)`, async ({ page }) => {
+for (const width of [1440, 360]) test(`correction shows the source text as its evidence, never erased or redacted text, and nothing for a manual record (${width}px)`, async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width, height: 1000 });
   expect((await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } })).status()).toBe(200);
@@ -41,15 +41,29 @@ for (const width of [1440, 360]) test(`correction shows the source text as its e
     return { source: received.id, record: item.effects.find(effect => effect.type === type)!.id };
   };
   const evidence = page.getByRole("region", { name: "訂正の根拠", exact: true });
-  const startCorrection = async (url: string, button: string) => {
+  // Opens the record, then starts its correction and waits until the evidence read has answered, so an absent section
+  // means "no source" rather than "not loaded yet".
+  const startCorrection = async (url: string, button: string, record: string) => {
+    // The detail's own source panel reads the same provenance on load; take that answer first so the one awaited below
+    // is the correction's own read.
+    const panelRead = page.waitForResponse(response => response.url().includes(`/api/lp2/provenance?id=`));
     await page.goto(url);
+    await panelRead;
+    await expect(page.getByRole("button", { name: button, exact: true })).toBeEnabled();
+    const answered = page.waitForResponse(response => response.url().includes(`/api/lp2/provenance?id=${record}`));
     await page.getByRole("button", { name: button, exact: true }).click();
+    await answered;
+    await expect(page.getByTestId("correction-evidence-loading")).toHaveCount(0);
   };
 
-  // An ingested activity: its raw text is the evidence as soon as the correction starts.
-  const walkRaw = `synthetic walk ${tag}: 35 min`;
+  // An ingested activity: its raw text is the evidence as soon as the correction starts, and not before. A long unbroken
+  // token checks that the text wraps instead of widening the page.
+  const walkRaw = `synthetic walk ${tag}: 35 min ${"0123456789".repeat(40)}`;
   const walk = await ingest(`${tag}-walk`, walkRaw, { kind: "activity", content: { title: `根拠の散歩-${tag}`, time: { kind: "duration", local_date: day, duration_minutes: 35 }, domains: [] } }, "activity");
-  await startCorrection(`/records/activity/${walk.record}`, "訂正する");
+  await page.goto(`/records/activity/${walk.record}`);
+  await expect(page.getByRole("complementary", { name: "記録の取り込み元", exact: true })).toBeVisible();
+  await expect(page.getByText(walkRaw, { exact: false })).toHaveCount(0);
+  await startCorrection(`/records/activity/${walk.record}`, "訂正する", walk.record);
   await expect(evidence.getByTestId("correction-evidence-raw")).toHaveText(walkRaw);
   await expect(evidence.getByRole("link", { name: "原文と反映履歴を確認", exact: true })).toHaveAttribute("href", new RegExp(`^/records/review\\?source=${walk.source}(&|$)`));
   const size = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, width: document.documentElement.clientWidth }));
@@ -58,14 +72,14 @@ for (const width of [1440, 360]) test(`correction shows the source text as its e
   // Once the source text is erased (DATA-05), the correction says so and shows no text at all.
   const source = await read<{ ref: Ref }>(page, `/api/lp2/ingestion?id=${walk.source}`);
   await command(page, "ingestion.erase", { source_item_id: walk.source, expected_revisions: [source.ref] });
-  await startCorrection(`/records/activity/${walk.record}`, "訂正する");
+  await startCorrection(`/records/activity/${walk.record}`, "訂正する", walk.record);
   await expect(evidence.getByText("原文は削除済みです（反映履歴は保持）。", { exact: true })).toBeVisible();
   await expect(evidence.getByTestId("correction-evidence-raw")).toHaveCount(0);
   await expect(page.getByText(walkRaw, { exact: false })).toHaveCount(0);
 
   // A manual record has no source, so its correction shows no evidence section.
   const manual = await command<{ activity_id: string }>(page, "activity.create", { title: `手入力の散歩-${tag}`, time: { kind: "duration", local_date: day, duration_minutes: 20 }, domains: [] });
-  await startCorrection(`/records/activity/${manual.activity_id}`, "訂正する");
+  await startCorrection(`/records/activity/${manual.activity_id}`, "訂正する", manual.activity_id);
   await expect(page.getByRole("heading", { name: "この活動を訂正", exact: true })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "記録の取り込み元", exact: true })).toHaveCount(0);
   await expect(evidence).toHaveCount(0);
@@ -73,6 +87,21 @@ for (const width of [1440, 360]) test(`correction shows the source text as its e
   // An ingested meal: the food correction shows the same evidence.
   const mealRaw = `synthetic meal ${tag}: そば 1杯`;
   const meal = await ingest(`${tag}-meal`, mealRaw, { kind: "food", content: { kind: "intake", title: `根拠のそば-${tag}`, occurred_on: day, note: "", items: [{ kind: "external", description: `そば-${tag}`, quantity: null, unit: null }] } }, "food_entry");
-  await startCorrection(`/domains/food?entry=${meal.record}`, "訂正");
+  await startCorrection(`/domains/food?entry=${meal.record}`, "訂正", meal.record);
   await expect(evidence.getByTestId("correction-evidence-raw")).toHaveText(mealRaw);
+
+  // Redacting the source text (not a full erasure) hides it from the correction as well.
+  const mealSource = await read<{ ref: Ref }>(page, `/api/lp2/ingestion?id=${meal.source}`);
+  await command(page, "ingestion.raw.redact", { source_item_id: meal.source, expected_revisions: [mealSource.ref] });
+  await startCorrection(`/domains/food?entry=${meal.record}`, "訂正", meal.record);
+  await expect(evidence.getByText("原文は削除済みです（反映履歴は保持）。", { exact: true })).toBeVisible();
+  await expect(page.getByText(mealRaw, { exact: false })).toHaveCount(0);
+
+  // A work record attached to an ingested activity can rewrite that activity, so its correction shows the activity's source.
+  const deskRaw = `synthetic desk ${tag}: 50 min`;
+  const desk = await ingest(`${tag}-desk`, deskRaw, { kind: "activity", content: { title: `根拠の作業-${tag}`, time: { kind: "duration", local_date: day, duration_minutes: 50 }, domains: [] } }, "activity");
+  const deskRef = (await read<{ effects: Ref[] }>(page, `/api/lp2/ingestion?id=${desk.source}`)).effects.find(effect => effect.type === "activity")!;
+  const work = await command<{ work_id: string }>(page, "work.attach", { project: null, task: null, content: `根拠の作業-${tag}`, result_note: null, activity: { type: "activity", id: deskRef.id, revision: deskRef.revision } });
+  await startCorrection(`/records/work/${work.work_id}`, "訂正する", desk.record);
+  await expect(evidence.getByTestId("correction-evidence-raw")).toHaveText(deskRaw);
 });
