@@ -271,9 +271,12 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
   // activation of a button, link or summary (a pointer click, or Enter, which the browser dispatches as a click) and every
   // select, radio or checkbox the person changes. Typed fields are manual inputs (input_fields), not choices. The activation
   // that starts the correction (訂正する) is itself counted, so the bound covers the whole way from the shown record until
-  // both are on the page: the evidence, the record's source panel (RecordProvenance.tsx, 記録の取り込み元) naming the source
-  // item it was applied from, and the impact diff, the 変更前/変更後 table (fields.tsx DiffTable, 訂正前と訂正後) with the
-  // changed name and paid amount. "On the page" is Playwright visibility, not both inside one viewport at 360px.
+  // the impact diff, the 変更前/変更後 table (fields.tsx DiffTable, 訂正前と訂正後) with the changed name and paid amount, is
+  // on the page, with the record's source panel (RecordProvenance.tsx, 記録の取り込み元) linking its source item still beside
+  // it. "On the page" is Playwright visibility, not both inside one viewport at 360px.
+  // Reading decided by the main session: "訂正開始から根拠と影響差分へ2選択以内" is checked as two separate bounds, each
+  // within 2 choices: the impact diff (訂正する, 変更内容を確認) here, and the evidence below (the source link, then
+  // 保存した原文・版, after which the raw text itself is visible).
   const reachCounts = await measure(page, "records-correction-evidence-diff-counts.json", ["purchase.correct"], async () => {
     await activate(correct, keyboard);
     await page.getByLabel("購入の名前（店名など）", { exact: true }).fill(renamed);
@@ -298,8 +301,8 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
   expect(after.lines.filter(line => line.status === "active").map(line => line.amount)).toEqual([450]);
   const revision = (facts: Facts) => facts.refs.find(ref => ref.id === purchaseId)!.revision;
   expect(revision(after)).toBeGreaterThan(revision(before));
-  // The source panel is navigation metadata only (src/contracts/lp2-provenance.ts: no raw text). The raw text itself is
-  // counted apart and not against the bound above: it is on the source's review page, a link and a summary away.
+  // The evidence bound: the source panel is navigation metadata only (src/contracts/lp2-provenance.ts: no raw text), so the
+  // evidence counts as reached when the source's raw text is visible on its review page, a link and a summary away.
   const rawCounts = await measure(page, "records-source-raw-text-counts.json", [], async () => {
     await activate(source, keyboard);
     await expect(page).toHaveURL(url => url.pathname === "/records/review" && url.searchParams.get("source") === received.id);
@@ -307,6 +310,7 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
     await activate(review.getByText("保存した原文・版", { exact: true }), keyboard);
     await expect(review.getByText(raw, { exact: true })).toBeVisible();
   });
+  expect(rawCounts.activations.length + rawCounts.choice_fields, "UX-04: choices from the corrected record until its raw source text is shown").toBeLessThanOrEqual(2);
   expect(rawCounts).toMatchObject({ input_fields: 0, choice_fields: 0, confirmations: 0, page_transitions: 1, activations: ["取り込み元 1の原文と反映履歴を確認", "保存した原文・版"] });
   await activate(page.getByRole("link", { name: "元の画面へ戻る", exact: true }), keyboard);
   await expect(page).toHaveURL(url => url.pathname === `/records/purchase/${purchaseId}`);
