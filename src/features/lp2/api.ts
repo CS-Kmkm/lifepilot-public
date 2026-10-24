@@ -18,13 +18,14 @@ export interface ActivityView {
  */
 export type LinkedActual = RecordRef & { status: string; certainty: string; title: string | null; activity_kind?: string; time: ActivityTime };
 export interface ScheduleView {
-  schedule: { id: string; title: string; time: ScheduleTime; planned_minutes: number | null; domains: Domain[]; status: string; revision: number; certainty: string; source_item_id: string | null };
+  /** occupancy "background" is background or protected time (#97): it reserves no time and is never recorded as an actual. */
+  schedule: { id: string; title: string; time: ScheduleTime; planned_minutes: number | null; occupancy: "reserved" | "background"; domains: Domain[]; status: string; revision: number; certainty: string; source_item_id: string | null };
   actual: { interval_union_minutes: number; duration_only_minutes: number; unknown_time_count: number; recorded_count: number; records: RecordRef[]; excluded: { cancelled: number; not_user_confirmed: number }; activities: LinkedActual[] };
   refs: RecordRef[];
 }
 export interface TimelineItem {
   type: "activity" | "schedule"; id: string; revision: number; status: string; certainty: string; title: string | null; activity_kind: string | null;
-  time: ActivityTime | ScheduleTime; domains: Domain[]; day: string; ref: RecordRef;
+  time: ActivityTime | ScheduleTime; domains: Domain[]; occupancy: "reserved" | "background" | null; day: string; ref: RecordRef;
 }
 export interface TimelineView { period: { from: string; to: string; timezone: string }; items: TimelineItem[]; has_more: boolean; next_cursor: string | null }
 type DomainNumbers = Partial<Record<Domain, number>>;
@@ -37,7 +38,7 @@ export interface TimeSummary {
   period: { from: string; to: string; timezone: string }; domain_minutes_additive: boolean; completeness: string;
   totals: Totals; days: (Totals & { date: string })[]; overlaps: { activity_ids: string[]; start: string; end: string; overlap_minutes: number }[];
   excluded: { cancelled: number; not_user_confirmed: number }; records: RecordRef[];
-  plan: { totals: Totals; days: (Totals & { date: string })[]; excluded: { cancelled: number; not_user_confirmed: number }; records: RecordRef[] };
+  plan: { totals: Totals; days: (Totals & { date: string })[]; excluded: { cancelled: number; not_user_confirmed: number; background: number }; records: RecordRef[] };
   coverage: { connection_id: string; from_date: string; to_date: string; state: string }[];
 }
 /** What any LP2 Command returns: the IDs its kind creates or changes, and the refs it leaves. */

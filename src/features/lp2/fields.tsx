@@ -52,7 +52,7 @@ function ChoiceFor({ id, label, date, time, timezone, value, onChange }: { id: s
 }
 
 /** Time entry for Activities (duration/interval/unknown) and plans (date/interval). */
-export function TimeFields({ id, draft, onChange, modes, errors, disabled }: { id: string; draft: TimeDraft; onChange(next: TimeDraft): void; modes: TimeMode[]; errors: FieldErrors; disabled?: boolean }) {
+export function TimeFields({ id, draft, onChange, modes, errors, disabled, noEstimate = false }: { id: string; draft: TimeDraft; onChange(next: TimeDraft): void; modes: TimeMode[]; errors: FieldErrors; disabled?: boolean; noEstimate?: boolean }) {
   const set = (patch: Partial<TimeDraft>) => onChange({ ...draft, ...patch });
   const plan = modes.includes("date");
   return (
@@ -76,7 +76,7 @@ export function TimeFields({ id, draft, onChange, modes, errors, disabled }: { i
           <Field id={`${id}-date`} label="日付" error={errors.date}>
             <input id={`${id}-date`} type="date" required value={draft.date} disabled={disabled} onChange={event => set({ date: event.target.value })} aria-describedby={described(`${id}-date`, undefined, errors.date)} aria-invalid={!!errors.date} />
           </Field>
-          {(draft.mode === "duration" || draft.mode === "date") && (
+          {(draft.mode === "duration" || (draft.mode === "date" && !noEstimate)) && (
             <Field id={`${id}-minutes`} label={draft.mode === "duration" ? "かかった時間（分）" : "見積（分・任意）"} error={errors.minutes}>
               <input id={`${id}-minutes`} type="number" inputMode="numeric" min={1} max={1440} step={1} required={draft.mode === "duration"} value={draft.minutes} disabled={disabled}
                 onChange={event => set({ minutes: event.target.value })} aria-describedby={described(`${id}-minutes`, undefined, errors.minutes)} aria-invalid={!!errors.minutes} />

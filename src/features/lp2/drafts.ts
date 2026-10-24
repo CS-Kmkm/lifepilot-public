@@ -91,7 +91,10 @@ export const activityCreatePayload = (key: string, content: Content) => ({ opera
 export const activityCorrectPayload = (key: string, content: Content, id: string, kind: string, refs: RecordRef[]) =>
   ({ operation_key: key, title: content.title, activity_kind: kind, time: content.time, domains: content.domains, activity_id: id, expected_revisions: refs });
 export const activityCancelPayload = (key: string, id: string, refs: RecordRef[]) => ({ operation_key: key, activity_id: id, expected_revisions: refs });
-export const scheduleCreatePayload = (key: string, content: Content) => ({ operation_key: key, title: content.title, time: content.time, domains: content.domains });
+/** A background plan names its occupancy and never sends an estimate; a reserved plan omits the key, as before #97. */
+export const scheduleCreatePayload = (key: string, content: Content, background = false) => background
+  ? { operation_key: key, title: content.title, time: content.time.kind === "date" ? { ...content.time, estimated_minutes: null } : content.time, domains: content.domains, occupancy: "background" as const }
+  : { operation_key: key, title: content.title, time: content.time, domains: content.domains };
 export const scheduleCorrectPayload = (key: string, content: Content, id: string, refs: RecordRef[]) =>
   ({ operation_key: key, title: content.title, time: content.time, domains: content.domains, schedule_id: id, expected_revisions: refs });
 export const scheduleCancelPayload = (key: string, id: string, refs: RecordRef[]) => ({ operation_key: key, schedule_id: id, expected_revisions: refs });

@@ -1,11 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { activityCreatePayload, emptyTimeDraft, scheduleCreatePayload, type Content, type RecordDraft } from "./drafts";
 import { CommandStatus, Notices } from "./fields";
 import { useCommand, useView } from "./hooks";
-import { detailHref, domainText, hrefWith, safeReturn, todayIn, viewIdentity, zoneQuery, type ViewState } from "./model";
+import { backgroundPlanLabel, detailHref, domainText, hrefWith, safeReturn, todayIn, viewIdentity, zoneQuery, type ViewState } from "./model";
 import { RecordForm } from "./RecordForm";
 import { GuardedLink as Link } from "./Shell";
 
@@ -53,16 +53,30 @@ export function NewRecordView() {
 function NewRecordAction({ plan, state, now, returnTo }: { plan: boolean; state: ViewState; now: Date; returnTo: string }) {
   const router = useRouter();
   const command = useCommand();
+  // A background or protected-time plan (#97) reserves no time; its kind is fixed once saved.
+  const [background, setBackground] = useState(false);
   // Today in the zone is the default date, and the Domains of the validated URL are the default Domains.
   // Both are fixed per form, so passing midnight never resets typed input.
   const initial = useMemo<RecordDraft>(() => ({ title: "", time: emptyTimeDraft(plan ? "date" : "duration", todayIn(state.tz, now), state.tz), domains: [...state.domains] }), [plan, state.tz, state.domains, now]);
   const submit = (content: Content) => {
-    if (plan) void command.send("schedule.create", key => scheduleCreatePayload(key, content), result => router.push(detailHref("schedule", result.schedule_id!, state, returnTo)));
+    if (plan) void command.send("schedule.create", key => scheduleCreatePayload(key, content, background), result => router.push(detailHref("schedule", result.schedule_id!, state, returnTo)));
     else void command.send("activity.create", key => activityCreatePayload(key, content), result => router.push(detailHref("activity", result.activity_id!, state, returnTo)));
   };
   return (
     <RecordForm id={plan ? "plan" : "activity"} initial={initial} modes={plan ? ["date", "interval"] : ["duration", "interval", "unknown"]}
-      titleLabel={plan ? "予定の内容" : "内容"} submitLabel={plan ? "予定を保存" : "記録を保存"} locked={command.locked || command.phase.kind === "done"} saved={command.phase.kind === "done"} onSubmit={submit}>
+      titleLabel={plan ? "予定の内容" : "内容"} submitLabel={plan ? "予定を保存" : "記録を保存"} locked={command.locked || command.phase.kind === "done"} saved={command.phase.kind === "done"} onSubmit={submit}
+      noEstimate={plan && background} options={plan && (
+        <fieldset className="lp2-fieldset" disabled={command.locked || command.phase.kind === "done"}>
+          <legend>時間の扱い</legend>
+          <div className="lp2-chips">
+            <label className="lp2-chip" htmlFor="plan-background">
+              <input id="plan-background" type="checkbox" checked={background} onChange={event => setBackground(event.target.checked)} aria-describedby="plan-background-hint" />
+              <span>時間を占有しない（勤務の背景・保護枠）</span>
+            </label>
+          </div>
+          <p id="plan-background-hint" className="lp2-hint">{background ? `${backgroundPlanLabel}。見積は付けず、この予定から実績は記録しません。保存後は種類を変えられません。` : "勤務時間や休息を守る時間など、ほかの予定と重ねて置く枠に使います。"}</p>
+        </fieldset>
+      )}>
       <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} success={<p>保存しました。詳細を開いています…</p>} />
     </RecordForm>
   );

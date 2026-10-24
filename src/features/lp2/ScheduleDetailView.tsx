@@ -6,7 +6,7 @@ import { BackLink, Exclusions, LoadState, Missing, MovedOn, RefreshProblem, same
 import { describeTime, diffRows, draftFromTime, parseMinutes, recordFromPlanPayload, scheduleCancelPayload, scheduleCorrectPayload, type Content, type RecordDraft } from "./drafts";
 import { CommandStatus, DiffTable, Field, Notices } from "./fields";
 import { useCommand, useLoad, useView } from "./hooks";
-import { certaintyLabel, certaintyName, detailHref, domainText, formatDate, formatMinutes, hrefWith, inclusionOf, inclusionText, isUuid, safeReturn, type ViewState } from "./model";
+import { backgroundPlanLabel, certaintyLabel, certaintyName, detailHref, domainText, formatDate, formatMinutes, hrefWith, inclusionOf, inclusionText, isUuid, safeReturn, type ViewState } from "./model";
 import { RecordForm } from "./RecordForm";
 import { confirmDiscard, GuardedLink as Link, useUnsaved } from "./Shell";
 import { splitZoned } from "./zoned";
@@ -90,11 +90,13 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
   const movedOn = drifted && <MovedOn noun="予定" phase={command.phase} onRebase={rebase} />;
   const initial: RecordDraft = { title: target.title, time: draftFromTime(target.time, state.tz), domains: target.domains };
   const active = plan.status === "active";
+  // A background or protected-time plan reserves no time and is never the source of an actual (#97).
+  const background = plan.occupancy === "background";
   const unconfirmed = inclusionOf(plan) === "not_user_confirmed";
   return (
     <>
       <article className="lp2-card lp2-stack" aria-labelledby="lp2-plan-title">
-        <p className="lp2-kicker">予定</p>
+        <p className="lp2-kicker">{background ? `予定・${backgroundPlanLabel}` : "予定"}</p>
         <h1 id="lp2-plan-title">{plan.title} <StatusBadge status={plan.status} /> <UnconfirmedBadge record={plan} /></h1>
         {message && <p role="status" className="lp2-notice lp2-success">{message}</p>}
         {created && (
@@ -105,16 +107,19 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
         )}
         <dl className="lp2-facts">
           <div><dt>{plan.time.kind === "interval" ? "予約した時間帯" : "予定日"}</dt><dd data-testid="plan-time">{describeTime(plan.time)}</dd></div>
-          <div><dt>予定の時間</dt><dd data-testid="plan-minutes">{plan.planned_minutes === null ? "見積なし" : formatMinutes(plan.planned_minutes)}</dd></div>
+          <div><dt>予定の時間</dt><dd data-testid="plan-minutes">{background ? backgroundPlanLabel : plan.planned_minutes === null ? "見積なし" : formatMinutes(plan.planned_minutes)}</dd></div>
           <div><dt>領域</dt><dd>{domainText(plan.domains)}</dd></div>
           <div><dt>状態</dt><dd data-testid="plan-status">{inclusionText(plan, "plan")}</dd></div>
           <div><dt>記録の確かさ</dt><dd data-testid="plan-certainty">{certaintyLabel(plan.certainty)}</dd></div>
         </dl>
         {unconfirmed && <p className="lp2-notice lp2-warn" data-testid="plan-unconfirmed">この予定は本人の確認がないため、予定の集計に含めていません。「記録の確かさ」は予定という記録そのものについてで、予定の見積（分）とは別です。</p>}
+        {background && <p className="lp2-notice" data-testid="plan-background">{backgroundPlanLabel}。時間を占有しない枠なので、予定の集計に含めず、この予定から実績は記録しません。</p>}
         {active && step === "view" && (
           <div className="lp2-actions">
-            <button type="button" className="lp2-button lp2-primary" onClick={() => open("as-planned")}>予定どおり記録</button>
-            <button type="button" className="lp2-button" onClick={() => open("changed")}>時間を変えて記録</button>
+            {!background && <>
+              <button type="button" className="lp2-button lp2-primary" onClick={() => open("as-planned")}>予定どおり記録</button>
+              <button type="button" className="lp2-button" onClick={() => open("changed")}>時間を変えて記録</button>
+            </>}
             <button type="button" className="lp2-button lp2-quiet" onClick={() => open("correct")}>予定を訂正</button>
             <button type="button" className="lp2-button lp2-quiet lp2-danger" onClick={() => open("cancel")}>予定を取消</button>
           </div>
@@ -163,7 +168,7 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
           <p className="lp2-muted">この予定を書き換えます。記録済みの実績は変わりません。{inclusionOf(target) === "not_user_confirmed" ? `記録の確かさ（${certaintyName(target.certainty)}）も変わらず、予定の集計には含めないままです。` : ""}</p>
           {movedOn}
           <div hidden={step === "confirm"}>
-            <RecordForm id="plan-correct" initial={initial} modes={["date", "interval"]} titleLabel="予定の内容" submitLabel="変更内容を確認" locked={command.locked}
+            <RecordForm id="plan-correct" initial={initial} modes={["date", "interval"]} titleLabel="予定の内容" submitLabel="変更内容を確認" locked={command.locked} noEstimate={background}
               onSubmit={content => { command.reset(); setProposed(content); setStep("confirm"); }} cancelLabel="訂正をやめる" onCancel={close} />
           </div>
           {step === "confirm" && proposed && (
