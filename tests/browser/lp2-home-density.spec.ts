@@ -19,7 +19,7 @@ async function command(page: Page, kind: string, payload: Record<string, unknown
   return response.json();
 }
 
-test("Home does not claim there are no plans when its first 100 mixed records omit a later real plan", async ({ page }) => {
+test("Home lists a later real plan even when its first 100 mixed records are all activities", async ({ page }) => {
   test.setTimeout(180_000);
   const login = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
   expect(login.status(), "synthetic shared-session login").toBe(200);
@@ -40,22 +40,22 @@ test("Home does not claim there are no plans when its first 100 mixed records om
   expect(first.items.every((item: { type: string }) => item.type === "activity")).toBe(true);
   expect(first.items.some((item: { id: string }) => item.id === created.schedule_id)).toBe(false);
 
+  // Home reads its next plans as plans-only pages (#97), so the activities cannot push the plan off.
   await page.goto(`/home?${params}`);
-  const partial = page.getByTestId("home-plans-partial");
-  await expect(partial).toContainText("最初の100件に予定は見つかりませんでした。続きの記録があります。");
-  await expect(page.locator(".lp2-hero-plans")).not.toContainText("この期間の予定はありません。");
-  const continuation = partial.getByRole("link", { name: "予定の一覧で続きを見る" });
-  await expect(continuation).toHaveAttribute("href", `/manage/calendar?${params}`);
+  const plans = page.locator(".lp2-hero-plans");
+  const shown = plans.getByRole("link", { name: title, exact: true });
+  await expect(shown).toHaveAttribute("href", new RegExp(`/records/schedule/${created.schedule_id}\\?`));
+  await expect(plans).not.toContainText("この期間の予定はありません。");
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(continuation).toBeVisible();
+  await expect(shown).toBeVisible();
   const size = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, width: document.documentElement.clientWidth }));
   expect(size.scroll, "dense Home horizontal overflow").toBeLessThanOrEqual(size.width);
-  await page.screenshot({ path: test.info().outputPath("home-dense-partial-390-viewport.png") });
-  await page.screenshot({ path: test.info().outputPath("home-dense-partial-390.png"), fullPage: true });
-  await continuation.click();
-  await expect(page).toHaveURL(/\/manage\/calendar\?/);
+  await page.screenshot({ path: test.info().outputPath("home-dense-plans-390-viewport.png") });
+  await page.screenshot({ path: test.info().outputPath("home-dense-plans-390.png"), fullPage: true });
+  // The full list holds the same plan after the activities.
+  await page.goto(`/manage/calendar?${params}`);
   await expect(page.getByRole("heading", { name: "予定と記録", exact: true, level: 1 })).toBeVisible();
-  // Calendar pages hold 50 rows, so two continuations expose the schedule omitted by Home.
+  // Calendar pages hold 50 rows, so two continuations expose the schedule its first page omits.
   for (let index = 0; index < 2; index++) {
     const more = page.getByRole("button", { name: "さらに表示", exact: true });
     await expect(more).toBeEnabled();
