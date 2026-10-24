@@ -13,6 +13,7 @@
 | D6 物理版・出力形式 | 物理schema 3、export形式2、形式1の受入れ | 実装 |
 | DATA-05の影響差分 | 訂正前後と影響する集計の提示 | 未実装（後続） |
 | 予定と実績の関係 | [予定契約](schedule-contract.md)で決定 | 実装（予定の増分） |
+| 食事（調理・摂取）とActivityの関係 | [食事とActivityの関係](#食事とactivityの関係92)で決定 | 実装（#92） |
 | 観測・専門詳細・Context・照合 | 関係の候補と未決点 | 未実装（後続） |
 
 ## Activity正本
@@ -87,12 +88,32 @@ export形式は2で`activities`表を含む。bundleのJSON項目名は`schema_v
 
 activitiesの行は形・範囲・分単位・題名を検査し、timezoneは実行環境で解決できるIANA名であることを検査したうえで表記を変えずに保持する（正準表記でないだけでは拒否しない）。Activityの状態はactive/cancelledのみ、active bed_intervalにはsleepの確定領域を要求する。certaintyは変えずに復元し、user_confirmed以外は集計から除外して件数で示す。空ownerへの一括復元、ID・revision・領域・時刻の保持、接続の停止は[購入基盤](core-contract.md#新形式の復元)と同じ。
 
+## 食事とActivityの関係（#92）
+
+2026-10-23決定。食事の記録のうち、実際の出来事である調理（`cooking`）と摂取（`intake`）は、その時間を持つActivityを任意に1件参照できる。時間の正本はActivityだけで、食事の記録に時刻・分数を複製しない。献立（`plan`）の日付は既存どおり予定（Schedule）が持ち、レシピ・定番は時間を持たない。
+
+| 項目 | 決定 | 理由 |
+| --- | --- | --- |
+| 保存 | `food_versions.activity_id`（任意）。食事の版ごとに持ち、同じownerのActivityへのFK。調理・摂取以外の版の値はDBの検査で拒否する | 食事の版は不変なので、関連の変更も訂正の版として履歴に残る |
+| 記録時 | `food.record`の任意の`activity`。省略または`{action:"none"}`は関連なし。`{action:"create",value}`は同じCommandで汎用Activityを作り、確定領域に`food`を加える。`{action:"existing",activity}`は記録済みの有効な汎用Activityを参照し、`food`がなければActivityの正規の訂正で加える（タイトル・時間・他の領域は変えない） | 家事の記録（`householdActivityChoice`）と同じ形。先に時間を記録していても、もう一度入力しない |
+| 訂正時 | `food.correct`の任意の`activity`。省略すると同じActivityを新しい版へ引き継ぐ。`none`は関連を外す（Activityは残る）。`create`・`existing`は記録時と同じ | Activityの時間・タイトルの訂正はActivityの画面（`activity.correct`）で行い、食事の訂正にActivityの編集を重ねない |
+| 取消時 | `food.cancel`の任意の`activity_action`。省略または`keep`はActivityを残す。`cancel`は有効なActivityを同じCommandで取り消す。ほかの有効な食事の記録が同じActivityを参照していれば409 `food_conflict` | 仕事・学習の取消と同じ選択。既定では時間の記録を消さない |
+| 影響集合 | 関連するActivityの現在の版を、食事の判断参照（詳細の`decision_refs`、previewの`refs`）に含める。`existing`は参照先のActivityの版も含める | 確認した時間と保存時の時間が違えば409 `revision_conflict` |
+| 基数 | 食事の記録の各版はActivityを0〜1件参照する。一つのActivityを複数の食事の記録が参照することは拒否しない | 食事の集計はActivityごとに数えないので、仕事・学習・運動のような一意制約は不要。時間はActivityで一度だけ数える |
+| 領域 | 関連付けた時に`food`を確定する。その後に本人がActivityから`food`を外すことはDBで拒否しない | 家事・衣服の関連と同じ |
+| 要求のhash | 新しい項目は既定値を持たない任意項目にする。省略した要求の正規化とhashは変わらない | 既存の操作の再送が保存済みの結果を返す |
+| Query | 食事の詳細は`activity`（Activityの現在の版・状態・タイトル・時間）を返し、版の履歴は版ごとの`activity_id`を返す。Activityの詳細は、現在の版がそのActivityを参照する有効な食事の記録を`foods`として返す（最大50件。献立の`fulfilled_by`と同じ上限） | 食事と時間を両方向に辿る |
+| 画面 | 調理・摂取の入力に「時間の記録」（記録しない／新しく活動として記録する／記録済みの活動に付ける）を置き、既定は「記録しない」。訂正では「そのまま」と「関連を外す」も選べる。食事の詳細から活動へ、活動の詳細から食事へ、戻り先付きのリンクで移る | 予定どおりの食事の操作負担（入力0・確認1）を変えない |
+| 版 | 物理版24、出力形式22。形式21の出力は従来どおり受け付けない | 旧形式の変換は非要件（[DATA-07](data-model-v2.md#data-07-新設計への切替)） |
+
+残る事項：献立から実施した調理・摂取の時間を、その献立の予定と`schedule_activity_links`で結ぶか。食事の日付（`occurred_on`）とActivityの日付の一致は検査しない（時間の正本はActivity）。
+
 ## 後続で決める事項（未実装）
 
 | 事項 | 現時点の案と残る決定 | 担当 |
 | --- | --- | --- |
 | 予定と実績の照合 | [予定契約](schedule-contract.md)で、Scheduleの正本、Activityが持つ多対多の関係、予定どおり／差分だけの記録、予定系列のQueryを決定し実装した。残る事項（期限・繰返し・Task・見送り・照合候補など）は同契約の後続事項 | #100→#99（実装済み部分）、残りは予定契約の担当 |
-| 専門詳細とActivityの関係 | 運動・睡眠・仕事・学習・食事の専門記録は型付き詳細としてActivityを参照し、時間はActivityだけで編集する案。詳細表の形と基数、内容と時間を同時に訂正する際の影響集合（詳細とActivityの両方のrevision）、参照されているActivityを取消したときの詳細の扱いが未決。#99の完了条件「複数専門画面で同じrevision/時間」はこの関係とともに検証する | #100→#99（#84/#93/#94/#97/#98） |
+| 専門詳細とActivityの関係 | 食事は[食事とActivityの関係](#食事とactivityの関係92)で決定（#92）。運動・睡眠・仕事・学習・食事の専門記録は型付き詳細としてActivityを参照し、時間はActivityだけで編集する案。詳細表の形と基数、内容と時間を同時に訂正する際の影響集合（詳細とActivityの両方のrevision）、参照されているActivityを取消したときの詳細の扱いが未決。#99の完了条件「複数専門画面で同じrevision/時間」はこの関係とともに検証する | #100→#99（#84/#93/#94/#97/#98） |
 | Observationとの関係 | Observation正本とActivityの関係。睡眠量とbed_intervalの対応・起床日帰属の傾向Query、ACC-03の別デバイス観測とActivityの照合候補 | #100→#99/#84/#93/#107 |
 | 訂正の影響差分（DATA-05、UX-04） | 単一Activityの訂正前後（内容・時間・種類・確定領域）と影響する暦日の集計差分の提示。サーバ側のpreview Queryの要否、多記録訂正の差分提示が未決。現時点では訂正前を`GET /api/lp2/activities`、訂正後をpayloadで表せる | #99（表示は#84/#83）、多記録は#88 |
 | Contextと型付き関係 | Context正本とActivityとの関係、文脈での絞り込み、文脈由来の領域の再提示 | #88→#99 |

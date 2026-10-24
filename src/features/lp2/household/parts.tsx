@@ -142,8 +142,10 @@ function PeriodFields({ id, from, to, onApply }: { id: string; from: string; to:
  * page is read on request; the name filter narrows only the candidates already read and says so.
  * Nothing is created, and its title, time and other Domains stay as they are.
  */
-export function ActivityPicker({ id, selected, onChange, locked, tz, around, error }: {
+export function ActivityPicker({ id, selected, onChange, locked, tz, around, error, hint = "記録済みの汎用の活動を、この実施の時間として結び付けます。活動の題名・時間・ほかの領域は変えません（家事の領域がなければ加えます）。時間は活動の記録として一度だけ数えます。" }: {
   id: string; selected: ActivityChoice | null; onChange(next: ActivityChoice | null): void; locked?: boolean; tz: string; around: string; error?: string;
+  /** What attaching does in the calling Domain (which Domain is added when missing). */
+  hint?: string;
 }) {
   const [period, setPeriod] = useState<{ from: string; to: string } | null>(null);
   const [name, setName] = useState("");
@@ -156,7 +158,7 @@ export function ActivityPicker({ id, selected, onChange, locked, tz, around, err
   return (
     <fieldset className="lp2-fieldset lp2-stack lp2-stack-tight" disabled={locked} data-testid={`${id}-picker`} aria-describedby={error ? `${id}-error` : undefined}>
       <legend>結び付ける活動</legend>
-      <p className="lp2-hint">記録済みの汎用の活動を、この実施の時間として結び付けます。活動の題名・時間・ほかの領域は変えません（家事の領域がなければ加えます）。時間は活動の記録として一度だけ数えます。</p>
+      <p className="lp2-hint">{hint}</p>
       <p data-testid={`${id}-chosen`}>結び付ける活動: <strong>{selected ? selected.title : "未選択"}</strong>{selected && <span className="lp2-muted"> {selected.detail}</span>}</p>
       {selected && <div><button type="button" className="lp2-button lp2-quiet" onClick={() => onChange(null)}>活動の選択を外す</button></div>}
       {error && <p id={`${id}-error`} className="lp2-error" role="alert">{error}</p>}

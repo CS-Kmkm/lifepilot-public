@@ -9,6 +9,8 @@ export type ScheduleTime = IntervalTime | { kind: "date"; local_date: string; es
 export interface ActivityView {
   activity: { id: string; title: string | null; activity_kind: string; time: ActivityTime; domains: Domain[]; schedules: (RecordRef & { status: string })[]; status: string; revision: number; certainty: string; source_item_id: string | null };
   refs: RecordRef[];
+  /** Active food entries whose current version holds their time in this Activity (at most 50); not part of its refs. */
+  foods: { id: string; kind: string; title: string; occurred_on: string | null; status: string }[];
 }
 /**
  * A linked actual as the plan read returns it, from the same snapshot as the plan's actual

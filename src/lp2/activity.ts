@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { FoodLink } from "../contracts/lp2-food";
 import { activityKinds, domains, maximumLinkedSchedules, type ActivityKind, type Domain, type Lp2Store, type RecordRef, type SqlConnection } from "./types";
 import { assertRevisions, expectedRevisions, fail, operationKey, parse, recordRef, registerRecord, requestLabels, runCommand, uuid } from "./kernel";
 import { assertRevisable, confirmedDomains, domainList, intervalInput, normalizeInterval, replaceConfirmedDomains, title, type NormalizedInterval } from "./fields";
@@ -179,8 +180,15 @@ export class Lp2ActivityService {
       return { activity_id: input.activity_id, refs: [{ type: "activity", id: input.activity_id, revision: current.revision + 1 }] };
     });
   }
+  /** The detail Query: the Activity, its refs, and the active food entries whose current version holds their time in it. */
   async getActivity(owner: string, id: string) {
-    return this.store.read(owner, tx => this.getInTransaction(tx, owner, id));
+    return this.store.read(owner, async tx => {
+      const view = await this.getInTransaction(tx, owner, id);
+      // Same cap and order as a plan's fulfilled_by; the food entries never change the Activity's refs.
+      const foods = (await tx.query<FoodLink>(`SELECT e.id,e.kind,v.title,v.occurred_on::text AS occurred_on,r.status FROM lp2.food_entries e JOIN lp2.records r USING(owner_id,id)
+        JOIN lp2.food_versions v ON v.owner_id=e.owner_id AND v.entry_id=e.id AND v.revision=r.revision WHERE e.owner_id=$1 AND r.status='active' AND v.activity_id=$2 ORDER BY v.occurred_on NULLS LAST,e.id LIMIT 50`, [owner, view.activity.id])).rows;
+      return { ...view, foods };
+    });
   }
   async timeSummary(owner: string, raw: unknown) {
     const query = parse(timeSummaryQuerySchema, raw);

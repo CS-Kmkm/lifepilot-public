@@ -67,6 +67,27 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
     await expect(panel.getByText("食事を保存しました。", { exact: false })).toBeVisible();
   });
   expect(mealCounts).toMatchObject({ input_fields: 0, confirmations: 1, page_transitions: 0 });
+  // #92: the same known meal with its duration. The 時間の記録 choice is one radio (新しく活動として記録する), the time
+  // opens on 時間だけ（分） with the meal's date and the meal's title as the Activity name, so the only entered field
+  // is the minutes; preview and save stay one food.record Command on the same page.
+  const timedPlan = { ...plan, title: `時間つき-${tag}` };
+  const timedPreview = await page.request.post("/api/lp2/food-preview", { headers: { origin: origin() }, data: timedPlan }); expect(timedPreview.status()).toBe(200);
+  await command(page, "food.record", { ...timedPlan, expected_revisions: (await timedPreview.json()).refs });
+  await page.goto(`/domains/food?from=${day}&to=${day}`);
+  const startTimed = page.getByRole("button", { name: `「時間つき-${tag}」の調理を記録`, exact: true }); await expect(startTimed).toBeVisible();
+  const timedCounts = await measure(page, "known-meal-with-duration-counts.json", ["food.record"], async () => {
+    await activate(startTimed, keyboard);
+    const panel = page.getByRole("region", { name: "食事を入力", exact: true });
+    const create = panel.getByRole("group", { name: "時間の記録", exact: true }).getByRole("radio", { name: "新しく活動として記録する", exact: true });
+    if (keyboard) { await create.focus(); await create.press("Space"); } else await create.check();
+    await panel.getByLabel("かかった時間（分）", { exact: true }).fill("30");
+    await activate(panel.getByRole("button", { name: "在庫への影響を確認", exact: true }), keyboard);
+    await activate(panel.getByRole("button", { name: "確認した内容で保存", exact: true }), keyboard);
+    await expect(panel.getByText("食事を保存しました。", { exact: false })).toBeVisible();
+  });
+  expect(timedCounts).toMatchObject({ input_fields: 1, choice_fields: 1, confirmations: 1, page_transitions: 0 });
+  const timed = await read<{ items: { title: string; activity: { ref: Ref; time: { kind: string; duration_minutes?: number }; domains: string[] } | null }[] }>(page, `/api/lp2/food?kind=cooking&status=active&from=${day}&to=${day}&limit=30`);
+  expect(timed.items.find(item => item.title === `時間つき-${tag}`)?.activity).toMatchObject({ time: { kind: "duration", duration_minutes: 30 }, domains: ["food"] });
   const connection = await command<{ id: string }>(page, "ingestion.connection.save", { expected_revisions: [], name: `計測-${tag}`, method: "synthetic", authorized: true, auto_apply: true, external_send: false });
   const line = (product_id: string, name: string, domain: string, amount: number) => ({ product_id, name: `${name}-${tag}`, unit: "個", product_kind: "material", quantity: 1, amount, domains: [domain], stock_effect: "receive", stock_position: position });
   const candidate = { kind: "purchase", content: { title: `混在-${tag}`, purchased_on: day, lines: [line(rice, "米", "food", 800), line(soap, "洗剤", "household", 200)] } };
