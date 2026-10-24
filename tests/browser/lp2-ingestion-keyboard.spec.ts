@@ -35,22 +35,27 @@ for (const width of [1440, 360]) test(`the keyboard alone corrects only the inge
     if (!existing.items.length) { free = true; break; }
   }
   expect(free, "find three synthetic days without purchases, so no similar purchase needs acknowledging").toBe(true);
-  const product = async (name: string, unit: string, domain: string) => (await command<{ product_id: string }>(page, "product.create", { name, unit, product_kind: "material", domains: [domain] })).product_id;
-  const rice = await product(`米-${tag}`, "袋", "food"), soap = await product(`洗剤-${tag}`, "本", "household");
-  const connection = await command<{ id: string }>(page, "ingestion.connection.save", { expected_revisions: [], name: `例外の訂正-${tag}`, method: "synthetic", authorized: true, auto_apply: false, external_send: false });
-  const known = (productId: string, name: string, unit: string, quantity: number, amount: number, domain: string) => ({ product_id: productId, name, unit, product_kind: "material", quantity, amount, domains: [domain], stock_effect: "none" });
-  const receive = (key: string, raw: string, title: string, day: string, lines: object[]) => command<{ id: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: connection.id, external_id: `${tag}-${key}`, source_revision: "1", raw_text: raw, observed_on: day, candidate: { kind: "purchase", content: { title, purchased_on: day, lines } } });
-  const usual = `いつもの米-${tag}`, misread = `読み違いのある買い物-${tag}`, usualTwo = `いつもの米2袋-${tag}`, stranger = `見慣れない品-${tag}`, day = dayAt(start, 1);
-  // Clean: every line is a known Product with its quantity, amount and Domain.
-  const first = await receive("a", `synthetic receipt ${tag}: 米 1袋 500円`, usual, dayAt(start, 0), [known(rice, `米-${tag}`, "袋", 1, 500, "food")]);
-  // The exception: the soap's 398円 was read as 3980円, and the second line names a product never recorded, with no quantity
-  // and no Domain. The person corrects the misread amount only.
-  const exception = await receive("x", `synthetic receipt ${tag}: 洗剤 1本 398円 / 見慣れない品 120円`, misread, day,
-    [known(soap, `洗剤-${tag}`, "本", 1, 3980, "household"), { name: stranger, unit: "個", product_kind: "material", quantity: null, amount: 120, domains: [], stock_effect: "none" }]);
-  const last = await receive("b", `synthetic receipt ${tag}: 米 2袋 1000円`, usualTwo, dayAt(start, 2), [known(rice, `米-${tag}`, "袋", 2, 1000, "food")]);
-  const item = (id: string) => read<IngestionItem>(page, `/api/lp2/ingestion?id=${id}`);
-  const untouched = [await item(first.id), await item(last.id)];
+  // Every item this run receives is recorded at once, so the cleanup below covers a setup that fails part way.
+  const received: string[] = [];
   try {
+    const product = async (name: string, unit: string, domain: string) => (await command<{ product_id: string }>(page, "product.create", { name, unit, product_kind: "material", domains: [domain] })).product_id;
+    const rice = await product(`米-${tag}`, "袋", "food"), soap = await product(`洗剤-${tag}`, "本", "household");
+    const connection = await command<{ id: string }>(page, "ingestion.connection.save", { expected_revisions: [], name: `例外の訂正-${tag}`, method: "synthetic", authorized: true, auto_apply: false, external_send: false });
+    const known = (productId: string, name: string, unit: string, quantity: number, amount: number, domain: string) => ({ product_id: productId, name, unit, product_kind: "material", quantity, amount, domains: [domain], stock_effect: "none" });
+    const receive = async (key: string, raw: string, title: string, day: string, lines: object[]) => {
+      const result = await command<{ id: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: connection.id, external_id: `${tag}-${key}`, source_revision: "1", raw_text: raw, observed_on: day, candidate: { kind: "purchase", content: { title, purchased_on: day, lines } } });
+      received.push(result.id); return result;
+    };
+    const usual = `いつもの米-${tag}`, misread = `読み違いのある買い物-${tag}`, usualTwo = `いつもの米2袋-${tag}`, stranger = `見慣れない品-${tag}`, day = dayAt(start, 1);
+    // Clean: every line is a known Product with its quantity, amount and Domain.
+    const first = await receive("a", `synthetic receipt ${tag}: 米 1袋 500円`, usual, dayAt(start, 0), [known(rice, `米-${tag}`, "袋", 1, 500, "food")]);
+    // The exception: the soap's 398円 was read as 3980円, and the second line names a product never recorded, with no quantity
+    // and no Domain. The person corrects the misread amount only.
+    const exception = await receive("x", `synthetic receipt ${tag}: 洗剤 1本 398円 / 見慣れない品 120円`, misread, day,
+      [known(soap, `洗剤-${tag}`, "本", 1, 3980, "household"), { name: stranger, unit: "個", product_kind: "material", quantity: null, amount: 120, domains: [], stock_effect: "none" }]);
+    const last = await receive("b", `synthetic receipt ${tag}: 米 2袋 1000円`, usualTwo, dayAt(start, 2), [known(rice, `米-${tag}`, "袋", 2, 1000, "food")]);
+    const item = (id: string) => read<IngestionItem>(page, `/api/lp2/ingestion?id=${id}`);
+    const untouched = [await item(first.id), await item(last.id)];
     await page.goto("/records/review");
     const queue = page.getByRole("region", { name: "確認待ちの記録", exact: true });
     const article = (title: string) => queue.locator("article").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
@@ -121,10 +126,16 @@ for (const width of [1440, 360]) test(`the keyboard alone corrects only the inge
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   } finally {
     // Leave the shared queue as it was: whatever this run left waiting is withdrawn (its raw text and history stay).
-    for (const id of [first.id, exception.id, last.id]) {
+    // Every item is tried before a failed withdrawal is reported.
+    const failures: string[] = [];
+    for (const id of received) {
       const response = await page.request.get(`/api/lp2/ingestion?id=${id}`);
-      const current = response.ok() ? await response.json() as IngestionItem : null;
-      if (current?.state === "needs_review") await page.request.post("/api/lp2/commands", { headers: { origin: origin() }, data: { kind: "ingestion.reject", payload: { operation_key: crypto.randomUUID(), source_item_id: id, expected_revisions: [current.ref] } } });
+      if (!response.ok()) { failures.push(`${id}: read ${response.status()}`); continue; }
+      const current = await response.json() as IngestionItem;
+      if (current.state !== "needs_review") continue;
+      const rejected = await page.request.post("/api/lp2/commands", { headers: { origin: origin() }, data: { kind: "ingestion.reject", payload: { operation_key: crypto.randomUUID(), source_item_id: id, expected_revisions: [current.ref] } } });
+      if (rejected.status() !== 200) failures.push(`${id}: reject ${rejected.status()} ${await rejected.text()}`);
     }
+    expect(failures, "withdraw every item this run left waiting in the shared queue").toEqual([]);
   }
 });
