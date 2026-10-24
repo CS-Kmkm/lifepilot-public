@@ -172,10 +172,12 @@ export class Lp2ActivityService {
     return runCommand(this.store, owner, requestLabels["activity.set_schedules"], input, async tx => {
       const current = await this.editable(tx, owner, input.activity_id, input.expected_revisions, "取消済みの活動の予定は変更できません。");
       const linked = new Set((await this.linkedSchedules(tx, owner, input.activity_id)).map(s => s.id));
-      for (const id of input.schedule_ids) {
-        const plan = await loadSchedule(tx, owner, id);
+      // Every plan must exist (404) before any state refusal (409), as for every correcting command.
+      const plans = [];
+      for (const id of input.schedule_ids) plans.push(await loadSchedule(tx, owner, id));
+      for (const plan of plans) {
         assertReserved(plan);
-        if (!linked.has(id) && plan.status !== "active") fail("schedule_conflict", "取消済みの予定には関連付けられません。");
+        if (!linked.has(plan.id) && plan.status !== "active") fail("schedule_conflict", "取消済みの予定には関連付けられません。");
       }
       await tx.query("DELETE FROM lp2.schedule_activity_links WHERE owner_id=$1 AND activity_id=$2 AND NOT (schedule_id=ANY($3::uuid[]))", [owner, input.activity_id, input.schedule_ids]);
       for (const id of input.schedule_ids) await tx.query("INSERT INTO lp2.schedule_activity_links(owner_id,activity_id,schedule_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", [owner, input.activity_id, id]);

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Lp2ActivityService } from "../../src/lp2/activity";
-import { requestHash, requestLabels } from "../../src/lp2/kernel";
+import { requestHash, requestLabels, runCommand } from "../../src/lp2/kernel";
 import { exportLp2, restoreLp2 } from "../../src/lp2/recovery";
 import { Lp2ReviewSearchService } from "../../src/lp2/review-search";
 import { Lp2ScheduleService, scheduleInputSchema } from "../../src/lp2/schedule";
@@ -78,7 +78,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const actual = await activities.createActivity(owner, { operation_key: randomUUID(), title: "作業", time: { kind: "duration", local_date: "2026-10-14", duration_minutes: 60 }, domains: ["work"] });
       await expect(activities.setSchedules(owner, { operation_key: randomUUID(), activity_id: actual.activity_id, expected_revisions: actual.refs, schedule_ids: [reserved.schedule_id, plan.schedule_id] })).rejects.toMatchObject({ code: "schedule_conflict", status: 409 });
       const task = await tasks.createTask(owner, { operation_key: randomUUID(), title: "資料作成" });
-      await expect(tasks.setTaskSchedules(owner, { operation_key: randomUUID(), task_id: task.task_id, expected_revisions: task.refs, schedules: [reserved.refs[0], plan.refs[0]] })).rejects.toMatchObject({ code: "schedule_conflict", status: 409 });
+      await expect(tasks.setTaskSchedules(owner, { operation_key: randomUUID(), task_id: task.task_id, expected_revisions: [...task.refs, reserved.refs[0], plan.refs[0]], schedules: [reserved.refs[0], plan.refs[0]] })).rejects.toMatchObject({ code: "schedule_conflict", status: 409 });
       expect(await count(store, owner, "schedule_activity_links")).toBe(0);
       expect(await count(store, owner, "task_schedule_links")).toBe(0);
       // A reserved plan still links as before.
@@ -91,6 +91,14 @@ function suite(name: string, factory: () => Lp2Store) {
         ["INSERT INTO lp2.exercise_entries(owner_id,id,kind,schedule_id,outcome) VALUES($1,$2,'plan',$3,'pending')", [owner, randomUUID(), plan.schedule_id]],
       ] as [string, unknown[]][]) await expect(direct(owner, sql, values)).rejects.toThrow(/background schedules cannot be related/);
       expect(await count(store, owner, "schedule_activity_links")).toBe(1);
+      // Existence (404) and revisions (409 revision_conflict) are answered before the background refusal.
+      await expect(activities.setSchedules(owner, { operation_key: randomUUID(), activity_id: actual.activity_id, expected_revisions: [{ ...actual.refs[0], revision: 2 }], schedule_ids: [plan.schedule_id, randomUUID()] })).rejects.toMatchObject({ code: "not_found", status: 404 });
+      await expect(tasks.setTaskSchedules(owner, { operation_key: randomUUID(), task_id: task.task_id, expected_revisions: [{ ...task.refs[0], revision: 9 }], schedules: [plan.refs[0]] })).rejects.toMatchObject({ code: "revision_conflict", status: 409 });
+      await expect(tasks.setTaskSchedules(owner, { operation_key: randomUUID(), task_id: task.task_id, expected_revisions: task.refs, schedules: [plan.refs[0], { type: "schedule", id: randomUUID(), revision: 1 }] })).rejects.toMatchObject({ status: 404 });
+      // A Command whose writer reaches the database rule answers a settled 409, never a server error.
+      await expect(runCommand(store, owner, requestLabels["activity.set_schedules"], { operation_key: randomUUID() }, tx => tx.query("INSERT INTO lp2.task_schedule_links(owner_id,task_id,schedule_id) VALUES($1,$2,$3)", [owner, task.task_id, plan.schedule_id]))).rejects.toMatchObject({ code: "schedule_conflict", status: 409 });
+      await expect(runCommand(store, owner, requestLabels["schedule.correct"], { operation_key: randomUUID() }, tx => tx.query("UPDATE lp2.schedules SET occupancy='reserved' WHERE owner_id=$1 AND id=$2", [owner, plan.schedule_id]))).rejects.toMatchObject({ code: "schedule_conflict", status: 409 });
+      expect(await count(store, owner, "task_schedule_links")).toBe(0);
     });
 
     it("leaves background plans out of the plan series and counts them, with reserved plans and actuals unchanged", async () => {
@@ -117,6 +125,9 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(timeline.items.map(item => [item.title, item.occupancy]).sort()).toEqual([["休息を守る", "background"], ["会議", "reserved"], ["勤務", "background"]].sort());
       const found = await new Lp2ReviewSearchService(store).search(owner, { type: "schedule", status: "all" });
       expect(found.items.find(item => item.id === work.schedule_id)?.subtype).toBe("background");
+      // The deadlines card keeps the shift visible with its occupancy, so it is never called secured time.
+      const deadlines = await new Lp2ReviewSearchService(store).deadlines(owner, day);
+      expect(deadlines.items.filter(item => item.type === "schedule").map(item => [item.title, item.occupancy]).sort()).toEqual([["休息を守る", "background"], ["会議", "reserved"], ["勤務", "background"]].sort());
     });
 
     it("a background work schedule creates no actual or worked time", async () => {
