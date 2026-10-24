@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ApplicationService } from "@/modules/application";
 import { EmbeddedPostgresStore } from "@/platform/database/store";
 import { digest, validateExport } from "@/modules/application/lifecycle";
@@ -9,6 +9,8 @@ import { searchDomains, searchRecords } from "@/contracts/review";
 
 const store = new EmbeddedPostgresStore(), service = new ApplicationService(store, { credentialSecret: "synthetic-subscription-tests-".repeat(3) });
 const now = new Date("2026-10-06T23:30:00Z"); // Already October 7 in JST.
+// The embedded engine starts in the constructor; wait for it here (a read writes nothing) so its startup is not charged to the first test.
+beforeAll(() => store.read(randomUUID()), 60_000);
 afterAll(() => store.close());
 const terms: SubscriptionTerms = { name: "合成年額サービス", contract_state: "active", management_state: "active", billing_on: "2026-10-07", renewal_on: "2027-10-07", notice_on: "2026-10-20", ends_on: null, amount: 12000, currency: "JPY", interval: "annual", evidence: "合成契約", confirmed_on: "2026-10-07" };
 function fixture() {
