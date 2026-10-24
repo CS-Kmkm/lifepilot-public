@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import { buildContent, type Content, type FieldErrors, type RecordDraft, type TimeMode } from "./drafts";
+import { buildContent, unsavedInput, type Content, type FieldErrors, type RecordDraft, type TimeMode } from "./drafts";
 import { DomainPicker, Field, TimeFields } from "./fields";
 import { confirmDiscard, useUnsaved } from "./Shell";
 
@@ -11,18 +11,20 @@ import { confirmDiscard, useUnsaved } from "./Shell";
  * sent. Input that differs from initial counts as unsaved until saved is set; cancelling asks
  * before discarding it.
  */
-export function RecordForm({ id, initial, modes, titleLabel, titleRequired = true, submitLabel, locked, saved = false, onSubmit, cancelLabel, onCancel, children, noEstimate = false, options }: {
+export function RecordForm({ id, initial, modes, titleLabel, titleRequired = true, submitLabel, locked, saved = false, onSubmit, cancelLabel, onCancel, children, noEstimate = false, options, optionsChanged = false }: {
   id: string; initial: RecordDraft; modes: TimeMode[]; titleLabel: string; titleRequired?: boolean; submitLabel: string; locked: boolean; saved?: boolean;
   onSubmit(content: Content): void; cancelLabel?: string; onCancel?: () => void; children?: ReactNode;
   /** A background plan's date has no estimate field, and a typed estimate is never sent. */
   noEstimate?: boolean;
   /** Choices shown before the time fields, such as a plan's occupancy. */
   options?: ReactNode;
+  /** A choice in options differs from its default: unsaved like any typed field. */
+  optionsChanged?: boolean;
 }) {
   const [draft, setDraft] = useState(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
   const form = useRef<HTMLFormElement>(null);
-  const dirty = !saved && JSON.stringify(draft) !== JSON.stringify(initial);
+  const dirty = unsavedInput(draft, initial, saved, optionsChanged);
   useUnsaved(dirty);
   const submit = (event: FormEvent) => {
     event.preventDefault();
