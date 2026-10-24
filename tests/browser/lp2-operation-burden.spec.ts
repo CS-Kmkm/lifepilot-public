@@ -223,7 +223,7 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
 
 // #108 Records, UX-04 「訂正開始から根拠と影響差分へ2選択以内、元フィルタへ戻って再検索不要」: a purchase applied from
 // ingestion, opened from a filtered search, corrected, and left through the detail's own back link (never browser Back).
-for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as const) test(`ingested purchase correction reaches its source and diff within two choices and returns to the filter (${width}px, ${keyboard ? "keyboard" : "pointer"})`, async ({ page }) => {
+for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as const) test(`ingested purchase correction reaches its source text and diff within two choices together and returns to the filter (${width}px, ${keyboard ? "keyboard" : "pointer"})`, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width, height: 1000 });
   const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } }); expect(login.status()).toBe(200);
@@ -257,6 +257,7 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
   const evidence = page.getByRole("complementary", { name: "記録の取り込み元", exact: true });
   const source = evidence.getByRole("link", { name: "取り込み元 1の原文と反映履歴を確認", exact: true });
   const diff = page.getByRole("table", { name: "訂正前と訂正後", exact: true });
+  const grounds = page.getByRole("region", { name: "訂正の根拠", exact: true }).getByTestId("correction-evidence-raw");
   // What is counted (UX-04, docs/refactoring/experience-spec.md:56-64): measuring starts on a screen that already shows the
   // target, and manual inputs, confirmations and page transitions are kept apart. Counting starts here, on the record's own
   // detail opened from the filtered list, before the correction is started. A choice is what measure() records as one: an
@@ -266,11 +267,12 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
   // the impact diff, the 変更前/変更後 table (fields.tsx DiffTable, 訂正前と訂正後) with the changed name and paid amount, is
   // on the page, with the record's source panel (RecordProvenance.tsx, 記録の取り込み元) linking its source item still beside
   // it. "On the page" is Playwright visibility, not both inside one viewport at 360px.
-  // Reading decided by the main session: "訂正開始から根拠と影響差分へ2選択以内" is checked as two separate bounds, each
-  // within 2 choices: the impact diff (訂正する, 変更内容を確認) here, and the evidence below (the source link, then
-  // 保存した原文・版, after which the raw text itself is visible).
+  // Reading decided by the user (2026-10-24, #108): "訂正開始から根拠と影響差分へ2選択以内" is one bound for both together.
+  // Starting the correction (訂正する) shows the evidence, the source's raw text (CorrectionEvidence.tsx, 訂正の根拠), and
+  // 変更内容を確認 shows the diff with that raw text still beside it: both within the same 2 choices.
   const reachCounts = await measure(page, "records-correction-evidence-diff-counts.json", ["purchase.correct"], async () => {
     await activate(correct, keyboard);
+    await expect(grounds).toHaveText(raw);
     await page.getByLabel("購入の名前（店名など）", { exact: true }).fill(renamed);
     await page.getByRole("group", { name: "明細1", exact: true }).getByLabel("金額（円）", { exact: true }).fill("450");
     await activate(page.getByRole("button", { name: "変更内容を確認", exact: true }), keyboard);
@@ -279,10 +281,11 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
     await expect(diff.getByRole("row", { name: /購入の名前/ })).toContainText(renamed);
     const paid = diff.getByRole("row", { name: /支払い/ });
     await expect(paid).toContainText("400円"); await expect(paid).toContainText("450円");
+    await expect(grounds).toHaveText(raw);
     await expect(source).toBeVisible();
     await expect(source).toHaveAttribute("href", new RegExp(`^/records/review\\?source=${received.id}(&|$)`));
   });
-  expect(reachCounts.activations.length + reachCounts.choice_fields, "UX-04: choices from the start of the correction until its source and diff are shown").toBeLessThanOrEqual(2);
+  expect(reachCounts.activations.length + reachCounts.choice_fields, "UX-04: choices from the start of the correction until both its source text and diff are shown").toBeLessThanOrEqual(2);
   expect(reachCounts).toMatchObject({ input_fields: 2, choice_fields: 0, confirmations: 0, page_transitions: 0, activations: ["訂正する", "変更内容を確認"] });
   await activate(page.getByRole("button", { name: "この内容で訂正", exact: true }), keyboard);
   await expect(page.getByText("訂正しました。", { exact: false })).toBeVisible();
@@ -293,8 +296,7 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
   expect(after.lines.filter(line => line.status === "active").map(line => line.amount)).toEqual([450]);
   const revision = (facts: Facts) => facts.refs.find(ref => ref.id === purchaseId)!.revision;
   expect(revision(after)).toBeGreaterThan(revision(before));
-  // The evidence bound: the source panel is navigation metadata only (src/contracts/lp2-provenance.ts: no raw text), so the
-  // evidence counts as reached when the source's raw text is visible on its review page, a link and a summary away.
+  // Beyond the bound: the source's full review (raw text, versions, applied effects) stays a link and a summary away.
   const rawCounts = await measure(page, "records-source-raw-text-counts.json", [], async () => {
     await activate(source, keyboard);
     await expect(page).toHaveURL(url => url.pathname === "/records/review" && url.searchParams.get("source") === received.id);
@@ -302,7 +304,6 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
     await activate(review.getByText("保存した原文・版", { exact: true }), keyboard);
     await expect(review.getByText(raw, { exact: true })).toBeVisible();
   });
-  expect(rawCounts.activations.length + rawCounts.choice_fields, "UX-04: choices from the corrected record until its raw source text is shown").toBeLessThanOrEqual(2);
   expect(rawCounts).toMatchObject({ input_fields: 0, choice_fields: 0, confirmations: 0, page_transitions: 1, activations: ["取り込み元 1の原文と反映履歴を確認", "保存した原文・版"] });
   await activate(page.getByRole("link", { name: "元の画面へ戻る", exact: true }), keyboard);
   await expect(page).toHaveURL(url => url.pathname === `/records/purchase/${purchaseId}`);

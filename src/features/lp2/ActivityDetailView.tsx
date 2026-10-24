@@ -5,6 +5,7 @@ import type { ActivityView } from "./api";
 import { BackLink, LoadState, Missing, MovedOn, RefreshProblem, sameRefs, StatusBadge, UnconfirmedBadge } from "./detail";
 import { activityCancelPayload, activityCorrectPayload, describeTime, diffRows, draftFromTime, type Content, type RecordDraft } from "./drafts";
 import { CommandStatus, DiffTable, Notices } from "./fields";
+import { CorrectionEvidence } from "./CorrectionEvidence";
 import { useCommand, useLoad, useView } from "./hooks";
 import { certaintyLabel, certaintyName, detailHref, domainText, hrefWith, inclusionOf, inclusionText, isUuid, safeReturn } from "./model";
 import { RecordForm } from "./RecordForm";
@@ -110,6 +111,7 @@ function ActivityBody({ view, reload, stateTz, planHref, foodHref }: { view: Act
         <section className="lp2-card lp2-stack" aria-labelledby="lp2-correct-title">
           <h2 id="lp2-correct-title">この活動を訂正</h2>
           <p className="lp2-muted">同じ記録を書き換えます。新しい記録は作りません。</p>
+          <CorrectionEvidence recordId={activity.id} />
           {movedOn}
           <div hidden={step === "confirm"}>
             <RecordForm id="correct" initial={initial} modes={bed ? ["interval"] : ["duration", "interval", "unknown"]} titleLabel="内容" titleRequired={!bed} submitLabel="変更内容を確認" locked={command.locked}
