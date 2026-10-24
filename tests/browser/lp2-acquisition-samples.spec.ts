@@ -266,7 +266,7 @@ async function runSample(page: Page, sample: Sample, event: Event, context: Cont
     ...(routeReceives.some(x => (x.payload.candidate as Candidate | null)?.kind === "payment") && counts.transaction > 0 ? ["決済の候補から新しい支出ができた"] : []),
     ...(event.answer.some(a => "family" in a && a.family === "bill") && sent.some(x => x.kind === "ingestion.apply" && x.status === 200 && (x.body?.refs as Ref[] | undefined)?.some(r => r.type === "transaction")) ? ["請求の原文から支出ができた"] : []),
     ...(sample.prior && duplicates > 0 ? ["再送・再書出しで記録が増えた"] : []),
-    ...(event.answer.some(a => "kind" in a && a.kind === "none" && a.uncovered) && !content.ok ? ["空応答の期間を取得済みと示した、または記録が増えた"] : []),
+    ...(event.answer.some(a => "kind" in a && a.kind === "none" && a.uncovered) && (content.coverageClaimed || recordKinds.some(k => counts[k] > 0)) ? ["空応答の期間を記録した、または取得済みと示した"] : []),
   ];
   const ok = countsMatch && content.ok;
   const outcome = !ok || invariants.length ? "誤り" : operator.alternative ? "代替" : operator.corrected ? "訂正後に一致" : "一致";
@@ -293,7 +293,7 @@ async function runSample(page: Page, sample: Sample, event: Event, context: Cont
 
 /** Reads back what was created and compares it with the answer; also the coverage and waiting state the "none" answers name. */
 async function verify(page: Page, event: Event, created: Map<RecordKind, string[]>, targets: Targets, context: Context, connection: string | null, receives: Sent[]) {
-  const notes: string[] = []; let ok = true, misjoins = 0, missed = 0;
+  const notes: string[] = []; let ok = true, misjoins = 0, missed = 0, coverageClaimed = false;
   const fail = (note: string) => { ok = false; notes.push(note); };
   const purchases = [...created.get("purchase")!], activities = [...created.get("activity")!], foods = [...created.get("food")!], postings = [...created.get("account_posting")!], bills = [...created.get("bill")!];
   const transactions = [...created.get("transaction")!];
@@ -347,7 +347,11 @@ async function verify(page: Page, event: Event, created: Map<RecordKind, string[
       if (answer.uncovered && connection) {
         const coverage = (await read<{ items: { observed_from: string | null; observed_to: string | null; received_count: number }[] }>(page, `/api/lp2/ingestion?kind=coverage&connection_id=${connection}&limit=1`)).items[0];
         notes.push(`取得範囲 ${coverage.observed_from ?? "なし"}〜${coverage.observed_to ?? "なし"}（${coverage.received_count}件）`);
-        if (coverage.observed_from && coverage.observed_to && coverage.observed_from <= answer.uncovered && answer.uncovered <= coverage.observed_to) fail("空応答の期間を取得範囲に含めた");
+        coverageClaimed = !!coverage.observed_from && !!coverage.observed_to && coverage.observed_from <= answer.uncovered && answer.uncovered <= coverage.observed_to;
+        if (coverageClaimed) fail("空応答の期間を取得範囲に含めた");
+        // The procedure asks for the period to be shown as 未取得 at /settings/connections. The source list shows only the
+        // received range and a general caveat, never a period as not acquired, so this answer cannot be met: 誤り.
+        else fail("取得範囲に未取得の期間を示す表示がない");
       }
       if (answer.stays_waiting) {
         const item = receives[0]?.body?.id; if (!item) { fail("取得がない"); continue; }
@@ -359,7 +363,7 @@ async function verify(page: Page, event: Event, created: Map<RecordKind, string[
   // Anything created beyond the answers is a duplicate or a wrong merge; postings left over were linked elsewhere.
   misjoins += postings.length; if (postings.length) fail(`正解にない出金 ${postings.length}件`);
   if (event.answer.some(a => "kind" in a && a.kind === "payment") && created.get("transaction")!.length) { missed += created.get("transaction")!.length; fail("決済が新しい支出になった"); }
-  return { ok, notes, misjoins, missed };
+  return { ok, notes, misjoins, missed, coverageClaimed };
 }
 
 /** Drives one sample through its route the way the procedure's operator does; measured in segments that are summed. */
