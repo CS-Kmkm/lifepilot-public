@@ -139,7 +139,8 @@ test("external meal preserves unknown nutrition and works at 360 pixels", async 
 
 /** #92: a far-future day whose week holds no food record and no Activity, so the list, the picker and the Activity see only this test's records. */
 async function freeDay(page: Page) {
-  let timestamp = Date.UTC(2190, 0, 1) + Math.floor(Math.random() * 6000) * 86400000;
+  // 2180-01-01 plus up to 3000 days and 20 retries of 8 days stays well before the 2199-12-31 date limit.
+  let timestamp = Date.UTC(2180, 0, 1) + Math.floor(Math.random() * 3000) * 86400000;
   for (let attempt = 0; attempt < 20; attempt++, timestamp += 8 * 86400000) {
     const day = new Date(timestamp).toISOString().slice(0, 10), weekBefore = new Date(timestamp - 6 * 86400000).toISOString().slice(0, 10);
     const food = await get<{ items: unknown[] }>(page, `/api/lp2/food?status=all&from=${weekBefore}&to=${day}&limit=1`);
@@ -177,6 +178,7 @@ test("#92 a meal's time is recorded as an Activity, food and Activity details li
   await panel.getByRole("button", { name: "閉じる", exact: true }).click();
 
   await page.getByRole("link", { name: title, exact: true }).click();
+  await expect(page).toHaveURL(/[?&]entry=[0-9a-f-]{36}/);
   const foodDetail = page.url(), entryId = new URL(foodDetail).searchParams.get("entry")!;
   const detail = page.getByRole("region", { name: "食事の詳細" });
   await expect(detail.getByTestId("food-activity")).toContainText("30分");
