@@ -41,7 +41,7 @@
 
 | Command | payload | 結果・規則 |
 | --- | --- | --- |
-| `schedule.create` | `operation_key,title,time,domains` | `{schedule_id,refs}`。`time`は`{kind:"interval",start,end,timezone}`または`{kind:"date",local_date,estimated_minutes?}`（省略はnull） |
+| `schedule.create` | `operation_key,title,time,domains`、任意の`occupancy`（[背景・保護枠](#背景保護枠の予定97)） | `{schedule_id,refs}`。`time`は`{kind:"interval",start,end,timezone}`または`{kind:"date",local_date,estimated_minutes?}`（省略はnull） |
 | `schedule.correct` | 上記＋`schedule_id,expected_revisions` | 内容・時間・領域を置き換え、同じIDのrevisionを上げる。関連する実績は変えない。取消済みは409 `schedule_conflict` |
 | `schedule.cancel` | `operation_key,schedule_id,expected_revisions` | 状態cancelled。予定系列から除外し、事実と関係は照会できる。取消済みは409 |
 | `activity.record_from_schedule` | `operation_key,schedule,changes?` | 予定から実績を一件作り、その予定に関連させる。`{activity_id,refs}` |
@@ -63,14 +63,14 @@ QueryはActivityと同じ読み取り専用snapshotで行い、予定・関連Ac
 
 `GET /api/lp2/schedules?id=UUID`（`id`以外や重複は422）：
 
-- `schedule`：題名、時間（区間は記録timezoneの現地時刻とoffset、`minutes`。日付は`local_date`と`estimated_minutes`）、`planned_minutes`（区間の分数、見積、または不明でnull）、確定領域、状態、revision、certainty、出所。
+- `schedule`：題名、時間（区間は記録timezoneの現地時刻とoffset、`minutes`。日付は`local_date`と`estimated_minutes`）、`planned_minutes`（区間の分数、見積、または不明でnull。背景・保護枠の予定は常にnull）、`occupancy`（`reserved`／`background`）、確定領域、状態、revision、certainty、出所。
 - `actual`：関連するActivityから作る実績系列。`interval_union_minutes`（区間の和集合）、`duration_only_minutes`、`unknown_time_count`、`recorded_count`、`records`（集計に含めたActivityのRecordRef）、`excluded`（`cancelled`、`not_user_confirmed`）、`activities`（関連する全Activityの一覧、id順）。予定と実績を引き算した残りや達成率は出さない。
 - `actual.activities`の各項目は`type,id,revision,status`に加え、`title`（就床区間ではnullがありうる）、`activity_kind`、`time`、`certainty`を持つ。`time`は`GET /api/lp2/activities?id=`の`activity.time`と同じ形（区間はそのActivityのtimezoneでの現地時刻とoffset、`minutes`。所要時間型は`local_date`と`duration_minutes`、時間不明型は`local_date`）。値は集計と同じ一回の関連Activityの読み取り（同じsnapshot）から作り、Activityごとの追加照会はしない。取消済み・未確定のActivityも一覧には残し、集計からは従来どおり除く。確定領域は含めない。Query専用の追加であり、物理schema・export形式・Command・hashは変えない。
 - `refs`：予定一件（次のexpected_revisions）。owner_idは返さない。
 
 `GET /api/lp2/activities?id=`は`schedules`（関連する予定のRecordRefと状態、id順）を追加する。`refs`はActivity一件のまま。
 
-`GET /api/lp2/time-summary`は既存の実績系列を変えずに`plan`を追加する。activeかつuser_confirmedの予定を同じ暦日窓・同じ領域フィルタで集計し、実績と同じ形（`totals`、`days`、`excluded`、`records`）で返す。予定では`interval_*`が予約区間、`duration_only_*`が日付予定の見積、`unknown_time_*`が見積のない日付予定、`bed_interval_minutes`は常に0、`records`の種別は`schedule`。重なった予定は通常なので`overlaps`は返さない。予定と実績を合算しない。
+`GET /api/lp2/time-summary`は既存の実績系列を変えずに`plan`を追加する。activeかつuser_confirmedの予定を同じ暦日窓・同じ領域フィルタで集計し、実績と同じ形（`totals`、`days`、`excluded`、`records`）で返す。予定では`interval_*`が予約区間、`duration_only_*`が日付予定の見積、`unknown_time_*`が見積のない日付予定、`bed_interval_minutes`は常に0、`records`の種別は`schedule`。重なった予定は通常なので`overlaps`は返さない。予定と実績を合算しない。背景・保護枠の予定は状態によらず数えず、期間と領域フィルタに当たる件数を`plan.excluded.background`で示す（#97）。
 
 ## 物理版と新形式の復元（D6、#101）
 
