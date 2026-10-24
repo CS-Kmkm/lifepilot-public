@@ -17,14 +17,21 @@ export async function siwcInfer(session: SiwcSession, model: string, instruction
   if (!response.ok) { await response.body?.cancel(); throw response.status === 401 ? new DomainError("assistant_auth", "ChatGPTへ接続し直してください。", 401) : response.status === 429 ? new DomainError("assistant_quota","ChatGPT側の使用量・利用上限を確認してください。",429) : unavailable(); }
   if (!response.headers.get("content-type")?.startsWith("text/event-stream")) { await response.body?.cancel(); throw unavailable(); }
   const reader = response.body?.getReader(); if (!reader) throw unavailable();
-  const decoder = new TextDecoder(); let buffer = "", size = 0, completed = false, answer = "";
+  const decoder = new TextDecoder(); let buffer = "", last = "", heldCr = false, size = 0, completed = false, answer = "";
   try {
     for (;;) {
       const part = await reader.read(); if (part.done) break;
       size += part.value.byteLength; if (size > 2 * 1024 * 1024) throw unavailable();
-      buffer += decoder.decode(part.value, { stream: true });
-      // Normalize CRLF only after complete chunks; an incomplete CR at a chunk edge stays buffered.
-      buffer = buffer.replace(/\r\n/g, "\n");
+      // Normalize CRLF in the new text only; an incomplete CR at a chunk edge is held back for the next chunk.
+      // The buffer is searched only when the new text completes a frame: rescanning (and so flattening) the whole
+      // buffer per chunk made a large frame arriving in small chunks quadratic.
+      let text = decoder.decode(part.value, { stream: true });
+      if (heldCr) text = `\r${text}`;
+      heldCr = text.endsWith("\r"); if (heldCr) text = text.slice(0, -1);
+      text = text.replace(/\r\n/g, "\n");
+      const framed = `${last}${text}`.includes("\n\n");
+      buffer += text; if (text) last = text.at(-1)!;
+      if (!framed) continue;
       let boundary: number;
       while ((boundary = buffer.indexOf("\n\n")) >= 0) {
         const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
@@ -47,6 +54,7 @@ export async function siwcInfer(session: SiwcSession, model: string, instruction
           completed = true;
         }
       }
+      last = buffer.at(-1) ?? "";
     }
     if (!completed || buffer.trim() || Buffer.byteLength(answer) > 64 * 1024) throw unavailable();
     return assistantOutputSchema.parse(JSON.parse(answer));
