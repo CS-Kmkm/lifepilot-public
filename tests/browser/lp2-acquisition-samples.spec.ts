@@ -129,9 +129,10 @@ function accuracy(answer: Answer, candidate: Candidate | null): Accuracy | null 
   if ("kind" in answer && answer.kind === "none") return null;
   if (!("kind" in answer)) return { kind: answer.family, represented: false, type_match: null, fields: [], amount_match: null, date_match: null };
   const typeMatch = candidate?.kind === answer.kind;
-  // A wrong kind (or no candidate at all) counts every field of the answer as a wrong value, in precision and recall alike
-  // (procedure: 種類が違うサンプルでは、項目をすべて不一致に数える); guesses and kept unknowns apply only to a matching kind.
-  const fields = answerFields(answer).map(([field, value, equal]): FieldResult => typeMatch ? compareField(field, value, candidateValue(candidate, field), equal) : { field, answer: value ?? null, candidate: candidate ? candidateValue(candidate, field) : null, result: "mismatch" });
+  // A wrong kind (or no candidate at all) counts every answer field that has a value as a wrong value, in precision and
+  // recall alike (procedure: 種類が違うサンプルでは、項目をすべて不一致に数える; recall is over 正解に値がある項目). An answer
+  // field that is unknown counts in neither and not as a kept unknown: guesses and kept unknowns apply only to a matching kind.
+  const fields = answerFields(answer).filter(([, value]) => typeMatch || (value ?? null) !== null).map(([field, value, equal]): FieldResult => typeMatch ? compareField(field, value, candidateValue(candidate, field), equal) : { field, answer: value, candidate: candidate ? candidateValue(candidate, field) : null, result: "mismatch" });
   if (typeMatch) for (const extra of extraFields(answer, candidate)) fields.push(extra);
   if (typeMatch && answer.kind === "purchase" && answer.content.paid_total === undefined && candidate?.content?.paid_total !== undefined && candidate.content.paid_total !== null) fields.push({ field: "paid_total", answer: null, candidate: candidate.content.paid_total, result: "guess" });
   const answerValue = answer.kind === "payment" ? null : answer.content as unknown as Record<string, unknown>;
