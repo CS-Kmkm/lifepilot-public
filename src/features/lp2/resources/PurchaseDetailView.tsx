@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { BackLink, LoadState, Missing, MovedOn, RefreshProblem, sameRefs, StatusBadge } from "../detail";
 import type { DiffRow } from "../drafts";
 import { CommandStatus, DiffTable, Field, Notices } from "../fields";
+import { CorrectionEvidence } from "../CorrectionEvidence";
 import { useCommand, useLoad, useView } from "../hooks";
 import { domainText, hrefWith, isUuid, safeReturn, todayIn, type ViewState } from "../model";
 import { confirmDiscard, GuardedLink as Link, useUnsaved } from "../Shell";
@@ -267,6 +268,7 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
         <section className="lp2-card lp2-stack" aria-labelledby="lp2-correct-title">
           <h2 id="lp2-correct-title">この購入を訂正</h2>
           <p className="lp2-muted">同じ購入のまま、明細・支出・記録上の在庫をまとめて置き換えます。置き換え前の明細は取消済みとして履歴に残ります。</p>
+          <CorrectionEvidence recordId={purchase.id} />
           {movedOn}
           <div hidden={step === "confirm"}>
             <PurchaseForm id="correct" initial={initial} catalog={choices} catalogNote={note} newLineDomains={[]} submitLabel="変更内容を確認" locked={command.locked} mode="correct" refusal={refusal}

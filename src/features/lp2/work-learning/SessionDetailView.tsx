@@ -5,6 +5,7 @@ import type { RecordRef } from "../api";
 import { BackLink, LoadState, Missing, RefreshProblem, sameRefs, StatusBadge, UnconfirmedBadge } from "../detail";
 import { describeTime, type DiffRow } from "../drafts";
 import { DiffTable, Notices } from "../fields";
+import { CorrectionEvidence } from "../CorrectionEvidence";
 import { useCommand, useLoad, useView } from "../hooks";
 import { certaintyLabel, inclusionText, isUuid } from "../model";
 import { restorePlanningFocus, StateBadge } from "../planning/parts";
@@ -215,6 +216,8 @@ function Body<V extends AnyView, D extends { activity: ActivityDraft }, C>({ fam
           <section className="lp2-card lp2-stack" aria-labelledby="session-correct-title">
             <h2 id="session-correct-title" tabIndex={-1}>この{name}の記録を訂正</h2>
             <p className="lp2-muted">同じ記録を書き換えます。{name}の内容と関連は、ここに表示している値で全部置き換えます。空欄にしたメモや外した関連は「なし」として保存します。</p>
+            {/* The shared Activity this correction can rewrite may come from ingestion (UX-04 evidence). */}
+            <CorrectionEvidence recordId={activity.id} />
             {movedOn}
             <FreshPicksNotice fresh={freshPicks} locked={command.locked} onAdopt={adopt} />
             <div hidden={step === "confirm"} ref={form} className="lp2-stack lp2-form">

@@ -8,6 +8,7 @@ import { CommandStatus, DiffTable, Field, TimeFields } from "../fields";
 import type { FieldErrors } from "../drafts";
 import { ActivityPicker } from "../household/parts";
 import { impactRows } from "../inventory/inventoryApi";
+import { CorrectionEvidence } from "../CorrectionEvidence";
 import { useCommand, useLoad, useView } from "../hooks";
 import { detailHref, hrefWith, safeReturn } from "../model";
 import { ResourceFilters } from "../resources/ResourceParts";
@@ -230,6 +231,7 @@ function FoodEditor({ initial, entry, basis, link, close, onDone }: { initial: F
   };
   const stockEditor = (role: "ingredients" | "outputs", label: string) => <StockRows label={label} rows={draft[role]} products={products.items} disabled={busy || !!preview || completed} onChange={rows => set({ [role]: rows })} />;
   return <section className="lp2-card lp2-stack" aria-label="食事を入力"><h2>{entry ? "訂正" : `${foodLabels[draft.kind]}を記録`}</h2>
+    {entry && <CorrectionEvidence recordId={entry.id} />}
     {!completed && <form className="lp2-stack" onSubmit={prepare}><fieldset className="lp2-food-fieldset lp2-stack" disabled={busy || !!preview}>
       <div className="lp2-row"><Field id="food-kind" label="記録の種類"><select id="food-kind" disabled={!!entry} value={draft.kind} onChange={e => set(emptyFood(draft.occurred_on ?? "", e.target.value as FoodKind))}>{foodKinds.map(kind => <option key={kind} value={kind}>{foodLabels[kind]}</option>)}</select></Field><Field id="food-date" label="日付（不明なら空欄）"><input id="food-date" type="date" required={draft.kind === "plan"} value={draft.occurred_on ?? ""} onChange={e => set({ occurred_on: e.target.value || null })} /></Field></div>
       <Field id="food-title" label="食事・料理の名前"><input id="food-title" required maxLength={500} value={draft.title} onChange={e => set({ title: e.target.value })} /></Field>
