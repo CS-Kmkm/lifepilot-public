@@ -1,5 +1,7 @@
 # Issue完了条件と実装・証拠の照合（2026-10-21）
 
+2026-10-24追記（照合の完了）：対象のIssueのうち、#2を除く27件はすべてcloseされました。最後の10件（#81、#90、#91、#92、#94、#97、#102、#103、#108、#109）は、PR [#139](https://github.com/CS-Kmkm/lifepilot/pull/139)〜[#145](https://github.com/CS-Kmkm/lifepilot/pull/145) のmainへのマージの後、2026-10-24にcloseしました。ほかの17件は2026-10-22・23にcloseしています。すべての行は「ローカル合格」か「文書」です。各行の「残り」は、意図して残した事項の記録として残します（判断を待つ事項、#2の実機・外部の関門、後続の改善）。以後、後続PRが「残り」の事項を解消した時は、その行に日付とPRを追記します。
+
 2026-10-21公開追記：機能別コミットを整理して4ブランチをpushし、実装 [#113](https://github.com/CS-Kmkm/lifepilot/pull/113)、取得経路 [#110](https://github.com/CS-Kmkm/lifepilot/pull/110)、派生検索 [#111](https://github.com/CS-Kmkm/lifepilot/pull/111)、AI Context [#112](https://github.com/CS-Kmkm/lifepilot/pull/112) を作成しました。28件のIssueを照合し、27件の進捗欄を更新・読み戻し済みです。#2の保留、元の完了条件・チェックボックス・open状態は維持しています。PRの基準は既存の統合ブランチで、mainへのマージ・Issue closeは行っていません。
 
 2026-10-22追記：上記4件のPRは統合ブランチへマージされ、統合ブランチは仕様PR [#104](https://github.com/CS-Kmkm/lifepilot/pull/104) と実装PR [#116](https://github.com/CS-Kmkm/lifepilot/pull/116)（`d5bbd73`）でmainへマージされました。統合・作業ブランチは削除済みで、27件の進捗欄の公開先もmainへ更新しました。この統合で以下の判定は変わりません。その後に条件を満たした行は、行ごとに更新日とPRを記します。
