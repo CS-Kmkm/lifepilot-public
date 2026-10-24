@@ -39,7 +39,9 @@ test("a background work schedule shows its label, offers no actual and leaves th
   // No estimate for a background plan.
   await expect(page.getByLabel("見積（分・任意）")).toHaveCount(0);
   await expect(page.getByTestId("new-record-after")).not.toContainText("予定どおり");
-  await page.getByLabel("時間帯を予約").check();
+  // A background interval is not called a reservation.
+  await expect(page.getByLabel("時間帯を予約")).toHaveCount(0);
+  await page.getByLabel("時間帯（予約しない）").check();
   await page.getByLabel("開始日").fill(day);
   await page.getByLabel("開始時刻").fill("09:00");
   await page.getByLabel("終了日").fill(day);

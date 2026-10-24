@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { classify, commandBody, commandOutcome, getJson, isDomainRefusal, sendCommand, settles, type Outcome, type TimelineItem } from "../../src/features/lp2/api";
 import { activityCorrectPayload, activityCreatePayload, buildContent, buildTime, describeTime, diffRows, draftFromTime, emptyTimeDraft, parseMinutes, newPlanNotes, recordFromPlanPayload, scheduleCreatePayload, unsavedInput, type Content, type TimeDraft } from "../../src/features/lp2/drafts";
+import { reservedFirst } from "../../src/features/lp2/model";
 import { certaintyLabel, clockFor, coverageLines, destinationLabel, detailHref, exclusionNotes, formatMinutes, formatQuantity, formatYen, hasUnresolved, inclusionOf, inclusionText, readPageState, readViewState, resourceChecks, safeReturn, unconfirmedBadge, viewIdentity, viewQuery, type ShownClock } from "../../src/features/lp2/model";
 import type { ResourceInventory, ResourceMoneyTotals, ResourceView } from "../../src/contracts/lp2-resources";
 import { Lp2InventoryService } from "../../src/lp2/inventory";
@@ -139,6 +140,9 @@ describe("Command payloads", () => {
     expect(newPlanNotes(false).after).toContain("予定どおり記録");
     expect(Object.values(newPlanNotes(true)).join("")).not.toContain("予定どおり");
     expect(newPlanNotes(true).after).toContain("実績は記録しません");
+    // Next-plan slots list reserved plans first; background plans keep their order after them.
+    const slots = [{ id: "a", occupancy: "background" }, { id: "b", occupancy: "reserved" }, { id: "c", occupancy: "background" }, { id: "d", occupancy: "reserved" }];
+    expect(reservedFirst(slots).map(item => item.id)).toEqual(["b", "d", "a", "c"]);
   });
   it("records from a plan as planned with no changes, or with only the changed duration", () => {
     const ref = { type: "schedule", id, revision: 1 };

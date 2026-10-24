@@ -106,7 +106,7 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
           </div>
         )}
         <dl className="lp2-facts">
-          <div><dt>{plan.time.kind === "interval" ? "予約した時間帯" : "予定日"}</dt><dd data-testid="plan-time">{describeTime(plan.time)}</dd></div>
+          <div><dt>{plan.time.kind === "date" ? "予定日" : background ? "時間帯（時間を予約しません）" : "予約した時間帯"}</dt><dd data-testid="plan-time">{describeTime(plan.time)}</dd></div>
           <div><dt>予定の時間</dt><dd data-testid="plan-minutes">{background ? backgroundPlanLabel : plan.planned_minutes === null ? "見積なし" : formatMinutes(plan.planned_minutes)}</dd></div>
           <div><dt>領域</dt><dd>{domainText(plan.domains)}</dd></div>
           <div><dt>状態</dt><dd data-testid="plan-status">{inclusionText(plan, "plan")}</dd></div>
@@ -212,8 +212,8 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
 
       <section className="lp2-card lp2-stack" aria-labelledby="lp2-plan-actuals">
         <h2 id="lp2-plan-actuals">この予定の実績</h2>
-        <p className="lp2-muted">実績は予定とは別の記録です。予定との差や達成率は出しません。</p>
-        {actual.recorded_count === 0 && !actual.activities.length ? <p data-testid="plan-actual-empty">実績の記録はまだありません。</p> : (
+        <p className="lp2-muted">{background ? "背景・保護枠の予定は時間を予約せず、この予定から実績は記録しません。" : "実績は予定とは別の記録です。予定との差や達成率は出しません。"}</p>
+        {actual.recorded_count === 0 && !actual.activities.length ? <p data-testid="plan-actual-empty">{background ? "この予定に関連する実績はありません。" : "実績の記録はまだありません。"}</p> : (
           <>
             <dl className="lp2-numbers">
               <div><dt>時刻のある実績</dt><dd data-testid="plan-actual-interval">{formatMinutes(actual.interval_union_minutes)}</dd></div>

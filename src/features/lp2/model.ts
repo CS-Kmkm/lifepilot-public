@@ -340,6 +340,10 @@ export const unconfirmedBadge = (record: { status: string; certainty: string }) 
   inclusionOf(record) === "not_user_confirmed" ? `本人の確認なし（${certaintyName(record.certainty)}）・集計外` : null;
 /** How a background or protected-time plan (#97) is named wherever it is listed or shown. */
 export const backgroundPlanLabel = "背景・保護枠（予定の時間に数えません）";
+/** Reserved plans first, background plans (#97) after them, each keeping its order: a shift never crowds out a real plan. */
+export function reservedFirst<T extends { occupancy?: string | null }>(items: readonly T[]): T[] {
+  return [...items.filter(item => item.occupancy !== "background"), ...items.filter(item => item.occupancy === "background")];
+}
 /** The canonical exclusion counts of one series, each with its own reason; zero counts are omitted. */
 export function exclusionNotes(excluded: { cancelled: number; not_user_confirmed: number; background?: number }, noun: string): string[] {
   const notes: string[] = [];

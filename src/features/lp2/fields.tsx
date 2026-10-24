@@ -65,7 +65,7 @@ export function TimeFields({ id, draft, onChange, modes, errors, disabled, noEst
               <label key={mode} htmlFor={`${id}-mode-${mode}`}>
                 <input id={`${id}-mode-${mode}`} type="radio" name={`${id}-mode`} checked={draft.mode === mode}
                   onChange={() => set({ mode, ...(mode === "interval" && !draft.startTime ? { startDate: draft.date, endDate: draft.date } : {}) })} />
-                <span>{plan && mode === "interval" ? "時間帯を予約" : modeLabels[mode]}</span>
+                <span>{plan && mode === "interval" ? noEstimate ? "時間帯（予約しない）" : "時間帯を予約" : modeLabels[mode]}</span>
               </label>
             ))}
           </div>
