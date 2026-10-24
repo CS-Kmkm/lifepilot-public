@@ -58,6 +58,9 @@ it("uses fixed Responses transport with no tools, paid key, retries or unsupport
   const body=JSON.parse(fetcher.mock.calls[0][1]!.body as string);expect(body).toMatchObject({store:false,stream:true});
   for(const field of ["tools","temperature","max_output_tokens","previous_response_id"])expect(body).not.toHaveProperty(field);
 });
+it("parses CRLF and LF frames split at every chunk edge",async()=>{
+  for(const crlf of [false,true])for(let step=1;step<=9;step++)expect(await siwcInfer(await session(),config.model,"",{},vi.fn<typeof fetch>().mockResolvedValue(stream([{type:"response.output_text.delta",delta:"合"},completed()],crlf,step)))).toEqual(output);
+});
 it("accepts a realistic delta envelope larger than 256 KiB and preserves the typed output limit",async()=>{
   const candidate={...output,reply:"合".repeat(3000)};
   const events=[...Array.from({length:3000},(_,sequence_number)=>({type:"response.output_text.delta",item_id:"synthetic-response-item-with-envelope",output_index:0,content_index:0,sequence_number,delta:"合"})),completed(candidate)];
