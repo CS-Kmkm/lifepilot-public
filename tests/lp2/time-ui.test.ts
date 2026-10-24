@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { classify, commandBody, commandOutcome, getJson, isDomainRefusal, sendCommand, settles, type Outcome, type TimelineItem } from "../../src/features/lp2/api";
-import { activityCorrectPayload, activityCreatePayload, buildContent, buildTime, describeTime, diffRows, draftFromTime, emptyTimeDraft, parseMinutes, recordFromPlanPayload, scheduleCreatePayload, type Content, type TimeDraft } from "../../src/features/lp2/drafts";
+import { activityCorrectPayload, activityCreatePayload, buildContent, buildTime, describeTime, diffRows, draftFromTime, emptyTimeDraft, parseMinutes, newPlanNotes, recordFromPlanPayload, scheduleCreatePayload, unsavedInput, type Content, type TimeDraft } from "../../src/features/lp2/drafts";
+import { reservedFirst } from "../../src/features/lp2/model";
 import { certaintyLabel, clockFor, coverageLines, destinationLabel, detailHref, exclusionNotes, formatMinutes, formatQuantity, formatYen, hasUnresolved, inclusionOf, inclusionText, readPageState, readViewState, resourceChecks, safeReturn, unconfirmedBadge, viewIdentity, viewQuery, type ShownClock } from "../../src/features/lp2/model";
 import type { ResourceInventory, ResourceMoneyTotals, ResourceView } from "../../src/contracts/lp2-resources";
 import { Lp2InventoryService } from "../../src/lp2/inventory";
@@ -124,6 +125,24 @@ describe("Command payloads", () => {
     const plan = buildContent({ title: "運動", time: { ...emptyTimeDraft("date", "2026-10-14", "Asia/Tokyo"), minutes: "30" }, domains: ["exercise"] });
     if (!plan.ok) throw new Error("expected valid plan");
     expect(scheduleInputSchema.safeParse(scheduleCreatePayload(key, plan.value)).success).toBe(true);
+    // #97: a reserved plan sends no occupancy key; a background plan names it and drops the estimate.
+    expect(scheduleCreatePayload(key, plan.value)).not.toHaveProperty("occupancy");
+    const backdrop = scheduleCreatePayload(key, plan.value, true);
+    expect(backdrop).toMatchObject({ occupancy: "background", time: { kind: "date", local_date: "2026-10-14", estimated_minutes: null } });
+    expect(scheduleInputSchema.safeParse(backdrop).success).toBe(true);
+    expect(scheduleCreatePayload(key, walk.value, true)).toMatchObject({ occupancy: "background", time: walk.value.time });
+    // The occupancy choice alone makes the form unsaved, and its notes never offer recording as planned.
+    const start = { title: "", time: emptyTimeDraft("date", "2026-10-14", "Asia/Tokyo"), domains: [] };
+    expect(unsavedInput(start, start, false)).toBe(false);
+    expect(unsavedInput(start, start, false, true)).toBe(true);
+    expect(unsavedInput({ ...start, title: "勤務" }, start, false)).toBe(true);
+    expect(unsavedInput({ ...start, title: "勤務" }, start, true, true)).toBe(false);
+    expect(newPlanNotes(false).after).toContain("予定どおり記録");
+    expect(Object.values(newPlanNotes(true)).join("")).not.toContain("予定どおり");
+    expect(newPlanNotes(true).after).toContain("実績は記録しません");
+    // Next-plan slots list reserved plans first; background plans keep their order after them.
+    const slots = [{ id: "a", occupancy: "background" }, { id: "b", occupancy: "reserved" }, { id: "c", occupancy: "background" }, { id: "d", occupancy: "reserved" }];
+    expect(reservedFirst(slots).map(item => item.id)).toEqual(["b", "d", "a", "c"]);
   });
   it("records from a plan as planned with no changes, or with only the changed duration", () => {
     const ref = { type: "schedule", id, revision: 1 };
@@ -398,7 +417,7 @@ describe("timeline pages", () => {
   const item = (n: number, revision = 1, day = "2026-10-14"): TimelineItem => {
     const start = `${day}T10:${String(n).padStart(2, "0")}:00+09:00`, end = `${day}T10:${String(n + 1).padStart(2, "0")}:00+09:00`;
     const itemId = `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-    return { type: "activity", id: itemId, revision, status: "active", certainty: "user_confirmed", title: `項目${n}`, activity_kind: "generic", time: { kind: "interval", start, end, timezone: "Asia/Tokyo", minutes: 1 }, domains: [], day, ref: { type: "activity", id: itemId, revision } };
+    return { type: "activity", id: itemId, revision, status: "active", certainty: "user_confirmed", title: `項目${n}`, activity_kind: "generic", time: { kind: "interval", start, end, timezone: "Asia/Tokyo", minutes: 1 }, domains: [], occupancy: null, day, ref: { type: "activity", id: itemId, revision } };
   };
   const keys = (items: TimelineItem[]) => items.map(entry => `${entry.type}-${entry.id}`);
   it("keeps one entry per record at its newest revision, in the next page's position, without summing anything", () => {
@@ -473,6 +492,8 @@ describe("record status, certainty and exclusions", () => {
     expect(plan.totals).toMatchObject({ duration_only_minutes: 45, recorded_count: 1 });
     expect(exclusionNotes(plan.excluded, "予定")).toEqual(["本人の確認がない予定2件（推定・観測・確かさ不明）は数えていません。"]);
     expect(exclusionNotes({ cancelled: 0, not_user_confirmed: 0 }, "実績")).toEqual([]);
+    expect(exclusionNotes({ cancelled: 0, not_user_confirmed: 0, background: 2 }, "予定")).toEqual(["背景・保護枠の予定2件は、時間を占有しないため予定の時間に数えていません。"]);
+    expect(exclusionNotes({ cancelled: 0, not_user_confirmed: 0, background: 0 }, "予定")).toEqual([]);
   });
   it("reads an empty coverage list as missing coverage information, not as hand entry", () => {
     const [none] = coverageLines([]);

@@ -6,7 +6,7 @@ import { LoadState, Exclusions } from "../detail";
 import { Field } from "../fields";
 import { yenText } from "../finance/model";
 import { useCommand, useLoad, useView } from "../hooks";
-import { coverageLines, detailHref, formatDate, hrefWith, todayIn, viewQuery, type ViewState } from "../model";
+import { backgroundPlanLabel, coverageLines, detailHref, formatDate, hrefWith, reservedFirst, todayIn, viewQuery, type ViewState } from "../model";
 import { GuardedLink as Link } from "../Shell";
 import { ActualNumbers, PlanNumbers } from "../TimeView";
 import { TaskForm } from "../planning/forms";
@@ -75,10 +75,10 @@ function NextPlans({ next, kind, state, here }: { next: string; kind: string; st
   const load = useLoad<TimelineView>(`/api/lp2/timeline?${viewQuery(period, { limit: "20", types: "schedule" })}`);
   return <div className="lp2-stack" data-testid="review-next-plans"><h3>次の期間の予定（{formatDate(period.from)}〜{formatDate(period.to)}）</h3>
     <LoadState outcome={load.outcome} noun="次の期間の予定" back={here} onReload={load.reload}>{view => {
-      const plans = view.items;
+      const plans = reservedFirst(view.items);
       return <>
         {!plans.length && !view.has_more && <p>次の期間の予定はまだありません。</p>}
-        {plans.length > 0 && <><ul className="lp2-search-results">{plans.map(item => <li key={item.id}><Link href={detailHref("schedule", item.id, period, here)}>{item.title ?? "（内容なし）"}</Link><p className="lp2-meta">{itemTimeLabel(item, state.tz)}</p></li>)}</ul>
+        {plans.length > 0 && <><ul className="lp2-search-results">{plans.map(item => <li key={item.id}><Link href={detailHref("schedule", item.id, period, here)}>{item.title ?? "（内容なし）"}</Link><p className="lp2-meta">{itemTimeLabel(item, state.tz)}{item.occupancy === "background" ? `・${backgroundPlanLabel}` : ""}</p></li>)}</ul>
           <p className="lp2-hint">予定を開き、「予定を訂正」から時間や内容を変えます。保存する前に、変更前と変更後を並べて確かめます。記録済みの実績は変わりません。</p></>}
         {view.has_more && <Link href={hrefWith("/manage/calendar", period)}>次の期間の予定をすべて見る</Link>}
       </>;

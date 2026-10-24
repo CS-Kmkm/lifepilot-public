@@ -2,6 +2,8 @@
 
 2026-10-23。物理版 `physicalSchemaVersion = 24`、出力形式 `exportFormatVersion = 22`。ERDの全体、観点ごとのレビュー、ACC-01/03/10のデータ例は [物理スキーマv23のERDと制約](physical-schema-erd-v23.md) のままで、この文書はv23からの差分と、現行DDLから生成した表一覧だけを持ちます。v23の文書の数値と付録は物理版23の時点の値です。
 
+> 物理版25（#97）は `schedules.occupancy`（`reserved`／`background`）と、背景の予定の見積・関係・種類の変更を拒否する検査を加えます。出力形式は23です。差分と物理版25の表一覧は [物理スキーマv25の差分](physical-schema-erd-v25.md) にあり、この文書の数値と付録は物理版24の時点の値のままです。
+
 ## v23からの差分
 
 [食事とActivityの関係](activity-contract.md#食事とactivityの関係92)の決定による変更だけです。表の数は86のままです。

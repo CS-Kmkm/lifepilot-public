@@ -8,14 +8,18 @@ import { checkLocalDate, countsAsConfirmed, formatZonedMinute, localDateAt, maxi
 const dateInput = z.object({ kind: z.literal("date"), local_date: z.string().max(10), estimated_minutes: z.number().int().min(1).max(maximumDurationMinutes).nullable().default(null) }).strict();
 const scheduleTimeInput = z.discriminatedUnion("kind", [intervalInput, dateInput]);
 const scheduleFields = { operation_key: operationKey, title, time: scheduleTimeInput, domains: domainList };
-export const scheduleInputSchema = z.object(scheduleFields).strict();
+// Background or protected time (#97) reserves no time. The key is optional without a default, so a payload
+// without it parses, hashes and replays exactly as before; the kind is fixed at creation.
+export const scheduleOccupancies = ["reserved", "background"] as const;
+export type ScheduleOccupancy = (typeof scheduleOccupancies)[number];
+export const scheduleInputSchema = z.object({ ...scheduleFields, occupancy: z.enum(scheduleOccupancies).optional() }).strict();
 export const correctScheduleInputSchema = z.object({ ...scheduleFields, schedule_id: uuid, expected_revisions: expectedRevisions }).strict();
 export const cancelScheduleInputSchema = z.object({ operation_key: operationKey, schedule_id: uuid, expected_revisions: expectedRevisions }).strict();
 
 export type ScheduleTime = NormalizedInterval | { kind: "date"; local_date: string; estimated_minutes: number | null };
-export interface ScheduleRow { id: string; title: string; time_kind: "interval" | "date"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; local_date: string | null; estimated_minutes: number | null; status: string; revision: number; certainty: string; source_item_id: string | null; domains: Domain[] }
+export interface ScheduleRow { id: string; title: string; time_kind: "interval" | "date"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; local_date: string | null; estimated_minutes: number | null; occupancy: ScheduleOccupancy; status: string; revision: number; certainty: string; source_item_id: string | null; domains: Domain[] }
 export interface ScheduleResult { schedule_id: string; refs: RecordRef[] }
-type ScheduleContent = { title: string; time: ScheduleTime; domains: Domain[] };
+type ScheduleContent = { title: string; time: ScheduleTime; domains: Domain[]; occupancy?: ScheduleOccupancy };
 type CorrectScheduleContent = ScheduleContent & Pick<z.infer<typeof correctScheduleInputSchema>, "schedule_id" | "expected_revisions">;
 type CancelScheduleContent = Pick<z.infer<typeof cancelScheduleInputSchema>, "schedule_id" | "expected_revisions">;
 interface LinkedActivity { id: string; title: string | null; activity_kind: ActivityKind; revision: number; status: string; certainty: string; time_kind: "interval" | "duration" | "unknown"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; local_date: string | null; duration_minutes: number | null }
@@ -23,7 +27,7 @@ interface LinkedActivity { id: string; title: string | null; activity_kind: Acti
 const iso = (minute: number) => new Date(minute * minuteMs).toISOString();
 const minutesOf = (seconds: number | null) => seconds === null ? null : seconds / 60;
 export const scheduleColumns = `s.id,s.title,s.time_kind,extract(epoch FROM s.start_at)::float8 AS start_epoch,extract(epoch FROM s.end_at)::float8 AS end_epoch,
-  s.timezone,s.local_date::text AS local_date,s.estimated_minutes,r.status,r.revision,r.certainty,r.source_item_id,${confirmedDomains("s")} AS domains`;
+  s.timezone,s.local_date::text AS local_date,s.estimated_minutes,s.occupancy,r.status,r.revision,r.certainty,r.source_item_id,${confirmedDomains("s")} AS domains`;
 export const scheduleRef = (row: { id: string; revision: number }): RecordRef => ({ type: "schedule", id: row.id, revision: row.revision });
 
 function normalizeTime(time: z.infer<typeof scheduleTimeInput>): ScheduleTime {
@@ -36,8 +40,8 @@ export function scheduleTime(row: ScheduleRow): ScheduleTime {
 }
 /** The plan's own calendar date: a date plan's date, or the local date of an interval's start in the plan's zone. */
 export function planDate(time: ScheduleTime): string { return time.kind === "date" ? time.local_date : localDateAt(time.start, time.timezone); }
-/** Planned minutes are the reserved length or the estimate; a date plan without an estimate is unknown, never 0. */
-const plannedMinutes = (time: ScheduleTime) => time.kind === "interval" ? time.end - time.start : time.estimated_minutes;
+/** Planned minutes are the reserved length or the estimate; a date plan without an estimate is unknown, never 0; a background plan has none. */
+const plannedMinutes = (time: ScheduleTime, occupancy: ScheduleOccupancy) => occupancy === "background" ? null : time.kind === "interval" ? time.end - time.start : time.estimated_minutes;
 /** A linked Activity's time in the same shape as its own detail: offset-qualified local interval, or its local date. */
 function linkedTime(a: LinkedActivity) {
   if (a.time_kind === "interval") {
@@ -52,14 +56,22 @@ export async function loadSchedule(tx: SqlConnection, owner: string, id: string)
   if (!row) fail("not_found", "予定が見つかりません。", 404);
   return row;
 }
+/** A background plan never holds an estimate: the database refuses it too, but the caller gets a 422 first. */
+function checkOccupancy(occupancy: ScheduleOccupancy, time: ScheduleTime) {
+  if (occupancy === "background" && time.kind === "date" && time.estimated_minutes !== null) fail("invalid_input", "背景・保護枠の予定には見積を付けられません。", 422);
+}
+/** Only a reserved plan can be the plan of an actual or a Task's reserved time. */
+export function assertReserved(plan: Pick<ScheduleRow, "occupancy">) {
+  if (plan.occupancy === "background") fail("schedule_conflict", "背景・保護枠の予定は、実績やタスクの確保した時間に関連付けられません。");
+}
 /** Plans in the time-summary shape: reserved intervals, estimates as duration-only, a date plan without estimate as unknown time. */
-export async function plansInPeriod(tx: SqlConnection, owner: string, lookback: number, periodStart: number, periodEnd: number, from: string, to: string): Promise<TimedActivity[]> {
+export async function plansInPeriod(tx: SqlConnection, owner: string, lookback: number, periodStart: number, periodEnd: number, from: string, to: string): Promise<(TimedActivity & { occupancy: ScheduleOccupancy })[]> {
   const rows = (await tx.query<ScheduleRow>(`SELECT ${scheduleColumns} FROM lp2.schedules s JOIN lp2.records r USING(owner_id,id)
     WHERE s.owner_id=$1 AND ((s.time_kind='interval' AND s.start_at>=$2::timestamptz AND s.start_at<$3::timestamptz AND s.end_at>$4::timestamptz)
     OR (s.time_kind='date' AND s.local_date BETWEEN $5::date AND $6::date)) ORDER BY s.id`, [owner, iso(lookback), iso(periodEnd), iso(periodStart), from, to])).rows;
   return rows.map(row => ({ id: row.id, revision: row.revision, status: row.status, certainty: row.certainty, activity_kind: "generic", domains: row.domains,
     time_kind: row.time_kind === "interval" ? "interval" : row.estimated_minutes === null ? "unknown" : "duration",
-    start: minutesOf(row.start_epoch), end: minutesOf(row.end_epoch), local_date: row.local_date, duration_minutes: row.estimated_minutes }));
+    start: minutesOf(row.start_epoch), end: minutesOf(row.end_epoch), local_date: row.local_date, duration_minutes: row.estimated_minutes, occupancy: row.occupancy }));
 }
 
 export class Lp2ScheduleService {
@@ -67,8 +79,9 @@ export class Lp2ScheduleService {
   private async write(tx: SqlConnection, owner: string, id: string, content: ScheduleContent, existing: boolean) {
     const t = content.time;
     const values = [owner, id, content.title, t.kind, t.kind === "interval" ? iso(t.start) : null, t.kind === "interval" ? iso(t.end) : null, t.kind === "interval" ? t.timezone : null, t.kind === "date" ? t.local_date : null, t.kind === "date" ? t.estimated_minutes : null];
+    // A correction never names the occupancy: the stored kind stays as created.
     if (existing) await tx.query("UPDATE lp2.schedules SET title=$3,time_kind=$4,start_at=$5,end_at=$6,timezone=$7,local_date=$8,estimated_minutes=$9 WHERE owner_id=$1 AND id=$2", values);
-    else await tx.query("INSERT INTO lp2.schedules(owner_id,id,title,time_kind,start_at,end_at,timezone,local_date,estimated_minutes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", values);
+    else await tx.query("INSERT INTO lp2.schedules(owner_id,id,title,time_kind,start_at,end_at,timezone,local_date,estimated_minutes,occupancy) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", [...values, content.occupancy ?? "reserved"]);
     await replaceConfirmedDomains(tx, owner, id, content.domains);
   }
   /** Existence, then the exact revision, then state: a cancelled plan is not changed again. */
@@ -80,12 +93,14 @@ export class Lp2ScheduleService {
     return current;
   }
   private async applyCreate(tx: SqlConnection, owner: string, input: ScheduleContent): Promise<ScheduleResult> {
+    checkOccupancy(input.occupancy ?? "reserved", input.time);
     const id = await registerRecord(tx, owner, "schedule");
     await this.write(tx, owner, id, input, false);
     return { schedule_id: id, refs: [{ type: "schedule", id, revision: 1 }] };
   }
   private async applyCorrect(tx: SqlConnection, owner: string, input: CorrectScheduleContent): Promise<ScheduleResult> {
     const current = await this.editable(tx, owner, input.schedule_id, input.expected_revisions, "取消済みの予定は訂正できません。");
+    checkOccupancy(current.occupancy, input.time);
     // Linked Activities are separate facts: correcting the plan never changes them.
     await this.write(tx, owner, input.schedule_id, input, true);
     await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.schedule_id]);
@@ -152,6 +167,6 @@ export class Lp2ScheduleService {
     const view = time.kind === "interval"
       ? { kind: "interval" as const, start: formatZonedMinute(time.start, time.timezone), end: formatZonedMinute(time.end, time.timezone), timezone: time.timezone, minutes: time.end - time.start }
       : time;
-    return { schedule: { id: row.id, title: row.title, time: view, planned_minutes: plannedMinutes(time), domains: row.domains, status: row.status, revision: row.revision, certainty: row.certainty, source_item_id: row.source_item_id }, actual, refs: [scheduleRef(row)] };
+    return { schedule: { id: row.id, title: row.title, time: view, planned_minutes: plannedMinutes(time, row.occupancy), occupancy: row.occupancy, domains: row.domains, status: row.status, revision: row.revision, certainty: row.certainty, source_item_id: row.source_item_id }, actual, refs: [scheduleRef(row)] };
   }
 }

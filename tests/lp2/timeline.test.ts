@@ -55,13 +55,13 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(result.items.find(item => item.id === walk.activity_id)).toEqual({
         type: "activity", id: walk.activity_id, revision: 1, status: "active", certainty: "user_confirmed", title: "散歩しながら学習", activity_kind: "generic",
         time: { kind: "interval", start: at("2026-10-14", "20:00"), end: at("2026-10-14", "20:30"), timezone: "Asia/Tokyo", minutes: 30 },
-        domains: ["exercise", "learning"], day: "2026-10-14", ref: { type: "activity", id: walk.activity_id, revision: 1 },
+        domains: ["exercise", "learning"], occupancy: null, day: "2026-10-14", ref: { type: "activity", id: walk.activity_id, revision: 1 },
       });
       expect(result.items.find(item => item.id === run.activity_id)).toMatchObject({ time: { kind: "duration", local_date: "2026-10-14", duration_minutes: 20 }, domains: ["exercise"] });
       expect(result.items.find(item => item.id === memo.activity_id)).toMatchObject({ time: { kind: "unknown", local_date: "2026-10-14" }, domains: [] });
       expect(result.items.find(item => item.id === reading.schedule_id)).toEqual({
         type: "schedule", id: reading.schedule_id, revision: 1, status: "active", certainty: "user_confirmed", title: "読書", activity_kind: null,
-        time: { kind: "date", local_date: "2026-10-14", estimated_minutes: 30 }, domains: ["learning"], day: "2026-10-14", ref: { type: "schedule", id: reading.schedule_id, revision: 1 },
+        time: { kind: "date", local_date: "2026-10-14", estimated_minutes: 30 }, domains: ["learning"], occupancy: "reserved", day: "2026-10-14", ref: { type: "schedule", id: reading.schedule_id, revision: 1 },
       });
       const text = JSON.stringify(result);
       expect(text).not.toContain("owner_id");

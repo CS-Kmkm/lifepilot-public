@@ -19,6 +19,7 @@ import { Lp2IngestionService } from "../../src/lp2/ingestion";
 import { Lp2InventoryService } from "../../src/lp2/inventory";
 import { Lp2ProductLifecycleService } from "../../src/lp2/product-lifecycle";
 import { Lp2ProductService } from "../../src/lp2/products";
+import { Lp2ScheduleService } from "../../src/lp2/schedule";
 import { Lp2PurchaseReconciliationService } from "../../src/lp2/purchase-reconciliation";
 import { exportLp2, restoreLp2, type Lp2Export } from "../../src/lp2/recovery";
 import { Lp2Service } from "../../src/lp2/service";
@@ -117,7 +118,11 @@ describe("independent fresh-database restoration of all seven domains and new fa
     const jacketRef = (await owned.getOwnedItem(owner, jacket.owned_item_id)).refs[0];
     const worn = await wardrobe.createWear(owner, { operation_key: key(), worn_on: date, timezone: "Asia/Tokyo", selection: { kind: "items", items: [jacketRef] }, expected_revisions: [jacketRef] });
 
+    // #97: a background work schedule travels with its occupancy and still reserves no time after restore.
+    const plans = new Lp2ScheduleService(source);
+    const backdrop = await plans.createSchedule(owner, { operation_key: key(), title: "勤務", time: { kind: "interval", start: `${date}T09:00:00+09:00`, end: `${date}T18:00:00+09:00`, timezone: "Asia/Tokyo" }, domains: ["work"], occupancy: "background" });
     const bundle = await exportLp2(source, owner);
+    expect(bundle.tables.schedules.find(row => row.id === backdrop.schedule_id)?.occupancy).toBe("background");
     for (const table of ["sleep_observations", "exercise_entries", "wears", "work_sessions", "learning_sessions", "learning_materials"] as const) expect(bundle.tables[table].length, table).toBeGreaterThan(0);
     for (const table of ["food_versions", "household_consumptions", "purchase_line_replacements", "account_postings", "bill_matches", "transaction_domain_allocations", "product_lifecycle", "product_lifecycle_history", "ingestion_effects", "ingestion_rule_applications", "ingestion_links", "source_rules", "owner_settings"] as const) expect(bundle.tables[table].length, table).toBeGreaterThan(0);
     await restoreLp2(target, owner, bundle, owner);
@@ -148,6 +153,8 @@ describe("independent fresh-database restoration of all seven domains and new fa
     expect(await new Lp2HouseholdService(target).getChore(owner, chore.chore_id, date)).toEqual(await household.getChore(owner, chore.chore_id, date));
     const period = { from: date, to: date, tz: "Asia/Tokyo" };
     expect(await new Lp2ActivityService(target).timeSummary(owner, period)).toEqual(await activities.timeSummary(owner, period));
+    expect(await new Lp2ScheduleService(target).getSchedule(owner, backdrop.schedule_id)).toEqual(await plans.getSchedule(owner, backdrop.schedule_id));
+    expect((await new Lp2ActivityService(target).timeSummary(owner, period)).plan.excluded.background).toBe(1);
     await expect(restoreLp2(target, owner, bundle, owner)).rejects.toMatchObject({ code: "restore_target_not_empty" });
   }, 300000);
 });

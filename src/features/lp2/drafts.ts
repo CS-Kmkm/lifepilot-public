@@ -91,7 +91,17 @@ export const activityCreatePayload = (key: string, content: Content) => ({ opera
 export const activityCorrectPayload = (key: string, content: Content, id: string, kind: string, refs: RecordRef[]) =>
   ({ operation_key: key, title: content.title, activity_kind: kind, time: content.time, domains: content.domains, activity_id: id, expected_revisions: refs });
 export const activityCancelPayload = (key: string, id: string, refs: RecordRef[]) => ({ operation_key: key, activity_id: id, expected_revisions: refs });
-export const scheduleCreatePayload = (key: string, content: Content) => ({ operation_key: key, title: content.title, time: content.time, domains: content.domains });
+/** Input is unsaved once the draft differs from where it started or a choice outside it was changed, until it is saved. */
+export const unsavedInput = (draft: RecordDraft, initial: RecordDraft, saved: boolean, optionsChanged = false) =>
+  !saved && (optionsChanged || JSON.stringify(draft) !== JSON.stringify(initial));
+/** The new-record notes for a plan; a background plan (#97) is never recorded as an actual, so it offers no 予定どおり. */
+export const newPlanNotes = (background: boolean) => background
+  ? { about: "背景・保護枠の予定は、ほかの予定や実績と重ねて置く枠です。日付か時間帯だけで作れます。", after: "保存すると予定の詳細を開きます。この予定は予定の時間に数えず、ここから実績は記録しません。" }
+  : { about: "予定は実績とは別に残ります。日付と見積だけでも作れます。", after: "保存すると予定の詳細を開きます。そこから「予定どおり記録」できます。" };
+/** A background plan names its occupancy and never sends an estimate; a reserved plan omits the key, as before #97. */
+export const scheduleCreatePayload = (key: string, content: Content, background = false) => background
+  ? { operation_key: key, title: content.title, time: content.time.kind === "date" ? { ...content.time, estimated_minutes: null } : content.time, domains: content.domains, occupancy: "background" as const }
+  : { operation_key: key, title: content.title, time: content.time, domains: content.domains };
 export const scheduleCorrectPayload = (key: string, content: Content, id: string, refs: RecordRef[]) =>
   ({ operation_key: key, title: content.title, time: content.time, domains: content.domains, schedule_id: id, expected_revisions: refs });
 export const scheduleCancelPayload = (key: string, id: string, refs: RecordRef[]) => ({ operation_key: key, schedule_id: id, expected_revisions: refs });

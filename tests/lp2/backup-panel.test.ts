@@ -3,7 +3,7 @@ import { summarizeBundle } from "../../src/features/lp2/settings/BackupPanel";
 
 describe("new-format backup preview (DATA-07)", () => {
   it("reads the export time, the period of its records and their count before a restore", () => {
-    const bundle = { schema_version: 22, source_owner: "owner-a", exported_at: "2026-10-23T03:04:05.000Z", tables: { records: [
+    const bundle = { schema_version: 23, source_owner: "owner-a", exported_at: "2026-10-23T03:04:05.000Z", tables: { records: [
       { id: "b", status: "active", created_at: "2026-10-20T01:00:00.000Z" },
       { id: "a", status: "cancelled", created_at: "2026-09-01T09:00:00.000Z" },
       { id: "c", status: "active", created_at: "2026-10-22T23:59:00.000Z" },

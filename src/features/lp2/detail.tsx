@@ -19,7 +19,7 @@ export function UnconfirmedBadge({ record }: { record: { status: string; certain
   return text ? <span className="lp2-badge lp2-badge-warn" data-testid="unconfirmed-badge">{text}</span> : null;
 }
 /** The canonical exclusion counts of a series, one line per reason. */
-export function Exclusions({ excluded, noun, testId }: { excluded: { cancelled: number; not_user_confirmed: number }; noun: string; testId: string }) {
+export function Exclusions({ excluded, noun, testId }: { excluded: { cancelled: number; not_user_confirmed: number; background?: number }; noun: string; testId: string }) {
   const notes = exclusionNotes(excluded, noun);
   return notes.length ? <div className="lp2-hint" data-testid={testId}>{notes.map(note => <p key={note}>{note}</p>)}</div> : null;
 }

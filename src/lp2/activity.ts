@@ -3,7 +3,7 @@ import type { FoodLink } from "../contracts/lp2-food";
 import { activityKinds, domains, maximumLinkedSchedules, type ActivityKind, type Domain, type Lp2Store, type RecordRef, type SqlConnection } from "./types";
 import { assertRevisions, expectedRevisions, fail, operationKey, parse, recordRef, registerRecord, requestLabels, runCommand, uuid } from "./kernel";
 import { assertRevisable, confirmedDomains, domainList, intervalInput, normalizeInterval, replaceConfirmedDomains, title, type NormalizedInterval } from "./fields";
-import { loadSchedule, planDate, plansInPeriod, scheduleRef, scheduleTime } from "./schedule";
+import { assertReserved, loadSchedule, planDate, plansInPeriod, scheduleRef, scheduleTime } from "./schedule";
 import { canonicalTimezone, checkLocalDate, dateToMinute, dayWindows, formatZonedMinute, maximumDurationMinutes, maximumIntervalMinutes, maximumPeriodDays, minuteMs, summarizeTime, type TimedActivity } from "./time";
 
 const activityKind = z.enum(activityKinds);
@@ -113,6 +113,8 @@ export class Lp2ActivityService {
     const plan = await loadSchedule(tx, owner, input.schedule.id);
     assertRevisions([scheduleRef(plan)], [input.schedule]);
     if (plan.status !== "active") fail("schedule_conflict", "取消済みの予定から実績は記録できません。");
+    // Working conditions never become worked time: a background plan is not a source of actuals.
+    assertReserved(plan);
     const planned = scheduleTime(plan), c = input.changes;
     const base: NormalizedTime = planned.kind === "interval" ? planned
       : planned.estimated_minutes === null ? { kind: "unknown", local_date: planned.local_date } : { kind: "duration", local_date: planned.local_date, duration_minutes: planned.estimated_minutes };
@@ -170,9 +172,12 @@ export class Lp2ActivityService {
     return runCommand(this.store, owner, requestLabels["activity.set_schedules"], input, async tx => {
       const current = await this.editable(tx, owner, input.activity_id, input.expected_revisions, "取消済みの活動の予定は変更できません。");
       const linked = new Set((await this.linkedSchedules(tx, owner, input.activity_id)).map(s => s.id));
-      for (const id of input.schedule_ids) {
-        const plan = await loadSchedule(tx, owner, id);
-        if (!linked.has(id) && plan.status !== "active") fail("schedule_conflict", "取消済みの予定には関連付けられません。");
+      // Every plan must exist (404) before any state refusal (409), as for every correcting command.
+      const plans = [];
+      for (const id of input.schedule_ids) plans.push(await loadSchedule(tx, owner, id));
+      for (const plan of plans) {
+        assertReserved(plan);
+        if (!linked.has(plan.id) && plan.status !== "active") fail("schedule_conflict", "取消済みの予定には関連付けられません。");
       }
       await tx.query("DELETE FROM lp2.schedule_activity_links WHERE owner_id=$1 AND activity_id=$2 AND NOT (schedule_id=ANY($3::uuid[]))", [owner, input.activity_id, input.schedule_ids]);
       for (const id of input.schedule_ids) await tx.query("INSERT INTO lp2.schedule_activity_links(owner_id,activity_id,schedule_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", [owner, input.activity_id, id]);
@@ -206,8 +211,12 @@ export class Lp2ActivityService {
       const activities: TimedActivity[] = rows.map(row => ({ id: row.id, revision: row.revision, status: row.status, certainty: row.certainty, activity_kind: row.activity_kind, time_kind: row.time_kind, start: minutesOf(row.start_epoch), end: minutesOf(row.end_epoch), local_date: row.local_date, duration_minutes: row.duration_minutes, domains: row.domains }));
       const summary = summarizeTime(activities, windows, timezone, query.domains ?? null);
       // Plans are a separate series under the same windows and conditions; overlapping plans are normal, so no overlap groups.
-      const planned = summarizeTime(await plansInPeriod(tx, owner, periodStart - maximumIntervalMinutes, periodStart, periodEnd, from, to), windows, timezone, query.domains ?? null, "schedule");
-      const plan = { totals: planned.totals, days: planned.days, excluded: planned.excluded, records: planned.records };
+      // Background and protected-time plans reserve no time: they are left out and only counted.
+      const plans = await plansInPeriod(tx, owner, periodStart - maximumIntervalMinutes, periodStart, periodEnd, from, to);
+      const reserved = plans.filter(row => row.occupancy === "reserved");
+      const background = plans.filter(row => row.occupancy === "background" && (!query.domains || row.domains.some(domain => query.domains!.includes(domain)))).length;
+      const planned = summarizeTime(reserved, windows, timezone, query.domains ?? null, "schedule");
+      const plan = { totals: planned.totals, days: planned.days, excluded: { ...planned.excluded, background }, records: planned.records };
       return { period: { from, to, timezone }, conditions: { status: "active", domains: "confirmed", certainty: "user_confirmed", domain_filter: query.domains ?? null }, domain_minutes_additive: false, completeness: "unknown", ...summary, plan, coverage };
     });
   }

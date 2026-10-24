@@ -9,7 +9,7 @@ import { Exclusions, LoadState, UnconfirmedBadge } from "./detail";
 import { Notices } from "./fields";
 import { useLoad, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
-import { detailHref, domainLabels, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, resourceChecks, todayIn, unresolvedText, type ViewState } from "./model";
+import { backgroundPlanLabel, detailHref, domainLabels, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, reservedFirst, resourceChecks, todayIn, unresolvedText, type ViewState } from "./model";
 import { currentStockText, recordedChangeText, resourcesUrl } from "./resources/resourceApi";
 import { GuardedLink as Link } from "./Shell";
 import { itemTimeLabel, TimelineDays } from "./Timeline";
@@ -159,7 +159,7 @@ function Glance({ href, icon, label, value, note, testId }: { href: string; icon
 function NextPlans({ outcome, state, here, today }: { outcome: Outcome<TimelineView> | null; state: ViewState; here: string; today: boolean }) {
   if (outcome === null) return <p role="status" className="lp2-loading">読み込んでいます…</p>;
   if (outcome.kind !== "ok") return <p className="lp2-hero-empty">予定を読み込めませんでした。下の「予定と記録」から読み込み直せます。</p>;
-  const plans = outcome.data.items.filter((item: TimelineItem) => item.type === "schedule" && item.status === "active");
+  const plans = reservedFirst(outcome.data.items.filter((item: TimelineItem) => item.type === "schedule" && item.status === "active"));
   if (!plans.length && outcome.data.has_more) return (
     <div className="lp2-hero-empty" data-testid="home-plans-partial">
       <p>最初の{homeLimit}件に予定は見つかりませんでした。続きの記録があります。</p>
@@ -175,11 +175,11 @@ function NextPlans({ outcome, state, here, today }: { outcome: Outcome<TimelineV
         {shown.map(item => (
           <li key={item.id}>
             <span className="lp2-next-time">{multiDay ? `${formatDate(item.day)} ` : ""}{itemTimeLabel(item, state.tz)}</span>
-            <span className="lp2-next-title"><Link href={detailHref("schedule", item.id, state, here)}>{item.title ?? "（内容なし）"}</Link> <UnconfirmedBadge record={item} /></span>
+            <span className="lp2-next-title"><Link href={detailHref("schedule", item.id, state, here)}>{item.title ?? "（内容なし）"}</Link> <UnconfirmedBadge record={item} />{item.occupancy === "background" && <> <span className="lp2-badge" data-testid="home-plan-background">{backgroundPlanLabel}</span></>}</span>
           </li>
         ))}
       </ol>
-      <p className="lp2-hero-hint" data-testid="home-plans-hint">予定を開いて、記録済みの実績の確認や追加ができます。</p>
+      {shown.some(item => item.occupancy !== "background") && <p className="lp2-hero-hint" data-testid="home-plans-hint">予定を開いて、記録済みの実績の確認や追加ができます。</p>}
       {(plans.length > shown.length || outcome.data.has_more) && <p className="lp2-hero-hint"><Link href={hrefWith("/manage/calendar", { ...state, status: "active" })}>予定の一覧で続きを見る</Link></p>}
     </>
   );

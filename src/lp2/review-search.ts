@@ -26,7 +26,7 @@ const base = `WITH facts AS (${branches}), searchable AS (
  COALESCE((f.data->>'start_at')::timestamptz,a.start_at) AS span_start,COALESCE((f.data->>'end_at')::timestamptz,a.end_at) AS span_end,
  CASE WHEN f.type='household_consumption' THEN f.data->>'chore_id' ELSE COALESCE(f.data->>'purchase_id',f.data->>'goal_id',f.data->>'procedure_id',f.data->>'product_id',f.data->>'owned_item_id',f.data->>'bill_id',f.data->>'transaction_id') END AS parent_id,
  f.data->>'activity_id' AS activity_id,f.data->>'material_title' AS material_title,
- COALESCE(fe.kind,f.data->>'kind',f.data->>'movement_kind') AS subtype,
+ COALESCE(fe.kind,CASE WHEN f.type='schedule' AND f.data->>'occupancy'='background' THEN 'background' END,f.data->>'kind',f.data->>'movement_kind') AS subtype,
  CASE WHEN f.type IN (${moneyTypes}) THEN (f.data->>'amount')::numeric::bigint::text END AS amount,
  ARRAY(SELECT DISTINCT da.domain FROM lp2.domain_assignments da WHERE da.owner_id=r.owner_id AND da.record_id IN (r.id,a.id) AND da.confirmed ORDER BY da.domain) AS domains
  FROM facts f JOIN lp2.records r ON r.owner_id=f.owner_id AND r.id=f.id
@@ -139,15 +139,15 @@ export class Lp2ReviewSearchService {
     let after: string | null = null;
     if (q.cursor) { try { const c = cursorSchema.parse(JSON.parse(Buffer.from(q.cursor, "base64url").toString())); if (c.f !== f) invalidCursor(); after = c.id; } catch { invalidCursor(); } }
     // An outstanding bill is a money deadline with its own payment state; it never reserves time or changes a Task.
-    const rows = (await this.store.read(owner, tx => tx.query<{ type: string; id: string; title: string; state: string; revision: number; kind: string; due_on: string | null; due_at: string | null; end_at: string | null; outstanding_amount: string | null }>(`
+    const rows = (await this.store.read(owner, tx => tx.query<{ type: string; id: string; title: string; state: string; revision: number; kind: string; due_on: string | null; due_at: string | null; end_at: string | null; outstanding_amount: string | null; occupancy: string | null }>(`
       WITH due AS (
-      SELECT 'task'::text AS type,t.id,t.title,t.state,d.kind,d.due_on,d.due_at,NULL::timestamptz AS end_at,NULL::text AS outstanding_amount FROM lp2.tasks t JOIN lp2.task_deadlines d ON d.owner_id=t.owner_id AND d.task_id=t.id WHERE t.owner_id=$1
-      UNION ALL SELECT 'procedure',t.id,t.title,t.state,d.kind,d.due_on,d.due_at,NULL::timestamptz,NULL FROM lp2.procedures t JOIN lp2.procedure_deadlines d ON d.owner_id=t.owner_id AND d.procedure_id=t.id WHERE t.owner_id=$1
-      UNION ALL SELECT 'schedule',s.id,s.title,'planned',s.time_kind,s.local_date,s.start_at,s.end_at,NULL FROM lp2.schedules s WHERE s.owner_id=$1
-      UNION ALL SELECT 'finance_bill',b.id,b.title,CASE WHEN m.paid=0 THEN 'unpaid' ELSE 'partial' END,CASE WHEN b.due_on IS NULL THEN 'unknown' ELSE 'date' END,b.due_on,NULL::timestamptz,NULL::timestamptz,(b.amount::bigint::numeric-m.paid)::text
+      SELECT 'task'::text AS type,t.id,t.title,t.state,d.kind,d.due_on,d.due_at,NULL::timestamptz AS end_at,NULL::text AS outstanding_amount,NULL::text AS occupancy FROM lp2.tasks t JOIN lp2.task_deadlines d ON d.owner_id=t.owner_id AND d.task_id=t.id WHERE t.owner_id=$1
+      UNION ALL SELECT 'procedure',t.id,t.title,t.state,d.kind,d.due_on,d.due_at,NULL::timestamptz,NULL,NULL FROM lp2.procedures t JOIN lp2.procedure_deadlines d ON d.owner_id=t.owner_id AND d.procedure_id=t.id WHERE t.owner_id=$1
+      UNION ALL SELECT 'schedule',s.id,s.title,'planned',s.time_kind,s.local_date,s.start_at,s.end_at,NULL,s.occupancy FROM lp2.schedules s WHERE s.owner_id=$1
+      UNION ALL SELECT 'finance_bill',b.id,b.title,CASE WHEN m.paid=0 THEN 'unpaid' ELSE 'partial' END,CASE WHEN b.due_on IS NULL THEN 'unknown' ELSE 'date' END,b.due_on,NULL::timestamptz,NULL::timestamptz,(b.amount::bigint::numeric-m.paid)::text,NULL
        FROM lp2.finance_bills b CROSS JOIN LATERAL (SELECT COALESCE(sum(x.amount::bigint::numeric),0) AS paid FROM lp2.bill_matches x JOIN lp2.records xr ON xr.owner_id=x.owner_id AND xr.id=x.id WHERE x.owner_id=b.owner_id AND x.bill_id=b.id AND xr.status='active') m
        WHERE b.owner_id=$1 AND b.state='open' AND b.amount::bigint::numeric>m.paid)
-      SELECT d.type,d.id,d.title,d.state,r.revision,d.kind,d.due_on::text,d.due_at::text,d.end_at::text,d.outstanding_amount FROM due d JOIN lp2.records r ON r.owner_id=$1 AND r.id=d.id
+      SELECT d.type,d.id,d.title,d.state,r.revision,d.kind,d.due_on::text,d.due_at::text,d.end_at::text,d.outstanding_amount,d.occupancy FROM due d JOIN lp2.records r ON r.owner_id=$1 AND r.id=d.id
       WHERE r.status='active' AND ($7::uuid IS NULL OR d.id>$7::uuid) AND (d.kind='unknown' OR (d.due_on BETWEEN $2::date AND $3::date) OR (d.type='finance_bill' AND d.due_on<$2::date) OR (d.due_at<$5::timestamptz AND ((d.end_at IS NULL AND d.due_at>=$4::timestamptz) OR d.end_at>$4::timestamptz)))
       ORDER BY d.id LIMIT $6::int`, [owner, q.from, q.to, start, end, q.limit + 1, after]))).rows;
     const items = rows.slice(0, q.limit).map(r => ({ ...r, overdue: r.type === "finance_bill" && r.due_on !== null && r.due_on < q.from, href: paths[r.type] + r.id }));
