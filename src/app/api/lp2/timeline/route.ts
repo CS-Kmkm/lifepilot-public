@@ -2,7 +2,7 @@ import { DomainError } from "@/contracts/domain";
 import { failure, requireOwner, success } from "@/platform/http";
 import { getLp2Runtime } from "@/lp2/runtime";
 
-const allowed = new Set(['from', 'to', 'tz', 'domains', 'status', 'limit', 'cursor', 'surface', 'types']);
+const allowed = new Set(['from', 'to', 'tz', 'domains', 'status', 'limit', 'cursor', 'surface', 'types', 'occupancy']);
 export async function GET(request: Request) {
   try {
     const owner = await requireOwner(request);
@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     const optional = (key: string) => { const value = params.get(key); return value === null ? {} : { [key]: value }; };
     const domains = params.get('domains'), types = params.get('types'), limit = params.get('limit');
     const query = {
-      from: params.get('from'), to: params.get('to'), tz: params.get('tz'), ...optional('status'), ...optional('cursor'),
+      from: params.get('from'), to: params.get('to'), tz: params.get('tz'), ...optional('status'), ...optional('cursor'), ...optional('occupancy'),
       ...(domains === null ? {} : { domains: domains.split(',') }),
       ...(types === null ? {} : { types: types.split(',') }),
       // Only plain decimal digits become a number; anything else stays a string and fails validation.
