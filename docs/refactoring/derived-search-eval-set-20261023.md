@@ -75,8 +75,8 @@
 | 食事 S01〜S08、S39 | `food.record`（`src/lp2/food-schema.ts:15-19`） | `kind`は表の括弧内。日付なしは`occurred_on: null` |
 | S09 | `product.create`（`src/lp2/products.ts:23`） | `unit: "袋"`、`product_kind: "material"`、`domains: ["food"]` |
 | 購入 S10、S13、S14 | `purchase.create`（`src/lp2/service.ts:15-21`） | 明細1行: `name`は役割の列の商品名、`unit: "個"`、`product_kind: "material"`、`quantity: 1`、`amount`はS10・S14が198、S13が3980、`domains`は購入の領域。`product_id`は省略（新しい商品を作る） |
-| S11・S12 | `ingestion.connection.save` → `ingestion.receive` → `ingestion.apply`（`src/contracts/lp2-ingestion.ts:19-22`） | 接続: `name: "合成レシート"`、`method: "synthetic"`、`authorized: true`、`auto_apply: false`、`external_send: false`。受信: `external_id: "eval-receipt-1"`、`source_revision: null`、`raw_text`は消去前の原文、`observed_on: "2030-10-15"`、`candidate`は`kind: "purchase"`で、S11の名称・日付と明細1行（`name: "ばんそうこう"`、`unit: "箱"`、`amount: 330`、他は購入と同じ） |
-| S36・S36s | 同上の3つ（接続は`name: "合成の歩数計"`） | 受信: `external_id: "eval-walk-1"`、`raw_text: "walk 40min"`、`observed_on: "2030-10-24"`、`candidate`は`kind: "activity"`で`title: "歩行"`、`time: {kind: "duration", local_date: "2030-10-24", duration_minutes: 40}`、`domains: []` |
+| S11・S12 | `ingestion.connection.save` → `ingestion.receive` → 差分の確認 → `ingestion.apply`（入力は`src/contracts/lp2-ingestion.ts:10-23`、手順は下の「取込みの手順」） | 接続: `{name: "合成レシート", method: "synthetic", authorized: true, auto_apply: false, external_send: false, expected_revisions: []}`。受信: `{connection_id: 接続のID, external_id: "eval-receipt-1", source_revision: null, raw_text: 消去前の原文, observed_on: "2030-10-15", distinct_event: false, expected_revisions: [], candidate: {kind: "purchase", content: {title: "ドラッグストア", purchased_on: "2030-10-15", lines: [{name: "ばんそうこう", unit: "箱", product_kind: "material", quantity: 1, amount: 330, domains: ["household"]}]}}}`（`content`は`operation_key`を除く購入の入力、同:13） |
+| S36・S36s | 同上（接続は`name: "合成の歩数計"`） | 受信: `{connection_id: 接続のID, external_id: "eval-walk-1", source_revision: null, raw_text: "walk 40min", observed_on: "2030-10-24", distinct_event: false, expected_revisions: [], candidate: {kind: "activity", content: {title: "歩行", time: {kind: "duration", local_date: "2030-10-24", duration_minutes: 40}, domains: []}}}`（`content`は`operation_key`を除くActivityの入力、同:15） |
 | S15・S16 | `exercise.session.create`（`src/lp2/exercise.ts:23-25`） | `title: "朝のランニング"`、`note`は表の本文、`menu_ref: null`、`time`はS15の時刻、`domains: ["exercise"]` |
 | S17・S17a | `exercise.plan.create`（同:24） | `title: "筋トレ"`、`note: "脚の日"`、`menu_ref: null`、`time: {kind: "date", local_date: "2030-10-27"}`、`domains: ["exercise"]` |
 | Activity S18、S19、S37、S38 | `activity.create`（`src/lp2/activity.ts:9-16`） | `time`は表の括弧内の種類（S19は`interval` 19:00–20:00）、`activity_kind`は省略（generic） |
@@ -88,6 +88,13 @@
 | 学習 S30〜S33 | `learning.record`（同:68-69） | `material`はS30・S31がS29の参照、S32・S33は`null`。`context`・`task`・`goal`・`progress_value`は`null`。`content`は名称、`understanding_note`は本文（S33は`""`）。`activity`は作業と同じ形で`domains: ["learning"]` |
 | S34 | `household.chore.create`（`src/contracts/lp2-household.ts:24`） | `location: null`、`products: []`、`routine: null` |
 | S35 | `owned_item.create`（`src/contracts/lp2-wardrobe.ts:26-28`） | `item_kind: "clothing"`、`possession: "owned"`、`clothing: null`、`images: []`、`purchase_line: null`、`location: null`、`domains: ["wardrobe"]` |
+
+取込みの手順（S11・S12、S36・S36s）:
+
+1. `ingestion.receive`の結果から取込み項目のIDを得る。
+2. 差分を確認する: `POST /api/lp2/ingestion` の確認（`src/app/api/lp2/ingestion/route.ts:9-10`、入力は`{source_item_id}`、`src/contracts/lp2-ingestion.ts:23`）で、`refs`と`digest`を得る（`src/lp2/ingestion.ts:183`）。
+3. `ingestion.apply`に`{operation_key, source_item_id, expected_revisions: 確認のrefs, preview_digest: 確認のdigest, acknowledge_similar, acknowledge_versions: false}`を与える。`candidate`は省略し、受信した候補をそのまま使う。`acknowledge_similar`は、確認の`similar`が空ならfalse、空でなければ似た記録のS番号を作成記録に書いてtrueにする（反映の条件は`src/lp2/ingestion.ts:198-204`）。
+4. 反映が`source_preview_changed`や`revision_conflict`で失敗したら、手順2からやり直す。
 
 作成の順序:
 
@@ -197,6 +204,7 @@
 - 返った記録は、保存した対応表でS番号の単位に戻す。同じ単位の2件目以降は除いてから上位10件を取る。
 - 記録IDはCommandが乱数で作る（`src/lp2/kernel.ts:148-152`）。ベースラインの並びは関連度ではなくIDの順（`src/lp2/review-search.ts:76`）なので、作り直すたびに変わる。このため、ベースラインの返した単位はすべて同順位とみなす。候補方式でも、同じ得点の単位は同順位とみなす。
 - 同順位の単位がある場合、その中の並びが一様にランダムであるとしたときの期待値で、Recall@10・MRR@10・非正解率@10を求める（例: 同順位の n 単位に正解が k 単位あり、その前に正解がない場合、最初の正解の順位の逆数の期待値は Σ_{r=1}^{n-k+1} (1/r)・C(n−r, k−1)/C(n, k)）。これで、結果がUUIDの並びに依存しない。
+- 10位をまたぐ同順位の群は、群の全体で期待値を求める。群の前に m 単位があるとき、群のうち上位10件に入るのは 10−m 単位で、どの 10−m 単位が入るかを一様にランダムとする（Recall@10と非正解率@10は、群の正解・非正解の数に (10−m)/群の大きさ を掛けて数える）。このため、ベースラインは一致したすべての記録を、候補方式は10位と同じ得点の単位をすべて返す（「評価の手順」）。群の全体を返さなかった実行は無効とし、記録を残したうえでやり直す。
 - 同じ作成の版（対応表）の上で、ベースラインとすべての候補を実行する。
 
 - Recall@10: 問ごとに「期待結果の単位のうち上位10件に入った割合」を求め、区分ごとに平均する。期待結果が「該当なし」の問いは含めない。
@@ -245,7 +253,7 @@
 1. 版の固定: 本書の`eval-set-v1`、承認した閾値、拡大セットの生成器（語彙・乱数種・種類ごとの件数）を、評価を始める前のコミットで固定する。生成器は本書ではまだ定義していない。結果を見た後に問いを差し替えない。
 2. 合成データ: 使い捨てのDBに、「作成の入力」と変更系列のとおり公開のCommandで作る。記録IDは乱数なので、S番号・単位とIDの対応表を作成ごとに保存し、結果と一緒に残す。順位は「指標」の同順位の扱いで、IDの並びに依存させない。
 3. ベースライン: 既存の検索に、問いの条件と`q=入力語`、`limit=100`を与え、続きのページも読んで一致したすべての記録を得る。それらを同順位として扱う。
-4. 候補: 同じ条件を候補の抽出前に適用し（[設計](derived-search-design-20261020.md)の「派生索引の更新・削除」）、全文検索には入力語、意味検索には問いの文を与える。上位10件を返す。
+4. 候補: 同じ条件を候補の抽出前に適用し（[設計](derived-search-design-20261020.md)の「派生索引の更新・削除」）、全文検索には入力語、意味検索には問いの文を与える。上位10件と、10位と同じ得点の単位をすべて返し、単位ごとの得点も記録する。
 5. 1候補1回: 候補ごと・版ごとに、正式な実行を1回だけ記録する。やり直しが必要なら理由を書き、別の実行として残す。前の記録は上書き・削除しない。
 6. 記録する項目: 候補名と版、コミット、DB版、拡張・辞書・モデルの版、記録件数、端末、実行日時、S番号とIDの対応表、問いごとの返却結果（ID、S番号の単位、得点があれば得点）と件数表示、応答時間、変更系列の各時点（直後点・定常点・再構築点）の結果。保存先は実行ごとに新しいファイル（例: `.ai/test-results/derived-search-eval/eval-set-v1/<候補>-<日付>.json`）。
 7. 判定: 区分ごとに指標を求め、上の採用基準と比べる。採否は利用者が承認し、[設計](derived-search-design-20261020.md)に記録する。
