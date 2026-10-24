@@ -4,10 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 // A dedicated run date and wardrobe filter isolate this density case from other browser stories.
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
 const tag = Math.random().toString(36).slice(2, 9);
-const start = Date.UTC(2100, 0, 1) + Math.floor(Math.random() * 30_000) * 86_400_000;
-const from = new Date(start).toISOString().slice(0, 10);
-const to = new Date(start + 86_400_000).toISOString().slice(0, 10);
-const params = new URLSearchParams({ from, to, tz: "Asia/Tokyo", domains: "wardrobe" }).toString();
+let from = "", to = "", params = "";
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
 
 async function command(page: Page, kind: string, payload: Record<string, unknown>) {
@@ -23,6 +20,17 @@ test("Home lists a later real plan even when its first 100 mixed records are all
   test.setTimeout(180_000);
   const login = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
   expect(login.status(), "synthetic shared-session login").toBe(200);
+  // Two far-future days with no record of any domain or status. The start is at most 2100-01-01 + 29,999 days
+  // (2182-02) and 20 retries add at most 40 days, so the period never passes 2199-12-31.
+  let start = Date.UTC(2100, 0, 1) + Math.floor(Math.random() * 30_000) * 86_400_000, free = false;
+  for (let attempt = 0; attempt < 20 && !free; attempt++, start += 2 * 86_400_000) {
+    from = new Date(start).toISOString().slice(0, 10); to = new Date(start + 86_400_000).toISOString().slice(0, 10);
+    const used = await page.request.get(`/api/lp2/timeline?from=${from}&to=${to}&tz=Asia%2FTokyo&status=all&limit=1`);
+    expect(used.status(), "period check").toBe(200);
+    free = !(await used.json()).items.length;
+  }
+  expect(free, "find an unused synthetic period").toBe(true);
+  params = new URLSearchParams({ from, to, tz: "Asia/Tokyo", domains: "wardrobe" }).toString();
   // Fixed-date actuals sort at the start of from; the plan is on the following date.
   // Sequential writes exercise the real owner transaction without overwhelming its lock queue.
   for (let index = 0; index < 101; index++) await command(page, "activity.create", {
