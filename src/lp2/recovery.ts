@@ -48,9 +48,11 @@ const activityRow = z.strictObject({ ...base, title: activityTitle.nullable(), a
   if (!shaped || (row.activity_kind === "bed_interval" && row.time_kind !== "interval") || (row.activity_kind === "generic" && row.title === null) || !validTime(row)) context.addIssue({ code: "custom", message: "Activity time shape, range or timezone is invalid" });
 });
 const scheduleRow = z.strictObject({ ...base, title: activityTitle, time_kind: z.enum(["interval", "date"]),
-  start_at: timestamp.nullable(), end_at: timestamp.nullable(), timezone: z.string().nullable(), local_date: date.nullable(), estimated_minutes: z.number().int().min(1).max(maximumDurationMinutes).nullable() }).superRefine((row, context) => {
+  start_at: timestamp.nullable(), end_at: timestamp.nullable(), timezone: z.string().nullable(), local_date: date.nullable(), estimated_minutes: z.number().int().min(1).max(maximumDurationMinutes).nullable(),
+  occupancy: z.enum(["reserved", "background"]) }).superRefine((row, context) => {
   const shaped = row.time_kind === "interval" ? timedShape(row) && row.local_date === null && row.estimated_minutes === null : untimedShape(row) && row.local_date !== null;
-  if (!shaped || !validTime(row)) context.addIssue({ code: "custom", message: "Schedule time shape, range or timezone is invalid" });
+  // A background or protected-time plan holds no estimate.
+  if (!shaped || !validTime(row) || (row.occupancy === "background" && row.estimated_minutes !== null)) context.addIssue({ code: "custom", message: "Schedule time shape, range or timezone is invalid" });
 });
 const rowSchemas = {
   records: z.strictObject({ ...base, record_type: z.enum(recordTypes), revision: z.number().int().positive().max(2147483647), status: z.enum(["active", "cancelled", "deleted"]), certainty: z.enum(["unknown", "estimated", "observed", "user_confirmed"]), source_item_id: id.nullable(), created_at: timestamp, updated_at: timestamp }),
@@ -112,7 +114,7 @@ const currentTables = {
   context_record_links: rowSchemas.context_record_links.array(),
   inventory_states: rowSchemas.inventory_states.array(), stock_observations: rowSchemas.stock_observations.array(),
 };
-export const exportFormatVersion = 22;
+export const exportFormatVersion = 23;
 const currentBundleSchema = z.strictObject({ schema_version: z.literal(exportFormatVersion), source_owner: owner_id, exported_at: timestamp,
   tables: z.strictObject(currentTables) });
 // Fresh schema only: never silently drop specialist facts from an earlier bundle.
@@ -171,6 +173,9 @@ function validateFacts(bundle: Lp2Export) {
     perActivity.set(row.activity_id, (perActivity.get(row.activity_id) ?? 0) + 1);
   }
   if ([...perActivity.values()].some(count => count > maximumLinkedSchedules)) invalid();
+  // A background plan reserves no time: no actual, Task, food plan or exercise plan refers to it.
+  const background = new Set(bundle.tables.schedules.filter(row => row.occupancy === "background").map(row => row.id));
+  if ([...bundle.tables.schedule_activity_links, ...bundle.tables.task_schedule_links, ...bundle.tables.food_entries, ...bundle.tables.exercise_entries].some(row => row.schedule_id !== null && background.has(row.schedule_id))) invalid();
   validatePlanningRecovery(bundle.tables);
   validateAdvancedPlanningRecovery(bundle.tables);
   validateHealthRecovery(bundle.tables);

@@ -26,7 +26,7 @@ const base = `WITH facts AS (${branches}), searchable AS (
  COALESCE((f.data->>'start_at')::timestamptz,a.start_at) AS span_start,COALESCE((f.data->>'end_at')::timestamptz,a.end_at) AS span_end,
  CASE WHEN f.type='household_consumption' THEN f.data->>'chore_id' ELSE COALESCE(f.data->>'purchase_id',f.data->>'goal_id',f.data->>'procedure_id',f.data->>'product_id',f.data->>'owned_item_id',f.data->>'bill_id',f.data->>'transaction_id') END AS parent_id,
  f.data->>'activity_id' AS activity_id,f.data->>'material_title' AS material_title,
- COALESCE(fe.kind,f.data->>'kind',f.data->>'movement_kind') AS subtype,
+ COALESCE(fe.kind,CASE WHEN f.type='schedule' AND f.data->>'occupancy'='background' THEN 'background' END,f.data->>'kind',f.data->>'movement_kind') AS subtype,
  CASE WHEN f.type IN (${moneyTypes}) THEN (f.data->>'amount')::numeric::bigint::text END AS amount,
  ARRAY(SELECT DISTINCT da.domain FROM lp2.domain_assignments da WHERE da.owner_id=r.owner_id AND da.record_id IN (r.id,a.id) AND da.confirmed ORDER BY da.domain) AS domains
  FROM facts f JOIN lp2.records r ON r.owner_id=f.owner_id AND r.id=f.id

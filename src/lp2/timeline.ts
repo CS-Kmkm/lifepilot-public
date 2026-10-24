@@ -36,13 +36,15 @@ export type TimelineTime =
 export interface TimelineItem {
   type: "activity" | "schedule"; id: string; revision: number; status: string; certainty: string;
   title: string | null; activity_kind: ActivityKind | null; time: TimelineTime; domains: Domain[];
+  /** A plan's occupancy: reserved time, or background/protected time that reserves none (#97); null for an Activity. */
+  occupancy: "reserved" | "background" | null;
   /** Calendar date in the display zone where the item is listed: the interval's first in-period minute, or the fixed local_date. */
   day: string; ref: RecordRef;
 }
 interface Row {
   type: "activity" | "schedule"; id: string; sort_minute: number; rank: 0 | 1; title: string | null; activity_kind: ActivityKind | null; time_kind: string;
   start_epoch: number | null; end_epoch: number | null; timezone: string | null; local_date: string | null; minutes: number | null;
-  status: string; revision: number; certainty: string; domains: Domain[];
+  status: string; revision: number; certainty: string; domains: Domain[]; occupancy: "reserved" | "background" | null;
 }
 
 const invalid = (code: string, message: string) => fail(code, message, 422);
@@ -100,7 +102,7 @@ export class Lp2TimelineService {
       page AS (SELECT * FROM k ${cursorCondition} ORDER BY sort_minute,rank,type,id LIMIT ${limit}::int)
       SELECT p.type,p.id,p.sort_minute,p.rank,COALESCE(a.title,s.title) AS title,a.activity_kind,COALESCE(a.time_kind,s.time_kind) AS time_kind,
         extract(epoch FROM COALESCE(a.start_at,s.start_at))::float8 AS start_epoch,extract(epoch FROM COALESCE(a.end_at,s.end_at))::float8 AS end_epoch,
-        COALESCE(a.timezone,s.timezone) AS timezone,COALESCE(a.local_date,s.local_date)::text AS local_date,COALESCE(a.duration_minutes,s.estimated_minutes) AS minutes,
+        COALESCE(a.timezone,s.timezone) AS timezone,COALESCE(a.local_date,s.local_date)::text AS local_date,COALESCE(a.duration_minutes,s.estimated_minutes) AS minutes,s.occupancy,
         r.status,r.revision,r.certainty,${confirmedDomains("r")} AS domains
       FROM page p JOIN lp2.records r ON r.owner_id=$1 AND r.id=p.id
       LEFT JOIN lp2.activities a ON p.type='activity' AND a.owner_id=$1 AND a.id=p.id
@@ -129,7 +131,7 @@ export class Lp2TimelineService {
     }
     return {
       type: row.type, id: row.id, revision: row.revision, status: row.status, certainty: row.certainty, title: row.title,
-      activity_kind: row.type === "activity" ? row.activity_kind : null, time, domains: row.domains, day, ref: { type: row.type, id: row.id, revision: row.revision },
+      activity_kind: row.type === "activity" ? row.activity_kind : null, time, domains: row.domains, occupancy: row.type === "schedule" ? row.occupancy : null, day, ref: { type: row.type, id: row.id, revision: row.revision },
     };
   }
 }

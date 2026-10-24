@@ -56,7 +56,7 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(interval.refs).toEqual([{ type: "schedule", id: interval.schedule_id, revision: 1 }]);
       const view = await schedules.getSchedule(owner, interval.schedule_id.toUpperCase());
       expect(view).toEqual({
-        schedule: { id: interval.schedule_id, title: "運動", time: { kind: "interval", start: tokyo("18:00"), end: tokyo("18:30"), timezone: "Asia/Tokyo", minutes: 30 }, planned_minutes: 30, domains: ["exercise"], status: "active", revision: 1, certainty: "user_confirmed", source_item_id: null },
+        schedule: { id: interval.schedule_id, title: "運動", time: { kind: "interval", start: tokyo("18:00"), end: tokyo("18:30"), timezone: "Asia/Tokyo", minutes: 30 }, planned_minutes: 30, occupancy: "reserved", domains: ["exercise"], status: "active", revision: 1, certainty: "user_confirmed", source_item_id: null },
         actual: { interval_union_minutes: 0, duration_only_minutes: 0, unknown_time_count: 0, recorded_count: 0, records: [], excluded: { cancelled: 0, not_user_confirmed: 0 }, activities: [] },
         refs: interval.refs,
       });
@@ -302,7 +302,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const summary = await activities.timeSummary(owner, { from: "2026-10-13", to: "2026-10-14", tz: "Asia/Tokyo" });
       expect(summary.plan.days.map(d => [d.date, d.interval_union_minutes, d.duration_only_minutes, d.unknown_time_count])).toEqual([["2026-10-13", 60, 0, 0], ["2026-10-14", 60, 30, 1]]);
       expect(summary.plan.totals).toMatchObject({ recorded_count: 3, interval_union_minutes: 120, duration_only_domain_minutes: { learning: 30 }, unknown_time_domain_counts: { learning: 1 } });
-      expect(summary.plan.excluded).toEqual({ cancelled: 1, not_user_confirmed: 1 });
+      expect(summary.plan.excluded).toEqual({ cancelled: 1, not_user_confirmed: 1, background: 0 });
       expect(summary.plan.records.every(r => r.type === "schedule")).toBe(true);
       expect(summary.totals.recorded_count).toBe(0);
       expect(summary).not.toHaveProperty("plan.overlaps");
@@ -322,7 +322,7 @@ function suite(name: string, factory: () => Lp2Store) {
       await activities.cancelActivity(owner, { operation_key: randomUUID(), activity_id: asPlanned.activity_id, expected_revisions: asPlanned.refs });
       await schedules.cancelSchedule(owner, { operation_key: randomUUID(), schedule_id: plan.schedule_id, expected_revisions: plan.refs });
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(22);
+      expect(bundle.schema_version).toBe(23);
       expect(bundle.tables.schedules).toHaveLength(2); expect(bundle.tables.schedule_activity_links).toHaveLength(2);
       const target = randomUUID(); await restoreLp2(store, target, bundle, owner);
       for (const id of [plan.schedule_id, dated.schedule_id]) expect(await schedules.getSchedule(target, id)).toEqual(await schedules.getSchedule(owner, id));

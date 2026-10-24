@@ -4,6 +4,7 @@ import { completeTaskInput, correctRoutineInput, correctTaskInput, createRoutine
 import { assertRevisable, confirmedDomains, replaceConfirmedDomains } from "./fields";
 import { assertRevisions, fail, parse, registerRecord, runCommand, uuid } from "./kernel";
 import { checkLocalDate, formatZonedMinute } from "./time";
+import { assertReserved } from "./schedule";
 import { bumpPlanning, decodePlanningCursor, encodePlanningCursor, planningQueryFingerprint, planningRecord, planningRef, uniquePlanningRefs, type PlanningRecord } from "./contexts";
 import type { Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
 
@@ -171,6 +172,8 @@ export class Lp2TaskService {
     const prior = (await tx.query<{ id: string }>(`SELECT ${kind}_id AS id FROM lp2.task_${kind}_links WHERE owner_id=$1 AND task_id=$2`, [owner, taskId])).rows;
     const targets: RecordRef[] = [];
     for (const ref of refs) { const target = await planningRecord(tx, owner, ref.id, kind); assertRevisions([planningRef(target)], [ref]); if (target.status !== "active" && !prior.some(p => p.id === ref.id)) fail("planning_conflict", "取消済みの記録は新しく関連付けられません。"); targets.push(planningRef(target)); }
+    // A background or protected-time plan reserves no time, so it is never a Task's reserved time.
+    if (kind === "schedule" && (await tx.query("SELECT 1 FROM lp2.schedules WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND occupancy='background' LIMIT 1", [owner, refs.map(ref => ref.id)])).rows.length) assertReserved({ occupancy: "background" });
     const row = await this.editableTask(tx, owner, taskId, expected, targets);
     await tx.query(`DELETE FROM lp2.task_${kind}_links WHERE owner_id=$1 AND task_id=$2`, [owner, row.id]);
     for (const ref of refs) await tx.query(`INSERT INTO lp2.task_${kind}_links(owner_id,task_id,${kind}_id) VALUES($1,$2,$3)`, [owner, row.id, ref.id]);

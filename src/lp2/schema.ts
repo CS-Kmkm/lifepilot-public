@@ -23,7 +23,7 @@ export const detailTypes = {
   ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes, ...wardrobeDetailTypes, ...householdDetailTypes, ...inventoryDetailTypes, ...foodDetailTypes, ...householdConsumptionDetailTypes, ...financeDetailTypes, ...ingestionDetailTypes,
 } as const;
 /** Physical layout version; older versions are refused, never converted in place. */
-export const physicalSchemaVersion = 24;
+export const physicalSchemaVersion = 25;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
@@ -135,8 +135,10 @@ ${detail("schedules", `title text NOT NULL CHECK(${titleCheck}),
  time_kind text NOT NULL CHECK(time_kind IN ('interval','date')),
  start_at timestamptz, end_at timestamptz, timezone text CHECK(timezone ~ '${zoneNamePattern}'),
  ${localDateCheck}, estimated_minutes integer CHECK(estimated_minutes BETWEEN 1 AND ${maximumDurationMinutes}),
+ occupancy text NOT NULL DEFAULT 'reserved' CHECK(occupancy IN ('reserved','background')),
  CHECK((time_kind='interval' AND start_at IS NOT NULL AND end_at IS NOT NULL AND timezone IS NOT NULL AND local_date IS NULL AND estimated_minutes IS NULL)
  OR (time_kind='date' AND start_at IS NULL AND end_at IS NULL AND timezone IS NULL AND local_date IS NOT NULL)),
+ CHECK(occupancy='reserved' OR estimated_minutes IS NULL),
  ${intervalCheck}`)}
 -- The link set belongs to the Activity; both ends are same-owner typed records.
 CREATE TABLE IF NOT EXISTS lp2.schedule_activity_links(owner_id text NOT NULL, activity_id uuid NOT NULL, schedule_id uuid NOT NULL,
@@ -163,6 +165,29 @@ ${householdConsumptionSchemaSql}
 ${settingsSchemaSql}
 ${financeSchemaSql}
 ${ingestionSchemaSql}
+-- A background or protected-time plan (#97) occupies no time: its kind is fixed at creation, and it is never
+-- the plan of an actual, a Task's reserved time, a food plan or an exercise plan, whichever writer links it.
+CREATE OR REPLACE FUNCTION lp2.check_schedule_occupancy() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.occupancy IS DISTINCT FROM OLD.occupancy THEN RAISE EXCEPTION 'LP2 schedule occupancy is immutable' USING ERRCODE='23514'; END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS immutable_occupancy ON lp2.schedules;
+CREATE TRIGGER immutable_occupancy BEFORE UPDATE ON lp2.schedules FOR EACH ROW EXECUTE FUNCTION lp2.check_schedule_occupancy();
+CREATE OR REPLACE FUNCTION lp2.check_background_relations() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE target uuid := (to_jsonb(NEW)->>CASE WHEN TG_TABLE_NAME='schedules' THEN 'id' ELSE 'schedule_id' END)::uuid;
+BEGIN
+ IF target IS NULL OR NOT EXISTS(SELECT 1 FROM lp2.schedules s WHERE s.owner_id=NEW.owner_id AND s.id=target AND s.occupancy='background') THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT 1 FROM lp2.schedule_activity_links WHERE owner_id=NEW.owner_id AND schedule_id=target)
+ OR EXISTS(SELECT 1 FROM lp2.task_schedule_links WHERE owner_id=NEW.owner_id AND schedule_id=target)
+ OR EXISTS(SELECT 1 FROM lp2.food_entries WHERE owner_id=NEW.owner_id AND schedule_id=target)
+ OR EXISTS(SELECT 1 FROM lp2.exercise_entries WHERE owner_id=NEW.owner_id AND schedule_id=target) THEN
+ RAISE EXCEPTION 'LP2 background schedules cannot be related to actuals, tasks or specialist plans' USING ERRCODE='23514'; END IF;
+ RETURN NULL;
+END $$;
+${["schedules", "schedule_activity_links", "task_schedule_links", "food_entries", "exercise_entries"].map(table => `DROP TRIGGER IF EXISTS background_relations ON lp2.${table};
+CREATE CONSTRAINT TRIGGER background_relations AFTER INSERT OR UPDATE ON lp2.${table}
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.check_background_relations();`).join("\n")}
 -- Durable purchases are acquisition evidence, never consumable stock. Check only affected products.
 CREATE OR REPLACE FUNCTION lp2.check_durable_stock(scope text,target uuid) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
