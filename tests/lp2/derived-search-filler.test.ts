@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkFiller, evalInputWords, fillerCounts, generateFiller } from "../../scripts/derived-search/latency-filler.mjs";
@@ -27,6 +27,8 @@ describe("derived-search latency filler (filler-v1)", () => {
     expect(new Set(filler.units.map(unit => unit.input.operation_key)).size).toBe(10000);
     expect(filler.sha256).toBe(pinned);
     expect(generateFiller().sha256).toBe(pinned);
+    // --out writes exactly this string, so the written file's SHA-256 is the recorded one.
+    expect(createHash("sha256").update(JSON.stringify(filler.units)).digest("hex")).toBe(pinned);
     const doc = await readFile(new URL("../../docs/refactoring/derived-search-eval-set-20261023.md", import.meta.url), "utf8");
     expect(doc).toContain(pinned);
   });

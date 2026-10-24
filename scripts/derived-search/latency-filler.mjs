@@ -105,7 +105,8 @@ export function checkFiller(units) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const filler = generateFiller(), out = process.argv[2] === "--out" ? process.argv[3] : null;
   if (process.argv[2] && !out) throw new Error("Usage: node scripts/derived-search/latency-filler.mjs [--out <new file>]");
-  // Write only to a new file: a run's filler is evidence and is never overwritten.
-  if (out) await writeFile(out, JSON.stringify(filler, null, 1), { flag: "wx" });
+  // Write only to a new file: a run's filler is evidence and is never overwritten. The file is exactly the hashed
+  // bytes (the units array, compact UTF-8), so its SHA-256 is the recorded one; the summary below holds the rest.
+  if (out) await writeFile(out, JSON.stringify(filler.units), { flag: "wx" });
   console.log(JSON.stringify({ version: filler.version, seed: filler.seed, units: filler.units.length, counts: filler.counts, sha256: filler.sha256, out }, null, 1));
 }

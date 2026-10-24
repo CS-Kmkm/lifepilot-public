@@ -202,9 +202,9 @@
 
 応答時間を測る拡大セットは、上の固定セットに次の埋め草を足したものです。埋め草は応答時間と漏えいの測定にだけ使い、品質の指標には使いません（「指標」）。
 
-- 生成器: `node scripts/derived-search/latency-filler.mjs`（要約を表示）、`--out <新しいファイル>` で全単位をJSONに書き出す（既存のファイルには書かない）。外部の通信・実データを使わない。
-- 固定する値: 版`filler-v1`、乱数種`102`（mulberry32）、owner A（`eval-owner-a`）、timezone `Asia/Tokyo`、日付は2029年（1月1日〜12月31日）だけ。出力（全単位のJSON）のSHA-256は `7cc23f3c352362930f56d07843ba3fbe644e8e028fff7e1a5aab40bf01d2d6b7`。
-- 単位: 1単位は公開Commandの入力1つで、`operation_key`は`filler-v1-<単位ID>`。作業・学習は付随Activityを、運動の実施はActivityを、購入は取引・明細・配分と新しい商品を同時に作るので、記録の行数は1万より多くなります。全単位を作った後の記録の件数は、実行の記録に書きます。
+- 生成器: `node scripts/derived-search/latency-filler.mjs`（版・件数・SHA-256の要約を表示）、`--out <新しいファイル>` で全単位の配列を空白なしのJSON（UTF-8）で書き出す（既存のファイルには書かない）。書き出したファイルのSHA-256が下の値と一致する。外部の通信・実データを使わない。
+- 固定する値: 版`filler-v1`、乱数種`102`（mulberry32）、owner A（`eval-owner-a`）、timezone `Asia/Tokyo`、日付は2029年（1月1日〜12月31日）だけ。`--out` で書き出したファイル（全単位の配列）のSHA-256は `7cc23f3c352362930f56d07843ba3fbe644e8e028fff7e1a5aab40bf01d2d6b7`。
+- 単位: 1単位は公開Commandの入力1つで、`operation_key`は`filler-v1-<単位ID>`。「指標」の「埋め草1万件」は、本書の数え方（「前提と表記」の単位）で1万単位と読みます。作業・学習は付随Activityを、運動の実施はActivityを、購入は取引・明細・配分・新しい商品と在庫の記録を同時に作るので、記録の行数は1万より多くなります。2026-10-24に使い捨ての実PostgreSQLで全1万単位を公開Commandで作り、1万単位すべてが成功して記録は17,970件でした（activity 4,600、food_entry 2,500、work_session 1,600、task 1,300、learning_session 900、schedule 800、exercise_entry 600、purchase・transaction 各435、purchase_line・product・allocation・inventory_state・stock_movement 各887、sleep_observation 365。約189秒）。評価の実行でも、作った後の記録の件数を実行の記録に書きます。
 - 語彙: 生成器の中の固定の語彙（料理名、作業・学習・タスク・活動・運動・予定の名称、店名・商品名、本文の断片）。全単位の文字の値を、本書の47問の入力語（空白で分けた語）とNFKC・小文字に揃えて比べ、1語でも含めば生成を止めます。入力語の一覧が本書の「問い」の表と一致することは試験（`tests/lp2/derived-search-filler.test.ts`）で確かめます。
 
 | Command | 単位数 | 内容 |
