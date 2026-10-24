@@ -1,42 +1,13 @@
-import { expect, test, type Page, type Locator, type Request } from "@playwright/test";
+import { expect, test, type Page, type Locator } from "@playwright/test";
+import { activate, measure } from "./burden";
 
 type Ref = { id: string; type: string; revision: number };
-type Counts = { input_fields: number; choice_fields: number; confirmations: number; page_transitions: number; activations: string[]; elapsed_ms: number };
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
 async function command<T>(page: Page, kind: string, payload: object): Promise<T> {
   const response = await page.request.post("/api/lp2/commands", { headers: { origin: origin() }, data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } } });
   expect(response.status(), await response.text()).toBe(200); return response.json();
 }
 async function read<T>(page: Page, path: string): Promise<T> { const response = await page.request.get(path); expect(response.status(), path).toBe(200); return response.json(); }
-async function activate(target: Locator, keyboard: boolean) { if (keyboard) { await target.focus(); await target.press("Enter"); } else await target.click(); }
-/** Count real input/change events, final Command submissions and actual top-level URL changes.
- * Timings describe automated Chromium on synthetic local data, not human completion speed.
- */
-async function measure(page: Page, name: string, kinds: string[], action: () => Promise<void>): Promise<Counts> {
-  await page.evaluate(() => {
-    const state = { fields: new Set<Element>(), choices: new Set<Element>(), activations: [] as string[] };
-    const input = (event: Event) => {
-      const target = event.target;
-      if (target instanceof HTMLSelectElement || target instanceof HTMLInputElement && ["radio", "checkbox"].includes(target.type)) state.choices.add(target);
-      else if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) state.fields.add(target);
-    };
-    const click = (event: Event) => { const target = event.target instanceof Element ? event.target.closest("button,a,summary") : null; if (target) state.activations.push((target.textContent ?? "").trim()); };
-    document.addEventListener("input", input); document.addEventListener("change", input); document.addEventListener("click", click);
-    (window as unknown as { burden: { state: typeof state; stop(): void } }).burden = { state, stop() { document.removeEventListener("input", input); document.removeEventListener("change", input); document.removeEventListener("click", click); } };
-  });
-  let confirmations = 0, transitions = 0, previous = page.url();
-  const request = (request: Request) => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/lp2/commands" && kinds.includes(request.postDataJSON()?.kind)) confirmations++; };
-  const navigation = () => { if (page.url() !== previous) { transitions++; previous = page.url(); } };
-  page.on("request", request); page.on("framenavigated", navigation);
-  const start = Date.now();
-  try {
-    await action();
-    const events = await page.evaluate(() => { const value = (window as unknown as { burden: { state: { fields: Set<Element>; choices: Set<Element>; activations: string[] }; stop(): void } }).burden; value.stop(); return { input_fields: value.state.fields.size, choice_fields: value.state.choices.size, activations: value.state.activations }; });
-    const counts = { ...events, confirmations, page_transitions: transitions, elapsed_ms: Date.now() - start };
-    await test.info().attach(name, { body: JSON.stringify({ ...counts, timing_basis: "automated local Chromium; not a human timing study" }, null, 2), contentType: "application/json" });
-    return counts;
-  } finally { page.off("request", request); page.off("framenavigated", navigation); }
-}
 
 for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as const) test(`known meal and mixed receipt operation burden (${width}px, ${keyboard ? "keyboard" : "pointer"})`, async ({ page }) => {
   test.setTimeout(120000);
