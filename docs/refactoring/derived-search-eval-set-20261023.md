@@ -18,7 +18,7 @@
 - 1つのCommandが複数の記録を作る場合、それらを1つの単位として数える（どれが返っても1件の正解、どれかが返れば禁止結果の出現）。単位に含む記録は次のとおり。
   - 作業・学習: 本体と、同じCommandで作る付随Activity（`work.record`・`learning.record`の`activity`、`src/contracts/lp2-work-learning.ts:58`・`:69`）。名称のない一般のActivityは作れないので、付随Activityの名称は本体の名称（`content`）と同じにする。本体と同じ単位なので、どちらが返っても1件として数える。`S26a`のように表す。
   - 運動の実施: `exercise.session.create`が本体と同時にActivityを作り、名称はActivityに入る（`src/lp2/exercise.ts:164-174`）。S16の付随ActivityをS15と書き、単位を`S15/S16`と書く。
-  - 運動の予定と献立の予定: 同じ名称の予定（schedule）を同時に作る（`src/lp2/exercise.ts:150-162`、`src/lp2/food.ts:229-231`）。`S17a`・`S06a`と表す。
+  - 運動の予定と献立の予定: 同じ名称の予定（schedule）を同時に作る（`src/lp2/exercise.ts:150-162`、`src/lp2/food.ts:255-257`）。`S17a`・`S06a`と表す。
   - 購入: 購入と同時に取引・明細・配分と、明細ごとの受け入れの在庫の動き（`stock_movement`）を作る（`src/lp2/service.ts:94-124`）。取引の名称は購入の名称になる（`src/lp2/review-search.ts:20`の`tp.title`）。明細で新しく作る商品（`S10p`等）は、購入を取り消しても残る（`src/lp2/service.ts:179`）ので、別の記録として扱う。
   - 調理: 出来上がりの在庫の動き（`stock_movement`）を同時に作る。名称・本文を持たないので照合されない。出来上がりの商品（S52・S53）は調理より前に別のCommandで作るので、別の記録として扱う。
   - 商品: 同時に作る在庫の状態（`inventory_state`）は商品の単位に含める（S09、S52、S53、購入の明細で作るS10p等）。
