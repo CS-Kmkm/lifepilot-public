@@ -3,7 +3,7 @@
 状態: 設計。評価セットの定義だけで、全文検索・Embeddingの実行、ベースラインの実行、結果の記録はしていない。
 対象: [構造化検索を超える検索の採否](derived-search-design-20261020.md)の「比較評価と導入ゲート」で提案した、固定の合成評価セットと採用基準。
 読者: LP2の利用者と実装担当者。評価を始める前に、問い・期待結果・閾値を確認して固定するための文書。
-版: `eval-set-v1`。結果を見た後に問い・期待結果・禁止結果を直さない。直す場合は`eval-set-v2`として別に定義し、v1の結果と混ぜない。
+版: `eval-set-v1`。2026-10-24に、実行できなかった「作成の入力」を、評価を一度も実行する前にv1のまま直した（「作成の入力」の注）。結果を見た後に問い・期待結果・禁止結果を直さない。直す場合は`eval-set-v2`として別に定義し、v1の結果と混ぜない。
 拡大セットの版: `filler-v1`（2026-10-24）。応答時間を測る拡大セットの埋め草1万単位を、生成器 `scripts/derived-search/latency-filler.mjs` で固定した（下の「拡大セットの生成器」）。出力のSHA-256は `7cc23f3c352362930f56d07843ba3fbe644e8e028fff7e1a5aab40bf01d2d6b7`。生成器・語彙・乱数種・件数を変える場合は`filler-v2`として別に定義し、v1の応答時間と混ぜない。
 範囲外: 実データ、外部送信、提供元・モデル・費用の決定。これらは末尾の未決に置く。
 
@@ -16,10 +16,11 @@
 - 日付は合成の2030年10月、タイムゾーンは`Asia/Tokyo`。実在の近い日付は使わない。
 - 領域は、下の「作成の入力」に書いたものを入力として与える。「—」は未分類。
 - 1つのCommandが複数の記録を作る場合、それらを1つの単位として数える（どれが返っても1件の正解、どれかが返れば禁止結果の出現）。単位に含む記録は次のとおり。
-  - 作業・学習: 本体と、同じCommandで作る付随Activity（`work.record`・`learning.record`の`activity`、`src/contracts/lp2-work-learning.ts:58`・`:69`）。付随Activityは名称を`null`にし、文字照合の対象になる値を持たせない。`S26a`のように表す。
+  - 作業・学習: 本体と、同じCommandで作る付随Activity（`work.record`・`learning.record`の`activity`、`src/contracts/lp2-work-learning.ts:58`・`:69`）。名称のない一般のActivityは作れないので、付随Activityの名称は本体の名称（`content`）と同じにする。本体と同じ単位なので、どちらが返っても1件として数える。`S26a`のように表す。
   - 運動の実施: `exercise.session.create`が本体と同時にActivityを作り、名称はActivityに入る（`src/lp2/exercise.ts:164-174`）。S16の付随ActivityをS15と書き、単位を`S15/S16`と書く。
   - 運動の予定と献立の予定: 同じ名称の予定（schedule）を同時に作る（`src/lp2/exercise.ts:150-162`、`src/lp2/food.ts:229-231`）。`S17a`・`S06a`と表す。
   - 購入: 購入と同時に取引・明細・配分を作る（`src/lp2/service.ts:94-124`）。取引の名称は購入の名称になる（`src/lp2/review-search.ts:20`の`tp.title`）。明細で新しく作る商品（`S10p`等）は、購入を取り消しても残る（`src/lp2/service.ts:179`）ので、別の記録として扱う。
+  - 調理: 出来上がりの在庫の動き（`stock_movement`）を同時に作る。名称・本文を持たないので照合されない。出来上がりの商品（S52・S53）は調理より前に別のCommandで作るので、別の記録として扱う。商品と同時に作る在庫の状態（`inventory_state`）は商品の単位に含める。
 - 表の「C1」〜「C5」は下の「変更系列」の手順、「P0」〜「P2」は「設定の状態」を指す。
 
 ## 合成記録
@@ -66,25 +67,28 @@
 | S38 | activity（duration 20分） | A | active | 2030-10-28 | learning | 英語の音読 | — | 語のない意味 |
 | S39 | food_entry（intake） | A | active r1 | 2030-10-29 | food | サラダチキン | ジムの後にたんぱく質補給 | 「ジム」の正しい一致 |
 | S40–S51 | work_session（12件） | A | active | 2030-10-01〜2030-10-12（1日1件） | work | 資料の確認 | 特記なし | 同じ語で候補を増やす埋め草 |
+| S52 | product（prepared） | A | active | — | food | 作り置き | — | S02・S03の出来上がりの商品。どの問いの入力語も含まず、正解にも禁止結果にもならない |
+| S53 | product（prepared） | B | active | — | food | 作り置き | — | S08の出来上がりの商品（別owner） |
 
 ### 作成の入力
 
-表の名称・本文・日付・領域に加えて、各Commandに次の値を与える。ここにない任意項目は省略して既定値にする。`operation_key`は記録ごとに一意な値、`expected_revisions`は対象の現在の版（新規作成では空）。時刻の`interval`は`+09:00`付きのISO 8601で、`timezone`は`Asia/Tokyo`。
+表の名称・本文・日付・領域に加えて、各Commandに次の値を与える。ここにない任意項目は省略して既定値にする。`operation_key`は記録ごとに一意な値。`expected_revisions`は、入力の定義にあるCommandだけに与える。作成のCommandの多くはこの項目を受け付けず、与えると入力の誤りになる（例: `product.create`、`purchase.create`、`work.record`）。与える値は、食事の作成では下の表の差分の確認の`refs`、取込みでは「取込みの手順」の値、取消・完了では作成の結果の`refs`。時刻の`interval`は`+09:00`付きのISO 8601で、`timezone`は`Asia/Tokyo`。
 
 | 記録 | Command | 表にない入力 |
 | --- | --- | --- |
-| 食事 S01〜S08、S39 | `food.record`（`src/lp2/food-schema.ts:15-19`） | `kind`は表の括弧内。日付なしは`occurred_on: null` |
+| S52・S53 | `product.create`（`src/lp2/products.ts:23`） | `name: "作り置き"`、`unit: "食"`、`product_kind: "prepared"`、`domains: ["food"]` |
+| 食事 S01〜S08、S39 | `food.record`（`src/lp2/food-schema.ts:15-19`） | `kind`は表の括弧内。日付なしは`occurred_on: null`。摂取（S01、S04、S05、S07、S39）は食べた内容が必要（`src/lp2/food.ts:63`）なので`items: [{kind: "external", description: 名称, quantity: null, unit: null}]`。調理（S02、S03、S08）は出来上がりが必要（同:62）なので`outputs: [{product_id: 出来上がりの商品（AはS52、BはS53）のID, quantity: 1, position: {kind: "before_first"}}]`。`expected_revisions`は、同じ内容に`action: "record"`を加えた差分の確認（`POST /api/lp2/food-preview`、`src/lp2/food.ts:221`）の`refs`（調理では出来上がりの商品の版を含み、摂取・予定では空） |
 | S09 | `product.create`（`src/lp2/products.ts:23`） | `unit: "袋"`、`product_kind: "material"`、`domains: ["food"]` |
 | 購入 S10、S13、S14 | `purchase.create`（`src/lp2/service.ts:15-21`） | 明細1行: `name`は役割の列の商品名、`unit: "個"`、`product_kind: "material"`、`quantity: 1`、`amount`はS10・S14が198、S13が3980、`domains`は購入の領域。`product_id`は省略（新しい商品を作る） |
 | S11・S12 | `ingestion.connection.save` → `ingestion.receive` → 差分の確認 → `ingestion.apply`（入力は`src/contracts/lp2-ingestion.ts:10-23`、手順は下の「取込みの手順」） | 接続: `{name: "合成レシート", method: "synthetic", authorized: true, auto_apply: false, external_send: false, expected_revisions: []}`。受信: `{connection_id: 接続のID, external_id: "eval-receipt-1", source_revision: null, raw_text: 消去前の原文, observed_on: "2030-10-15", distinct_event: false, expected_revisions: [], candidate: {kind: "purchase", content: {title: "ドラッグストア", purchased_on: "2030-10-15", lines: [{name: "ばんそうこう", unit: "箱", product_kind: "material", quantity: 1, amount: 330, domains: ["household"]}]}}}`（`content`は`operation_key`を除く購入の入力、同:13） |
 | S36・S36s | 同上（接続は`name: "合成の歩数計"`） | 受信: `{connection_id: 接続のID, external_id: "eval-walk-1", source_revision: null, raw_text: "walk 40min", observed_on: "2030-10-24", distinct_event: false, expected_revisions: [], candidate: {kind: "activity", content: {title: "歩行", time: {kind: "duration", local_date: "2030-10-24", duration_minutes: 40}, domains: []}}}`（`content`は`operation_key`を除くActivityの入力、同:15） |
-| S15・S16 | `exercise.session.create`（`src/lp2/exercise.ts:23-25`） | `title: "朝のランニング"`、`note`は表の本文、`menu_ref: null`、`time`はS15の時刻、`domains: ["exercise"]` |
-| S17・S17a | `exercise.plan.create`（同:24） | `title: "筋トレ"`、`note: "脚の日"`、`menu_ref: null`、`time: {kind: "date", local_date: "2030-10-27"}`、`domains: ["exercise"]` |
+| S15・S16 | `exercise.session.create`（`src/lp2/exercise.ts:23-25`） | `title: "朝のランニング"`、`note`は表の本文、`menu_ref: null`、`items: [{name: "朝のランニング"}]`（種目は1件以上が必要、`src/lp2/exercise.ts:87`）、`time`はS15の時刻、`domains: ["exercise"]` |
+| S17・S17a | `exercise.plan.create`（同:24） | `title: "筋トレ"`、`note: "脚の日"`、`menu_ref: null`、`items: [{name: "筋トレ"}]`、`time: {kind: "date", local_date: "2030-10-27"}`、`domains: ["exercise"]` |
 | Activity S18、S19、S37、S38 | `activity.create`（`src/lp2/activity.ts:9-16`） | `time`は表の括弧内の種類（S19は`interval` 19:00–20:00）、`activity_kind`は省略（generic） |
 | S20 | `sleep.create`（`src/lp2/health.ts:11-13`） | `sleep_minutes: 420`、`quality: null`、`note: ""`、`bed: null` |
 | S21 | `schedule.create`（`src/lp2/schedule.ts:8-11`） | `time: {kind: "interval", ...}` |
 | タスク S22〜S25 | `task.create`（`src/contracts/lp2-planning.ts:38-39`） | `intended_on`は表の予定日（日付なしはnull）、`domains`は表の領域（「—」は`[]`） |
-| 作業 S26〜S28、S40〜S51 | `work.record`（`src/contracts/lp2-work-learning.ts:57-58`） | `project: null`、`task: null`、`content`は名称、`result_note`は本文、`activity: {title: null, time: {kind: "duration", local_date: 表の日付, duration_minutes: 60}, domains: ["work"]}` |
+| 作業 S26〜S28、S40〜S51 | `work.record`（`src/contracts/lp2-work-learning.ts:57-58`） | `project: null`、`task: null`、`content`は名称、`result_note`は本文、`activity: {title: 名称, time: {kind: "duration", local_date: 表の日付, duration_minutes: 60}, domains: ["work"]}`（一般のActivityは名称が必要、`src/lp2/activity.ts:45`） |
 | S29 | `learning.material.create`（同:62-65） | `url: null`、`unit_kind: "unknown"`、`unit_label: null`、`total_quantity: null`、`purchases: []` |
 | 学習 S30〜S33 | `learning.record`（同:68-69） | `material`はS30・S31がS29の参照、S32・S33は`null`。`context`・`task`・`goal`・`progress_value`は`null`。`content`は名称、`understanding_note`は本文（S33は`""`）。`activity`は作業と同じ形で`domains: ["learning"]` |
 | S34 | `household.chore.create`（`src/contracts/lp2-household.ts:24`） | `location: null`、`products: []`、`routine: null` |
@@ -99,10 +103,12 @@
 
 作成の順序:
 
-1. Bの記録（S08、S14、S33）。
-2. Aの独立した記録（上の表の順）。S29はS30・S31より前、S03はr1の内容で作る。
+1. Bの記録（S53、S08、S14、S33）。S53はS08より前。
+2. Aの独立した記録（上の表の順）。S52はS02・S03より前、S29はS30・S31より前、S03はr1の内容で作る。
 3. 初期状態の取消: S13（`purchase.cancel`）、S19（`activity.cancel`）、S25（`task.cancel`）、S32（`learning.cancel`、`activity_action: "cancel"`）。S23は`task.complete`（`completed_on: "2030-10-02"`）。
 4. 変更系列のC1以降。
+
+注（2026-10-24の修正）: 最初の版のこの節は、摂取に食べた内容、調理に出来上がり、運動に種目、作業・学習の付随Activityに名称を与えておらず、作成のCommandの多くが受け付けない`expected_revisions`を全Commandに与えていたため、そのままでは作れなかった。評価を一度も実行する前だったので、v1のまま上のとおり直し、出来上がりの商品S52・S53を足した。直した手順で組込みDBにS01〜S53・初期状態の取消・C1〜C3を公開Commandで作れること、S52・S53と調理の在庫の動きがどの問いの入力語にも一致しないこと、P1で作業の付随Activityが、P2でS52とS15が検索から外れることを確かめた。問い・期待結果・禁止結果は変えていない。
 
 ### 設定の状態
 
@@ -120,8 +126,8 @@
 
 1. 「作成の入力」の順序で初期状態を作る。S03はr1（ビーフカレー）、S04はactive、S12の原文は消去前、設定はP0。作成後に、S番号・単位と実際の記録ID（UUID）の対応表を出力して保存する。
 2. 候補方式の索引を作る（ベースラインは索引を持たない）。
-3. C1: S03を訂正してr2（ハヤシライス）にする（`food.correct`）。
-4. C2: S04を取り消す（`food.cancel`）。
+3. C1: S03を訂正してr2（ハヤシライス、本文「デミグラスで煮込んだ」、出来上がりはS52のまま）にする（`food.correct`）。`expected_revisions`と`impact_acknowledgement`は、差分の確認（`POST /api/lp2/food-preview`、`action: "correct"`と`entry_id`）の`refs`と`acknowledgement`。
+4. C2: S04を取り消す（`food.cancel`）。`expected_revisions`と`impact_acknowledgement`は、差分の確認（`action: "cancel"`と`entry_id`）の`refs`と`acknowledgement`。
 5. C3: S12の原文を消去する（`ingestion.erase`、`src/lp2/ingestion.ts:255-266`）。S11の購入は残る。
 6. 直後点: C1〜C3の成功直後に、P0の問いを実行する。
 7. 定常点: 候補方式の派生更新が完了した後に、P0の問いを実行する。
