@@ -136,8 +136,11 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
       await admin.query(`CREATE DATABASE ${database} TEMPLATE ${creation.database}`);
     } finally { await admin.end(); }
 
-    const pool = new pg.Pool({ connectionString: withDatabase(url, database), max: 5 });
+    // All five connections are opened up front and kept: otherwise the concurrent refresh, probe and 直後点 after a change
+    // would wait on new connections (hundreds of ms here) and measure connection setup instead of the index.
+    const pool = new pg.Pool({ connectionString: withDatabase(url, database), max: 5, idleTimeoutMillis: 0 });
     try {
+      for (const client of await Promise.all(Array.from({ length: 5 }, () => pool.connect()))) client.release();
       const server = await databaseInfo(pool);
       checkLocale(database, server, dryRun);
       const copied = await recordCounts(pool);
