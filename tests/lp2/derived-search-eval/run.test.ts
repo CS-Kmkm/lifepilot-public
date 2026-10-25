@@ -32,8 +32,9 @@ const stamp = (d: Date) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.ge
 const round = (ms: number) => Math.round(ms * 1000) / 1000;
 async function timed<T>(work: () => Promise<T>) { const start = performance.now(); const value = await work(); return { value, ms: round(performance.now() - start) }; }
 
-interface Run { point: string; repetition: number; question: string; setting: Setting; latency_ms: number; count: number;
-  records: { id: string; type: string; unit: string | null; score: number; title: string }[]; leakage: Leakage }
+interface Run { point: string; repetition: number; question: string; setting: Setting; latency_ms: number; count: number; count_display: string | null;
+  /** Every returned record as returned (title and snippet included), best first. */
+  records: { id: string; type: string; unit: string | null; score: number; title: string; snippet: string }[]; leakage: Leakage }
 
 describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + filler-v1)", () => {
   it("runs the change series and the expanded set for one method and writes a new record", async () => {
@@ -83,8 +84,8 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
         if (value.count !== value.records.length) invalid.push(`${where}: shown count ${value.count} differs from ${value.records.length} returned records`);
         if (value.records.some((r, i) => i > 0 && r.score > value.records[i - 1].score)) invalid.push(`${where}: records are not ordered best first`);
         if (new Set(value.records.map(r => r.id)).size !== value.records.length) invalid.push(`${where}: a record is returned twice`);
-        runs.push({ point, repetition, question: question.id, setting: current, latency_ms: ms, count: value.count,
-          records: value.records.map(r => ({ id: r.id, type: r.type, unit: labelOf(r.id), score: r.score, title: r.title })),
+        runs.push({ point, repetition, question: question.id, setting: current, latency_ms: ms, count: value.count, count_display: value.countDisplay,
+          records: value.records.map(r => ({ id: r.id, type: r.type, unit: labelOf(r.id), score: r.score, title: r.title, snippet: r.snippet })),
           leakage: leakage(question, value.records, labelOf, ownerBUnits, value.countDisplay) });
       };
       // 設定ごとの全47問: each question at its own setting, then back to P0.
@@ -137,7 +138,7 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
       const steady = at("steady"), scores: Record<string, QuestionMetrics> = {};
       for (const q of questions) {
         const run = steady.get(q.id)!;
-        scores[q.id] = scoreQuestion(q, run.records.map(r => ({ ...r, snippet: "" })), labelOf, ownerBUnits);
+        scores[q.id] = scoreQuestion(q, run.records, labelOf, ownerBUnits);
       }
       const summary = summarize(questions, scores);
       const structuredUnsatisfied = questions.filter(q => q.category === "structured" && scores[q.id].recall !== 1).map(q => q.id);
