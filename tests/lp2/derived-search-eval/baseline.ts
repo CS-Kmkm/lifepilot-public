@@ -15,12 +15,13 @@ export async function searchAllPages(ctx: MethodContext, question: Question, pag
     const page = await search.search(ctx.owner, cursor ? { ...query, cursor } : query);
     items.push(...page.items); cursor = page.next_cursor;
   } while (cursor);
-  return { records: items.map(item => ({ type: item.type, id: item.id, score: 0, title: item.title, snippet: item.snippet })), count: items.length, countDisplay: null };
+  return { records: items.map(item => ({ type: item.type, id: item.id, score: 0, title: item.title, snippet: item.snippet })), count: items.length, countDisplay: null, pending: false };
 }
 
 /**
  * 評価の手順 3: the current search with the question's conditions and q = the raw input words (one substring), limit 100,
- * following next_cursor until exhausted. It orders by record ID, not relevance, so every result has the same score.
+ * following next_cursor until exhausted. It orders by record ID, not relevance, so every result has the same score. It reads
+ * the canonical tables directly, so it is never pending and refresh does nothing.
  */
 export const baseline: Method = {
   name: "baseline", version: "review-search", settings: { q: "raw input words as one substring", limit: 100, pages: "all", score: "one tie group" },
