@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fixtureUnits } from "./fixture";
 import { loadQuestions, normalizeUnit } from "./questions";
 
 describe("eval-set-v1 questions", () => {
@@ -27,6 +28,10 @@ describe("eval-set-v1 questions", () => {
     expect(byId.Q45).toMatchObject({ text: "月次報告の資料", input: "月次報告", expected: [], forbiddenUnits: ["S26"], setting: "P1" });
     expect(byId.Q46).toMatchObject({ text: "カレーの記録", input: "カレー", expected: [], forbiddenUnits: ["S02", "S03", "S05", "S08"], setting: "P2" });
     expect(byId.Q40.conditions).toEqual({ from: "2030-10-01", to: "2030-10-31", undated: true, status: "active" });
+  });
+
+  it("refers only to units the fixture creates", () => {
+    for (const q of questions) for (const label of [...q.expected, ...q.forbiddenUnits]) expect(fixtureUnits, `${q.id} ${label}`).toContain(label);
   });
 
   it("normalizes a unit written with its companion record", () => {
