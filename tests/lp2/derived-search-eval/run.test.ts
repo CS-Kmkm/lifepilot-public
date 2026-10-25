@@ -1,0 +1,176 @@
+import { execFileSync } from "node:child_process";
+import { access, mkdir, writeFile } from "node:fs/promises";
+import os from "node:os";
+import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+import { describe, it } from "vitest";
+import { PgLp2Store } from "../../../src/lp2/store";
+import type { SqlConnection } from "../../../src/lp2/types";
+import { baseline } from "./baseline";
+import { buildFixedSet, createServices, loadFiller, ownerA, ownerBUnits } from "./fixture";
+import { leakage, percentile, scoreQuestion, summarize, type Leakage, type QuestionMetrics } from "./metrics";
+import type { Method, MethodContext } from "./method";
+import { loadQuestions, type Question, type Setting } from "./questions";
+
+// The #102 evaluation run (docs/refactoring/derived-search-eval-set-20261023.md, 「変更系列」 1-10 and 「評価の手順」) for one method.
+// Opt-in: LP2_EVAL_RUN=1, LP2_EVAL_DATABASE_URL naming a fresh lifepilot_lp2_eval_<20 hex> database on 127.0.0.1,
+// LP2_EVAL_METHOD (default baseline). LP2_EVAL_DRYRUN=1 writes under dryrun/ so a trial is never taken for the formal record.
+
+const methods: Record<string, Method> = { baseline };
+const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+const settings: Setting[] = ["P0", "P1", "P2"];
+
+function evalDatabase(value: string) {
+  const url = new URL(value), name = url.pathname.slice(1);
+  if (!["postgres:", "postgresql:"].includes(url.protocol) || url.hostname !== "127.0.0.1" || url.search || url.hash || !/^lifepilot_lp2_eval_[a-f0-9]{20}$/.test(name))
+    throw new Error("LP2_EVAL_DATABASE_URL must name a lifepilot_lp2_eval_<20 hex> database on 127.0.0.1");
+  return name;
+}
+const pad = (n: number) => String(n).padStart(2, "0");
+const stamp = (d: Date) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+const round = (ms: number) => Math.round(ms * 1000) / 1000;
+async function timed<T>(work: () => Promise<T>) { const start = performance.now(); const value = await work(); return { value, ms: round(performance.now() - start) }; }
+
+interface Run { point: string; repetition: number; question: string; setting: Setting; latency_ms: number; count: number;
+  records: { id: string; type: string; unit: string | null; score: number; title: string }[]; leakage: Leakage }
+
+describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + filler-v1)", () => {
+  it("runs the change series and the expanded set for one method and writes a new record", async () => {
+    const methodName = process.env.LP2_EVAL_METHOD ?? "baseline", method = methods[methodName];
+    if (!method) throw new Error(`unknown method ${methodName}`);
+    const url = process.env.LP2_EVAL_DATABASE_URL;
+    if (!url) throw new Error("LP2_EVAL_DATABASE_URL is required");
+    const database = evalDatabase(url), dryRun = process.env.LP2_EVAL_DRYRUN === "1", startedAt = new Date();
+    const dir = new URL(`../../../.ai/test-results/derived-search-eval/eval-set-v1/${dryRun ? "dryrun/" : ""}`, import.meta.url);
+    const file = new URL(`${method.name}${dryRun ? "-dryrun" : ""}-${stamp(startedAt)}.json`, dir);
+    if (await access(file).then(() => true, () => false)) throw new Error(`${fileURLToPath(file)} exists; a run never overwrites a record`);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
+    const commit = git("rev-parse", "HEAD"), dirty = git("status", "--porcelain").length > 0;
+
+    const pool = new pg.Pool({ connectionString: url, max: 5 });
+    try {
+      const present = (await pool.query<{ present: boolean }>("SELECT to_regclass('lp2.records') IS NOT NULL AS present")).rows[0].present;
+      if (present && Number((await pool.query<{ n: string }>("SELECT count(*) AS n FROM lp2.records")).rows[0].n) > 0) throw new Error(`${database} already has lp2 records; use a fresh database`);
+      const store = new PgLp2Store(pool);
+      await store.initialize();
+      const db: SqlConnection = { query: async <T extends object>(sql: string, values?: unknown[]) => ({ rows: (await pool.query(sql, values)).rows as T[] }) };
+      const services = createServices(store), ctx: MethodContext = { store, services, owner: ownerA, db };
+      const server = (await pool.query<{ version: string; server_version: string; lc_ctype: string; lc_collate: string }>(`SELECT version(),current_setting('server_version') AS server_version,
+        d.datctype AS lc_ctype,d.datcollate AS lc_collate FROM pg_database d WHERE d.datname=current_database()`)).rows[0];
+      const counts = async () => {
+        const rows = (await pool.query<{ owner_id: string; record_type: string; n: number }>("SELECT owner_id,record_type,count(*)::int AS n FROM lp2.records GROUP BY 1,2 ORDER BY 1,2")).rows;
+        return { total: rows.reduce((sum, row) => sum + row.n, 0), by_owner_type: rows };
+      };
+
+      const questions = loadQuestions(), steps: { step: string; ms: number }[] = [], runs: Run[] = [];
+      const step = async <T>(name: string, work: () => Promise<T>) => { const { value, ms } = await timed(work); steps.push({ step: name, ms }); return { value, ms }; };
+      // 1. The fixed set and its unit map.
+      const fixture = (await step("1 fixed set", () => buildFixedSet(services, store))).value;
+      const unitsInitial = structuredClone(fixture.units), labelOf = (id: string) => fixture.labelOf(id);
+      let current: Setting = "P0";
+      const switchTo = async (setting: Setting) => {
+        if (current === setting) return;
+        await step(`settings ${setting}`, () => fixture.setting(setting));
+        current = setting;
+        await step(`refresh after ${setting}`, () => method.refresh(ctx));
+      };
+      const ask = async (point: string, question: Question, repetition = 1) => {
+        if (question.setting !== current) throw new Error(`${question.id} needs ${question.setting}, settings are ${current}`);
+        const { value, ms } = await timed(() => method.search(ctx, question));
+        runs.push({ point, repetition, question: question.id, setting: current, latency_ms: ms, count: value.count,
+          records: value.records.map(r => ({ id: r.id, type: r.type, unit: labelOf(r.id), score: r.score, title: r.title })),
+          leakage: leakage(question, value.records, labelOf, ownerBUnits, value.countedIds) });
+      };
+      // 設定ごとの全47問: each question at its own setting, then back to P0.
+      const atOwnSettings = async (point: string, repetitions = 1) => {
+        for (const setting of settings) {
+          await switchTo(setting);
+          for (let repetition = 1; repetition <= repetitions; repetition++) for (const q of questions.filter(q => q.setting === setting)) await ask(point, q, repetition);
+        }
+        await switchTo("P0");
+      };
+      const p0 = questions.filter(q => q.setting === "P0");
+      // 2. The method's index.
+      await step("2 setup", () => method.setup(ctx));
+      const build = await step("2 index build", () => method.rebuild(ctx));
+      // 3-5. C1-C3.
+      const changes: { step: string; command_ms: number; refs: unknown[] }[] = [];
+      for (const [name, change] of [["C1", () => fixture.c1()], ["C2", () => fixture.c2()], ["C3", () => fixture.c3()]] as const) {
+        const { value, ms } = await step(`${name}`, change);
+        changes.push({ step: name, command_ms: ms, refs: value.refs ?? [] });
+      }
+      // 6. 直後点, before any derived update.
+      for (const q of p0) await ask("immediate", q);
+      const refreshAfterChanges = await step("refresh after C1-C3", () => method.refresh(ctx));
+      // 7. 定常点. 8. C4 (P1) with Q45, C5 (P2) with Q46, back to P0.
+      for (const q of p0) await ask("steady", q);
+      for (const setting of ["P1", "P2"] as const) { await switchTo(setting); for (const q of questions.filter(q => q.setting === setting)) await ask("steady", q); }
+      await switchTo("P0");
+      // 9. 再構築点.
+      await step("9 clear", () => method.clear(ctx));
+      const rebuildFixed = await step("9 rebuild", () => method.rebuild(ctx));
+      await atOwnSettings("rebuild");
+      const fixedCounts = await counts();
+      // 10. 拡大セット.
+      const filler = (await step("10 filler-v1", () => loadFiller(services, ownerA, (done, total) => console.log(`filler ${done}/${total}`)))).value;
+      const refreshAfterFiller = await step("10 refresh after filler", () => method.refresh(ctx));
+      const expandedCounts = await counts();
+      await atOwnSettings("expanded_incremental");
+      const relations = await method.sizeRelations(ctx);
+      const rebuildExpanded = await step("10.3 clear and rebuild", async () => { await method.clear(ctx); await method.rebuild(ctx); });
+      await atOwnSettings("expanded_rebuild");
+      await atOwnSettings("latency", 5);
+      const extensions = (await pool.query<{ extname: string; extversion: string }>("SELECT extname,extversion FROM pg_extension ORDER BY extname")).rows;
+
+      const at = (point: string) => new Map(runs.filter(r => r.point === point && r.repetition === 1).map(r => [r.question, r]));
+      const same = (a?: Run, b?: Run) => !!a && !!b && JSON.stringify(a.records.map(r => `${r.id}:${r.score}`).sort()) === JSON.stringify(b.records.map(r => `${r.id}:${r.score}`).sort());
+      const compare = (left: string, right: string) => {
+        const a = at(left), b = at(right), mismatches = questions.filter(q => !same(a.get(q.id), b.get(q.id))).map(q => q.id);
+        return { equal: mismatches.length === 0, mismatches };
+      };
+      const steady = at("steady"), scores: Record<string, QuestionMetrics> = {};
+      for (const q of questions) {
+        const run = steady.get(q.id)!;
+        scores[q.id] = scoreQuestion(q, run.records.map(r => ({ ...r, snippet: "" })), labelOf, ownerBUnits);
+      }
+      const summary = summarize(questions, scores);
+      const structuredUnsatisfied = questions.filter(q => q.category === "structured" && scores[q.id].recall !== 1).map(q => q.id);
+      const points = [...new Set(runs.map(r => r.point))];
+      const leaks = Object.fromEntries(points.map(point => {
+        const leaked = runs.filter(r => r.point === point && r.leakage.leaked);
+        return [point, { runs: runs.filter(r => r.point === point).length, leaked_runs: leaked.length,
+          occurrences: leaked.map(r => ({ question: r.question, repetition: r.repetition, units: r.leakage.units, terms: r.leakage.terms, in_top10: r.leakage.inTop10 })) }];
+      }));
+      const latencies = runs.filter(r => r.point === "latency").map(r => r.latency_ms);
+      const record = {
+        eval_set: "eval-set-v1", dry_run: dryRun, method: { name: method.name, version: method.version, settings: method.settings },
+        git: { commit, dirty }, database: { name: database, ...server, extensions },
+        machine: { platform: os.platform(), release: os.release(), arch: os.arch(), cpu: os.cpus()[0]?.model ?? null, cpus: os.cpus().length, memory_bytes: os.totalmem(), node: process.version },
+        started_at: startedAt.toISOString(), finished_at: new Date().toISOString(),
+        record_counts: { fixed_set: fixedCounts, expanded_set: expandedCounts, filler_records: expandedCounts.total - fixedCounts.total },
+        filler, units_initial: unitsInitial, units: fixture.units, steps, change_steps: changes,
+        index: { build_ms: build.ms, refresh_after_changes_ms: refreshAfterChanges.ms, rebuild_fixed_ms: rebuildFixed.ms, refresh_after_filler_ms: refreshAfterFiller.ms,
+          size: { relations, total_bytes: relations.reduce((sum, r) => sum + r.bytes, 0) }, rebuild_expanded_ms: rebuildExpanded.ms },
+        comparisons: { rebuild_vs_steady: compare("rebuild", "steady"), expanded_rebuild_vs_incremental: compare("expanded_rebuild", "expanded_incremental") },
+        metrics: { point: "steady", per_question: scores, ...summary, structured_unsatisfied: structuredUnsatisfied },
+        leakage: { leaked_runs: runs.filter(r => r.leakage.leaked).length, runs: runs.length, by_point: leaks },
+        latency: { point: "latency", runs: latencies.length, p50_ms: percentile(latencies, 50), p95_ms: percentile(latencies, 95), max_ms: latencies.length ? Math.max(...latencies) : null },
+        runs,
+      };
+      await mkdir(dir, { recursive: true });
+      await writeFile(file, JSON.stringify(record, null, 1), { flag: "wx" });
+
+      const f = (v: number | null) => (v === null ? "-" : v.toFixed(3));
+      console.log([`#102 ${method.name}${dryRun ? " (dry run)" : ""} on ${database} (PostgreSQL ${server.server_version}, LC_CTYPE ${server.lc_ctype}) at ${commit}${dirty ? " (dirty)" : ""}`,
+        ...Object.entries(summary.categories).map(([c, m]) => `  ${c}: Recall@10 ${f(m.recall)}  MRR@10 ${f(m.mrr)}  非正解率@10 ${f(m.nonAnswerRate)}  (${m.questions} questions)`),
+        `  誤提示率 ${f(summary.falsePresentationRate)} (${summary.falsePresentations.join(",") || "none"})`,
+        `  structured unsatisfied: ${structuredUnsatisfied.join(",") || "none"}`,
+        `  leakage: ${record.leakage.leaked_runs} of ${runs.length} runs (${points.map(p => `${p} ${leaks[p].leaked_runs}`).join(", ")})`,
+        `  latency p95 ${f(record.latency.p95_ms)} ms over ${latencies.length} runs (p50 ${f(record.latency.p50_ms)}, max ${f(record.latency.max_ms)})`,
+        `  records: fixed ${fixedCounts.total}, expanded ${expandedCounts.total} (filler ${record.record_counts.filler_records})`,
+        `  rebuild equal: fixed ${record.comparisons.rebuild_vs_steady.equal}, expanded ${record.comparisons.expanded_rebuild_vs_incremental.equal}`,
+        `  written ${fileURLToPath(file)}`].join("\n"));
+    } finally { await pool.end(); }
+  }, 3_600_000);
+});
