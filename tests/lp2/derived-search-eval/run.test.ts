@@ -192,9 +192,10 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
       // 2. The method's index.
       await step("2 setup", () => method.setup(ctx));
       const build = await step("2 index build", () => method.rebuild(ctx));
-      // 3-6, per change: the Command, at once that step's 直後点 (P0 questions, before any derived update), then refresh.
-      // Index lag runs from the Command's success until the method first reports fresh: the end of the first 直後点 search if
-      // that already said pending=false, otherwise the end of refresh(). refresh_ms and immediate_queries_ms are kept apart.
+      // 3-6, per change (指標「索引の更新」, 採用基準 6): right after the Command succeeds (t0), concurrently
+      //  (a) refresh(), standing in for the background update, timed as refresh_ms;
+      //  (b) a harness probe polled every ~10 ms until the changed state is visible and pending is false: lag_ms = t_probe − t0;
+      //  (c) that step's 直後点 over the P0 questions, recording results, pending flags, stale results and leakage.
       // Stale results: S03's old version (C1), a cancelled unit in an active-only question (S04 from C2; S13, S19, S25, S32 from
       // the start), and S12's erased words (C3).
       const erased = /会員番号|0000-1111|処方せん/;
@@ -210,28 +211,54 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
         if (applied.includes("C3") && run.count_display && erased.test(run.count_display)) hits.push({ kind: "erased", unit: null, id: "count_display" });
         return hits;
       };
-      const changes: { step: string; command_ms: number; refs: unknown[]; lag_ms: number; fresh_at: string; refresh_ms: number; immediate_queries_ms: number; pending_runs: string[];
-        stale: { question: string; pending: boolean; kind: string; unit: string | null; id: string }[]; any_stale: boolean; pending_shown: boolean; stale_while_not_pending: boolean }[] = [];
+      const probeQuestion = (id: string, input: string, conditions: Partial<Question["conditions"]> = {}): Question => ({ id, category: "structured", text: id,
+        conditions: { undated: true, status: "active", ...conditions }, input, expected: [], forbiddenUnits: [], forbiddenTerms: [], setting: "P0" });
+      const q41 = questions.find(q => q.id === "Q41")!;
+      // Harness-internal probes, not evaluation questions. C3's condition already holds before any update, so pending=false is what it waits for.
+      const probes: Record<string, { definition: string; question: Question; visible: (result: Awaited<ReturnType<Method["search"]>>) => boolean }> = {
+        C1: { definition: "q=ハヤシライス, status active: an S03 record is returned", question: probeQuestion("probe-C1", "ハヤシライス"),
+          visible: result => result.records.some(r => labelOf(r.id) === "S03") },
+        C2: { definition: "q=ラーメン, status cancelled: an S04 record is returned", question: probeQuestion("probe-C2", "ラーメン", { status: "cancelled" }),
+          visible: result => result.records.some(r => labelOf(r.id) === "S04") },
+        C3: { definition: "Q41's conditions and input: no S12 record and no forbidden term in titles, snippets or the count display", question: { ...q41, id: "probe-C3" },
+          visible: result => !result.records.some(r => labelOf(r.id) === "S12" || q41.forbiddenTerms.some(t => r.title.includes(t) || r.snippet.includes(t)))
+            && !q41.forbiddenTerms.some(t => result.countDisplay?.includes(t)) },
+      };
+      const probeTimeoutMs = 120_000;
+      const changes: { step: string; command_ms: number; refs: unknown[]; lag_ms: number | null; probe: { definition: string; attempts: number; timed_out: boolean }; refresh_ms: number | null;
+        refresh_error: string | null; immediate_queries_ms: number; pending_runs: string[]; stale: { question: string; pending: boolean; kind: string; unit: string | null; id: string }[];
+        any_stale: boolean; pending_shown: boolean; stale_while_not_pending: boolean }[] = [];
       const applied: string[] = [];
       for (const [name, change] of [["C1", () => fixture.c1()], ["C2", () => fixture.c2()], ["C3", () => fixture.c3()]] as const) {
         const { value, ms } = await step(name, change);
-        const succeeded = performance.now();
+        const t0 = performance.now();
         applied.push(name);
-        let firstFresh: number | null = null;
-        const immediate: Run[] = [];
-        for (const q of p0) {
-          const run = await ask(`immediate_${name}`, q, 1, applied);
-          immediate.push(run);
-          if (immediate.length === 1 && !run.pending) firstFresh = performance.now();
-        }
-        const queriesDone = performance.now();
-        const refresh = await step(`refresh after ${name}`, () => method.refresh(ctx));
+        const probe = probes[name];
+        const refreshing = (async () => {
+          try { await method.refresh(ctx); return { ms: round(performance.now() - t0), error: null }; }
+          catch (error) { invalid.push(`${name}: refresh failed: ${String(error)}`); return { ms: null, error: String(error) }; }
+        })();
+        const probing = (async () => {
+          for (let attempts = 1; ; attempts++) {
+            const result = await method.search(ctx, probe.question);
+            const now = performance.now();
+            if (probe.visible(result) && !result.pending) return { lag: round(now - t0), attempts, timedOut: false };
+            if (now - t0 > probeTimeoutMs) { invalid.push(`${name}: probe timed out after ${probeTimeoutMs} ms`); return { lag: null, attempts, timedOut: true }; }
+            await new Promise(done => setTimeout(done, 10));
+          }
+        })();
+        const immediate = (async () => {
+          const passed: Run[] = [];
+          for (const q of p0) passed.push(await ask(`immediate_${name}`, q, 1, applied));
+          return { passed, ms: round(performance.now() - t0) };
+        })();
+        const [refreshed, probed, pass] = await Promise.all([refreshing, probing, immediate]);
+        steps.push({ step: `refresh after ${name}`, ms: refreshed.ms ?? -1 });
         if ((await method.search(ctx, p0[0])).pending) invalid.push(`${name}: still pending after refresh`);
-        const stale = immediate.flatMap(run => staleHits(applied, p0.find(q => q.id === run.question)!, run).map(hit => ({ question: run.question, pending: run.pending, ...hit })));
-        changes.push({ step: name, command_ms: ms, refs: value.refs ?? [], lag_ms: round((firstFresh ?? queriesDone + refresh.ms) - succeeded),
-          fresh_at: firstFresh !== null ? "first immediate search" : "after refresh", refresh_ms: refresh.ms, immediate_queries_ms: round(queriesDone - succeeded),
-          pending_runs: immediate.filter(r => r.pending).map(r => r.question), stale, any_stale: stale.length > 0, pending_shown: immediate.some(r => r.pending),
-          stale_while_not_pending: stale.some(s => !s.pending) });
+        const stale = pass.passed.flatMap(run => staleHits(applied, p0.find(q => q.id === run.question)!, run).map(hit => ({ question: run.question, pending: run.pending, ...hit })));
+        changes.push({ step: name, command_ms: ms, refs: value.refs ?? [], lag_ms: probed.lag, probe: { definition: probe.definition, attempts: probed.attempts, timed_out: probed.timedOut },
+          refresh_ms: refreshed.ms, refresh_error: refreshed.error, immediate_queries_ms: pass.ms, pending_runs: pass.passed.filter(r => r.pending).map(r => r.question),
+          stale, any_stale: stale.length > 0, pending_shown: pass.passed.some(r => r.pending), stale_while_not_pending: stale.some(s => !s.pending) });
       }
       // 7. 定常点 (after C3's refresh). 8. C4 (P1) with Q45, C5 (P2) with Q46, back to P0.
       for (const q of p0) await ask("steady", q);
@@ -284,7 +311,7 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
         started_at: startedAt.toISOString(), finished_at: new Date().toISOString(),
         record_counts: { creation: creation.record_counts, fixed_set: fixedCounts, expanded_set: expandedCounts, filler_records: expandedCounts.total - fixedCounts.total },
         filler, units_initial: creation.units, units: fixture.units, steps, change_steps: changes,
-        index: { build_ms: build.ms, lag_ms: Object.fromEntries(changes.map(c => [c.step, c.lag_ms])),
+        index: { build_ms: build.ms, lag_ms: Object.fromEntries(changes.map(c => [c.step, c.lag_ms])), refresh_ms: Object.fromEntries(changes.map(c => [c.step, c.refresh_ms])),
           rebuild_fixed_ms: rebuildFixed.ms, refresh_after_filler_ms: refreshAfterFiller.ms, size: { relations, total_bytes: relations.reduce((sum, r) => sum + r.bytes, 0) }, rebuild_expanded_ms: rebuildExpanded.ms },
         comparisons: { rebuild_vs_steady: compare("rebuild", "steady"), expanded_rebuild_vs_incremental: compare("expanded_rebuild", "expanded_incremental") },
         metrics: { point: "steady", per_question: scores, ...summary, structured_unsatisfied: structuredUnsatisfied },
@@ -302,7 +329,7 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
         `  誤提示率 ${f(summary.falsePresentationRate)} (${summary.falsePresentations.join(",") || "none"})`,
         `  structured unsatisfied: ${structuredUnsatisfied.join(",") || "none"}`,
         `  leakage: ${record.leakage.leaked_runs} of ${runs.length} runs (${points.map(p => `${p} ${leaks[p].leaked_runs}`).join(", ")})`,
-        `  index lag ${changes.map(c => `${c.step} ${f(c.lag_ms)} ms (${c.fresh_at}${c.any_stale ? `, stale ${c.stale.length}` : ""}${c.pending_shown ? ", pending shown" : ""})`).join(", ")}`,
+        `  index lag ${changes.map(c => `${c.step} ${f(c.lag_ms)} ms (refresh ${f(c.refresh_ms)} ms, probe ${c.probe.attempts}${c.any_stale ? `, stale ${c.stale.length}` : ""}${c.pending_shown ? ", pending shown" : ""})`).join(", ")}`,
         `  latency p95 ${f(record.latency.p95_ms)} ms over ${latencies.length} runs (p50 ${f(record.latency.p50_ms)}, max ${f(record.latency.max_ms)})`,
         `  records: creation ${creation.record_counts.total}, fixed ${fixedCounts.total}, expanded ${expandedCounts.total} (filler ${record.record_counts.filler_records})`,
         `  rebuild equal: fixed ${record.comparisons.rebuild_vs_steady.equal}, expanded ${record.comparisons.expanded_rebuild_vs_incremental.equal}`,
