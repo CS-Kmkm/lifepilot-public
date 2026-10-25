@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EmbeddedLp2Store } from "../../../src/lp2/store";
 import type { Lp2Store } from "../../../src/lp2/types";
 import { searchAllPages } from "./baseline";
-import { auxiliaryUnits, buildFixedSet, createServices, fixtureUnits, ownerA, ownerB, type Fixture } from "./fixture";
+import { auxiliaryUnits, buildFixedSet, createServices, Fixture, fixtureUnits, ownerA, ownerB } from "./fixture";
 import { evalSetDocUrl, type Question } from "./questions";
 
 /** S labels of the 合成記録 table (its rows have 9 cells), with S15 and S16 written as their one unit and S40–S51 expanded. */
@@ -20,7 +20,10 @@ describe("eval-set-v1 fixed set", () => {
   let store: Lp2Store; let fixture: Fixture;
   beforeAll(async () => {
     store = new EmbeddedLp2Store(); await store.initialize();
-    fixture = await buildFixedSet(createServices(store), store);
+    const built = await buildFixedSet(createServices(store), store);
+    // The change steps run on a fixture restored from the saved unit map, as a method run does over a creation's copy.
+    fixture = Fixture.restore(built.services, store, structuredClone(built.units));
+    expect(fixture.units).toEqual(built.units);
     await fixture.c1(); await fixture.c2(); await fixture.c3();
   }, 60_000);
   afterAll(async () => { await store?.close(); });

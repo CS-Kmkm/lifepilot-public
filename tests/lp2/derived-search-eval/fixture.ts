@@ -65,6 +65,12 @@ export class Fixture {
   readonly results: Record<string, Result> = {};
   private settingsSaves = 0;
   constructor(readonly services: Lp2Services, readonly store: Lp2Store, readonly owners = { A: ownerA, B: ownerB }) {}
+  /** A fixture over a copy of a prepared creation: the saved unit map, ready for the change steps. */
+  static restore(services: Lp2Services, store: Lp2Store, units: UnitMap, owners?: { A: string; B: string }) {
+    const fixture = new Fixture(services, store, owners);
+    for (const [label, unit] of Object.entries(units)) fixture.assign(label, unit.members);
+    return fixture;
+  }
 
   private ownerOf(label: string) { return ownerBUnits.includes(label) ? this.owners.B : this.owners.A; }
   /** First assignment wins: a ref another unit created earlier (S29's material in S30, S52's inventory state in S02) stays there. */
@@ -225,10 +231,11 @@ export class Fixture {
     const preview = await this.services.food.preview(A, { action: "cancel", entry_id: entry });
     return this.run("C2", A, "food.cancel", { entry_id: entry, expected_revisions: preview.refs, impact_acknowledgement: preview.acknowledgement });
   }
-  /** 変更系列 5 (C3): erase S12's raw text with the source item's current revision (the first ref of ingestion.apply). */
+  /** 変更系列 5 (C3): erase S12's raw text with the source item's current revision (after prepare, the first ref of ingestion.apply). */
   async c3() {
-    const applied = this.results.S12;
-    return this.run("C3", this.owners.A, "ingestion.erase", { source_item_id: applied.source_item_id, expected_revisions: [applied.refs![0]] });
+    const { A } = this.owners, id = this.memberId("S12", "source_item");
+    const { revision } = (await this.store.query<{ revision: number }>(A, "SELECT revision FROM lp2.records WHERE owner_id=$1 AND id=$2", [A, id])).rows[0];
+    return this.run("C3", A, "ingestion.erase", { source_item_id: id, expected_revisions: [{ type: "source_item", id, revision }] });
   }
   /** 変更系列 8 (C4 = P1, C5 = P2) and the return to P0: the default config with only search_work/search_health changed. */
   async setting(setting: Setting) {
