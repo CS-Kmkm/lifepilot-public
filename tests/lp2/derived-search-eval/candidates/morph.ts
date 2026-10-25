@@ -87,7 +87,7 @@ const settings: Record<string, unknown> = {
   document: "array_to_tsvector(tokens of title || ' ' || snippet, untruncated, current revision)", index: "GIN (document)",
   words: "NFKC + lowercase input split on whitespace; a word equal to one side of 珈琲 = コーヒー also matches the other side",
   query: "AND over words of (AND of the word's tokens) | (AND of its alias alternative's tokens); quoted lexemes cast with ::tsquery; a word without tokens is ignored; no token at all matches nothing",
-  score: "ts_rank(document, query); 0 for a question without input",
+  score: "ts_rank(document, query); 0 for a question without input. array_to_tsvector documents carry no positions or weights, so the score depends only on the query and all matches of a question tie: morph-v1 does not rank (audit 2026-10-25; the fixed setting is kept, a ranking variant would be a separately pre-registered morph-v2)",
   order: "score desc, record id asc; all matches returned; count = number returned",
   pending: "any lp2.records of the owner with updated_at after the owner's last refresh mark",
 };
