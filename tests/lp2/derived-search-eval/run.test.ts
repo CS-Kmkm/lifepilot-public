@@ -56,14 +56,21 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
 
     const pool = new pg.Pool({ connectionString: url, max: 5 });
     try {
+      // Locale: pg_trgm yields no Japanese trigrams under a C ctype (PostgreSQL 18.4 on Windows), so a formal run needs
+      // CREATE DATABASE lifepilot_lp2_eval_<20 hex> TEMPLATE template0 ENCODING 'UTF8' LOCALE 'ja-JP.UTF-8'
+      // (collate and ctype must match on Windows). A dry run records the locale but does not refuse it.
+      const server = (await pool.query<{ version: string; server_version: string; encoding: string; lc_ctype: string; lc_collate: string; locale_provider: string }>(`SELECT version(),
+        current_setting('server_version') AS server_version,pg_encoding_to_char(d.encoding) AS encoding,d.datctype AS lc_ctype,d.datcollate AS lc_collate,d.datlocprovider::text AS locale_provider
+        FROM pg_database d WHERE d.datname=current_database()`)).rows[0];
+      const cLocale = (value: string) => ["C", "POSIX"].includes(value);
+      if (!dryRun && (cLocale(server.lc_ctype) || cLocale(server.lc_collate) || server.encoding !== "UTF8"))
+        throw new Error(`${database} has encoding ${server.encoding}, LC_CTYPE ${server.lc_ctype}, LC_COLLATE ${server.lc_collate}; a formal run needs a UTF8 database with LOCALE 'ja-JP.UTF-8'`);
       const present = (await pool.query<{ present: boolean }>("SELECT to_regclass('lp2.records') IS NOT NULL AS present")).rows[0].present;
       if (present && Number((await pool.query<{ n: string }>("SELECT count(*) AS n FROM lp2.records")).rows[0].n) > 0) throw new Error(`${database} already has lp2 records; use a fresh database`);
       const store = new PgLp2Store(pool);
       await store.initialize();
       const db: SqlConnection = { query: async <T extends object>(sql: string, values?: unknown[]) => ({ rows: (await pool.query(sql, values)).rows as T[] }) };
       const services = createServices(store), ctx: MethodContext = { store, services, owner: ownerA, db };
-      const server = (await pool.query<{ version: string; server_version: string; lc_ctype: string; lc_collate: string }>(`SELECT version(),current_setting('server_version') AS server_version,
-        d.datctype AS lc_ctype,d.datcollate AS lc_collate FROM pg_database d WHERE d.datname=current_database()`)).rows[0];
       const counts = async () => {
         const rows = (await pool.query<{ owner_id: string; record_type: string; n: number }>("SELECT owner_id,record_type,count(*)::int AS n FROM lp2.records GROUP BY 1,2 ORDER BY 1,2")).rows;
         return { total: rows.reduce((sum, row) => sum + row.n, 0), by_owner_type: rows };
@@ -213,7 +220,7 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
       await writeFile(file, JSON.stringify(record, null, 1), { flag: "wx" });
 
       const f = (v: number | null) => (v === null ? "-" : v.toFixed(3));
-      console.log([`#102 ${method.name}${dryRun ? " (dry run)" : ""} on ${database} (PostgreSQL ${server.server_version}, LC_CTYPE ${server.lc_ctype}) at ${commit}${dirty ? " (dirty)" : ""}`,
+      console.log([`#102 ${method.name}${dryRun ? " (dry run)" : ""} on ${database} (PostgreSQL ${server.server_version}, ${server.encoding}, LC_CTYPE ${server.lc_ctype}, LC_COLLATE ${server.lc_collate}, provider ${server.locale_provider}) at ${commit}${dirty ? " (dirty)" : ""}`,
         ...Object.entries(summary.categories).map(([c, m]) => `  ${c}: Recall@10 ${f(m.recall)}  MRR@10 ${f(m.mrr)}  非正解率@10 ${f(m.nonAnswerRate)}  (${m.questions} questions)`),
         `  誤提示率 ${f(summary.falsePresentationRate)} (${summary.falsePresentations.join(",") || "none"})`,
         `  structured unsatisfied: ${structuredUnsatisfied.join(",") || "none"}`,
