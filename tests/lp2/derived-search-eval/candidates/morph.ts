@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import kuromoji from "kuromoji";
 import type { Method } from "../method";
-import { clearDocuments, documentRelations, refreshDocuments, requireDb, searchDocuments, setupSchema, type DocumentStore } from "./documents";
+import { clearDocuments, documentRelations, refreshAllOwners, requireDb, searchDocuments, setupSchema, type DocumentStore } from "./documents";
 import { inputWords, normalizeText, wordAlternatives } from "./normalize";
 
 // Candidate (b) `morph-v1` (.ai/tasks/derived-search-eval-102.md, "Candidate settings"): kuromoji 0.1.2 with its bundled
@@ -100,8 +100,8 @@ export const morph: Method = {
     settings.dictionary_sha256 = await dictionarySha256();
     await setupSchema(requireDb(ctx), store);
   },
-  refresh: async ctx => { await refreshDocuments(requireDb(ctx), store, ctx.owner); },
-  rebuild: async ctx => { const db = requireDb(ctx); await clearDocuments(db, store); await refreshDocuments(db, store, ctx.owner); },
+  refresh: async ctx => { await refreshAllOwners(requireDb(ctx), store); },
+  rebuild: async ctx => { const db = requireDb(ctx); await clearDocuments(db, store); await refreshAllOwners(db, store); },
   clear: async ctx => clearDocuments(requireDb(ctx), store),
   sizeRelations: async ctx => documentRelations(requireDb(ctx), store),
   search: async (ctx, question) => {

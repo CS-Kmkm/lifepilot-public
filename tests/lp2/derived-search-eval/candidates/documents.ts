@@ -67,6 +67,12 @@ export async function refreshDocuments(db: SqlConnection, store: DocumentStore, 
   return { changed: changed.length };
 }
 
+/** Refreshes every owner that has records, so another owner's documents exist and owner scoping is actually exercised. */
+export async function refreshAllOwners(db: SqlConnection, store: DocumentStore) {
+  const owners = (await db.query<{ owner_id: string }>("SELECT DISTINCT owner_id FROM lp2.records ORDER BY owner_id")).rows;
+  for (const { owner_id } of owners) await refreshDocuments(db, store, owner_id);
+}
+
 /** clear(): empties the derived schema (documents and refresh marks of every owner). */
 export async function clearDocuments(db: SqlConnection, store: DocumentStore) {
   await db.query(`TRUNCATE ${store.schema}.documents, ${store.schema}.refreshes`);

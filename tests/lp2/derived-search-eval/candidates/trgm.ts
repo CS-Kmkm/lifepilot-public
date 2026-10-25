@@ -1,5 +1,5 @@
 import type { Method } from "../method";
-import { clearDocuments, documentRelations, refreshDocuments, requireDb, searchDocuments, setupSchema, type DocumentStore } from "./documents";
+import { clearDocuments, documentRelations, refreshAllOwners, requireDb, searchDocuments, setupSchema, type DocumentStore } from "./documents";
 import { inputWords, likeSubstring, normalizeText, wordAlternatives } from "./normalize";
 
 // Candidate (a) `trgm-v1` (.ai/tasks/derived-search-eval-102.md, "Candidate settings"): the document is the normalized
@@ -33,8 +33,8 @@ export const trgm: Method = {
     settings.pg_trgm_version = (await db.query<{ extversion: string }>("SELECT extversion FROM pg_extension WHERE extname='pg_trgm'")).rows[0].extversion;
     await setupSchema(db, store);
   },
-  refresh: async ctx => { await refreshDocuments(requireDb(ctx), store, ctx.owner); },
-  rebuild: async ctx => { const db = requireDb(ctx); await clearDocuments(db, store); await refreshDocuments(db, store, ctx.owner); },
+  refresh: async ctx => { await refreshAllOwners(requireDb(ctx), store); },
+  rebuild: async ctx => { const db = requireDb(ctx); await clearDocuments(db, store); await refreshAllOwners(db, store); },
   clear: async ctx => clearDocuments(requireDb(ctx), store),
   sizeRelations: async ctx => documentRelations(requireDb(ctx), store),
   search: (ctx, question) => searchDocuments(ctx, store, question, first => {
