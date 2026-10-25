@@ -2,8 +2,9 @@ import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EmbeddedLp2Store } from "../../../src/lp2/store";
 import type { Lp2Store } from "../../../src/lp2/types";
+import { searchAllPages } from "./baseline";
 import { auxiliaryUnits, buildFixedSet, createServices, fixtureUnits, ownerA, ownerB, type Fixture } from "./fixture";
-import { evalSetDocUrl } from "./questions";
+import { evalSetDocUrl, type Question } from "./questions";
 
 /** S labels of the 合成記録 table (its rows have 9 cells), with S15 and S16 written as their one unit and S40–S51 expanded. */
 function tableUnits(doc: string) {
@@ -77,6 +78,15 @@ describe("eval-set-v1 fixed set", () => {
     expect(source.raw_text).toBe("");
     const version = (await store.query<{ title: string; note: string }>(ownerA, "SELECT v.title,v.note FROM lp2.food_versions v WHERE v.owner_id=$1 AND v.entry_id=$2 AND v.revision=2", [ownerA, id("S03", "food_entry")])).rows[0];
     expect(version).toEqual({ title: "ハヤシライス", note: "デミグラスで煮込んだ" });
+  });
+
+  it("lets the baseline read every page of the current search", async () => {
+    const all: Question = { id: "all", category: "structured", text: "", conditions: { undated: true, status: "all" }, input: null, expected: [], forbiddenUnits: [], forbiddenTerms: [], setting: "P0" };
+    const result = await searchAllPages({ store, services: fixture.services, owner: ownerA, db: null }, all, 7);
+    const ids = (await store.query<{ id: string }>(ownerA, "SELECT id FROM lp2.records WHERE owner_id=$1 AND record_type<>'owner_settings'", [ownerA])).rows.map(row => row.id);
+    expect(ids.length).toBeGreaterThan(7 * 10);
+    expect(result.records.map(r => r.id).sort()).toEqual(ids.sort());
+    expect(result.count).toBe(ids.length);
   });
 
   it("switches the settings P1, P2 and back to P0 (C4, C5)", async () => {
