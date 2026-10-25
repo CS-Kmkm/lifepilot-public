@@ -130,10 +130,14 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
       const extensions = (await pool.query<{ extname: string; extversion: string }>("SELECT extname,extversion FROM pg_extension ORDER BY extname")).rows;
 
       const at = (point: string) => new Map(runs.filter(r => r.point === point && r.repetition === 1).map(r => [r.question, r]));
-      const same = (a?: Run, b?: Run) => !!a && !!b && JSON.stringify(a.records.map(r => `${r.id}:${r.score}`).sort()) === JSON.stringify(b.records.map(r => `${r.id}:${r.score}`).sort());
+      // Rebuild equality: per question, the shown count and the ordered (id, score, title, snippet) list must be identical.
+      const shape = (run?: Run) => run && { count: run.count, count_display: run.count_display, records: run.records.map(r => [r.id, r.score, r.title, r.snippet]) };
       const compare = (left: string, right: string) => {
-        const a = at(left), b = at(right), mismatches = questions.filter(q => !same(a.get(q.id), b.get(q.id))).map(q => q.id);
-        return { equal: mismatches.length === 0, mismatches };
+        const a = at(left), b = at(right), differences = questions.flatMap(q => {
+          const l = shape(a.get(q.id)), r = shape(b.get(q.id));
+          return l && r && JSON.stringify(l) === JSON.stringify(r) ? [] : [{ question: q.id, [left]: l ?? null, [right]: r ?? null }];
+        });
+        return { equal: differences.length === 0, mismatches: differences.map(d => d.question), differences };
       };
       const steady = at("steady"), scores: Record<string, QuestionMetrics> = {};
       for (const q of questions) {
