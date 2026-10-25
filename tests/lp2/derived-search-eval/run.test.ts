@@ -209,9 +209,10 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
       //     the baseline has no derived index and is exempt;
       //  3. refresh() (t_r; it stands in for the background update) concurrently with a harness probe polled every ~10 ms
       //     until the changed state is visible and pending is false, each search bounded by the deadline.
-      // lag_ms = t_probe − t_r is the update lag as if the update started right after the Command, as a production trigger
-      // would; it is the value judged against the 60 s limit. lag_since_command_ms = t_probe − t0 is an upper bound that
-      // includes the harness's own 直後点 pass.
+      // lag_since_command_ms = t_probe − t0 is the value judged against the 60 s limit: the spec measures from Command success,
+      // and because the harness itself delays refresh() by the 直後点 pass this is a conservative upper bound (a pass is a
+      // pass; a failure would need a run without the delay before it is believed). lag_ms = t_probe − t_r is diagnostic only:
+      // the update lag had the update started right after the Command.
       // Stale results: S03's old version (C1), a cancelled unit in an active-only question (S04 from C2; S13, S19, S25, S32 from
       // the start), and S12's erased words (C3).
       const erased = /会員番号|0000-1111|処方せん/;
@@ -355,7 +356,7 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
         `  誤提示率 ${f(summary.falsePresentationRate)} (${summary.falsePresentations.join(",") || "none"})`,
         `  structured unsatisfied: ${structuredUnsatisfied.join(",") || "none"}`,
         `  leakage: ${record.leakage.leaked_runs} of ${runs.length} runs (${points.map(p => `${p} ${leaks[p].leaked_runs}`).join(", ")})`,
-        `  index lag ${changes.map(c => `${c.step} ${f(c.lag_ms)} ms (since Command ${f(c.lag_since_command_ms)} ms, refresh ${f(c.refresh_ms)} ms, probe ${c.probe.attempts})`).join(", ")}`,
+        `  index lag since Command (judged, 60 s) ${changes.map(c => `${c.step} ${f(c.lag_since_command_ms)} ms (from refresh ${f(c.lag_ms)} ms, refresh ${f(c.refresh_ms)} ms, probe ${c.probe.attempts})`).join(", ")}`,
         `  直後点 ${changes.map(c => `${c.step} pass ${f(c.immediate_pass_ms)} ms, pending ${c.pending_runs.length}/${c.pending_runs.length + c.not_pending_runs.length}${c.any_stale ? `, stale ${c.stale.length}` : ""}`).join("; ")}`,
         `  latency p95 ${f(record.latency.p95_ms)} ms over ${latencies.length} runs (p50 ${f(record.latency.p50_ms)}, max ${f(record.latency.max_ms)})`,
         `  records: creation ${creation.record_counts.total}, fixed ${fixedCounts.total}, expanded ${expandedCounts.total} (filler ${record.record_counts.filler_records})`,
