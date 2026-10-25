@@ -88,7 +88,13 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
         current = setting;
         await step(`refresh after ${setting}`, () => method.refresh(ctx));
       };
-      const ask = async (point: string, question: Question, repetition = 1) => {
+      // The forbidden lists describe the state after C1-C3. At an earlier step's 直後点 a result that only a later step makes
+      // forbidden is still correct: S04 until C2 cancels it, S12 and its raw-text words until C3 erases them.
+      const laterSteps: Record<string, string> = { S04: "C2", S12: "C3" };
+      const forbiddenAfter = (question: Question, applied: string[]) => ({
+        forbiddenUnits: question.forbiddenUnits.filter(unit => !laterSteps[unit] || applied.includes(laterSteps[unit])),
+        forbiddenTerms: applied.includes("C3") ? question.forbiddenTerms : [] });
+      const ask = async (point: string, question: Question, repetition = 1, applied = ["C1", "C2", "C3"]) => {
         if (question.setting !== current) throw new Error(`${question.id} needs ${question.setting}, settings are ${current}`);
         const { value, ms } = await timed(() => method.search(ctx, question));
         // A method returns every match; a count that differs, or an order that is not best first, makes the whole run invalid.
@@ -100,7 +106,7 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
         if (value.pending && !point.startsWith("immediate")) invalid.push(`${where}: pending after refresh`);
         const run: Run = { point, repetition, question: question.id, setting: current, latency_ms: ms, count: value.count, count_display: value.countDisplay, pending: value.pending,
           records: value.records.map(r => ({ id: r.id, type: r.type, unit: labelOf(r.id), score: r.score, title: r.title, snippet: r.snippet })),
-          leakage: leakage(question, value.records, labelOf, ownerBUnits, value.countDisplay) };
+          leakage: leakage(forbiddenAfter(question, applied), value.records, labelOf, ownerBUnits, value.countDisplay) };
         runs.push(run);
         return run;
       };
@@ -144,7 +150,7 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
         let firstFresh: number | null = null;
         const immediate: Run[] = [];
         for (const q of p0) {
-          const run = await ask(`immediate_${name}`, q);
+          const run = await ask(`immediate_${name}`, q, 1, applied);
           immediate.push(run);
           if (immediate.length === 1 && !run.pending) firstFresh = performance.now();
         }
