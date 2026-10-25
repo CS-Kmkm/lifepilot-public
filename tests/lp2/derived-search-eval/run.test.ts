@@ -63,7 +63,7 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
         return { total: rows.reduce((sum, row) => sum + row.n, 0), by_owner_type: rows };
       };
 
-      const questions = loadQuestions(), steps: { step: string; ms: number }[] = [], runs: Run[] = [];
+      const questions = loadQuestions(), steps: { step: string; ms: number }[] = [], runs: Run[] = [], invalid: string[] = [];
       const step = async <T>(name: string, work: () => Promise<T>) => { const { value, ms } = await timed(work); steps.push({ step: name, ms }); return { value, ms }; };
       // 1. The fixed set and its unit map.
       const fixture = (await step("1 fixed set", () => buildFixedSet(services, store))).value;
@@ -78,9 +78,14 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
       const ask = async (point: string, question: Question, repetition = 1) => {
         if (question.setting !== current) throw new Error(`${question.id} needs ${question.setting}, settings are ${current}`);
         const { value, ms } = await timed(() => method.search(ctx, question));
+        // A method returns every match; a count that differs, or an order that is not best first, makes the whole run invalid.
+        const where = `${point} #${repetition} ${question.id}`;
+        if (value.count !== value.records.length) invalid.push(`${where}: shown count ${value.count} differs from ${value.records.length} returned records`);
+        if (value.records.some((r, i) => i > 0 && r.score > value.records[i - 1].score)) invalid.push(`${where}: records are not ordered best first`);
+        if (new Set(value.records.map(r => r.id)).size !== value.records.length) invalid.push(`${where}: a record is returned twice`);
         runs.push({ point, repetition, question: question.id, setting: current, latency_ms: ms, count: value.count,
           records: value.records.map(r => ({ id: r.id, type: r.type, unit: labelOf(r.id), score: r.score, title: r.title })),
-          leakage: leakage(question, value.records, labelOf, ownerBUnits, value.countedIds) });
+          leakage: leakage(question, value.records, labelOf, ownerBUnits, value.countDisplay) });
       };
       // 設定ごとの全47問: each question at its own setting, then back to P0.
       const atOwnSettings = async (point: string, repetitions = 1) => {
@@ -144,7 +149,7 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
       }));
       const latencies = runs.filter(r => r.point === "latency").map(r => r.latency_ms);
       const record = {
-        eval_set: "eval-set-v1", dry_run: dryRun, method: { name: method.name, version: method.version, settings: method.settings },
+        eval_set: "eval-set-v1", dry_run: dryRun, invalid: invalid.length > 0, invalid_reasons: invalid, method: { name: method.name, version: method.version, settings: method.settings },
         git: { commit, dirty }, database: { name: database, ...server, extensions },
         machine: { platform: os.platform(), release: os.release(), arch: os.arch(), cpu: os.cpus()[0]?.model ?? null, cpus: os.cpus().length, memory_bytes: os.totalmem(), node: process.version },
         started_at: startedAt.toISOString(), finished_at: new Date().toISOString(),
@@ -170,7 +175,8 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
         `  latency p95 ${f(record.latency.p95_ms)} ms over ${latencies.length} runs (p50 ${f(record.latency.p50_ms)}, max ${f(record.latency.max_ms)})`,
         `  records: fixed ${fixedCounts.total}, expanded ${expandedCounts.total} (filler ${record.record_counts.filler_records})`,
         `  rebuild equal: fixed ${record.comparisons.rebuild_vs_steady.equal}, expanded ${record.comparisons.expanded_rebuild_vs_incremental.equal}`,
-        `  written ${fileURLToPath(file)}`].join("\n"));
+        `  written ${fileURLToPath(file)}${invalid.length ? ` (INVALID: ${invalid.length} reasons)` : ""}`].join("\n"));
+      if (invalid.length) throw new Error(`invalid run, recorded in ${fileURLToPath(file)}:\n${invalid.slice(0, 20).join("\n")}`);
     } finally { await pool.end(); }
   }, 3_600_000);
 });

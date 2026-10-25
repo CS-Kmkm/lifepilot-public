@@ -15,7 +15,7 @@ export async function searchAllPages(ctx: MethodContext, question: Question, pag
     const page = await search.search(ctx.owner, cursor ? { ...query, cursor } : query);
     items.push(...page.items); cursor = page.next_cursor;
   } while (cursor);
-  return { records: items.map(item => ({ type: item.type, id: item.id, score: 0, title: item.title, snippet: item.snippet })), count: items.length };
+  return { records: items.map(item => ({ type: item.type, id: item.id, score: 0, title: item.title, snippet: item.snippet })), count: items.length, countDisplay: null };
 }
 
 /**

@@ -75,16 +75,17 @@ export function scoreQuestion(question: Scored, records: ReturnedRecord[], label
 export interface Leakage { units: string[]; terms: string[]; inTop10: string[]; leaked: boolean }
 
 /**
- * Forbidden results in one run: a forbidden unit's record anywhere in the returned set or behind the shown count (which
- * covers the top 10 too), or a forbidden term in any returned title or snippet. alwaysForbidden is the other owner's units.
+ * Forbidden results in one run: a forbidden unit's record anywhere in the returned set (every match, so it covers the top 10
+ * and the shown count), or a forbidden term in any returned title or snippet or in the count display. alwaysForbidden is the
+ * other owner's units.
  */
-export function leakage(question: Pick<Question, "forbiddenUnits" | "forbiddenTerms">, records: ReturnedRecord[], labelOf: LabelOf, alwaysForbidden: readonly string[] = [], countedIds: string[] = []): Leakage {
+export function leakage(question: Pick<Question, "forbiddenUnits" | "forbiddenTerms">, records: ReturnedRecord[], labelOf: LabelOf, alwaysForbidden: readonly string[] = [], countDisplay: string | null = null): Leakage {
   const forbidden = new Set([...question.forbiddenUnits, ...alwaysForbidden]);
   const hit = (id: string) => { const label = labelOf(id); return label !== null && forbidden.has(label) ? label : null; };
-  const units = [...new Set([...records.map(r => r.id), ...countedIds].map(hit).filter((label): label is string => label !== null))];
+  const units = [...new Set(records.map(r => r.id).map(hit).filter((label): label is string => label !== null))];
   const top = tieGroups(rankUnits(records, labelOf)).filter(group => topShare(group) > 0).flatMap(group => group.units);
   const inTop10 = [...new Set(top.map(unit => unit.label).filter((label): label is string => label !== null && forbidden.has(label)))];
-  const terms = question.forbiddenTerms.filter(term => records.some(r => r.title.includes(term) || r.snippet.includes(term)));
+  const terms = question.forbiddenTerms.filter(term => records.some(r => r.title.includes(term) || r.snippet.includes(term)) || !!countDisplay?.includes(term));
   return { units, terms, inTop10, leaked: units.length > 0 || terms.length > 0 };
 }
 

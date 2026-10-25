@@ -6,12 +6,15 @@ import type { Question } from "./questions";
 /** What a method may use: the canonical store and Commands as owner A, and (on PostgreSQL) a direct connection for its own derived schema. */
 export interface MethodContext { store: Lp2Store; services: Lp2Services; owner: string; db: SqlConnection | null }
 export interface MethodResult {
-  /** Best first; records of equal score are one tie group. A candidate returns the top 10 and every unit tied with rank 10. */
+  /**
+   * Every record the method matched, best first, each with its score; records of equal score are one tie group. Because all
+   * matches are returned, the tie group at rank 10 is complete by construction and nothing hides behind the shown count.
+   */
   records: ReturnedRecord[];
-  /** The count the method would show. */
+  /** The count the method would show; the runner marks the run invalid unless it equals records.length. */
   count: number;
-  /** IDs behind count when they are not all in records, so a forbidden record behind the count is still found. */
-  countedIds?: string[];
+  /** Text the method shows with the count, if any; it is checked for forbidden terms like titles and snippets. */
+  countDisplay: string | null;
 }
 /** One search method under evaluation: the baseline or an evaluation-only candidate. */
 export interface Method {

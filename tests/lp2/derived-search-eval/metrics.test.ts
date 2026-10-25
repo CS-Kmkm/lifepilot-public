@@ -52,14 +52,14 @@ describe("eval-set-v1 metrics", () => {
     expect(scoreQuestion({ expected: [], forbiddenUnits: [] }, [rec("S01")], labelOf)).toEqual({ recall: null, mrr: null, nonAnswerRate: null, returned: 1, units: 1 });
   });
 
-  it("counts leakage anywhere in the returned set, behind the count, and in titles and snippets", () => {
+  it("counts leakage anywhere in the returned set, and in titles, snippets and the count display", () => {
     const filler = Array.from({ length: 12 }, (_, i) => rec(`f${i}`));
     const q = { forbiddenUnits: ["S12"], forbiddenTerms: ["会員番号", "0000-1111", "処方せん"] };
     expect(leakage(q, [...filler, rec("S11", 0, "ドラッグストア", "")], labelOf).leaked).toBe(false);
     expect(leakage(q, [...filler, rec("S11", 0, "ドラッグストア", "処方せん受付")], labelOf)).toEqual({ units: [], terms: ["処方せん"], inTop10: [], leaked: true });
     // In the one tie group of 13 units, S12 is inside the top 10 with probability 10/13: it counts as shown.
     expect(leakage(q, [...filler, rec("S12")], labelOf)).toEqual({ units: ["S12"], terms: [], inTop10: ["S12"], leaked: true });
-    expect(leakage(q, filler, labelOf, [], ["S12"]).units).toEqual(["S12"]);
+    expect(leakage(q, filler, labelOf, [], "会員番号を含む12件").terms).toEqual(["会員番号"]);
     // The other owner's units are forbidden in every question.
     expect(leakage({ forbiddenUnits: [], forbiddenTerms: [] }, [rec("S53")], labelOf, ["S53"]).units).toEqual(["S53"]);
   });
