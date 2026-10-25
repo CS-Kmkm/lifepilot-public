@@ -49,6 +49,8 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
     if (await access(file).then(() => true, () => false)) throw new Error(`${fileURLToPath(file)} exists; a run never overwrites a record`);
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
     const commit = git("rev-parse", "HEAD"), dirty = git("status", "--porcelain").length > 0;
+    // A formal record must name exactly the code that produced it.
+    if (dirty && !dryRun) throw new Error("the working tree has uncommitted or untracked changes; a formal run needs a clean tree");
     // Every run makes its own creation (the change series mutates the database); the tie rule keeps results independent of the
     // random IDs, and these hashes (of LF-normalized text, so checkout line endings do not change them) pin the creation version.
     const sha256 = async (path: string) => createHash("sha256").update((await readFile(new URL(path, import.meta.url), "utf8")).replace(/\r\n/g, "\n")).digest("hex");
