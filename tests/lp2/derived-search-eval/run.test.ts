@@ -10,6 +10,7 @@ import { describe, it } from "vitest";
 import { PgLp2Store } from "../../../src/lp2/store";
 import type { SqlConnection } from "../../../src/lp2/types";
 import { baseline } from "./baseline";
+import { morph } from "./candidates/morph";
 import { trgm } from "./candidates/trgm";
 import { buildFixedSet, createServices, Fixture, loadFiller, ownerA, ownerBUnits, type UnitMap } from "./fixture";
 import { leakage, percentile, scoreQuestion, summarize, type Leakage, type QuestionMetrics } from "./metrics";
@@ -26,7 +27,7 @@ import { loadQuestions, type Question, type Setting } from "./questions";
 //   database postgres), checks the copy against the record and runs steps 2-10 on the copy only. filler-v1 is loaded per copy.
 // LP2_EVAL_DRYRUN=1 writes under dryrun/ so a trial is never taken for the formal record.
 
-const methods: Record<string, Method> = { baseline, trgm };
+const methods: Record<string, Method> = { baseline, trgm, morph };
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const settings: Setting[] = ["P0", "P1", "P2"];
 const evalName = /^lifepilot_lp2_eval_[a-f0-9]{20}$/;
