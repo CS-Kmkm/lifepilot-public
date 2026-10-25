@@ -40,6 +40,13 @@ const withDatabase = (url: URL, name: string) => { const copy = new URL(url); co
 const pad = (n: number) => String(n).padStart(2, "0");
 const stamp = (d: Date) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 const round = (ms: number) => Math.round(ms * 1000) / 1000;
+const timedOut = Symbol("timed out");
+/** The work's value, or timedOut once ms have passed (the work itself is left to settle). */
+async function bounded<T>(work: Promise<T>, ms: number): Promise<T | typeof timedOut> {
+  let timer: NodeJS.Timeout | undefined;
+  try { return await Promise.race([work, new Promise<typeof timedOut>(done => { timer = setTimeout(() => done(timedOut), Math.max(0, ms)); })]); }
+  finally { clearTimeout(timer); }
+}
 async function timed<T>(work: () => Promise<T>) { const start = performance.now(); const value = await work(); return { value, ms: round(performance.now() - start) }; }
 const textSha256 = async (url: URL) => createHash("sha256").update((await readFile(url, "utf8")).replace(/\r\n/g, "\n")).digest("hex");
 
@@ -242,11 +249,16 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
           catch (error) { invalid.push(`${name}: refresh failed: ${String(error)}`); return { ms: null, error: String(error) }; }
         })();
         const probing = (async () => {
+          const deadline = t0 + probeTimeoutMs;
           for (let attempts = 1; ; attempts++) {
-            const result = await method.search(ctx, probe.question);
+            // Each probe search is bounded by the time left, and the deadline is checked before a success is accepted.
+            const result = await bounded(method.search(ctx, probe.question), deadline - performance.now());
             const now = performance.now();
+            if (result === timedOut || now > deadline) {
+              invalid.push(`${name}: probe ${result === timedOut ? "search did not return" : "succeeded only"} after the ${probeTimeoutMs} ms deadline`);
+              return { lag: null, attempts, timedOut: true };
+            }
             if (probe.visible(result) && !result.pending) return { lag: round(now - t0), attempts, timedOut: false };
-            if (now - t0 > probeTimeoutMs) { invalid.push(`${name}: probe timed out after ${probeTimeoutMs} ms`); return { lag: null, attempts, timedOut: true }; }
             await new Promise(done => setTimeout(done, 10));
           }
         })();
