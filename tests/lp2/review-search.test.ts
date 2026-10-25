@@ -1,7 +1,7 @@
 import { randomUUID as key } from "node:crypto";
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
 import { EmbeddedLp2Store } from "../../src/lp2/store";
-import { Lp2ReviewSearchService, reviewPeriod } from "../../src/lp2/review-search";
+import { Lp2ReviewSearchService, eligibleSearchRowsSql, reviewPeriod } from "../../src/lp2/review-search";
 import { Lp2ActivityService } from "../../src/lp2/activity";
 import { Lp2LearningService } from "../../src/lp2/learning";
 import { Lp2GoalService } from "../../src/lp2/goals";
@@ -111,6 +111,23 @@ describe("structured search and canonical review", () => {
     expect(review.families.money).toMatchObject({ income: "20000", spending: "5001", undated_transactions: 1 });
     expect(review.families.money.open_bills.map(b => b.id).sort()).toEqual([bill.id, overdue.id].sort());
     expect(review.time.totals.recorded_count).toBe(0);
+  });
+  it("exports the canonical eligible rows of a structured search without q", async () => {
+    const owner = key();
+    await activity.createActivity(owner, { operation_key: key(), title: "対象の記録", domains: [], time: { kind: "unknown", local_date: day } });
+    await activity.createActivity(owner, { operation_key: key(), title: "別の日の記録", domains: [], time: { kind: "unknown", local_date: "2026-10-22" } });
+    await activity.createActivity(key(), { operation_key: key(), title: "別ownerの記録", domains: [], time: { kind: "unknown", local_date: day } });
+    for (const conditions of [{}, { undated: false }, { from: day, to: day, undated: false }, { status: "all" as const, domain: "unclassified" as const }, { type: "task" }]) {
+      const { sql, values } = eligibleSearchRowsSql(owner, conditions);
+      const rows = (await store.read(owner, tx => tx.query<{ id: string; title: string; full_title: string }>(`${sql} ORDER BY s.id`, values))).rows;
+      const page = await service.search(owner, { ...conditions, limit: 100 });
+      expect(rows.map(r => r.id)).toEqual(page.items.map(i => i.id));
+      expect(rows.map(r => r.title)).toEqual(page.items.map(i => i.title));
+      expect(rows.every(r => r.full_title === r.title)).toBe(true);
+    }
+    expect(() => eligibleSearchRowsSql(owner, { q: "対象" })).toThrow();
+    expect(() => eligibleSearchRowsSql(owner, { limit: 10 })).toThrow();
+    expect(() => eligibleSearchRowsSql(owner, { from: "2026-10-21", to: day })).toThrow();
   });
   it("normalizes week/month periods and sanitizes return conditions", () => {
     expect(reviewPeriod(day, "week")).toEqual({ from: "2026-10-19", to: "2026-10-25", next: "2026-10-26" });
