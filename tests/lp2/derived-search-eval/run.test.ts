@@ -143,8 +143,8 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
       await admin.query(`CREATE DATABASE ${database} TEMPLATE ${creation.database}`);
     } finally { await admin.end(); }
 
-    // All five connections are opened up front and kept: otherwise the concurrent refresh, probe and 直後点 after a change
-    // would wait on new connections (hundreds of ms here) and measure connection setup instead of the index.
+    // All five connections are opened up front and kept: otherwise the 直後点 and the concurrent refresh and probe after a
+    // change would wait on new connections (hundreds of ms here) and measure connection setup instead of the index.
     const pool = new pg.Pool({ connectionString: withDatabase(url, database), max: 5, idleTimeoutMillis: 0 });
     try {
       for (const client of await Promise.all(Array.from({ length: 5 }, () => pool.connect()))) client.release();
@@ -202,10 +202,16 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
       // 2. The method's index.
       await step("2 setup", () => method.setup(ctx));
       const build = await step("2 index build", () => method.rebuild(ctx));
-      // 3-6, per change (指標「索引の更新」, 採用基準 6): right after the Command succeeds (t0), concurrently
-      //  (a) refresh(), standing in for the background update, timed as refresh_ms;
-      //  (b) a harness probe polled every ~10 ms until the changed state is visible and pending is false: lag_ms = t_probe − t0;
-      //  (c) that step's 直後点 over the P0 questions, recording results, pending flags, stale results and leakage.
+      // 3-6, per change (指標「索引の更新」, 採用基準 6), in this order:
+      //  1. the Command; t0 is its success;
+      //  2. that step's whole 直後点 over the P0 questions BEFORE any update starts, so every query samples the pre-update
+      //     window (results, pending flags, stale results, leakage). A candidate must report pending=true on every one of them;
+      //     the baseline has no derived index and is exempt;
+      //  3. refresh() (t_r; it stands in for the background update) concurrently with a harness probe polled every ~10 ms
+      //     until the changed state is visible and pending is false, each search bounded by the deadline.
+      // lag_ms = t_probe − t_r is the update lag as if the update started right after the Command, as a production trigger
+      // would; it is the value judged against the 60 s limit. lag_since_command_ms = t_probe − t0 is an upper bound that
+      // includes the harness's own 直後点 pass.
       // Stale results: S03's old version (C1), a cancelled unit in an active-only question (S04 from C2; S13, S19, S25, S32 from
       // the start), and S12's erased words (C3).
       const erased = /会員番号|0000-1111|処方せん/;
@@ -235,45 +241,49 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
             && !q41.forbiddenTerms.some(t => result.countDisplay?.includes(t)) },
       };
       const probeTimeoutMs = 120_000;
-      const changes: { step: string; command_ms: number; refs: unknown[]; lag_ms: number | null; probe: { definition: string; attempts: number; timed_out: boolean }; refresh_ms: number | null;
-        refresh_error: string | null; immediate_queries_ms: number; pending_runs: string[]; stale: { question: string; pending: boolean; kind: string; unit: string | null; id: string }[];
-        any_stale: boolean; pending_shown: boolean; stale_while_not_pending: boolean }[] = [];
+      const derived = method !== baseline;
+      const changes: { step: string; command_ms: number; refs: unknown[]; lag_ms: number | null; lag_since_command_ms: number | null;
+        probe: { definition: string; attempts: number; timed_out: boolean }; refresh_ms: number | null; refresh_error: string | null;
+        immediate_pass: { started_ms: number; ended_ms: number }; immediate_pass_ms: number; pending_runs: string[]; not_pending_runs: string[];
+        stale: { question: string; pending: boolean; kind: string; unit: string | null; id: string }[]; any_stale: boolean; pending_shown: boolean; stale_while_not_pending: boolean }[] = [];
       const applied: string[] = [];
       for (const [name, change] of [["C1", () => fixture.c1()], ["C2", () => fixture.c2()], ["C3", () => fixture.c3()]] as const) {
         const { value, ms } = await step(name, change);
         const t0 = performance.now();
         applied.push(name);
-        const probe = probes[name];
+        // 2. The 直後点, entirely before the update.
+        const passed: Run[] = [];
+        for (const q of p0) passed.push(await ask(`immediate_${name}`, q, 1, applied));
+        const passEnd = performance.now(), notPending = passed.filter(r => !r.pending).map(r => r.question);
+        if (derived && notPending.length) invalid.push(`${name}: the 直後点 before the update reported pending=false for ${notPending.join(",")}`);
+        // 3. The update and the probe.
+        const probe = probes[name], tr = performance.now();
         const refreshing = (async () => {
-          try { await method.refresh(ctx); return { ms: round(performance.now() - t0), error: null }; }
+          try { await method.refresh(ctx); return { ms: round(performance.now() - tr), error: null }; }
           catch (error) { invalid.push(`${name}: refresh failed: ${String(error)}`); return { ms: null, error: String(error) }; }
         })();
         const probing = (async () => {
-          const deadline = t0 + probeTimeoutMs;
+          const deadline = tr + probeTimeoutMs;
           for (let attempts = 1; ; attempts++) {
             // Each probe search is bounded by the time left, and the deadline is checked before a success is accepted.
             const result = await bounded(method.search(ctx, probe.question), deadline - performance.now());
             const now = performance.now();
             if (result === timedOut || now > deadline) {
               invalid.push(`${name}: probe ${result === timedOut ? "search did not return" : "succeeded only"} after the ${probeTimeoutMs} ms deadline`);
-              return { lag: null, attempts, timedOut: true };
+              return { at: null, attempts, timedOut: true };
             }
-            if (probe.visible(result) && !result.pending) return { lag: round(now - t0), attempts, timedOut: false };
+            if (probe.visible(result) && !result.pending) return { at: now, attempts, timedOut: false };
             await new Promise(done => setTimeout(done, 10));
           }
         })();
-        const immediate = (async () => {
-          const passed: Run[] = [];
-          for (const q of p0) passed.push(await ask(`immediate_${name}`, q, 1, applied));
-          return { passed, ms: round(performance.now() - t0) };
-        })();
-        const [refreshed, probed, pass] = await Promise.all([refreshing, probing, immediate]);
+        const [refreshed, probed] = await Promise.all([refreshing, probing]);
         steps.push({ step: `refresh after ${name}`, ms: refreshed.ms ?? -1 });
         if ((await method.search(ctx, p0[0])).pending) invalid.push(`${name}: still pending after refresh`);
-        const stale = pass.passed.flatMap(run => staleHits(applied, p0.find(q => q.id === run.question)!, run).map(hit => ({ question: run.question, pending: run.pending, ...hit })));
-        changes.push({ step: name, command_ms: ms, refs: value.refs ?? [], lag_ms: probed.lag, probe: { definition: probe.definition, attempts: probed.attempts, timed_out: probed.timedOut },
-          refresh_ms: refreshed.ms, refresh_error: refreshed.error, immediate_queries_ms: pass.ms, pending_runs: pass.passed.filter(r => r.pending).map(r => r.question),
-          stale, any_stale: stale.length > 0, pending_shown: pass.passed.some(r => r.pending), stale_while_not_pending: stale.some(s => !s.pending) });
+        const stale = passed.flatMap(run => staleHits(applied, p0.find(q => q.id === run.question)!, run).map(hit => ({ question: run.question, pending: run.pending, ...hit })));
+        changes.push({ step: name, command_ms: ms, refs: value.refs ?? [], lag_ms: probed.at === null ? null : round(probed.at - tr), lag_since_command_ms: probed.at === null ? null : round(probed.at - t0),
+          probe: { definition: probe.definition, attempts: probed.attempts, timed_out: probed.timedOut }, refresh_ms: refreshed.ms, refresh_error: refreshed.error,
+          immediate_pass: { started_ms: 0, ended_ms: round(passEnd - t0) }, immediate_pass_ms: round(passEnd - t0), pending_runs: passed.filter(r => r.pending).map(r => r.question),
+          not_pending_runs: notPending, stale, any_stale: stale.length > 0, pending_shown: passed.some(r => r.pending), stale_while_not_pending: stale.some(s => !s.pending) });
       }
       // 7. 定常点 (after C3's refresh). 8. C4 (P1) with Q45, C5 (P2) with Q46, back to P0.
       for (const q of p0) await ask("steady", q);
@@ -326,7 +336,8 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
         started_at: startedAt.toISOString(), finished_at: new Date().toISOString(),
         record_counts: { creation: creation.record_counts, fixed_set: fixedCounts, expanded_set: expandedCounts, filler_records: expandedCounts.total - fixedCounts.total },
         filler, units_initial: creation.units, units: fixture.units, steps, change_steps: changes,
-        index: { build_ms: build.ms, lag_ms: Object.fromEntries(changes.map(c => [c.step, c.lag_ms])), refresh_ms: Object.fromEntries(changes.map(c => [c.step, c.refresh_ms])),
+        index: { build_ms: build.ms, lag_ms: Object.fromEntries(changes.map(c => [c.step, c.lag_ms])), lag_since_command_ms: Object.fromEntries(changes.map(c => [c.step, c.lag_since_command_ms])),
+          refresh_ms: Object.fromEntries(changes.map(c => [c.step, c.refresh_ms])),
           rebuild_fixed_ms: rebuildFixed.ms, refresh_after_filler_ms: refreshAfterFiller.ms, size: { relations, total_bytes: relations.reduce((sum, r) => sum + r.bytes, 0) }, rebuild_expanded_ms: rebuildExpanded.ms },
         comparisons: { rebuild_vs_steady: compare("rebuild", "steady"), expanded_rebuild_vs_incremental: compare("expanded_rebuild", "expanded_incremental") },
         metrics: { point: "steady", per_question: scores, ...summary, structured_unsatisfied: structuredUnsatisfied },
@@ -344,7 +355,8 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation (eval-set-v1 + fille
         `  誤提示率 ${f(summary.falsePresentationRate)} (${summary.falsePresentations.join(",") || "none"})`,
         `  structured unsatisfied: ${structuredUnsatisfied.join(",") || "none"}`,
         `  leakage: ${record.leakage.leaked_runs} of ${runs.length} runs (${points.map(p => `${p} ${leaks[p].leaked_runs}`).join(", ")})`,
-        `  index lag ${changes.map(c => `${c.step} ${f(c.lag_ms)} ms (refresh ${f(c.refresh_ms)} ms, probe ${c.probe.attempts}${c.any_stale ? `, stale ${c.stale.length}` : ""}${c.pending_shown ? ", pending shown" : ""})`).join(", ")}`,
+        `  index lag ${changes.map(c => `${c.step} ${f(c.lag_ms)} ms (since Command ${f(c.lag_since_command_ms)} ms, refresh ${f(c.refresh_ms)} ms, probe ${c.probe.attempts})`).join(", ")}`,
+        `  直後点 ${changes.map(c => `${c.step} pass ${f(c.immediate_pass_ms)} ms, pending ${c.pending_runs.length}/${c.pending_runs.length + c.not_pending_runs.length}${c.any_stale ? `, stale ${c.stale.length}` : ""}`).join("; ")}`,
         `  latency p95 ${f(record.latency.p95_ms)} ms over ${latencies.length} runs (p50 ${f(record.latency.p50_ms)}, max ${f(record.latency.max_ms)})`,
         `  records: creation ${creation.record_counts.total}, fixed ${fixedCounts.total}, expanded ${expandedCounts.total} (filler ${record.record_counts.filler_records})`,
         `  rebuild equal: fixed ${record.comparisons.rebuild_vs_steady.equal}, expanded ${record.comparisons.expanded_rebuild_vs_incremental.equal}`,
