@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
@@ -48,6 +49,10 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
     if (await access(file).then(() => true, () => false)) throw new Error(`${fileURLToPath(file)} exists; a run never overwrites a record`);
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
     const commit = git("rev-parse", "HEAD"), dirty = git("status", "--porcelain").length > 0;
+    // Every run makes its own creation (the change series mutates the database); the tie rule keeps results independent of the
+    // random IDs, and these hashes (of LF-normalized text, so checkout line endings do not change them) pin the creation version.
+    const sha256 = async (path: string) => createHash("sha256").update((await readFile(new URL(path, import.meta.url), "utf8")).replace(/\r\n/g, "\n")).digest("hex");
+    const creation = { eval_set_doc_sha256: await sha256("../../../docs/refactoring/derived-search-eval-set-20261023.md"), fixture_sha256: await sha256("./fixture.ts"), commit };
 
     const pool = new pg.Pool({ connectionString: url, max: 5 });
     try {
@@ -191,7 +196,7 @@ describe.skipIf(!process.env.LP2_EVAL_RUN)("#102 evaluation run (eval-set-v1 + f
       const latencies = runs.filter(r => r.point === "latency").map(r => r.latency_ms);
       const record = {
         eval_set: "eval-set-v1", dry_run: dryRun, invalid: invalid.length > 0, invalid_reasons: invalid, method: { name: method.name, version: method.version, settings: method.settings },
-        git: { commit, dirty }, database: { name: database, ...server, extensions },
+        git: { commit, dirty }, creation, database: { name: database, ...server, extensions },
         machine: { platform: os.platform(), release: os.release(), arch: os.arch(), cpu: os.cpus()[0]?.model ?? null, cpus: os.cpus().length, memory_bytes: os.totalmem(), node: process.version },
         started_at: startedAt.toISOString(), finished_at: new Date().toISOString(),
         record_counts: { fixed_set: fixedCounts, expanded_set: expandedCounts, filler_records: expandedCounts.total - fixedCounts.total },
