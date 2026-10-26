@@ -125,12 +125,59 @@ activitiesの行は形・範囲・分単位・題名を検査し、timezoneは�
 
 本人が`activity.set_schedules`で同じ組を結んでいた場合も、食事の記録が外す時に一緒に外れる（関係の行は理由を区別しない）。
 
+## 専門の詳細とActivityの関係（#160）
+
+2026-10-26決定。運動の実績を「一般のActivity＋任意の運動の詳細」へ寄せるという本人の判断（[運動の契約](lp2-exercise-contract.md#本人の判断2026-10-26未実装)）の前提として、専門の記録が時間の正本のActivityをどう参照するかを領域をまたいで決めた。本人は、運動を仕事・学習と同じ形にそろえること、領域を下の2つに分けて規則を書くこと、実装を変えるのは運動だけにすることを選んだ。
+
+### 現状（2026-10-26のmain）
+
+| 領域 | 詳細の参照 | 1つのActivityの有効な詳細 | 既存のActivityに付ける | 詳細から外す | 内容と時間を一度に訂正 | 詳細の取消でのActivity |
+| --- | --- | --- | --- | --- | --- | --- |
+| 運動の実績（`exercise_entries`の`session`） | 必須（`activity_id NOT NULL`、`UNIQUE(owner_id,activity_id)`） | 1件（取消済みを含めて一意） | できない（`exercise.session.create`・`exercise.record_from_plan`で新しく作るだけ） | できない | できる（`exercise.entry.correct`） | 常に一緒に取り消す（DB制約が実績とActivityの状態の一致を求める） |
+| 仕事・学習（`work_sessions`・`learning_sessions`） | 必須 | 有効なもの1件（DB制約） | できる（`work.attach`・`learning.attach`。有効な一般のActivity） | できない | できる（`activity`の`replace`） | 残すか取り消すかを選ぶ（`activity_action`） |
+| 睡眠（`sleep_observations.bed_activity_id`） | 任意（就床の区間、`bed_interval`） | 1件 | できない（`sleep.create`・`sleep.correct`で作るだけ） | できる（`bed: null`） | できる | — |
+| 食事（`food_versions.activity_id`） | 任意 | 複数の記録で共有できる | できる（`existing`） | できる（`none`） | できない（時間は`activity.correct`だけで直す） | 残すか取り消すかを選ぶ |
+| 衣服（`wears`・`care_records`） | 任意 | 複数の記録で共有できる | できる（記録済みの活動を参照する。新しい活動は`activity.create`で別に作る） | できる（`null`） | — | — |
+| 家事（`household.record`・`household_consumptions`） | 任意 | 複数の記録で共有できる | できる（`existing`。`create`・`none`も選べる） | できる | — | — |
+
+### 2つの分類と規則
+
+| 事項 | 時間が中心の領域（運動の実績・仕事・学習） | 時間が任意の領域（食事・衣服・家事） |
+| --- | --- | --- |
+| 参照 | Activityは必須。詳細は時間のある出来事の内容である | Activityの参照は任意。時間を記録しなくてもよい |
+| 基数 | 有効な詳細は、1つのActivityにつき領域ごとに1件。取消済みの詳細があっても、同じActivityに新しい詳細を付けられる | 複数の記録が同じActivityを共有できる |
+| 付け方 | 新しく作るか、有効な一般のActivityに付ける。付ける時、その領域の確定領域がなければActivityの正規の訂正で加える | 記録済みの活動に付けるか、付けない。食事と家事は同じCommandで新しく作ることもでき、衣服は活動を`activity.create`で別に作ってから参照する |
+| 外し方 | 詳細だけを外す操作は持たない。外す時は、詳細を取り消してActivityを残す | 参照を外せる（Activityは残る） |
+| 数え方 | 時間は常にActivityから数える。詳細の件数（例：運動の`summary.sessions`）と予定の実施（`summary.performed_plans`）は別に数え、足さない。一般のActivityだけでも予定を満たす | 時間は常にActivityから数える。詳細の有無で時間の数え方を変えない |
+| 内容と時間の同時訂正 | 詳細の訂正で、内容と時間を同じCommandで直せる。`expected_revisions`は詳細とActivityの両方の現在の版を過不足なく含む | 時間は`activity.correct`だけで直し、詳細の訂正にActivityの編集を重ねない |
+| 詳細の取消 | Activityを残すか取り消すかを選ぶ。残したActivityは一般のActivityとして時間と確定領域を保つ | Activityを残すか取り消すかを選ぶ（食事）。ほかの有効な食事の記録が共有していれば、Activityは取り消せない（ほかの領域の記録は検査しない） |
+| 参照先のActivityの取消 | 運動は、有効な実績のActivityの一般の取消（`activity.cancel`）を拒否する（今のまま）。仕事・学習は一般の取消を許す（今のまま）。その記録は有効なまま取消済みの時間を参照して読めるが、記録の訂正で`activity`の`replace`はできない（Activityの訂正は有効なActivityだけ）。記録の取消はできる | 取消済みのActivityへの参照は、記録した事実として残る |
+
+睡眠は例外として今のまま残す。就床の区間は`bed_interval`の専用のActivityで、睡眠の記録から作るだけで、既存の区間には付けない。取り込んだ就床の区間を睡眠に付ける需要が出たら、別のIssueで決める。
+
+運動と仕事・学習で、参照先のActivityの一般の取消の扱いが違う点は、今回は変えない（本人の選択は運動の形だけを変えること）。
+
+### 運動への適用（#161で実装）
+
+| 対象 | 変更 |
+| --- | --- |
+| Command | `exercise.session.attach`を加える。入力は`operation_key`、`expected_revisions`、有効な一般のActivityの参照、`menu_ref`または種目、任意のメモ。そのActivityに有効な運動の実績があれば409。運動の確定領域がなければActivityの正規の訂正で加える（版が上がる）。付けた実績は`from_plan_id`を持たない（予定の実施は、Activityと予定の関係で今までどおり導く） |
+| 取込 | 取込の確認から運動の実績を一度で反映する経路（#161）は、一つのトランザクションで、一般のActivityを作り、その上に同じ処理で運動の実績を付ける。出所と取込の結果（effects）にはActivityと実績の両方を記録し、返す参照も両方とする。どちらかが拒否されたら、取込の確認全体を戻す |
+| Command | `exercise.entry.cancel`の実績に任意の`activity_action`（`keep`／`cancel`）を加える。既定値は持たず、省略した要求は正規化した要求に項目を加えない（既存の要求の内容・ハッシュと、復元した操作の再送を変えない）。省略は今までどおり`cancel`と同じ結果になる。明示した`cancel`は別の要求として扱う（省略した要求と同じキーで送ると、内容の違いとして競合）。`keep`は実績だけを取り消し、Activityは時間・確定領域・予定との関係を保つ。元の予定は、残ったActivityが確認済みなら実施のまま |
+| Command | `exercise.session.create`・`exercise.record_from_plan`・`exercise.entry.correct`は変えない |
+| DB制約 | 「実績とActivityの状態の一致」を「有効な実績のActivityは有効」に変える（取消済みの実績は有効なActivityを参照してよい）。`UNIQUE(owner_id,activity_id)`をやめ、有効な実績はActivityごとに1件という遅延制約にする（仕事・学習と同じ）。予定との関係・運動の確定領域・一般の種類の検査は変えない |
+| Query | 一覧と詳細の形は変えない。取消済みの実績は`summary.sessions`に入らず、実施（`outcome=performed`）の絞り込みにも入らないようにする（今の一覧は`status=all`の時、取消済みの実績の実施を状態で除いていないので、#161で有効な状態の条件を加える）。予定の詳細が実績を読む時は、そのActivityの有効な実績を選ぶ。取消済みの実績だけのActivityは、実績なしとして関連のActivityの一覧に残す |
+| Query | Activityの詳細（`GET /api/lp2/activities?id=`）に、有効な運動の実績の参照・題名を返す項目を加える（なければnull）。取消済みの実績は返さない |
+| 復元 | 検査を上のDB制約と同じにする。行の形は変わらない |
+| 版 | 物理版を上げる（一意制約と遅延制約の変更）。出力形式は、行の形が変わらず検査がゆるむだけなので上げない（形式24の束は新しい規則でも有効）。旧形式の変換は付けない（[DATA-07](data-model-v2.md#data-07-新設計への切替)） |
+| 画面 | 活動の詳細に「運動の実績として記録」を置き、メニューか種目を選んで付ける。実績の取消で「活動は残す」を選べる。操作負担を計測して記録する |
+
 ## 後続で決める事項（未実装）
 
 | 事項 | 現時点の案と残る決定 | 担当 |
 | --- | --- | --- |
 | 予定と実績の照合 | [予定契約](schedule-contract.md)で、Scheduleの正本、Activityが持つ多対多の関係、予定どおり／差分だけの記録、予定系列のQueryを決定し実装した。残る事項（期限・繰返し・Task・見送り・照合候補など）は同契約の後続事項 | #100→#99（実装済み部分）、残りは予定契約の担当 |
-| 専門詳細とActivityの関係 | 食事は[食事とActivityの関係](#食事とactivityの関係92)で決定（#92）。運動・睡眠・仕事・学習・食事の専門記録は型付き詳細としてActivityを参照し、時間はActivityだけで編集する案。詳細表の形と基数、内容と時間を同時に訂正する際の影響集合（詳細とActivityの両方のrevision）、参照されているActivityを取消したときの詳細の扱いが未決。2026-10-26に本人が、運動の実績を「一般のActivity＋任意の運動の詳細」へ寄せると決めた（[運動の契約](lp2-exercise-contract.md#本人の判断2026-10-26未実装)）。その実装の前に、この関係を領域をまたいで設計する。#99の完了条件「複数専門画面で同じrevision/時間」はこの関係とともに検証する | #100→#99（#84/#93/#94/#97/#98） |
+| 専門詳細とActivityの関係 | [専門の詳細とActivityの関係](#専門の詳細とactivityの関係160)で決定（#160）。運動の実装は#161。#99の完了条件「複数専門画面で同じrevision/時間」はこの関係とともに検証する | #160→#161 |
 | Observationとの関係 | Observation正本とActivityの関係。睡眠量とbed_intervalの対応・起床日帰属の傾向Query、ACC-03の別デバイス観測とActivityの照合候補 | #100→#99/#84/#93/#107 |
 | 訂正の影響差分（DATA-05、UX-04） | 単一Activityの訂正前後（内容・時間・種類・確定領域）と影響する暦日の集計差分の提示。サーバ側のpreview Queryの要否、多記録訂正の差分提示が未決。現時点では訂正前を`GET /api/lp2/activities`、訂正後をpayloadで表せる | #99（表示は#84/#83）、多記録は#88 |
 | Contextと型付き関係 | Context正本とActivityとの関係、文脈での絞り込み、文脈由来の領域の再提示 | #88→#99 |
