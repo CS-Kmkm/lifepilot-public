@@ -117,4 +117,15 @@ describe.skipIf(!url)("#102 derived documents refresh (v1.1)", () => {
     await refreshDocuments(store, documents, owner);
     expect(await found(owner, "Amix")).toEqual({ ids: [a.product_id, target.product_id].sort(), pending: false });
   });
+
+  it("refuses a derived schema an earlier version made instead of reusing it", async () => {
+    const old = `${schema}_v1`;
+    try {
+      await pool.query(`CREATE SCHEMA ${old}`);
+      await pool.query(`CREATE TABLE ${old}.documents(owner_id text NOT NULL,record_id uuid NOT NULL,revision integer NOT NULL,type text NOT NULL,document text NOT NULL,PRIMARY KEY(owner_id,record_id))`);
+      await pool.query(`CREATE TABLE ${old}.refreshes(owner_id text PRIMARY KEY,refreshed_at timestamptz NOT NULL)`);
+      await expect(setupSchema(db, { ...documents, schema: old, indexSql: `CREATE INDEX IF NOT EXISTS documents_owner_idx ON ${old}.documents(owner_id)` }))
+        .rejects.toThrow(`missing documents.source_hash, refreshes.scope_xmin, refreshes.refresh_xid`);
+    } finally { await pool.query(`DROP SCHEMA IF EXISTS ${old} CASCADE`); }
+  });
 });

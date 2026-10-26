@@ -51,6 +51,10 @@ export async function setupSchema(db: SqlConnection, store: DocumentStore) {
     source_hash text NOT NULL,document ${store.documentType} NOT NULL,PRIMARY KEY(owner_id,record_id))`);
   await db.query(store.indexSql);
   await db.query(`CREATE TABLE IF NOT EXISTS ${s}.refreshes(owner_id text PRIMARY KEY,scope_xmin text NOT NULL,refresh_xid xid8 NOT NULL)`);
+  // IF NOT EXISTS keeps tables an earlier version made; their documents carry no source hash, so they are refused, not migrated.
+  const missing = (await db.query<{ column: string }>(`SELECT c.t || '.' || c.n AS column FROM (VALUES ('documents','source_hash'),('refreshes','scope_xmin'),('refreshes','refresh_xid')) AS c(t,n)
+    WHERE NOT EXISTS(SELECT 1 FROM information_schema.columns i WHERE i.table_schema=$1 AND i.table_name=c.t AND i.column_name=c.n)`, [s])).rows.map(row => row.column);
+  if (missing.length) throw new Error(`${s} was made by an earlier version (missing ${missing.join(", ")}); run on a fresh copy of the creation`);
 }
 
 /** SQL over an eligible row `e`: the hash of the exact text a document is built from (MD5 only detects change, it guards nothing). */
