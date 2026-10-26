@@ -48,32 +48,67 @@ export function reviewPeriod(anchor: string, period: "week" | "month") {
   const to = d.toISOString().slice(0, 10); checkLocalDate(from); checkLocalDate(to); checkLocalDate(next);
   return { from, to, next };
 }
+type StructuredConditions = Omit<z.infer<typeof structuredSearchQuery>, "q" | "limit" | "cursor">;
+const conditionsQuery = structuredSearchQuery.omit({ q: true, limit: true, cursor: true });
+/** Checks the structured conditions every search shares and returns the canonical time zone. */
+function checkConditions(q: StructuredConditions) {
+  const timezone = canonicalTimezone(q.tz);
+  if (q.type && !(Object.values(detailTypes) as string[]).includes(q.type)) fail("invalid_input", "記録の種類を確認してください。", 422);
+  if (q.from) checkLocalDate(q.from); if (q.to) checkLocalDate(q.to);
+  if (q.from && q.to && q.from > q.to) fail("invalid_period", "期間の順序を確認してください。", 422);
+  return timezone;
+}
+/**
+ * The canonical WHERE of a search over `searchable s`: owner, display settings, status, type, certainty, the optional q
+ * substring, domain, context and period/undated. $1 is the owner and $2 the time zone (the base CTE uses both); every
+ * request value is a parameter appended through p.
+ */
+function conditionsWhere(q: StructuredConditions & { q?: string }, timezone: string, p: (v: unknown) => string) {
+  const where = ["s.owner_id=$1", displayAllowedSql("s", "search"), "s.type<>'owner_settings'"];
+  if (q.status !== "all") where.push(`s.status=${p(q.status)}`);
+  if (q.type) where.push(`s.type=${p(q.type)}`);
+  if (q.certainty) where.push(`s.certainty=${p(q.certainty)}`);
+  if (q.q) where.push(`strpos(lower(s.title || ' ' || s.snippet),lower(${p(q.q)}))>0`);
+  if (q.domain === "unclassified") where.push("cardinality(s.domains)=0");
+  else if (q.domain) where.push(`${p(q.domain)}=ANY(s.domains)`);
+  if (q.context) { const context = p(q.context); where.push(`(s.context_id=${context} OR EXISTS(SELECT 1 FROM lp2.context_record_links c WHERE c.owner_id=$1 AND c.context_id=${context}::uuid AND c.record_id IN (s.id,s.activity_id::uuid)))`); }
+  const dates: string[] = [], spans: string[] = [];
+  if (q.from) { dates.push(`s.day>=${p(q.from)}`); spans.push(`s.span_end>${p(new Date(dayWindows(q.from, q.from, timezone)[0].start * minuteMs).toISOString())}::timestamptz`); }
+  if (q.to) { dates.push(`s.day<=${p(q.to)}`); spans.push(`s.span_start<${p(new Date(dayWindows(q.to, q.to, timezone)[0].end * minuteMs).toISOString())}::timestamptz`); }
+  if (dates.length) where.push(`((s.span_start IS NULL AND (${dates.join(" AND ")})) OR (s.span_start IS NOT NULL AND ${spans.join(" AND ")})${q.undated ? " OR (s.day IS NULL AND s.span_start IS NULL)" : ""})`); else if (!q.undated) where.push("s.day IS NOT NULL");
+  return where;
+}
+/** The columns a search item is built from; title and snippet are cut to 500 characters for display. */
+const itemColumns = "s.type,s.id,s.revision,left(s.title,500) AS title,left(s.snippet,500) AS snippet,s.day,s.status,s.certainty,s.domains,s.source_item_id,s.activity_id,s.material_title,s.parent_id,s.subtype,s.amount";
+/** A complete SELECT and its parameters ($1..$values.length); a caller appends its own parameters after them. */
+export interface EligibleSearchRowsSql { sql: string; values: unknown[] }
+/** One row of eligibleSearchRowsSql: the search item columns, plus the untruncated text q matches and the record's updated_at. */
+export interface EligibleSearchRow { type: string; id: string; revision: number; title: string; snippet: string; full_title: string; full_snippet: string; updated_at: Date;
+  day: string | null; status: string; certainty: string; domains: string[]; source_item_id: string | null; activity_id: string | null; material_title: string | null; parent_id: string | null; subtype: string | null; amount: string | null }
+/**
+ * The canonical rows a structured search without q may show to the owner (owner, display settings, status, type,
+ * certainty, domain, context, period/undated), as SQL to compose inside another query, e.g.
+ * `WITH eligible AS (${sql}) SELECT ... FROM eligible e JOIN ...`. The conditions are validated like search's and q,
+ * limit and cursor are refused. The rows are unordered and unpaged; search applies the very same conditions.
+ */
+export function eligibleSearchRowsSql(owner: string, raw: unknown): EligibleSearchRowsSql {
+  const q = parse(conditionsQuery, raw), timezone = checkConditions(q);
+  const values: unknown[] = [owner, timezone], p = (v: unknown) => { values.push(v); return `$${values.length}`; };
+  const where = conditionsWhere(q, timezone, p);
+  return { sql: `${base} SELECT ${itemColumns},s.title AS full_title,s.snippet AS full_snippet,s.updated_at FROM searchable s WHERE ${where.join(" AND ")}`, values };
+}
 export class Lp2ReviewSearchService {
   constructor(private readonly store: Lp2Store) {}
   async search(owner: string, raw: unknown): Promise<SearchPage> {
-    const q = parse(structuredSearchQuery, raw), timezone = canonicalTimezone(q.tz);
-    if (q.type && !(Object.values(detailTypes) as string[]).includes(q.type)) fail("invalid_input", "記録の種類を確認してください。", 422);
-    if (q.from) checkLocalDate(q.from); if (q.to) checkLocalDate(q.to);
-    if (q.from && q.to && q.from > q.to) fail("invalid_period", "期間の順序を確認してください。", 422);
+    const q = parse(structuredSearchQuery, raw), timezone = checkConditions(q);
     // A settings change invalidates continuation: the visible set it paged through is no longer the same.
     const fingerprint = createHash("sha256").update(canonical({ owner, settings_revision: (await new Lp2SettingsService(this.store).get(owner)).revision, ...q, tz: timezone, cursor: undefined })).digest("hex");
     let after: string | null = null;
     if (q.cursor) { try { const c = cursorSchema.parse(JSON.parse(Buffer.from(q.cursor, "base64url").toString())); if (c.f !== fingerprint) invalidCursor(); after = c.id; } catch { invalidCursor(); } }
     const values: unknown[] = [owner, timezone], p = (v: unknown) => { values.push(v); return `$${values.length}`; };
-    const where = ["s.owner_id=$1", displayAllowedSql("s", "search"), "s.type<>'owner_settings'"];
-    if (q.status !== "all") where.push(`s.status=${p(q.status)}`);
-    if (q.type) where.push(`s.type=${p(q.type)}`);
-    if (q.certainty) where.push(`s.certainty=${p(q.certainty)}`);
-    if (q.q) where.push(`strpos(lower(s.title || ' ' || s.snippet),lower(${p(q.q)}))>0`);
-    if (q.domain === "unclassified") where.push("cardinality(s.domains)=0");
-    else if (q.domain) where.push(`${p(q.domain)}=ANY(s.domains)`);
-    if (q.context) { const context = p(q.context); where.push(`(s.context_id=${context} OR EXISTS(SELECT 1 FROM lp2.context_record_links c WHERE c.owner_id=$1 AND c.context_id=${context}::uuid AND c.record_id IN (s.id,s.activity_id::uuid)))`); }
-    const dates: string[] = [], spans: string[] = [];
-    if (q.from) { dates.push(`s.day>=${p(q.from)}`); spans.push(`s.span_end>${p(new Date(dayWindows(q.from, q.from, timezone)[0].start * minuteMs).toISOString())}::timestamptz`); }
-    if (q.to) { dates.push(`s.day<=${p(q.to)}`); spans.push(`s.span_start<${p(new Date(dayWindows(q.to, q.to, timezone)[0].end * minuteMs).toISOString())}::timestamptz`); }
-    if (dates.length) where.push(`((s.span_start IS NULL AND (${dates.join(" AND ")})) OR (s.span_start IS NOT NULL AND ${spans.join(" AND ")})${q.undated ? " OR (s.day IS NULL AND s.span_start IS NULL)" : ""})`); else if (!q.undated) where.push("s.day IS NOT NULL");
+    const where = conditionsWhere(q, timezone, p);
     if (after) where.push(`s.id>${p(after)}::uuid`);
-    const rows = (await this.store.read(owner, tx => tx.query<Omit<SearchItem, "href" | "date"> & { day: string | null; parent_id: string | null }>(`${base} SELECT s.type,s.id,s.revision,left(s.title,500) AS title,left(s.snippet,500) AS snippet,s.day,s.status,s.certainty,s.domains,s.source_item_id,s.activity_id,s.material_title,s.parent_id,s.subtype,s.amount FROM searchable s WHERE ${where.join(" AND ")} ORDER BY s.id LIMIT ${p(q.limit + 1)}::int`, values))).rows;
+    const rows = (await this.store.read(owner, tx => tx.query<Omit<SearchItem, "href" | "date"> & { day: string | null; parent_id: string | null }>(`${base} SELECT ${itemColumns} FROM searchable s WHERE ${where.join(" AND ")} ORDER BY s.id LIMIT ${p(q.limit + 1)}::int`, values))).rows;
     const parentPaths: Record<string, string> = { purchase_line: paths.purchase, goal_progress: paths.goal, goal_milestone: paths.goal, procedure_step: paths.procedure, stock_movement: "/manage/inventory/", stock_observation: "/manage/inventory/", inventory_state: "/manage/inventory/",
       allocation: paths.transaction, account_posting: paths.transaction, transaction_domain_allocation: paths.transaction, bill_match: paths.finance_bill, household_consumption: paths.household_chore };
     const items = rows.slice(0, q.limit).map(({ day, parent_id, ...r }) => ({ ...r, date: day, href: paths[r.type] ? paths[r.type] + r.id : parentPaths[r.type] && parent_id ? parentPaths[r.type] + parent_id : null }));

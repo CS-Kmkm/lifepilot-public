@@ -10,6 +10,8 @@ import { describe, it } from "vitest";
 import { PgLp2Store } from "../../../src/lp2/store";
 import type { SqlConnection } from "../../../src/lp2/types";
 import { baseline } from "./baseline";
+import { morph } from "./candidates/morph";
+import { trgm } from "./candidates/trgm";
 import { buildFixedSet, createServices, Fixture, loadFiller, ownerA, ownerBUnits, type UnitMap } from "./fixture";
 import { leakage, percentile, scoreQuestion, summarize, type Leakage, type QuestionMetrics } from "./metrics";
 import type { Method, MethodContext } from "./method";
@@ -20,12 +22,12 @@ import { loadQuestions, type Question, type Setting } from "./questions";
 // - Prepare: LP2_EVAL_PREPARE=1 and LP2_EVAL_DATABASE_URL naming a fresh lifepilot_lp2_eval_<20 hex> database on 127.0.0.1 run step 1
 //   only (the fixed set, initial cancels and completion, settings P0), close the database to connections so it is never modified
 //   again, and write creation-<stamp>.json.
-// - Method run: LP2_EVAL_CREATION=<creation record>, LP2_EVAL_METHOD (default baseline), LP2_EVAL_DATABASE_URL for the server and
+// - Method run: LP2_EVAL_CREATION=<creation record>, LP2_EVAL_METHOD (baseline, trgm or morph; default baseline), LP2_EVAL_DATABASE_URL for the server and
 //   credentials. The runner copies the creation database with CREATE DATABASE <new> TEMPLATE <creation> (from the maintenance
 //   database postgres), checks the copy against the record and runs steps 2-10 on the copy only. filler-v1 is loaded per copy.
 // LP2_EVAL_DRYRUN=1 writes under dryrun/ so a trial is never taken for the formal record.
 
-const methods: Record<string, Method> = { baseline };
+const methods: Record<string, Method> = { baseline, trgm, morph };
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const settings: Setting[] = ["P0", "P1", "P2"];
 const evalName = /^lifepilot_lp2_eval_[a-f0-9]{20}$/;
