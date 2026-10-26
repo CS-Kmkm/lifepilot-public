@@ -93,7 +93,7 @@ export const requestLabels = {
   "procedure.step.set_state": "procedure.step.set_state",
   "procedure.step.cancel": "procedure.step.cancel",
   "exercise.menu.create": "exercise.menu.create", "exercise.menu.correct": "exercise.menu.correct", "exercise.menu.retire": "exercise.menu.retire",
-  "exercise.plan.create": "exercise.plan.create", "exercise.session.create": "exercise.session.create", "exercise.record_from_plan": "exercise.record_from_plan",
+  "exercise.plan.create": "exercise.plan.create", "exercise.session.create": "exercise.session.create", "exercise.session.attach": "exercise.session.attach", "exercise.record_from_plan": "exercise.record_from_plan",
   "exercise.entry.correct": "exercise.entry.correct", "exercise.entry.cancel": "exercise.entry.cancel", "exercise.plan.set_outcome": "exercise.plan.set_outcome",
   "household.chore.create": "household.chore.create", "household.chore.correct": "household.chore.correct", "household.chore.retire": "household.chore.retire", "household.record": "household.record",
   "product.create": "product.create",

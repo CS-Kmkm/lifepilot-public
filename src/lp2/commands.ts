@@ -141,6 +141,7 @@ const handlers = {
   "exercise.menu.retire": (s, owner, payload) => s.exercise.retireMenu(owner, payload),
   "exercise.plan.create": (s, owner, payload) => s.exercise.createPlan(owner, payload),
   "exercise.session.create": (s, owner, payload) => s.exercise.createSession(owner, payload),
+  "exercise.session.attach": (s, owner, payload) => s.exercise.attachSession(owner, payload),
   "exercise.record_from_plan": (s, owner, payload) => s.exercise.recordFromPlan(owner, payload),
   "exercise.entry.correct": (s, owner, payload) => s.exercise.correctEntry(owner, payload),
   "exercise.entry.cancel": (s, owner, payload) => s.exercise.cancelEntry(owner, payload),

@@ -11,6 +11,8 @@ export interface ActivityView {
   refs: RecordRef[];
   /** Active food entries whose current version holds their time in this Activity (at most 50); not part of its refs. */
   foods: { id: string; kind: string; title: string; occurred_on: string | null; status: string }[];
+  /** #161: the active exercise session holding its detail in this Activity, if any. */
+  exercise_session: RecordRef | null;
 }
 /**
  * A linked actual as the plan read returns it, from the same snapshot as the plan's actual

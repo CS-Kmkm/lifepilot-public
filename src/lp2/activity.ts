@@ -197,7 +197,11 @@ export class Lp2ActivityService {
       // Same cap and order as a plan's fulfilled_by; the food entries never change the Activity's refs.
       const foods = (await tx.query<FoodLink>(`SELECT e.id,e.kind,v.title,v.occurred_on::text AS occurred_on,r.status FROM lp2.food_entries e JOIN lp2.records r USING(owner_id,id)
         JOIN lp2.food_versions v ON v.owner_id=e.owner_id AND v.entry_id=e.id AND v.revision=r.revision WHERE e.owner_id=$1 AND r.status='active' AND v.activity_id=$2 ORDER BY v.occurred_on NULLS LAST,e.id LIMIT 50`, [owner, view.activity.id])).rows;
-      return { ...view, foods };
+      // #161: the active exercise session holding its detail in this Activity, if any; a cancelled session is not shown.
+      const session = (await tx.query<{ id: string; revision: number }>(`SELECT e.id,r.revision FROM lp2.exercise_entries e JOIN lp2.records r USING(owner_id,id)
+        WHERE e.owner_id=$1 AND e.activity_id=$2 AND e.kind='session' AND r.status='active'`, [owner, view.activity.id])).rows[0];
+      const exercise_session: RecordRef | null = session ? { type: "exercise_entry", id: session.id, revision: Number(session.revision) } : null;
+      return { ...view, foods, exercise_session };
     });
   }
   async timeSummary(owner: string, raw: unknown) {

@@ -6,12 +6,15 @@ import { BackLink, LoadState, Missing, MovedOn, RefreshProblem, sameRefs, Status
 import { activityCancelPayload, activityCorrectPayload, describeTime, diffRows, draftFromTime, type Content, type RecordDraft } from "./drafts";
 import { CommandStatus, DiffTable, Notices } from "./fields";
 import { CorrectionEvidence } from "./CorrectionEvidence";
+import { AttachExerciseForm } from "./exercise/AttachExerciseForm";
+import { attachPayload } from "./exercise/exerciseApi";
 import { useCommand, useLoad, useView } from "./hooks";
 import { certaintyLabel, certaintyName, detailHref, domainText, hrefWith, inclusionOf, inclusionText, isUuid, safeReturn } from "./model";
 import { RecordForm } from "./RecordForm";
 import { GuardedLink as Link } from "./Shell";
+import { splitZoned } from "./zoned";
 
-type Step = "view" | "correct" | "confirm" | "cancel";
+type Step = "view" | "correct" | "confirm" | "cancel" | "attach";
 
 /** /records/activity/[id]: one Activity, its plans, and same-record correction or cancellation. */
 export function ActivityDetailView({ id }: { id: string }) {
@@ -28,13 +31,14 @@ export function ActivityDetailView({ id }: { id: string }) {
       <RefreshProblem problem={problem} noun="活動" onReload={reload} />
       <LoadState outcome={current} noun="活動" back={back} onReload={reload}>
         {view => <ActivityBody key={view.activity.id} view={view} reload={reload} stateTz={state.tz} planHref={planId => detailHref("schedule", planId, state, back)}
-          foodHref={entry => `/domains/food?${new URLSearchParams({ entry, return: hrefWith(`/records/activity/${view.activity.id}`, state, { return: params.get("return") ?? undefined }) })}`} />}
+          foodHref={entry => `/domains/food?${new URLSearchParams({ entry, return: hrefWith(`/records/activity/${view.activity.id}`, state, { return: params.get("return") ?? undefined }) })}`}
+          exerciseHref={entry => hrefWith(`/records/exercise/${entry}`, state, { return: hrefWith(`/records/activity/${view.activity.id}`, state, { return: params.get("return") ?? undefined }) })} />}
       </LoadState>
     </div>
   );
 }
 
-function ActivityBody({ view, reload, stateTz, planHref, foodHref }: { view: ActivityView; reload(): void; stateTz: string; planHref(id: string): string; foodHref(id: string): string }) {
+function ActivityBody({ view, reload, stateTz, planHref, foodHref, exerciseHref }: { view: ActivityView; reload(): void; stateTz: string; planHref(id: string): string; foodHref(id: string): string; exerciseHref(id: string): string }) {
   const activity = view.activity;
   const command = useCommand();
   const [step, setStep] = useState<Step>("view");
@@ -66,6 +70,15 @@ function ActivityBody({ view, reload, stateTz, planHref, foodHref }: { view: Act
       close(); setMessage("取消しました。この記録は時間の集計に含まれません。"); reload();
     });
   };
+  const confirmAttach = (detail: Parameters<typeof attachPayload>[2]) => {
+    if (!base) return;
+    void command.send("exercise.session.attach", key => attachPayload(key, base.refs[0], detail), () => {
+      close(); setMessage("運動の実績として記録しました。時間はこの活動のままです。"); reload();
+    });
+  };
+  // The Activity's own day and zone: the pending exercise plans offered are those of this day.
+  const day = activity.time.kind === "interval" ? splitZoned(activity.time.start).date : activity.time.local_date;
+  const zone = activity.time.kind === "interval" ? activity.time.timezone : stateTz;
   const rebase = () => { command.reset(); setBase(view); };
   const status = <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} onReload={reload} />;
   const movedOn = drifted && <MovedOn noun="活動" phase={command.phase} onRebase={rebase} />;
@@ -99,6 +112,13 @@ function ActivityBody({ view, reload, stateTz, planHref, foodHref }: { view: Act
             </ul>
           ) : <p className="lp2-muted">食事の記録とは関連していません。</p>}
           {view.foods.length >= 50 && <p className="lp2-hint">最初の50件だけを表示しています。</p>}
+        </section>
+        <section aria-labelledby="lp2-activity-exercise">
+          <h2 id="lp2-activity-exercise">運動の実績</h2>
+          {view.exercise_session ? <p data-testid="activity-exercise"><Link href={exerciseHref(view.exercise_session.id)}>運動の実績を開く</Link></p>
+            : <p className="lp2-muted">運動の実績（種目）は付いていません。</p>}
+          {!view.exercise_session && activity.status === "active" && activity.activity_kind === "generic" && step === "view" &&
+            <button type="button" className="lp2-button" onClick={() => open("attach")}>運動の実績として記録</button>}
         </section>
         {activity.status === "active" && step === "view" && (
           <div className="lp2-actions">
@@ -138,6 +158,15 @@ function ActivityBody({ view, reload, stateTz, planHref, foodHref }: { view: Act
               )}
             </div>
           )}
+        </section>
+      )}
+      {step === "attach" && (
+        <section className="lp2-card lp2-stack" aria-labelledby="lp2-attach-title">
+          <h2 id="lp2-attach-title">この活動に運動の種目を付ける</h2>
+          <p className="lp2-muted">時間はこの活動のままで、新しい活動は作りません。運動の領域がなければ加えます。</p>
+          {movedOn}
+          <AttachExerciseForm id="activity-attach" date={day} tz={zone} locked={command.locked || moved} submitLabel="運動の実績として記録する" onSubmit={confirmAttach} onCancel={close} />
+          {status}
         </section>
       )}
       {step === "cancel" && (

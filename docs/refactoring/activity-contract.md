@@ -159,14 +159,16 @@ activitiesの行は形・範囲・分単位・題名を検査し、timezoneは�
 
 ### 運動への適用（#161で実装）
 
+2026-10-26に実装した（物理版27、[ERD v27](physical-schema-erd-v27.md)）。
+
 | 対象 | 変更 |
 | --- | --- |
-| Command | `exercise.session.attach`を加える。入力は`operation_key`、`expected_revisions`、有効な一般のActivityの参照、`menu_ref`または種目、任意のメモ。そのActivityに有効な運動の実績があれば409。運動の確定領域がなければActivityの正規の訂正で加える（版が上がる）。付けた実績は`from_plan_id`を持たない（予定の実施は、Activityと予定の関係で今までどおり導く） |
-| 取込 | 取込の確認から運動の実績を一度で反映する経路（#161）は、一つのトランザクションで、一般のActivityを作り、その上に同じ処理で運動の実績を付ける。出所と取込の結果（effects）にはActivityと実績の両方を記録し、返す参照も両方とする。どちらかが拒否されたら、取込の確認全体を戻す |
+| Command | `exercise.session.attach`を加える。入力は`operation_key`、`expected_revisions`、有効な一般のActivityの参照、`menu_ref`または種目、任意のメモ、任意の`plan`（予定・Schedule・関連するActivityの参照。`exercise.record_from_plan`と同じ）。そのActivityに有効な運動の実績があれば409。運動の確定領域がなければActivityの正規の訂正で加える（版が上がる）。予定を選んだ時は、`exercise.record_from_plan`と同じ検査（有効で未実施、確認済みの実績がない）の後、予定の種目を写し、Activityを予定と結び（新しく結んだ時は関係の集合が変わるのでActivityの版が上がる。すでに結ばれていれば版は変わらない。予定は20件まで）、実績は`from_plan_id`を持つ。予定と、メニューや種目は同時に指定できない（予定の検査より先に422）。付けるActivityの確かさは変えない。本人の確認がないActivityに付けた実績は、今までどおり未確認として表示し、予定の実施にも数えない。予定を選ばない時は`from_plan_id`を持たない |
+| 取込 | 運動の実績を付けられるのは一般の活動の候補だけ（ほかの種類は確認の時点で422）。取込の確認から運動の実績を一度で反映する経路（#161）は、一つのトランザクションで、一般のActivityを作り、その上に同じ処理で運動の実績を付ける。出所と取込の結果（effects）にはActivityと実績の両方を記録し、返す参照も両方とする。どちらかが拒否されたら、取込の確認全体を戻す |
 | Command | `exercise.entry.cancel`の実績に任意の`activity_action`（`keep`／`cancel`）を加える。既定値は持たず、省略した要求は正規化した要求に項目を加えない（既存の要求の内容・ハッシュと、復元した操作の再送を変えない）。省略は今までどおり`cancel`と同じ結果になる。明示した`cancel`は別の要求として扱う（省略した要求と同じキーで送ると、内容の違いとして競合）。`keep`は実績だけを取り消し、Activityは時間・確定領域・予定との関係を保つ。元の予定は、残ったActivityが確認済みなら実施のまま |
 | Command | `exercise.session.create`・`exercise.record_from_plan`・`exercise.entry.correct`は変えない |
 | DB制約 | 「実績とActivityの状態の一致」を「有効な実績のActivityは有効」に変える（取消済みの実績は有効なActivityを参照してよい）。`UNIQUE(owner_id,activity_id)`をやめ、有効な実績はActivityごとに1件という遅延制約にする（仕事・学習と同じ）。予定との関係・運動の確定領域・一般の種類の検査は変えない |
-| Query | 一覧と詳細の形は変えない。取消済みの実績は`summary.sessions`に入らず、実施（`outcome=performed`）の絞り込みにも入らないようにする（今の一覧は`status=all`の時、取消済みの実績の実施を状態で除いていないので、#161で有効な状態の条件を加える）。予定の詳細が実績を読む時は、そのActivityの有効な実績を選ぶ。取消済みの実績だけのActivityは、実績なしとして関連のActivityの一覧に残す |
+| Query | 一覧と詳細の形は変えない。取消済みの実績は`summary.sessions`に入らず、実施（`outcome=performed`）の絞り込みにも入らないようにする（今の一覧は`status=all`の時、取消済みの実績の実施を状態で除いていないので、#161で有効な状態の条件を加える）。予定の詳細が実績を読む時は、そのActivityの有効な実績を選ぶ。Activityも取消済みなら、最後に更新された取消済みの実績を履歴として示す（今までどおり）。Activityを残して実績だけを取り消した時は、実績なし（一般の実績）として関連のActivityの一覧に残す |
 | Query | Activityの詳細（`GET /api/lp2/activities?id=`）に、有効な運動の実績の参照・題名を返す項目を加える（なければnull）。取消済みの実績は返さない |
 | 復元 | 検査を上のDB制約と同じにする。行の形は変わらない |
 | 版 | 物理版を上げる（一意制約と遅延制約の変更）。出力形式は、行の形が変わらず検査がゆるむだけなので上げない（形式24の束は新しい規則でも有効）。旧形式の変換は付けない（[DATA-07](data-model-v2.md#data-07-新設計への切替)） |

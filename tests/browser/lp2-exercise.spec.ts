@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
+import { measure } from "./burden";
 
 // LP2 Exercise specialist screens against a synthetic server (LIFEPILOT_TEST_ORIGIN) whose LP2 database is a
 // dedicated synthetic test database. Setup and "other" changes go through the same authenticated Command
@@ -1001,4 +1002,98 @@ test("an untouched estimate is recorded as planned: re-compared after the estima
   await page.getByRole("button", { name: "実績を記録する" }).click();
   expect(JSON.parse((await typed).postData()!).payload.changes).toEqual({ duration_minutes: 30 });
   await expect(page.getByText("実績を記録しました。", { exact: false })).toBeVisible();
+});
+
+interface ActivityRead { activity: { id: string; status: string; domains: string[]; revision: number; schedules: Ref[] }; refs: Ref[]; exercise_session: Ref | null }
+const activityRead = (page: Page, id: string) => api<ActivityRead>(page, `/api/lp2/activities?id=${id}`);
+
+test("#161 an existing Activity becomes an exercise actual from its detail, by entered item or from the day's pending plan", async ({ page }) => {
+  const day = dayAt(16);
+  await useSession(page);
+  const { activity_id: gym } = await command<{ activity_id: string }>(page, "activity.create", { title: `ジム ${tag}`, time: { kind: "duration", local_date: day, duration_minutes: 40 }, domains: [] });
+  await page.goto(`/records/activity/${gym}?${view(day)}`);
+  await expect(page.getByText("運動の実績（種目）は付いていません。")).toBeVisible();
+  const counts = await measure(page, "161-activity-attach-item", ["exercise.session.attach"], async () => {
+    await page.getByRole("button", { name: "運動の実績として記録", exact: true }).click();
+    await page.getByLabel("種目", { exact: true }).fill(`スクワット ${tag}`);
+    await page.getByRole("button", { name: "運動の実績として記録する" }).click();
+    await expect(page.getByText("運動の実績として記録しました。", { exact: false })).toBeVisible();
+  });
+  expect(counts).toMatchObject({ input_fields: 1, choice_fields: 0, confirmations: 1, page_transitions: 0 });
+  const attached = await activityRead(page, gym);
+  expect(attached.activity).toMatchObject({ status: "active", domains: ["exercise"], revision: 2 });
+  const session = await entry(page, attached.exercise_session!.id);
+  expect(session).toMatchObject({ kind: "session", title: `ジム ${tag}`, outcome: "performed", items: [item(`スクワット ${tag}`)] });
+  await expect(page.getByRole("link", { name: "運動の実績を開く" })).toHaveAttribute("href", new RegExp(`^/records/exercise/${session.id}\\?`));
+  await expect(page.getByRole("button", { name: "運動の実績として記録", exact: true })).toHaveCount(0);
+
+  // From the day's pending plan: one choice, the plan's items, and the plan is performed.
+  const { entry_id: planId } = await command<{ entry_id: string }>(page, "exercise.plan.create", { title: `ラン ${tag}`, items: [item(`5km ${tag}`)], time: { kind: "date", local_date: day, estimated_minutes: 30 }, domains: exercise });
+  const { activity_id: run } = await command<{ activity_id: string }>(page, "activity.create", { title: `外を走る ${tag}`, time: { kind: "duration", local_date: day, duration_minutes: 28 }, domains: exercise });
+  await page.goto(`/records/activity/${run}?${view(day)}`);
+  const fromPlan = await measure(page, "161-activity-attach-plan", ["exercise.session.attach"], async () => {
+    await page.getByRole("button", { name: "運動の実績として記録", exact: true }).click();
+    await page.getByLabel("種目の決め方").selectOption({ label: `予定: ラン ${tag}` });
+    await page.getByRole("button", { name: "運動の実績として記録する" }).click();
+    await expect(page.getByText("運動の実績として記録しました。", { exact: false })).toBeVisible();
+  });
+  expect(fromPlan).toMatchObject({ input_fields: 0, choice_fields: 1, confirmations: 1, page_transitions: 0 });
+  expect(await entry(page, planId)).toMatchObject({ outcome: "performed" });
+  expect((await entry(page, (await activityRead(page, run)).exercise_session!.id))).toMatchObject({ from_plan_ref: expect.objectContaining({ id: planId }), items: [item(`5km ${tag}`)] });
+});
+
+test("#161 cancelling a session can keep its Activity, which stays in the time series and can take a new detail", async ({ page }) => {
+  const day = dayAt(17);
+  await useSession(page);
+  const { entry_id: sessionId } = await command<{ entry_id: string }>(page, "exercise.session.create", { title: `水泳 ${tag}`, items: [item(`クロール ${tag}`)], time: { kind: "duration", local_date: day, duration_minutes: 30 }, domains: exercise });
+  const made = await entry(page, sessionId);
+  await page.goto(`/records/exercise/${sessionId}?${view(day)}`);
+  await page.getByRole("button", { name: "取消する", exact: true }).click();
+  await page.getByLabel("活動は残す（種目の記録だけを取り消す）").check();
+  await expect(page.getByRole("table", { name: "取消前と取消後" }).getByRole("row", { name: /^共通の活動/ })).toContainText("活動は残ります");
+  const sent = page.waitForRequest(isCommand);
+  await page.getByRole("button", { name: "取消を確定する" }).click();
+  expect(JSON.parse((await sent).postData()!).payload).toMatchObject({ entry_id: sessionId, activity_action: "keep" });
+  await expect(page.getByText("運動の実績を取消しました。活動は時間とともに残っています。")).toBeVisible();
+  const kept = await activityRead(page, made.time_ref.id);
+  expect(kept).toMatchObject({ activity: { status: "active", domains: ["exercise"] }, exercise_session: null });
+  // The default still cancels both, and sends the request as before #161.
+  const { entry_id: other } = await command<{ entry_id: string }>(page, "exercise.session.create", { title: `ヨガ ${tag}`, items: [item(`ヨガ ${tag}`)], time: { kind: "duration", local_date: day, duration_minutes: 20 }, domains: exercise });
+  await page.goto(`/records/exercise/${other}?${view(day)}`);
+  await page.getByRole("button", { name: "取消する", exact: true }).click();
+  const plain = page.waitForRequest(isCommand);
+  await page.getByRole("button", { name: "取消を確定する" }).click();
+  expect(JSON.parse((await plain).postData()!).payload).not.toHaveProperty("activity_action");
+  await expect(page.getByTestId("entry-cancelled")).toBeVisible();
+  expect((await activityRead(page, (await entry(page, other)).time_ref.id)).activity.status).toBe("cancelled");
+  // The kept Activity takes a new detail from its own page.
+  await page.goto(`/records/activity/${made.time_ref.id}?${view(day)}`);
+  await page.getByRole("button", { name: "運動の実績として記録", exact: true }).click();
+  await page.getByLabel("種目", { exact: true }).fill(`平泳ぎ ${tag}`);
+  await page.getByRole("button", { name: "運動の実績として記録する" }).click();
+  await expect(page.getByRole("link", { name: "運動の実績を開く" })).toBeVisible();
+});
+
+test("#161 an observed Activity is confirmed as an exercise actual in the same apply from the review screen", async ({ page }) => {
+  const day = dayAt(18);
+  await useSession(page);
+  const connection = await command<{ id: string }>(page, "ingestion.connection.save", { expected_revisions: [], name: `時計 ${tag}`, method: "synthetic", authorized: true, auto_apply: false, external_send: false });
+  const received = await command<{ id: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: connection.id, external_id: `watch-${tag}`, source_revision: "1", raw_text: `workout ${tag}`, observed_on: day,
+    candidate: { kind: "activity", content: { title: `時計の運動 ${tag}`, activity_kind: "generic", domains: [], time: { kind: "duration", local_date: day, duration_minutes: 35 } } } });
+  await page.goto(`/records/review?source=${received.id}`);
+  const counts = await measure(page, "161-review-exercise", ["ingestion.apply"], async () => {
+    await page.getByRole("button", { name: "運動の実績としても記録する" }).click();
+    await page.getByLabel("種目", { exact: true }).fill(`ウォーク ${tag}`);
+    await page.getByRole("button", { name: "この内容で運動の実績にする" }).click();
+    await expect(page.getByTestId("candidate-exercise")).toContainText(`ウォーク ${tag}`);
+    await page.getByRole("button", { name: "反映する差分を確認" }).click();
+    await expect(page.getByRole("region", { name: "反映する差分" })).toContainText("運動の実績を一緒に追加");
+    await page.getByRole("button", { name: "確認した内容で反映" }).click();
+    await expect(page.getByRole("heading", { name: "反映した記録" })).toBeVisible();
+  });
+  expect(counts).toMatchObject({ input_fields: 1, confirmations: 1, page_transitions: 0 });
+  const listed = await entries(page, day, "&kind=session");
+  const recorded = listed.items.find(e => e.title === `時計の運動 ${tag}`)!;
+  expect(recorded).toMatchObject({ outcome: "performed", items: [item(`ウォーク ${tag}`)], domains: exercise });
+  await expect(page.getByRole("link", { name: /運動の実績（反映時の版 1/ })).toHaveAttribute("href", new RegExp(`^/records/exercise/${recorded.id}\\?`));
 });

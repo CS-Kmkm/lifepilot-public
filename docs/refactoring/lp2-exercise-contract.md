@@ -9,8 +9,9 @@
 | `exercise.menu.create/correct/retire` | 名前、任意メモ、種目。訂正・引退はメニューの最新`expected_revisions` | メニューと種目。引退は`cancelled`だが履歴閲覧可 |
 | `exercise.plan.create` | 表題、任意メモ、最新`menu_ref`または種目、Scheduleの`time`、`domains` | EntryとSchedule。初期`outcome=pending` |
 | `exercise.session.create` | 同様、Activityの`time` | EntryとActivity。`outcome=performed` |
+| `exercise.session.attach` | 有効な一般のActivityの最新参照、`menu_ref`または種目、任意のメモ、任意の`plan`（予定・Schedule・関連するActivityの最新参照） | 既存のActivityに付けたsession。運動の確定領域がなければActivityを訂正し、予定を選べば予定の種目を写してActivityを予定と結ぶ（#161、[Activity契約](activity-contract.md#運動への適用161で実装)） |
 | `exercise.record_from_plan` | 最新のplan・Schedule参照、既存リンク先すべての`linked_activities`参照、任意の`changes` | 予定の種目スナップショットを基にsessionとActivityを追加。元planの版・保存状態は変更しない |
-| `exercise.entry.correct/cancel` | Entry・時間正本・planなら全リンク先の最新参照。元plan付きsession取消は元planの判定参照も含む | Entryと時間正本を同時訂正・取消。元planの版・保存状態は変更しない |
+| `exercise.entry.correct/cancel` | Entry・時間正本・planなら全リンク先の最新参照。元plan付きsession取消は元planの判定参照も含む。sessionの取消は任意の`activity_action`（`keep`／`cancel`。省略は`cancel`と同じ結果で、要求の内容は#161より前と同じ） | Entryと時間正本を同時訂正・取消（`keep`ではsessionだけを取り消し、Activityは残す）。元planの版・保存状態は変更しない |
 | `exercise.plan.set_outcome` | plan・Schedule・全リンク先の最新参照、`pending`または`skipped` | planの保存状態のみ。同じ状態への再設定は競合。確認済み実績のあるplanは見送り不可 |
 
 どのCommandも`operation_key`が必須で、同じ所有者・種類・正規化した内容の再送は保存済み結果を返します。キーを別の内容に使うと競合します。訂正の`expected_revisions`は判定に関わる全RecordRefを過不足なく含めます。運動の30分予定を20分で実施した場合、`record_from_plan`の`changes`に`duration_minutes:20`だけ指定できます。Scheduleは予定30分、Activityは時刻不明の所要時間20分となり、完了時刻から実時間を推測しません。
@@ -24,6 +25,8 @@ planの保存状態は`pending`か`skipped`のみです。表示上の`performed
 復元形式は運動4表を依存順で含み、種目の連番・範囲、型付き参照、メニュー版のスナップショット、運動Domain、予定と実績の関係を復元前に検証します。異常な束は部分復元しません。現段階は運動のデータ/API基盤であり、専用画面・操作負担の実測・運動傾向の提案は含みません。
 
 ## 本人の判断（2026-10-26、未実装）
+
+2026-10-26に、汎用化と観測からの確定は#161で実装した（[Activity契約の「運動への適用」](activity-contract.md#運動への適用161で実装)）。「記録Xと同じ」の入力は後回しのまま。
 
 - 運動の実績の汎用化：運動の実績を「一般のActivity＋任意の運動の詳細」へ寄せます。詳細の付け方と外し方、詳細表の形と基数、数え方、内容と時間を同時に訂正する時の影響集合、参照先のActivityを取り消した時の詳細の扱いは、[Activity契約の「専門の詳細とActivityの関係」](activity-contract.md#専門の詳細とactivityの関係160)で、ほかの領域と一緒に決めました（2026-10-26、#160。運動を仕事・学習と同じ形にそろえ、既存の一般のActivityに付ける操作と、取消でActivityを残す選択を加えます）。物理版・出力形式の変更の要否もその設計で決め、変える場合も旧形式の変換は付けません（[DATA-07](data-model-v2.md#data-07-新設計への切替)）。
 - 観測されたActivityの確定：取り込んだ活動の候補を確定する時に、運動の予定・メニューを選び、種目つきの運動の実績として一度で反映できるようにします。自動では統合せず、本人の確認を経る規則は変えません。
