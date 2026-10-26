@@ -2,18 +2,22 @@
 
 import { useState } from "react";
 import { Field } from "../fields";
-import { useLoad } from "../hooks";
-import { menusUrl, noteValue, pendingPlansUrl, planAttachment, type AttachDetail, type ExerciseEntryList, type ExerciseList, type ExerciseMenu } from "./exerciseApi";
+import { usePaged } from "../wardrobe/hooks";
+import { menusUrl, noteValue, pendingPlansUrl, planAttachment, type AttachDetail, type ExerciseEntry, type ExerciseEntryList, type ExerciseList, type ExerciseMenu } from "./exerciseApi";
+
+const shape = <T,>(page: ExerciseList<T>) => ({ items: page.items, total: page.total, cursor: page.has_more ? page.next_cursor : null });
+const idOf = (row: { id: string }) => row.id;
 
 /**
  * #161: the exercise detail an existing or observed Activity takes: a pending plan of its day (the plan's items), an
  * active menu, or one entered item. The same form serves the Activity detail and the ingestion review.
  */
 export function AttachExerciseForm({ id, date, tz, locked, submitLabel, onSubmit, onCancel }: { id: string; date: string; tz: string; locked: boolean; submitLabel: string; onSubmit(detail: AttachDetail): void; onCancel(): void }) {
-  const plans = useLoad<ExerciseEntryList>(pendingPlansUrl(date, tz)).current;
-  const menus = useLoad<ExerciseList<ExerciseMenu>>(menusUrl("active")).current;
+  // Every pending plan of the day and every active menu stay reachable: the next pages load only when asked.
+  const plans = usePaged<ExerciseEntryList, ExerciseEntry>(pendingPlansUrl(date, tz), shape, idOf);
+  const menus = usePaged<ExerciseList<ExerciseMenu>, ExerciseMenu>(menusUrl("active"), shape, idOf);
   const [choice, setChoice] = useState("items"), [name, setName] = useState(""), [note, setNote] = useState(""), [error, setError] = useState("");
-  const planItems = plans?.kind === "ok" ? plans.data.items : [], menuItems = menus?.kind === "ok" ? menus.data.items : [];
+  const planItems = plans.items, menuItems = menus.items;
   const submit = () => {
     const [kind, value] = choice.split(":");
     const plan = kind === "plan" ? planItems.find(p => p.id === value) : undefined, menu = kind === "menu" ? menuItems.find(m => m.id === value) : undefined;
@@ -32,6 +36,11 @@ export function AttachExerciseForm({ id, date, tz, locked, submitLabel, onSubmit
           {menuItems.map(m => <option key={m.id} value={`menu:${m.id}`}>メニュー: {m.name}</option>)}
         </select>
       </Field>
+      {(plans.hasMore || menus.hasMore) && <div className="lp2-actions">
+        {plans.hasMore && <button type="button" className="lp2-button" disabled={plans.busy} onClick={() => void plans.more()}>予定の続きを表示</button>}
+        {menus.hasMore && <button type="button" className="lp2-button" disabled={menus.busy} onClick={() => void menus.more()}>メニューの続きを表示</button>}
+      </div>}
+      {(plans.error || menus.error) && <p role="alert">{plans.error || menus.error}</p>}
       {choice === "items" && <Field id={`${id}-item`} label="種目" error={error || undefined}><input id={`${id}-item`} value={name} onChange={e => setName(e.target.value)} /></Field>}
       <Field id={`${id}-note`} label="メモ（任意）"><input id={`${id}-note`} value={note} onChange={e => setNote(e.target.value)} /></Field>
       <div className="lp2-actions">

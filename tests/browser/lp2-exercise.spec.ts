@@ -1097,3 +1097,19 @@ test("#161 an observed Activity is confirmed as an exercise actual in the same a
   expect(recorded).toMatchObject({ outcome: "performed", items: [item(`ウォーク ${tag}`)], domains: exercise });
   await expect(page.getByRole("link", { name: /運動の実績（反映時の版 1/ })).toHaveAttribute("href", new RegExp(`^/records/exercise/${recorded.id}\\?`));
 });
+
+test("#161 the attach form reaches every active menu past the first page", async ({ page }) => {
+  const day = dayAt(19);
+  await useSession(page);
+  for (let n = 0; n < 31; n++) await command(page, "exercise.menu.create", { name: `頁 ${tag} ${n}`, items: [item(`種目 ${tag} ${n}`)] });
+  const { activity_id } = await command<{ activity_id: string }>(page, "activity.create", { title: `頁の確認 ${tag}`, time: { kind: "duration", local_date: day, duration_minutes: 10 }, domains: [] });
+  await page.goto(`/records/activity/${activity_id}?${view(day)}`);
+  await page.getByRole("button", { name: "運動の実績として記録", exact: true }).click();
+  const options = page.getByLabel("種目の決め方").locator("option", { hasText: `頁 ${tag}` });
+  await expect(page.getByRole("button", { name: "メニューの続きを表示" })).toBeVisible();
+  const more = page.getByRole("button", { name: "メニューの続きを表示" });
+  // Menus are paged by id, so a page may hold none of this story's menus: every page adds options to the whole list.
+  const all = page.getByLabel("種目の決め方").locator("option");
+  while (await more.isVisible()) { const before = await all.count(); await more.click(); await expect.poll(() => all.count()).toBeGreaterThan(before); }
+  await expect(options).toHaveCount(31);
+});
