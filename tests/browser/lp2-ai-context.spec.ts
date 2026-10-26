@@ -241,3 +241,21 @@ test("at 360 pixels the permission panel and the consultation fit and work by ke
   await expect(consult.getByTestId("consult-answer-lines")).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
+
+test("a send whose answer is lost settles by lookup and says the answer cannot be shown, without breaking the screen", async ({ page }) => {
+  const day = 60;
+  await useSession(page);
+  await scenario(page, day);
+  const { permission_id: permission } = await grant(page, dayAt(day - 7), dayAt(day + 7));
+  await page.goto(`/domains/food?${view(dayAt(day))}`);
+  const consult = await prepare(page, permission, day);
+  await consult.getByRole("button", { name: "使う記録を集める" }).click();
+  await expect(consult.getByTestId("consult-material")).toBeVisible();
+  // The server stores the send; the browser then loses its answer, so the outcome is unknown until it is looked up.
+  await page.route(url => url.pathname === "/api/lp2/commands", async route => { await route.fetch(); await route.abort("failed"); }, { times: 1 });
+  await consult.getByRole("button", { name: "この内容で相談する" }).click();
+  await consult.getByRole("button", { name: "保存されたか確認する" }).click();
+  const answer = consult.getByTestId("consult-answer");
+  await expect(answer).toContainText("回答は最初の応答でだけ表示するため、ここでは表示できません。");
+  await expect(answer.getByTestId("consult-no-proposals")).toBeVisible();
+});

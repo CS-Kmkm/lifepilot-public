@@ -67,7 +67,8 @@ function Consultation({ onRestart, onClose }: { onRestart(): void; onClose(): vo
     for (const line of materialData.shopping.lines) { labels[line.product_id] = `${line.name}の在庫`; for (const plan of line.plans) labels[plan.id] = `献立「${plan.title}」`; }
     void send.send("ai.context.send", key => ({ operation_key: key, context: built.ref }), result => {
       const value = result as unknown as Omit<Sent, "labels">;
-      setSent({ answer: value.answer, source_item_ids: value.source_item_ids, refused_proposals: value.refused_proposals, labels });
+      // A send settled by looking up an unknown outcome has no answer: the stored result never carries it.
+      setSent({ answer: value.answer ?? null, source_item_ids: value.source_item_ids ?? [], refused_proposals: value.refused_proposals ?? 0, labels });
     });
   };
   const settingsHref = `/settings?tz=${encodeURIComponent(state.tz)}#ai-permissions`;
@@ -104,6 +105,8 @@ function Consultation({ onRestart, onClose }: { onRestart(): void; onClose(): vo
         {!built && <div className="lp2-actions"><button type="button" className="lp2-button lp2-primary" disabled={busy} onClick={submitBuild}>使う記録を集める</button></div>}
         <PhaseView phase={build.phase} onRetry={() => void build.retry()} onResolve={() => void build.resolveUnknown()} recover={recover} />
       </li>}
+      {/* A pending build stays resolvable even when its permission is no longer offered (revoked or expired meanwhile). */}
+      {!(chosen && shown) && build.phase.kind !== "idle" && <li className="lp2-stack lp2-stack-tight"><PhaseView phase={build.phase} onRetry={() => void build.retry()} onResolve={() => void build.resolveUnknown()} recover={recover} /></li>}
       {built && !sent && <li className="lp2-stack lp2-stack-tight" data-testid="consult-material" data-context-id={built.id}>
         <h3>使う内容を確かめる</h3>
         {material.current === null && <p role="status" className="lp2-muted">使う内容を読み込んでいます…</p>}
