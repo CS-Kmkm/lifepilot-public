@@ -194,6 +194,8 @@ function suite(name: string, factory: () => Lp2Store) {
       const pending = await build(service, owner, granted.refs[0]);
       await service.revoke(owner, { operation_key: key(), expected_revisions: [(await service.getPermission(owner, granted.permission_id)).ref], permission_id: granted.permission_id });
       await expect(send(service, owner, (await service.getContext(owner, pending.context_id)).ref)).rejects.toMatchObject({ code: "source_stopped" });
+      // The ref read before the revoke is stale, and the refusal still names the revoke.
+      await expect(send(service, owner, pending.refs[0])).rejects.toMatchObject({ code: "source_stopped" });
       await expect(apply(owner, sent.source_item_ids[0])).rejects.toMatchObject({ code: "source_stopped" });
       expect((await service.getContext(owner, pending.context_id)).state).toBe("revoked");
       await expect(build(service, owner, (await service.getPermission(owner, granted.permission_id)).ref)).rejects.toMatchObject({ code: "source_stopped" });

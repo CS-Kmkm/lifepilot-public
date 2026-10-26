@@ -152,6 +152,8 @@ export class Lp2AiContextService {
     const result = await runCommand(this.store, owner, "ai.context.send", input, async tx => {
       if (input.context.type !== "ai_context") fail("revision_conflict", "参照する記録の種類を確認してください。");
       const x = await this.context(tx, owner, input.context.id), now = this.now();
+      // A revoke raises the Context's revision too: report the revoke itself, not a stale ref, so the person sees why.
+      if (x.state === "revoked" || x.permission_status !== "active") fail("source_stopped", "この用途のAIの許可は取り消されています。送信も候補の反映もしません。");
       assertRevisions([ref("ai_context", x.id, x.revision)], [input.context]);
       if (x.state === "sent") fail("ai_conflict", "この相談は送信済みです。新しく相談を作ってください。");
       await checkContext(tx, owner, x, now);
