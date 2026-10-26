@@ -92,6 +92,7 @@ export const requestLabels = {
   "procedure.step.correct": "procedure.step.correct",
   "procedure.step.set_state": "procedure.step.set_state",
   "procedure.step.cancel": "procedure.step.cancel",
+  "ai.permission.grant": "ai.permission.grant", "ai.permission.revoke": "ai.permission.revoke", "ai.context.build": "ai.context.build", "ai.context.send": "ai.context.send",
   "exercise.menu.create": "exercise.menu.create", "exercise.menu.correct": "exercise.menu.correct", "exercise.menu.retire": "exercise.menu.retire",
   "exercise.plan.create": "exercise.plan.create", "exercise.session.create": "exercise.session.create", "exercise.session.attach": "exercise.session.attach", "exercise.record_from_plan": "exercise.record_from_plan",
   "exercise.entry.correct": "exercise.entry.correct", "exercise.entry.cancel": "exercise.entry.cancel", "exercise.plan.set_outcome": "exercise.plan.set_outcome",
@@ -135,6 +136,7 @@ export function runCommand<R>(store: Lp2Store, owner: string, kind: RequestLabel
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 finance invariant")) fail("finance_conflict", "金銭の関連・合計・状態が一致しません。");
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 product lifecycle invariant")) fail("product_lifecycle_conflict", "品目の履歴・統合先が変わっています。最新の内容を確認してください。");
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 ingestion invariant")) fail("source_conflict", "取得した項目と記録の関係が変わっています。最新の内容を確認してください。");
+    if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 ai context invariant")) fail("ai_conflict", "AIの許可・相談の記録が変わっています。最新の内容を確認してください。");
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 settings invariant")) fail("settings_conflict", "表示と許可の設定が一致しません。最新の設定を確認してください。");
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string"
       && (error.message.startsWith("LP2 background schedules cannot be related") || error.message === "LP2 schedule occupancy is immutable")) {

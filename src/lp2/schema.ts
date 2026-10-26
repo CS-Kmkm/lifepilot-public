@@ -1,4 +1,5 @@
 import { settingsDetailTypes, settingsSchemaSql } from "./settings-schema";
+import { aiContextDetailTypes, aiContextSchemaSql } from "./ai-context-schema";
 import { productLifecycleSchemaSql } from "./product-lifecycle-schema";
 import { purchaseReconciliationSchemaSql } from "./purchase-reconciliation-schema";
 import { ingestionDetailTypes, ingestionSchemaSql } from "./ingestion-schema";
@@ -15,7 +16,7 @@ import { householdDetailTypes, householdSchemaSql } from "./household-schema";
 import { inventoryDetailTypes, inventorySchemaSql } from "./inventory-schema";
 
 export const detailTypes = {
-  ...settingsDetailTypes,
+  ...settingsDetailTypes, ...aiContextDetailTypes,
   products: "product", purchases: "purchase", purchase_lines: "purchase_line",
   stock_movements: "stock_movement", accounts: "account", transactions: "transaction",
   allocations: "allocation", source_connections: "source_connection", source_items: "source_item", coverage: "coverage",
@@ -23,7 +24,7 @@ export const detailTypes = {
   ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes, ...wardrobeDetailTypes, ...householdDetailTypes, ...inventoryDetailTypes, ...foodDetailTypes, ...householdConsumptionDetailTypes, ...financeDetailTypes, ...ingestionDetailTypes,
 } as const;
 /** Physical layout version; older versions are refused, never converted in place. */
-export const physicalSchemaVersion = 27;
+export const physicalSchemaVersion = 28;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
@@ -165,6 +166,7 @@ ${householdConsumptionSchemaSql}
 ${settingsSchemaSql}
 ${financeSchemaSql}
 ${ingestionSchemaSql}
+${aiContextSchemaSql}
 -- A background or protected-time plan (#97) occupies no time: its kind is fixed at creation, and it is never
 -- the plan of an actual, a Task's reserved time, a food plan or an exercise plan, whichever writer links it.
 CREATE OR REPLACE FUNCTION lp2.check_schedule_occupancy() RETURNS trigger LANGUAGE plpgsql AS $$

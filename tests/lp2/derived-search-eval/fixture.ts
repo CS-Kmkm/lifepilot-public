@@ -2,6 +2,7 @@ import { generateFiller } from "../../../scripts/derived-search/latency-filler.m
 import { defaultSettings } from "../../../src/contracts/lp2-settings";
 import { DomainError } from "../../../src/contracts/domain";
 import { Lp2ActivityService } from "../../../src/lp2/activity";
+import { Lp2AiContextService } from "../../../src/lp2/ai-context";
 import { dispatchCommand, type CommandKind, type Lp2Services } from "../../../src/lp2/commands";
 import { Lp2ContextService } from "../../../src/lp2/contexts";
 import { Lp2ExerciseService } from "../../../src/lp2/exercise";
@@ -50,7 +51,7 @@ export type UnitMap = Record<string, Unit>;
 type Result = Record<string, unknown> & { refs?: RecordRef[]; inventory_refs?: RecordRef[] };
 
 export function createServices(store: Lp2Store): Lp2Services {
-  return { purchaseReconciliation: new Lp2PurchaseReconciliationService(store), ingestion: new Lp2IngestionService(store), settings: new Lp2SettingsService(store),
+  return { aiContext: new Lp2AiContextService(store), purchaseReconciliation: new Lp2PurchaseReconciliationService(store), ingestion: new Lp2IngestionService(store), settings: new Lp2SettingsService(store),
     householdConsumption: new Lp2HouseholdConsumptionService(store), food: new Lp2FoodService(store), finance: new Lp2FinanceService(store), products: new Lp2ProductService(store),
     wardrobe: new Lp2WardrobeService(store), ownedItems: new Lp2OwnedItemService(store), learning: new Lp2LearningService(store), work: new Lp2WorkService(store),
     service: new Lp2Service(store), activities: new Lp2ActivityService(store), schedules: new Lp2ScheduleService(store), contexts: new Lp2ContextService(store),

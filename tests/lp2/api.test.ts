@@ -65,7 +65,7 @@ describe('LP2 authenticated route to normalized database', () => {
     const aggregate = await summary(new Request('http://localhost:3000/api/lp2/summary'));
     expect(aggregate.status).toBe(200);
     const bundle = await (await exportRoute(new Request('http://localhost:3000/api/lp2/export'))).json();
-    expect(bundle.schema_version).toBe(24);
+    expect(bundle.schema_version).toBe(25);
     expect((await restoreRoute(request('restore',{bundle,confirmed_source_owner:owner}))).status).toBe(409);
     expect((await store.query(owner,'SELECT id FROM lp2.transactions WHERE owner_id=$1',[owner])).rows).toHaveLength(1);
     const target = new EmbeddedLp2Store();

@@ -355,7 +355,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const eaten = await linked(owner, { kind: "intake", title: "煮物を食べる", occurred_on: day, items: [{ kind: "stock", product_id: prepared, quantity: 1, position, cooking_id: cooked.entry_id }] }, existing((await activities.getActivity(owner, cooked.activity_id!)).refs[0]));
       const recipe = await record(owner, { kind: "recipe", title: "煮物", occurred_on: null });
       const bundle = await exportLp2(store, owner), destination = key();
-      expect(bundle.schema_version).toBe(24);
+      expect(bundle.schema_version).toBe(25);
       await restoreLp2(store, destination, bundle, owner);
       for (const id of [cooked.entry_id, eaten.entry_id]) expect(await food.get(destination, id)).toEqual(await food.get(owner, id));
       expect(await activities.getActivity(destination, cooked.activity_id!)).toEqual(await activities.getActivity(owner, cooked.activity_id!));
@@ -452,7 +452,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const owner = key(), plan = await planOf(owner);
       const made = await linked(owner, carried(plan.id), create("献立どおり"));
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(24);
+      expect(bundle.schema_version).toBe(25);
       const destination = key();
       await restoreLp2(store, destination, bundle, owner);
       expect(await linkedTo(destination, made.activity_id!)).toEqual([plan.schedule]);
