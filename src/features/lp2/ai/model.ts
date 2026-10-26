@@ -73,7 +73,7 @@ export function problemOf(code: string, message: string): { text: string; recove
     case "revision_conflict": return { text: "相談に使う記録が、集めた後に更新されました。送っていません。最新の記録から集め直してください。", recovery: "rebuild" };
     case "source_stopped": return { text: `${message} 設定で許可し直すと、新しく相談できます。`, recovery: "settings" };
     case "ai_permission_expired": return { text: "この許可は期限（許可した日の23:59）を過ぎています。設定で許可し直してください。", recovery: "settings" };
-    case "ai_daily_limit": return { text: `外部のAIへの相談は直近24時間で${externalDailyLimit}回までです。今日はこれ以上送りません。`, recovery: "none" };
+    case "ai_daily_limit": return { text: `外部のAIへの相談は直近24時間で${externalDailyLimit}回までです。何も送っていません。時間をおいてから相談してください。`, recovery: "none" };
     case "ai_destination_unavailable": return { text: "Sign in with ChatGPTへの送信はまだ使えません。何も送っていません。合成の応答の許可で相談してください。", recovery: "settings" };
     case "ai_out_of_scope": return { text: "許可した期間の外は相談に使えません。期間を選び直してください。", recovery: "periods" };
     case "ai_conflict": return { text: `${message}`, recovery: "rebuild" };
