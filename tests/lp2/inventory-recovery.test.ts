@@ -80,7 +80,7 @@ function suite(name: string, factory: () => Lp2Store) {
     it("round-trips every inventory fact, link, classification and stored result onto a fresh owner, and replay never undoes a later cancellation", async () => {
       const owner = key(), facts = await fixture(owner);
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(23);
+      expect(bundle.schema_version).toBe(24);
       expect(bundle.tables.inventory_states).toHaveLength(3);
       expect(bundle.tables.stock_observations.map(row => [row.sequence, row.value_kind])).toEqual(expect.arrayContaining([[1, "exact"], [2, "exact"], [3, "unknown"]]));
       expect(bundle.tables.stock_movements.find(row => row.id === facts.replaced.movement_id)).toMatchObject({ supersedes_id: facts.covered, quantity: 2.75 });
@@ -388,7 +388,7 @@ describe("LP2 physical 25 layout guard", () => {
     const db = new PGlite();
     try {
       await db.exec(`CREATE SCHEMA lp2; CREATE TABLE lp2.schema_version(singleton boolean PRIMARY KEY,version integer); INSERT INTO lp2.schema_version VALUES(true,${retained}); CREATE TABLE lp2.stock_movements(owner_id text,id uuid,quantity numeric); INSERT INTO lp2.stock_movements VALUES('o','00000000-0000-4000-8000-000000000001',-1)`);
-      expect(physicalSchemaVersion).toBe(25);
+      expect(physicalSchemaVersion).toBe(26);
       await expect(db.exec(schemaSql)).rejects.toThrow(/version is incompatible/);
       expect((await db.query<{ version: number }>("SELECT version FROM lp2.schema_version")).rows[0].version).toBe(retained);
       expect((await db.query<{ quantity: string }>("SELECT quantity::text AS quantity FROM lp2.stock_movements")).rows).toEqual([{ quantity: "-1" }]);

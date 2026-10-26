@@ -179,6 +179,11 @@ export class Lp2ActivityService {
         assertReserved(plan);
         if (!linked.has(plan.id) && plan.status !== "active") fail("schedule_conflict", "取消済みの予定には関連付けられません。");
       }
+      // #159: a link an active carried-out meal plan implies changes only through that food entry.
+      const implied = await tx.query(`SELECT 1 FROM lp2.food_entries e JOIN lp2.records r USING(owner_id,id) JOIN lp2.food_versions v ON v.owner_id=e.owner_id AND v.entry_id=e.id AND v.revision=r.revision
+        JOIN lp2.food_entries plan ON plan.owner_id=v.owner_id AND plan.id=v.plan_id JOIN lp2.records pr ON pr.owner_id=plan.owner_id AND pr.id=plan.id
+        WHERE e.owner_id=$1 AND r.status='active' AND pr.status='active' AND v.activity_id=$2 AND NOT (plan.schedule_id=ANY($3::uuid[])) LIMIT 1`, [owner, input.activity_id, input.schedule_ids]);
+      if (implied.rows.length) fail("schedule_conflict", "この予定は、献立から記録した食事の時間として関連付いています。外すときは食事の記録で時間の記録を変えてください。");
       await tx.query("DELETE FROM lp2.schedule_activity_links WHERE owner_id=$1 AND activity_id=$2 AND NOT (schedule_id=ANY($3::uuid[]))", [owner, input.activity_id, input.schedule_ids]);
       for (const id of input.schedule_ids) await tx.query("INSERT INTO lp2.schedule_activity_links(owner_id,activity_id,schedule_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", [owner, input.activity_id, id]);
       await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, input.activity_id]);

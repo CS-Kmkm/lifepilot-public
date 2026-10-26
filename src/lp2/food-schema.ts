@@ -60,6 +60,8 @@ CREATE OR REPLACE FUNCTION lp2.check_food(scope text,target uuid) RETURNS void L
  IF EXISTS(SELECT 1 FROM lp2.food_versions v JOIN lp2.food_entries recipe ON recipe.owner_id=v.owner_id AND recipe.id=v.recipe_id JOIN lp2.food_versions original ON original.owner_id=v.owner_id AND original.entry_id=v.recipe_id AND original.revision=v.recipe_revision WHERE v.owner_id=scope AND v.entry_id=target AND (recipe.kind NOT IN ('recipe','preset') OR original.title<>v.recipe_title)) THEN ${raiser("recipe snapshot")} END IF;
  IF EXISTS(SELECT 1 FROM lp2.food_versions v JOIN lp2.food_entries e ON e.owner_id=v.owner_id AND e.id=v.entry_id JOIN lp2.food_entries plan ON plan.owner_id=v.owner_id AND plan.id=v.plan_id WHERE v.owner_id=scope AND v.entry_id=target AND (plan.kind<>'plan' OR e.kind NOT IN ('cooking','intake'))) THEN ${raiser("plan fulfilment")} END IF;
  IF EXISTS(SELECT 1 FROM lp2.food_versions v JOIN lp2.food_entries e ON e.owner_id=v.owner_id AND e.id=v.entry_id WHERE v.owner_id=scope AND v.entry_id=target AND v.activity_id IS NOT NULL AND e.kind NOT IN ('cooking','intake')) THEN ${raiser("activity time")} END IF;
+ -- #159: while its plan is active, a carried-out plan's time is linked to the plan's Schedule.
+ IF EXISTS(SELECT 1 FROM lp2.food_entries e JOIN lp2.records r USING(owner_id,id) JOIN lp2.food_versions v ON v.owner_id=e.owner_id AND v.entry_id=e.id AND v.revision=r.revision JOIN lp2.food_entries plan ON plan.owner_id=v.owner_id AND plan.id=v.plan_id JOIN lp2.records pr ON pr.owner_id=plan.owner_id AND pr.id=plan.id WHERE e.owner_id=scope AND e.id=target AND r.status='active' AND pr.status='active' AND v.activity_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM lp2.schedule_activity_links l WHERE l.owner_id=e.owner_id AND l.activity_id=v.activity_id AND l.schedule_id=plan.schedule_id)) THEN ${raiser("plan activity link")} END IF;
  IF EXISTS(SELECT 1 FROM lp2.food_entries e JOIN lp2.records r USING(owner_id,id) WHERE e.owner_id=scope AND e.id=target AND ((SELECT count(*) FROM lp2.food_versions v WHERE v.owner_id=e.owner_id AND v.entry_id=e.id)<>r.revision OR (r.status='active' AND e.kind='cooking' AND NOT EXISTS(SELECT 1 FROM lp2.food_parts p WHERE p.owner_id=e.owner_id AND p.entry_id=e.id AND p.entry_revision=r.revision AND p.role='output')) OR (r.status='active' AND e.kind='intake' AND NOT EXISTS(SELECT 1 FROM lp2.food_parts p WHERE p.owner_id=e.owner_id AND p.entry_id=e.id AND p.entry_revision=r.revision AND p.role IN ('stock_intake','external'))))) THEN ${raiser("complete versions and content")} END IF;
  IF EXISTS(SELECT 1 FROM lp2.food_parts p JOIN lp2.food_versions v ON v.owner_id=p.owner_id AND v.entry_id=p.entry_id AND v.revision=p.entry_revision JOIN lp2.stock_movements m ON m.owner_id=p.owner_id AND m.id=p.movement_id WHERE p.owner_id=scope AND p.entry_id=target AND m.occurred_on IS DISTINCT FROM v.occurred_on) THEN ${raiser("movement date")} END IF;
 END $$;
@@ -72,6 +74,9 @@ DECLARE scope text; key uuid; targets uuid[]; affected uuid; BEGIN
  ELSIF TG_TABLE_NAME='food_entries' THEN
   key:=CASE WHEN TG_OP='DELETE' THEN OLD.id ELSE NEW.id END;
   SELECT array_agg(DISTINCT id) INTO targets FROM (SELECT key AS id UNION ALL SELECT entry_id FROM lp2.food_parts WHERE owner_id=scope AND cooking_id=key) q;
+ ELSIF TG_TABLE_NAME='schedule_activity_links' THEN
+  key:=CASE WHEN TG_OP='DELETE' THEN OLD.activity_id ELSE NEW.activity_id END;
+  SELECT array_agg(DISTINCT entry_id) INTO targets FROM lp2.food_versions WHERE owner_id=scope AND activity_id=key;
  ELSE
   key:=CASE WHEN TG_OP='DELETE' THEN OLD.id ELSE NEW.id END;
   SELECT array_agg(DISTINCT id) INTO targets FROM (
@@ -82,7 +87,7 @@ DECLARE scope text; key uuid; targets uuid[]; affected uuid; BEGIN
  IF targets IS NOT NULL THEN FOREACH affected IN ARRAY targets LOOP PERFORM lp2.check_food(scope,affected); END LOOP; END IF;
  RETURN NULL;
 END $$;
-${["food_entries", "food_versions", "food_parts", "food_nutrition", "records", "stock_movements", "schedules", "products"].map(t => `DROP TRIGGER IF EXISTS food_rules ON lp2.${t}; CREATE CONSTRAINT TRIGGER food_rules AFTER INSERT OR UPDATE OR DELETE ON lp2.${t} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.check_food_trigger();`).join("\n")}
+${["food_entries", "food_versions", "food_parts", "food_nutrition", "records", "stock_movements", "schedules", "products", "schedule_activity_links"].map(t => `DROP TRIGGER IF EXISTS food_rules ON lp2.${t}; CREATE CONSTRAINT TRIGGER food_rules AFTER INSERT OR UPDATE OR DELETE ON lp2.${t} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.check_food_trigger();`).join("\n")}
 CREATE OR REPLACE FUNCTION lp2.food_history_guard() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ${raiser("food versions and parts are immutable")} END $$;
 ${["food_entries", "food_versions", "food_parts", "food_nutrition"].map(t => `DROP TRIGGER IF EXISTS food_history ON lp2.${t}; CREATE TRIGGER food_history BEFORE UPDATE OR DELETE ON lp2.${t} FOR EACH ROW EXECUTE FUNCTION lp2.food_history_guard();`).join("\n")}
 `;
@@ -93,7 +98,7 @@ export const foodRecoveryRows = {
   food_parts: z.strictObject({ owner_id, entry_id: id, entry_revision: z.number().int().positive(), ordinal: z.number().int().min(0).max(299), role: z.enum(["ingredient", "output", "stock_intake", "external"]), product_id: id.nullable(), quantity: magnitude, unit: text(100).nullable(), description: text(500).nullable(), position_kind: z.enum(["before_first", "after_observation", "unresolved"]).nullable(), anchor_observation_id: id.nullable(), cooking_id: id.nullable(), movement_id: id.nullable() }),
   food_nutrition: foodNutritionInput.extend({ owner_id, entry_id: id, entry_revision: z.number().int().positive() }),
 };
-type Recovery = { [K in keyof typeof foodRecoveryRows]: z.infer<(typeof foodRecoveryRows)[K]>[] } & { records: { id: string; record_type: string; revision: number; status: string }[]; products: { id: string; product_kind: string }[]; schedules: { id: string; title: string; time_kind: string; local_date: string | null }[]; stock_observations: { id: string; product_id: string }[]; stock_movements: { id: string; product_id: string; quantity: number | null; movement_kind: string; position_kind: string; anchor_observation_id: string | null; purchase_line_id: string | null; occurred_on: string | null }[] };
+type Recovery = { [K in keyof typeof foodRecoveryRows]: z.infer<(typeof foodRecoveryRows)[K]>[] } & { records: { id: string; record_type: string; revision: number; status: string }[]; products: { id: string; product_kind: string }[]; schedules: { id: string; title: string; time_kind: string; local_date: string | null }[]; schedule_activity_links: { activity_id: string; schedule_id: string }[]; stock_observations: { id: string; product_id: string }[]; stock_movements: { id: string; product_id: string; quantity: number | null; movement_kind: string; position_kind: string; anchor_observation_id: string | null; purchase_line_id: string | null; occurred_on: string | null }[] };
 export function validateFoodRecovery(t: Recovery) {
   const invalid = () => fail("invalid_recovery_facts", "食事の履歴・在庫との関係が一致しません。", 422);
   const records = new Map(t.records.map(r => [r.id, r]));
@@ -115,8 +120,12 @@ export function validateFoodRecovery(t: Recovery) {
   const schedules = new Map(t.schedules.map(p => [p.id, p]));
   const observations = new Map(t.stock_observations.map(p => [p.id, p]));
   const partKeys = new Set<string>(), nutritionKeys = new Set<string>();
+  const links = new Set(t.schedule_activity_links.map(l => `${l.activity_id}/${l.schedule_id}`));
   for (const e of t.food_entries) {
     const r = records.get(e.id)!, current = versions.get(`${e.id}/${r.revision}`)!;
+    // #159: while its plan is active, a carried-out plan's time is linked to the plan's Schedule.
+    const plan = current.plan_id === null ? undefined : entries.get(current.plan_id);
+    if (r.status === "active" && current.activity_id !== null && plan?.schedule_id && records.get(plan.id)?.status === "active" && !links.has(`${current.activity_id}/${plan.schedule_id}`)) invalid();
     if (t.food_versions.filter(v => v.entry_id === e.id).length !== r.revision) invalid();
     if (e.schedule_id) { const s = schedules.get(e.schedule_id); if (!s || records.get(s.id)?.status !== r.status || s.title !== current.title || s.time_kind !== "date" || s.local_date !== current.occurred_on) invalid(); }
     const currentParts = t.food_parts.filter(p => p.entry_id === e.id && p.entry_revision === r.revision);
