@@ -77,7 +77,8 @@ export function classify<T>(status: number, body: unknown): Outcome<T> {
  * exhausted revision (kernel.ts, fields.ts, activity.ts, schedule.ts), and for purchases a product
  * whose name/unit/kind differ, a cancelled or refunded purchase, a receipt Product that was ever observed,
  * a missing inventory context or an invalid stock effect, or a refund beyond its original (service.ts), and
- * for inventory a changed stock relation or impact (inventory.ts). Each is decided by the identical request body and
+ * for inventory a changed stock relation or impact (inventory.ts), and for AI consultations a period, use or
+ * destination that cannot be used, an expired or revoked permission or Context, or the daily cap (ai-context.ts). Each is decided by the identical request body and
  * the stored facts, so the same operation sent earlier cannot have been stored either. Anything
  * else, including the route's own refusals (origin, content type, size, JSON) and any proxy or
  * infrastructure 4xx, refuses only that request and says nothing about an earlier send.
@@ -87,9 +88,11 @@ const commandRefusals: Readonly<Record<number, readonly string[]>> = {
   409: ["household_consumption_conflict", "purchase_correction_required", "food_conflict", "finance_conflict", "household_conflict", "household_scheduled", "household_unscheduled", "candidate_not_due", "routine_running", "active_outfit_item", "unavailable_item", "outfit_selection_conflict", "invalid_acquisition_proof", "acquisition_proof_conflict", "wardrobe_conflict", "work_learning_conflict", "health_conflict", "exercise_conflict", "invalid_routine", "planning_conflict", "prerequisite_unmet", "routine_pending", "routine_paused", "dependency_cycle", "operation_conflict", "revision_conflict", "product_lifecycle_conflict", "revision_exhausted", "activity_conflict", "schedule_conflict",
     "purchase_conflict", "stock_conflict", "product_conflict", "refund_exceeds_original", "refund_allocation_exceeded",
     "inventory_conflict", "inventory_context_required", "inventory_reconciliation_required", "impact_changed",
-    "settings_conflict", "source_stopped", "source_rule_unconfirmed", "source_conflict", "source_preview_changed", "source_similar", "source_match_required", "source_version_selection_required"],
+    "settings_conflict", "source_stopped", "source_rule_unconfirmed", "source_conflict", "source_preview_changed", "source_similar", "source_match_required", "source_version_selection_required",
+    "ai_conflict", "ai_context_expired", "ai_permission_expired", "ai_daily_limit"],
   422: ["invalid_transfer", "invalid_posting", "invalid_allocation", "invalid_refund", "invalid_match", "purchase_refund_required", "food_conflict", "household_consumption_conflict","invalid_sleep_date", "invalid_measurement_date", "invalid_exercise_domain", "unit_conflict", "invalid_dependencies", "invalid_routine", "invalid_resume_date", "invalid_input", "invalid_time", "invalid_time_range", "invalid_date", "invalid_timezone", "unsupported_timezone", "inconsistent_offset", "invalid_activity_kind",
-    "invalid_amount", "unsupported_refund", "invalid_refund_allocation", "invalid_stock_effect", "source_candidate_required"],
+    "invalid_amount", "unsupported_refund", "invalid_refund_allocation", "invalid_stock_effect", "source_candidate_required",
+    "invalid_period", "ai_purpose_unavailable", "ai_out_of_scope", "ai_destination_unavailable"],
 };
 export const isDomainRefusal = (outcome: Outcome<unknown>) =>
   outcome.kind === "not_found" || (outcome.kind === "rejected" && (commandRefusals[outcome.status]?.includes(outcome.code) ?? false));
