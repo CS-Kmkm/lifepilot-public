@@ -13,6 +13,7 @@ import { useCommand, useLoad, useView } from "../hooks";
 import { detailHref, hrefWith, safeReturn } from "../model";
 import { ResourceFilters } from "../resources/ResourceParts";
 import { GuardedLink as Link, useShell, useUnsaved } from "../Shell";
+import { FoodConsult } from "./FoodConsult";
 import { foodFilterQuery } from "./filter";
 import { ProductBasis } from "./ProductBasis";
 import { ReadFailure, useFreshRead, usePaged } from "../wardrobe/hooks";
@@ -28,8 +29,14 @@ const nutrientLabels = { energy_kcal: "エネルギー（kcal）", protein_g: "�
 const nullableNumber = (value: string) => value === "" ? null : Number(value);
 
 export function FoodView() {
-  const { params } = useView();
-  return <FoodWorkspace key={params.toString()} />;
+  const { state, params } = useView();
+  // The consultation stays mounted across the workspace's remount on every URL change (an answer is shown only once).
+  return <div className="lp2-stack lp2-stack-loose">
+    <header className="lp2-page-head"><div className="lp2-page-title"><p className="lp2-eyebrow">食事の領域</p><h1 className="lp2-display">食事</h1><p className="lp2-lede">献立を考え、作ったものと食べたものを記録します。在庫と食費は、同じ記録からたどれます。</p></div></header>
+    <nav className="lp2-actions" aria-label="食事の関連画面"><Link className="lp2-button" href={hrefWith("/manage/inventory", { ...state, domains: ["food"] })}>食材・作り置きの在庫</Link><Link className="lp2-button" href={hrefWith("/manage/money", { ...state, domains: ["food"] })}>食費</Link></nav>
+    <FoodConsult />
+    <FoodWorkspace key={params.toString()} />
+  </div>;
 }
 function FoodWorkspace() {
   const { state, params, now } = useView();
@@ -49,9 +56,7 @@ function FoodWorkspace() {
   const done = () => { list.reload(); selected.reload(); setVersion(n => n + 1); };
   // basis: the refs the draft was derived from (the plan it carries out), kept until the person explicitly rebases.
   const open = (initial: FoodContent, entry?: FoodEntry, basis: RecordRef[] = []) => setEditing({ initial, entry, basis, key: version + 1 });
-  return <div className="lp2-stack lp2-stack-loose">
-    <header className="lp2-page-head"><div className="lp2-page-title"><p className="lp2-eyebrow">食事の領域</p><h1 className="lp2-display">食事</h1><p className="lp2-lede">献立を考え、作ったものと食べたものを記録します。在庫と食費は、同じ記録からたどれます。</p></div></header>
-    <nav className="lp2-actions" aria-label="食事の関連画面"><Link className="lp2-button" href={hrefWith("/manage/inventory", { ...state, domains: ["food"] })}>食材・作り置きの在庫</Link><Link className="lp2-button" href={hrefWith("/manage/money", { ...state, domains: ["food"] })}>食費</Link></nav>
+  return <>
     <ResourceFilters key={`${state.from}-${state.to}-${state.tz}`} path="/domains/food" state={state} now={now} showDomains={false} extra={{ ...filter, return: safeReturn(params.get("return"), now) ?? undefined }} />
     <NutritionSummary from={state.from} to={state.to} version={version} />
     <PlanWeek key={`plans-${state.from}-${state.to}-${version}`} from={state.from} to={state.to} link={entryHref} busy={!!editing} onStart={(content, basis) => open(content, undefined, basis)} />
@@ -72,7 +77,7 @@ function FoodWorkspace() {
       <ul className="lp2-food-list">{list.items.map(entry => <li className="lp2-card" key={entry.id}><div className="lp2-food-title"><Link href={entryHref(entry.id)}>{entry.title}</Link><span className="lp2-badge">{foodLabels[entry.kind]}</span>{entry.status !== "active" && <span className="lp2-badge">取消・使用終了</span>}</div><p className="lp2-hint">{entry.occurred_on ?? "日付不明"}</p>{entry.allocation && <p>作成 {entry.allocation.produced ?? "不明"} ／ 摂取 {entry.allocation.consumed ?? "不明"} ／ 残り {entry.allocation.remaining ?? "不明"}</p>}</li>)}</ul>
       <PagedFooter list={list} noun="食事の記録" unit="件" />
     </section>
-  </div>;
+  </>;
 }
 
 interface NutrientTotal { known_sum: string; known_count: number; unknown_count: number }
