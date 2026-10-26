@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ProductLifecycleContent } from "../../../../src/contracts/lp2-product-lifecycle";
 import { Lp2ProductLifecycleService } from "../../../../src/lp2/product-lifecycle";
 import { Lp2ProductService } from "../../../../src/lp2/products";
+import { Lp2ReviewSearchService } from "../../../../src/lp2/review-search";
 import { PgLp2Store } from "../../../../src/lp2/store";
 import type { SqlConnection } from "../../../../src/lp2/types";
 import type { MethodContext } from "../method";
@@ -32,7 +33,7 @@ describe.skipIf(!url)("#102 derived documents refresh (v1.1)", () => {
   /** IDs of the owner's products whose current document contains the word, as the candidates search them. */
   async function found(owner: string, word: string) {
     const question = { conditions: { type: "product", undated: true, status: "all" }, input: word } as Question;
-    // searchDocuments reads only owner and db.
+    // searchDocuments reads only owner, db and store.
     const ctx = { store, owner, db } as unknown as MethodContext;
     const result = await searchDocuments(ctx, documents, question, first => ({ match: `strpos(d.document,$${first})>0`, score: "0::real", values: [normalizeText(word)] }));
     return { ids: result.records.map(r => r.id).sort(), pending: result.pending };
@@ -79,5 +80,41 @@ describe.skipIf(!url)("#102 derived documents refresh (v1.1)", () => {
     expect(await found(owner, "遅い品改")).toEqual({ ids: [], pending: true });
     await refreshDocuments(store, documents, owner);
     expect(await found(owner, "遅い品改")).toEqual({ ids: [late.product_id], pending: false });
+  });
+
+  it("waits for a Command that holds the owner scope and includes its change", async () => {
+    const owner = `refresh-${key()}`, item = await create(owner, "保留品");
+    await refreshDocuments(store, documents, owner);
+    const client = await pool.connect();
+    let refreshed: Promise<unknown> | null = null;
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await client.query("INSERT INTO lp2.owner_scopes(owner_id) VALUES($1) ON CONFLICT DO NOTHING", [owner]);
+      await client.query("UPDATE lp2.owner_scopes SET owner_id=owner_id WHERE owner_id=$1", [owner]);
+      await client.query("UPDATE lp2.products SET name='保留品改' WHERE owner_id=$1 AND id=$2", [owner, item.product_id]);
+      await client.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, item.product_id]);
+      refreshed = refreshDocuments(store, documents, owner);
+      refreshed.catch(() => undefined);
+      // The refresh waits on the scope row this transaction holds.
+      let waiting = 0;
+      for (let tries = 0; tries < 100 && !waiting; tries++) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+        waiting = (await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'")).rows[0].n;
+      }
+      expect(waiting).toBeGreaterThan(0);
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+    await refreshed;
+    expect(await found(owner, "保留品改")).toEqual({ ids: [item.product_id], pending: false });
+  });
+
+  it("names the products merged into one in a stable order, so its source hash does not change by itself", async () => {
+    const owner = `refresh-${key()}`, b = await create(owner, "Bmix"), a = await create(owner, "Amix"), target = await create(owner, "Target");
+    await change(owner, { action: "merge", source_id: b.product_id, target_id: target.product_id });
+    await change(owner, { action: "merge", source_id: a.product_id, target_id: target.product_id });
+    const hits = await new Lp2ReviewSearchService(store).search(owner, { q: "Target", type: "product", status: "all" });
+    expect(hits.items.find(item => item.id === target.product_id)?.snippet).toBe("Amix（統合元） Bmix（統合元）");
+    await refreshDocuments(store, documents, owner);
+    expect(await found(owner, "Amix")).toEqual({ ids: [a.product_id, target.product_id].sort(), pending: false });
   });
 });

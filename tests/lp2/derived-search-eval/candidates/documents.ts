@@ -17,7 +17,9 @@ import type { Question } from "../questions";
 //   is the xmin of the owner's lp2.owner_scopes row. Every writing transaction replaces that row first (Lp2Store.transact,
 //   establish), so writers are serialized on it and each committed write leaves a new xmin. refresh runs as an owner
 //   transaction itself: it waits for writers in progress, sees every committed one, blocks new ones until it commits, and
-//   records its own xmin; any later write changes the row and is pending.
+//   records its own xmin; any later write changes the row and is pending. An xmin is a 32-bit value that comes round again
+//   after about 2^31 transactions, so the refresh's own 64-bit transaction ID is recorded too and a mark that old is pending.
+// search reads pending and the results in one snapshot (Lp2Store.read), so they always describe the same committed state.
 
 export interface CanonicalRow { id: string; type: string; revision: number; full_title: string; full_snippet: string }
 export interface DocumentStore {
@@ -48,7 +50,7 @@ export async function setupSchema(db: SqlConnection, store: DocumentStore) {
   await db.query(`CREATE TABLE IF NOT EXISTS ${s}.documents(owner_id text NOT NULL,record_id uuid NOT NULL,revision integer NOT NULL,type text NOT NULL,
     source_hash text NOT NULL,document ${store.documentType} NOT NULL,PRIMARY KEY(owner_id,record_id))`);
   await db.query(store.indexSql);
-  await db.query(`CREATE TABLE IF NOT EXISTS ${s}.refreshes(owner_id text PRIMARY KEY,scope_xmin text NOT NULL)`);
+  await db.query(`CREATE TABLE IF NOT EXISTS ${s}.refreshes(owner_id text PRIMARY KEY,scope_xmin text NOT NULL,refresh_xid xid8 NOT NULL)`);
 }
 
 /** SQL over an eligible row `e`: the hash of the exact text a document is built from (MD5 only detects change, it guards nothing). */
@@ -78,7 +80,8 @@ export async function refreshDocuments(lp2: Lp2Store, store: DocumentStore, owne
     }
     await db.query(`WITH e AS (${sql}) DELETE FROM ${s}.documents d WHERE d.owner_id=$1 AND NOT EXISTS(SELECT 1 FROM e WHERE e.id=d.record_id)`, values);
     // establish() already replaced the scope row in this transaction, so this is the xmin the row keeps once committed.
-    await db.query(`INSERT INTO ${s}.refreshes(owner_id,scope_xmin) VALUES($1,${scopeXminSql}) ON CONFLICT(owner_id) DO UPDATE SET scope_xmin=EXCLUDED.scope_xmin`, [owner]);
+    await db.query(`INSERT INTO ${s}.refreshes(owner_id,scope_xmin,refresh_xid) VALUES($1,${scopeXminSql},pg_current_xact_id())
+      ON CONFLICT(owner_id) DO UPDATE SET scope_xmin=EXCLUDED.scope_xmin,refresh_xid=EXCLUDED.refresh_xid`, [owner]);
     return { changed: changed.length };
   });
 }
@@ -94,10 +97,13 @@ export async function clearDocuments(db: SqlConnection, store: DocumentStore) {
   await db.query(`TRUNCATE ${store.schema}.documents, ${store.schema}.refreshes`);
 }
 
-/** pending: a writing transaction of the owner committed after the owner's last refresh (or the owner was never refreshed). */
+/**
+ * pending: a writing transaction of the owner committed after the owner's last refresh, the owner was never refreshed, or
+ * the last refresh is 2^31 or more transaction IDs old (its xmin may have come round again).
+ */
 export async function isPending(db: SqlConnection, store: DocumentStore, owner: string) {
   return (await db.query<{ pending: boolean }>(`SELECT NOT EXISTS(SELECT 1 FROM ${store.schema}.refreshes f WHERE f.owner_id=$1
-    AND f.scope_xmin=${scopeXminSql}) AS pending`, [owner])).rows[0].pending;
+    AND f.scope_xmin=${scopeXminSql} AND pg_snapshot_xmax(pg_current_snapshot())::text::numeric-f.refresh_xid::text::numeric<2147483648) AS pending`, [owner])).rows[0].pending;
 }
 
 /** sizeRelations(): each derived table once, with pg_total_relation_size (its indexes and TOAST included). */
@@ -118,15 +124,16 @@ export function questionConditions(question: Question) {
  * The canonical eligible rows of the question joined with the current documents on (id, revision, source hash), so a
  * document is never returned for text that is no longer the record's (the owner is pending then); `match` and `score`
  * are SQL over `d.document` using parameters from `first` on. Ordered by score descending, then record id ascending, all
- * matches returned. A null match returns every eligible row that has a current document.
+ * matches returned. A null match returns every eligible row that has a current document. pending and the rows come from one
+ * snapshot.
  */
 export async function searchDocuments(ctx: MethodContext, store: DocumentStore, question: Question,
   build: (first: number) => { match: string | null; score: string; values: unknown[] }): Promise<MethodResult> {
-  const db = requireDb(ctx), pending = await isPending(db, store, ctx.owner);
+  requireDb(ctx);
   const { sql, values } = eligibleSearchRowsSql(ctx.owner, questionConditions(question)), text = build(values.length + 1);
-  const rows = (await db.query<{ type: string; id: string; title: string; snippet: string; score: number }>(`WITH e AS (${sql})
+  const { pending, rows } = await ctx.store.read(ctx.owner, async db => ({ pending: await isPending(db, store, ctx.owner), rows: (await db.query<{ type: string; id: string; title: string; snippet: string; score: number }>(`WITH e AS (${sql})
     SELECT e.type,e.id,e.title,e.snippet,${text.score} AS score FROM e JOIN ${store.schema}.documents d ON d.owner_id=$1 AND d.record_id=e.id AND d.revision=e.revision
-    AND d.source_hash=${sourceHashSql} ${text.match ? `WHERE ${text.match}` : ""} ORDER BY score DESC,e.id ASC`, [...values, ...text.values])).rows;
+    AND d.source_hash=${sourceHashSql} ${text.match ? `WHERE ${text.match}` : ""} ORDER BY score DESC,e.id ASC`, [...values, ...text.values])).rows }));
   const records = rows.map(row => ({ type: row.type, id: row.id, title: row.title, snippet: row.snippet, score: Number(row.score) }));
   return { records, count: records.length, countDisplay: null, pending };
 }

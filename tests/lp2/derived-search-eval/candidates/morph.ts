@@ -91,7 +91,7 @@ const settings: Record<string, unknown> = {
   score: "ts_rank(document, query); 0 for a question without input. array_to_tsvector documents carry no positions or weights, so the score depends only on the query and all matches of a question tie: morph-v1 does not rank (audit 2026-10-25; the fixed setting is kept, a ranking variant would be a separately pre-registered morph-v2)",
   order: "score desc, record id asc; all matches returned; count = number returned",
   refresh: "one owner transaction (Lp2Store.transact): rebuilds missing documents and those whose revision, type or source md5 differs, deletes those no longer eligible, records the owner scope row's xmin",
-  pending: "the owner scope row's xmin differs from the one recorded by the owner's last refresh (every writing transaction replaces that row)",
+  pending: "the owner scope row's xmin differs from the one recorded by the owner's last refresh (every writing transaction replaces that row), or that refresh is 2^31 or more transaction IDs old; read in the same snapshot (Lp2Store.read) as the results",
 };
 
 export const morph: Method = {

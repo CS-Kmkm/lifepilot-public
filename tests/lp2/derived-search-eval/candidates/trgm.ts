@@ -24,7 +24,7 @@ const settings: Record<string, unknown> = {
   score: "similarity(document, NFKC + lowercase whole input); 0 for a question without input; % operator and similarity threshold not used",
   order: "score desc, record id asc; all matches returned; count = number returned",
   refresh: "one owner transaction (Lp2Store.transact): rebuilds missing documents and those whose revision, type or source md5 differs, deletes those no longer eligible, records the owner scope row's xmin",
-  pending: "the owner scope row's xmin differs from the one recorded by the owner's last refresh (every writing transaction replaces that row)",
+  pending: "the owner scope row's xmin differs from the one recorded by the owner's last refresh (every writing transaction replaces that row), or that refresh is 2^31 or more transaction IDs old; read in the same snapshot (Lp2Store.read) as the results",
 };
 
 export const trgm: Method = {
