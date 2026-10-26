@@ -11,7 +11,7 @@ import { anchorRows, bumpStates, checkedAnchor, confirmDomains, insertMovement, 
 import { assertRevisions, canonical, fail, parse, registerRecord, runCommand, uuid } from "./kernel";
 import { decimalToScaled, quantityToScaled, scaledToDecimal } from "./quantities";
 import { checkLocalDate } from "./time";
-import type { Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
+import { maximumLinkedSchedules, type Domain, type Lp2Store, type RecordRef, type SqlConnection } from "./types";
 
 type Content = z.infer<typeof foodContentInput>;
 type ActivityRead = Awaited<ReturnType<Lp2ActivityService["getInTransaction"]>>;
@@ -215,6 +215,38 @@ async function saveVersion(tx: SqlConnection, owner: string, id: string, revisio
   await tx.query("INSERT INTO lp2.food_versions(owner_id,entry_id,revision,title,note,occurred_on,recipe_id,recipe_revision,recipe_title,plan_id,activity_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [owner, id, revision, c.title, c.note, c.occurred_on, snapshot?.id ?? null, snapshot?.revision ?? null, snapshot?.title ?? null, c.plan_id, activityId]);
   if (c.nutrition) { const n = c.nutrition; await tx.query("INSERT INTO lp2.food_nutrition(owner_id,entry_id,entry_revision,basis_quantity,basis_unit,source,certainty,energy_kcal,protein_g,fat_g,carbohydrate_g) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [owner, id, revision, n.basis_quantity, n.basis_unit, n.source, n.certainty, n.energy_kcal, n.protein_g, n.fat_g, n.carbohydrate_g]); }
 }
+type PlanTime = { plan_id: string | null; activity_id: string | null };
+/**
+ * #159: while a plan is active, a cooking or intake carrying it out links its Activity to the plan's Schedule. A pair
+ * leaves only with the last active entry implying it, and stays as history on a cancelled Activity or plan. A changed
+ * link set is a new revision of an Activity this Command did not create, as with activity.set_schedules.
+ */
+async function syncPlanLink(tx: SqlConnection, owner: string, entryId: string, before: PlanTime | null, after: PlanTime | null, created: string | null) {
+  const pair = async (p: PlanTime | null) => {
+    if (!p?.plan_id || !p.activity_id) return null;
+    const plan = (await tx.query<{ schedule_id: string; status: string }>("SELECT e.schedule_id,r.status FROM lp2.food_entries e JOIN lp2.records r USING(owner_id,id) WHERE e.owner_id=$1 AND e.id=$2", [owner, p.plan_id])).rows[0];
+    return plan?.status === "active" ? { plan_id: p.plan_id, schedule_id: plan.schedule_id, activity_id: p.activity_id } : null;
+  };
+  const from = await pair(before), to = await pair(after), changed = new Set<string>();
+  if (from && to && from.schedule_id === to.schedule_id && from.activity_id === to.activity_id) return;
+  if (from) {
+    const kept = (await tx.query(`SELECT 1 FROM lp2.food_entries e JOIN lp2.records r USING(owner_id,id) JOIN lp2.food_versions v ON v.owner_id=e.owner_id AND v.entry_id=e.id AND v.revision=r.revision
+      WHERE e.owner_id=$1 AND e.id<>$2 AND r.status='active' AND v.plan_id=$3 AND v.activity_id=$4 UNION ALL SELECT 1 FROM lp2.records WHERE owner_id=$1 AND id=$4 AND status<>'active' LIMIT 1`, [owner, entryId, from.plan_id, from.activity_id])).rows.length > 0;
+    if (!kept && (await tx.query("DELETE FROM lp2.schedule_activity_links WHERE owner_id=$1 AND activity_id=$2 AND schedule_id=$3 RETURNING 1", [owner, from.activity_id, from.schedule_id])).rows.length) changed.add(from.activity_id);
+  }
+  if (to) {
+    // The same cap as activity.set_schedules and the restore check, so every export stays restorable.
+    const { linked, count } = (await tx.query<{ linked: boolean; count: number }>("SELECT bool_or(schedule_id=$3) IS TRUE AS linked,count(*)::int AS count FROM lp2.schedule_activity_links WHERE owner_id=$1 AND activity_id=$2", [owner, to.activity_id, to.schedule_id])).rows[0];
+    if (!linked && count >= maximumLinkedSchedules) fail("schedule_conflict", `この活動にはすでに${maximumLinkedSchedules}件の予定が関連付いているため、献立の予定に関連付けられません。新しい活動として記録するか、活動の予定を減らしてください。`);
+    if ((await tx.query("INSERT INTO lp2.schedule_activity_links(owner_id,activity_id,schedule_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING 1", [owner, to.activity_id, to.schedule_id])).rows.length) changed.add(to.activity_id);
+  }
+  for (const id of changed) {
+    if (id === created) continue;
+    const { revision } = (await tx.query<{ revision: number }>("SELECT revision FROM lp2.records WHERE owner_id=$1 AND id=$2", [owner, id])).rows[0];
+    assertRevisable(revision);
+    await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, id]);
+  }
+}
 export class Lp2FoodService {
   private readonly activities: Lp2ActivityService;
   constructor(private readonly store: Lp2Store) { this.activities = new Lp2ActivityService(store); }
@@ -260,6 +292,7 @@ export class Lp2FoodService {
     const activityId = await this.linkActivity(tx, owner, p, c.activity);
     await saveVersion(tx, owner, id, revision, c, p.recipe, activityId, p.old);
     const actual = ["cooking", "intake"].includes(c.kind);
+    await syncPlanLink(tx, owner, id, p.old?.status === "active" ? p.old : null, actual ? { plan_id: c.plan_id, activity_id: activityId } : null, c.activity?.action === "create" ? activityId : null);
     const changedStates = actual ? [...p.states.values()] : [];
     const bumped = await bumpStates(tx, owner, changedStates);
     for (const old of p.oldParts.filter(v => v.movement_id)) { await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, old.movement_id]); }
@@ -302,6 +335,7 @@ export class Lp2FoodService {
     await saveVersion(tx, owner, row.id, row.revision + 1, content, null, row.activity_id, row);
     await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, row.id]);
     if (row.schedule_id) { assertRevisable(row.schedule_revision!); await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, row.schedule_id]); }
+    await syncPlanLink(tx, owner, row.id, row, null, null);
     return { entry_id: row.id, activity_id: row.activity_id, refs: [ref({ id: row.id, revision: row.revision + 1 })], inventory_refs: [...p.states.values()].filter(s => bumped.has(s.product_id)).map(s => ({ type: "inventory_state", id: s.state_id!, revision: bumped.get(s.product_id)! })) };
   }
   get(owner: string, id: string) { parse(uuid, id); return this.store.read(owner, async tx => detail(tx, owner, this.activities, await rowOf(tx, owner, id))); }
