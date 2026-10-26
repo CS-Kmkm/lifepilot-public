@@ -32,7 +32,8 @@ describe.skipIf(!url)("#102 derived documents refresh (v1.1)", () => {
   /** IDs of the owner's products whose current document contains the word, as the candidates search them. */
   async function found(owner: string, word: string) {
     const question = { conditions: { type: "product", undated: true, status: "all" }, input: word } as Question;
-    const ctx = { store, owner, db } as MethodContext;
+    // searchDocuments reads only owner and db.
+    const ctx = { store, owner, db } as unknown as MethodContext;
     const result = await searchDocuments(ctx, documents, question, first => ({ match: `strpos(d.document,$${first})>0`, score: "0::real", values: [normalizeText(word)] }));
     return { ids: result.records.map(r => r.id).sort(), pending: result.pending };
   }
