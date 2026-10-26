@@ -6,6 +6,7 @@ import { assertRevisable, normalizeInterval } from "./fields";
 import { Lp2Service } from "./service";
 import { Lp2ActivityService } from "./activity";
 import { Lp2ExerciseService } from "./exercise";
+import { checkAiProposal } from "./ai-context-gate";
 import { Lp2FoodService } from "./food";
 import { Lp2FinanceService } from "./finance";
 import { checkLocalDate, localDateAt, minuteMs } from "./time";
@@ -73,6 +74,8 @@ export class Lp2IngestionService {
     return runCommand(this.store,owner,"ingestion.connection.save",p,async tx=>{
       const current=p.id?await this.connection(tx,owner,p.id):null;
       assertRevisions(current?[ref(current.id,current.revision,"source_connection")]:[],p.expected_revisions);
+      // #103: an AI source follows its permission; only ai.permission.grant and revoke change it.
+      if(current?.method==='ai') fail("source_conflict","AIの相談の取得元は、AIの許可の付与と取消で変わります。");
       const id=p.id??await registerRecord(tx,owner,"source_connection");
       if(current) { assertRevisable(current.revision); await tx.query("UPDATE lp2.source_connections SET name=$3,authorized=$4,auto_apply=$5,external_send=false WHERE owner_id=$1 AND id=$2",[owner,id,p.name,p.authorized,p.authorized&&p.auto_apply]); await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2",[owner,id]); }
       else { await tx.query("INSERT INTO lp2.source_connections(owner_id,id,name,authorized,auto_apply,external_send) VALUES($1,$2,$3,$4,$5,false)",[owner,id,p.name,p.authorized,p.authorized&&p.auto_apply]); await tx.query("INSERT INTO lp2.ingestion_connections(owner_id,id,method) VALUES($1,$2,$3)",[owner,id,p.method]); }
@@ -81,25 +84,31 @@ export class Lp2IngestionService {
   }
   receive(owner: string, raw: unknown): Promise<IngestionResult> {
     const p=parse(receiveInput,raw);
-    return runCommand(this.store,owner,"ingestion.receive",p,async tx=>{
-      assertRevisions([],p.expected_revisions); const c=await this.connection(tx,owner,p.connection_id);
-      if(!c.authorized) fail("source_stopped","取得元は停止中です。再認可してから取り込んでください。");
-      const contentHash=hash(p.raw_text);
-      // The same source identity, version and content replays the stored item instead of adding a second one.
-      if(p.external_id) { const prior=(await tx.query<{id:string}>("SELECT id FROM lp2.source_items WHERE owner_id=$1 AND connection_id=$2 AND external_id=$3 AND source_revision IS NOT DISTINCT FROM $4 AND content_hash=$5 ORDER BY id LIMIT 1",[owner,c.id,p.external_id,p.source_revision,contentHash])).rows[0]; if(prior) {const item=await this.load(tx,owner,prior.id);return {id:item.id,source_item_id:item.id,duplicate:true,state:item.state,refs:[item.ref]};} }
-      const prior=(await tx.query<{id:string}>("SELECT id FROM lp2.source_items WHERE owner_id=$1 AND connection_id=$2 AND (($3::text IS NOT NULL AND external_id=$3) OR ($3::text IS NULL AND content_hash=$4)) ORDER BY id LIMIT 1",[owner,c.id,p.external_id,contentHash])).rows[0];
-      const reason=prior?(p.external_id?"同じ識別子の訂正版です。過去の反映を確認してください。":p.distinct_event?"別の出来事として取り込みました。":"同じ内容の取得があります。既処理を開くか、別の出来事として確認してください。"):(p.candidate?"反映前に内容を確認してください。":"原文を保存しました。記録の内容を入力してください。");
-      const id=await registerRecord(tx,owner,"source_item");
-      await tx.query("INSERT INTO lp2.source_items(owner_id,id,connection_id,external_id,source_revision,content_hash,raw_text,state) VALUES($1,$2,$3,$4,$5,$6,$7,'needs_review')",[owner,id,c.id,p.external_id,p.source_revision,contentHash,p.raw_text]);
-      await tx.query("INSERT INTO lp2.ingestion_items(owner_id,id,observed_on,interpretation_revision,reason) VALUES($1,$2,$3,1,$4)",[owner,id,p.observed_on,reason]);
-      await tx.query("INSERT INTO lp2.ingestion_interpretations(owner_id,source_item_id,revision,candidate) VALUES($1,$2,1,$3::jsonb)",[owner,id,JSON.stringify(p.candidate)]);
-      const rule=p.candidate && !prior && c.auto_apply ? await this.autoRule(tx,owner,c.id,p.candidate) : null;
-      if(rule) {
-        const preview=await this.previewInTransaction(tx,owner,id,p.candidate!);
-        if(!preview.conflict&&!preview.similar.length) return this.applyInTransaction(tx,owner,{operation_key:p.operation_key,source_item_id:id,expected_revisions:preview.refs,acknowledge_similar:false,acknowledge_versions:false,preview_digest:preview.digest},rule);
-      }
-      return {id,source_item_id:id,state:"needs_review",refs:[ref(id,1)]};
-    });
+    return runCommand(this.store,owner,"ingestion.receive",p,tx=>this.receiveInTransaction(tx,owner,p,false));
+  }
+  /**
+   * Caller owns the outer owner transaction and operation. Only the AI Context service receives into an `ai` connection
+   * (#103), each proposal tied to its Context; a direct receive into one is refused.
+   */
+  async receiveInTransaction(tx: SqlConnection, owner: string, p: z.infer<typeof receiveInput>, fromAiContext: boolean): Promise<IngestionResult> {
+    assertRevisions([],p.expected_revisions); const c=await this.connection(tx,owner,p.connection_id);
+    if((c.method==='ai')!==fromAiContext) fail("source_conflict","AIの相談の取得元には、相談からの提案だけが入ります。");
+    if(!c.authorized) fail("source_stopped","取得元は停止中です。再認可してから取り込んでください。");
+    const contentHash=hash(p.raw_text);
+    // The same source identity, version and content replays the stored item instead of adding a second one.
+    if(p.external_id) { const prior=(await tx.query<{id:string}>("SELECT id FROM lp2.source_items WHERE owner_id=$1 AND connection_id=$2 AND external_id=$3 AND source_revision IS NOT DISTINCT FROM $4 AND content_hash=$5 ORDER BY id LIMIT 1",[owner,c.id,p.external_id,p.source_revision,contentHash])).rows[0]; if(prior) {const item=await this.load(tx,owner,prior.id);return {id:item.id,source_item_id:item.id,duplicate:true,state:item.state,refs:[item.ref]};} }
+    const prior=(await tx.query<{id:string}>("SELECT id FROM lp2.source_items WHERE owner_id=$1 AND connection_id=$2 AND (($3::text IS NOT NULL AND external_id=$3) OR ($3::text IS NULL AND content_hash=$4)) ORDER BY id LIMIT 1",[owner,c.id,p.external_id,contentHash])).rows[0];
+    const reason=prior?(p.external_id?"同じ識別子の訂正版です。過去の反映を確認してください。":p.distinct_event?"別の出来事として取り込みました。":"同じ内容の取得があります。既処理を開くか、別の出来事として確認してください。"):(p.candidate?"反映前に内容を確認してください。":"原文を保存しました。記録の内容を入力してください。");
+    const id=await registerRecord(tx,owner,"source_item");
+    await tx.query("INSERT INTO lp2.source_items(owner_id,id,connection_id,external_id,source_revision,content_hash,raw_text,state) VALUES($1,$2,$3,$4,$5,$6,$7,'needs_review')",[owner,id,c.id,p.external_id,p.source_revision,contentHash,p.raw_text]);
+    await tx.query("INSERT INTO lp2.ingestion_items(owner_id,id,observed_on,interpretation_revision,reason) VALUES($1,$2,$3,1,$4)",[owner,id,p.observed_on,reason]);
+    await tx.query("INSERT INTO lp2.ingestion_interpretations(owner_id,source_item_id,revision,candidate) VALUES($1,$2,1,$3::jsonb)",[owner,id,JSON.stringify(p.candidate)]);
+    const rule=p.candidate && !prior && c.auto_apply ? await this.autoRule(tx,owner,c.id,p.candidate) : null;
+    if(rule) {
+      const preview=await this.previewInTransaction(tx,owner,id,p.candidate!);
+      if(!preview.conflict&&!preview.similar.length) return this.applyInTransaction(tx,owner,{operation_key:p.operation_key,source_item_id:id,expected_revisions:preview.refs,acknowledge_similar:false,acknowledge_versions:false,preview_digest:preview.digest},rule);
+    }
+    return {id,source_item_id:id,state:"needs_review",refs:[ref(id,1)]};
   }
   /**
    * The bounded rule a new unique event satisfies without confirmation, or null. Scope: a dated purchase whose every line
@@ -122,6 +131,7 @@ export class Lp2IngestionService {
     const p=parse(sourceRuleInput,raw);
     return runCommand(this.store,owner,"ingestion.rule.save",p,async tx=>{
       const connection=await this.connection(tx,owner,p.connection_id); if(!connection.authorized) fail("source_stopped","取得元を再認可してください。");
+      if(connection.method==='ai') fail("source_conflict","AIの相談の候補は、確認なしに反映する規則の対象になりません。");
       const current=p.id?(await tx.query<{revision:number}>("SELECT r.revision FROM lp2.source_rules q JOIN lp2.records r USING(owner_id,id) WHERE q.owner_id=$1 AND q.id=$2",[owner,p.id])).rows[0]:null;
       if(p.id&&!current) fail("not_found","規則が見つかりません。",404);
       assertRevisions(current?[ref(p.id!,current.revision,"source_rule")]:[],p.expected_revisions);
@@ -157,6 +167,8 @@ export class Lp2IngestionService {
     const item=await this.load(tx,owner,id),candidate=override??item.candidate;
     if(!candidate) return fail("source_candidate_required","記録する内容を入力してください。",422);
     const connection=await this.connection(tx,owner,item.connection_id);
+    // #103: an AI proposal is previewed only while its permission, Context expiry and evidence still hold, as when applied.
+    if(connection.method==='ai'&&!['applied','rejected','reconciled'].includes(item.state)) await checkAiProposal(tx,owner,item.id,new Date());
     const refs:RecordRef[]=[item.ref,ref(connection.id,connection.revision,"source_connection")];
     let conflict=item.state==="applied"||item.state==="reconciled"||item.effects.length>0;
     const similar:IngestionPreview["similar"]=[],versions:IngestionVersion[]=[];
@@ -223,6 +235,8 @@ export class Lp2IngestionService {
     if(preview.similar.length&&!p.acknowledge_similar) fail("source_similar","似た記録を確認し、別の出来事か判断してください。");
     const c=await this.connection(tx,owner,preview.item.connection_id);
     if(!c.authorized||(rule&&!c.auto_apply)) fail("source_stopped","取得元が停止されています。");
+    // #103: an AI proposal is applied only while its permission, Context expiry and evidence still hold.
+    if(c.method==='ai') await checkAiProposal(tx,owner,preview.item.id,new Date());
     if(!['needs_review','ready','failed','parsed','received'].includes(preview.item.state)) fail("source_conflict","この候補は反映できません。");
     assertRevisable(preview.item.ref.revision);
     const superseded=preview.version_selection_required?preview.versions.filter(v=>['needs_review','ready','failed','parsed','received'].includes(v.state)):[];

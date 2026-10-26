@@ -20,12 +20,17 @@ import type { Lp2TaskService } from "./tasks";
 import type { Lp2HouseholdService } from "./household";
 import type { Lp2ProductService } from "./products";
 import type { Lp2InventoryService } from "./inventory";
+import type { Lp2AiContextService } from "./ai-context";
 
-export interface Lp2Services { purchaseReconciliation: Lp2PurchaseReconciliationService; ingestion: Lp2IngestionService; settings: Lp2SettingsService; householdConsumption: Lp2HouseholdConsumptionService; food: Lp2FoodService; finance: Lp2FinanceService; wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService; products: Lp2ProductService; inventory: Lp2InventoryService }
+export interface Lp2Services { aiContext: Lp2AiContextService; purchaseReconciliation: Lp2PurchaseReconciliationService; ingestion: Lp2IngestionService; settings: Lp2SettingsService; householdConsumption: Lp2HouseholdConsumptionService; food: Lp2FoodService; finance: Lp2FinanceService; wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService; products: Lp2ProductService; inventory: Lp2InventoryService }
 type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
 // Registered public command kinds. The owner always comes from the authenticated session.
 const handlers = {
   "purchase.reconcile": (s, owner, payload) => s.purchaseReconciliation.reconcile(owner, payload),
+  "ai.permission.grant": (s, owner, payload) => s.aiContext.grant(owner, payload),
+  "ai.permission.revoke": (s, owner, payload) => s.aiContext.revoke(owner, payload),
+  "ai.context.build": (s, owner, payload) => s.aiContext.build(owner, payload),
+  "ai.context.send": (s, owner, payload) => s.aiContext.send(owner, payload),
   "ingestion.connection.save": (s, owner, payload) => s.ingestion.saveConnection(owner, payload),
   "ingestion.receive": (s, owner, payload) => s.ingestion.receive(owner, payload),
   "ingestion.rule.save": (s, owner, payload) => s.ingestion.saveRule(owner, payload),

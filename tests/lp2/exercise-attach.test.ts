@@ -134,7 +134,7 @@ function suite(name: string, factory: () => Lp2Store) {
       await cancel(owner, first.entry_id, "keep");
       const second = await attach(owner, gym.activity_id, { items: [{ name: "Bench" }] });
       const bundle = await exportLp2(store, owner), destination = key();
-      expect(bundle.schema_version).toBe(24);
+      expect(bundle.schema_version).toBe(25);
       await restoreLp2(store, destination, bundle, owner);
       expect(await activities.getActivity(destination, gym.activity_id)).toEqual(await activities.getActivity(owner, gym.activity_id));
       for (const id of [first.entry_id, second.entry_id]) expect(await exercise.getEntry(destination, id)).toEqual(await exercise.getEntry(owner, id));

@@ -1,4 +1,5 @@
 import { Lp2SettingsService } from "../../src/lp2/settings";
+import { Lp2AiContextService } from "../../src/lp2/ai-context";
 import { Lp2PurchaseReconciliationService } from "../../src/lp2/purchase-reconciliation";
 import { Lp2IngestionService } from "../../src/lp2/ingestion";
 import { Lp2HouseholdConsumptionService } from "../../src/lp2/household-consumption";
@@ -44,7 +45,7 @@ import { GET as productGet } from "@/app/api/lp2/products/route";
 const origin = "http://localhost:3000", owner = "lifepilot-owner", day = "2026-10-17", timezone = "Asia/Tokyo", key = () => randomUUID();
 const config = { password: "synthetic-local", secret: "synthetic-wardrobe-http-".repeat(3), localDevelopment: true };
 const store = new EmbeddedLp2Store(), ownedItems = new Lp2OwnedItemService(store), wardrobe = new Lp2WardrobeService(store), products = new Lp2ProductService(store), service = new Lp2Service(store), tasks = new Lp2TaskService(store), activities = new Lp2ActivityService(store);
-const services: Lp2Services = { purchaseReconciliation: new Lp2PurchaseReconciliationService(store), ingestion: new Lp2IngestionService(store), settings: new Lp2SettingsService(store), householdConsumption: new Lp2HouseholdConsumptionService(store), food: new Lp2FoodService(store), finance: new Lp2FinanceService(store),products, inventory: new Lp2InventoryService(store), household: new Lp2HouseholdService(store), health: new Lp2HealthService(store), exercise: new Lp2ExerciseService(store), work: new Lp2WorkService(store), learning: new Lp2LearningService(store), goals: new Lp2GoalService(store), procedures: new Lp2ProcedureService(store), ownedItems, wardrobe, service, tasks, activities, schedules: new Lp2ScheduleService(store), contexts: new Lp2ContextService(store) };
+const services: Lp2Services = { aiContext: new Lp2AiContextService(store), purchaseReconciliation: new Lp2PurchaseReconciliationService(store), ingestion: new Lp2IngestionService(store), settings: new Lp2SettingsService(store), householdConsumption: new Lp2HouseholdConsumptionService(store), food: new Lp2FoodService(store), finance: new Lp2FinanceService(store),products, inventory: new Lp2InventoryService(store), household: new Lp2HouseholdService(store), health: new Lp2HealthService(store), exercise: new Lp2ExerciseService(store), work: new Lp2WorkService(store), learning: new Lp2LearningService(store), goals: new Lp2GoalService(store), procedures: new Lp2ProcedureService(store), ownedItems, wardrobe, service, tasks, activities, schedules: new Lp2ScheduleService(store), contexts: new Lp2ContextService(store) };
 const routes = [[itemGet, "owned-items"], [outfitGet, "outfits"], [wearGet, "wear"], [careGet, "care"], [productGet, "products"]] as const;
 type Handler = (request: Request) => Promise<Response>;
 type ItemView = Awaited<ReturnType<Lp2OwnedItemService["getOwnedItem"]>>;

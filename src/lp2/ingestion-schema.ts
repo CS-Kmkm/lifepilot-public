@@ -7,7 +7,7 @@ export const ingestionDetailTypes = { source_rules: "source_rule" } as const;
 export const ingestionRecoveryTables = ["ingestion_connections", "ingestion_items", "ingestion_interpretations", "ingestion_effects", "source_rules", "source_rule_products", "ingestion_rule_applications", "ingestion_link_decisions", "ingestion_links"] as const;
 const fk = (column: string, table: string) => `FOREIGN KEY(owner_id,${column}) REFERENCES lp2.${table}(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED`;
 export const ingestionSchemaSql = `
-CREATE TABLE IF NOT EXISTS lp2.ingestion_connections(owner_id text NOT NULL,id uuid NOT NULL,method text NOT NULL CHECK(method IN ('manual','file','synthetic')),PRIMARY KEY(owner_id,id),${fk("id", "source_connections")});
+CREATE TABLE IF NOT EXISTS lp2.ingestion_connections(owner_id text NOT NULL,id uuid NOT NULL,method text NOT NULL CHECK(method IN ('manual','file','synthetic','ai')),PRIMARY KEY(owner_id,id),${fk("id", "source_connections")});
 CREATE TABLE IF NOT EXISTS lp2.ingestion_items(owner_id text NOT NULL,id uuid NOT NULL,observed_on date,received_at timestamptz NOT NULL DEFAULT now(),interpretation_revision integer NOT NULL CHECK(interpretation_revision>0),reason text NOT NULL,PRIMARY KEY(owner_id,id),${fk("id", "source_items")});
 CREATE TABLE IF NOT EXISTS lp2.ingestion_interpretations(owner_id text NOT NULL,source_item_id uuid NOT NULL,revision integer NOT NULL CHECK(revision>0),candidate jsonb,PRIMARY KEY(owner_id,source_item_id,revision),${fk("source_item_id", "source_items")});
 CREATE TABLE IF NOT EXISTS lp2.ingestion_effects(owner_id text NOT NULL,source_item_id uuid NOT NULL,record_id uuid NOT NULL,applied_revision integer NOT NULL CHECK(applied_revision>0),PRIMARY KEY(owner_id,source_item_id,record_id),${fk("source_item_id", "source_items")},${fk("record_id", "records")});
@@ -72,7 +72,7 @@ CREATE TRIGGER ${table}_immutable BEFORE UPDATE OR DELETE ON lp2.${table} FOR EA
 const base = { owner_id: z.string().min(1), id: uuid };
 const date = z.iso.date();
 export const ingestionRecoveryRows = {
-  ingestion_connections: z.strictObject({ ...base, method: z.enum(["manual", "file", "synthetic"]) }),
+  ingestion_connections: z.strictObject({ ...base, method: z.enum(["manual", "file", "synthetic", "ai"]) }),
   ingestion_items: z.strictObject({ ...base, observed_on: date.nullable(), received_at: z.iso.datetime({ offset: true }), interpretation_revision: z.number().int().positive(), reason: z.string().max(2000) }),
   ingestion_interpretations: z.strictObject({ owner_id: base.owner_id, source_item_id: uuid, revision: z.number().int().positive(), candidate: ingestionCandidate.nullable() }),
   ingestion_effects: z.strictObject({ owner_id: base.owner_id, source_item_id: uuid, record_id: uuid, applied_revision: z.number().int().positive() }),
