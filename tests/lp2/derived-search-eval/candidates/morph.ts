@@ -7,7 +7,8 @@ import type { Method } from "../method";
 import { clearDocuments, documentRelations, refreshAllOwners, requireDb, searchDocuments, setupSchema, type DocumentStore } from "./documents";
 import { inputWords, normalizeText, wordAlternatives } from "./normalize";
 
-// Candidate (b) `morph-v1` (.ai/tasks/derived-search-eval-102.md, "Candidate settings"): kuromoji 0.1.2 with its bundled
+// Candidate (b) `morph-v1.1`: `morph-v1` (.ai/tasks/derived-search-eval-102.md, "Candidate settings") with the refresh and
+// pending of documents.ts v1.1; the search settings are unchanged. kuromoji 0.1.2 with its bundled
 // IPADIC splits the NFKC + lowercase text in Node; the tokens are the morphemes whose part of speech is 名詞, 動詞, 形容詞 or
 // 副詞, each as its basic form unless that is `*` (then its surface), duplicates removed. The document is
 // array_to_tsvector(tokens) (no text-search parser) under GIN; the query is the AND of the input words' tokens with an alias
@@ -82,26 +83,27 @@ const store: DocumentStore = {
 const settings: Record<string, unknown> = {
   schema: store.schema, analyzer: `kuromoji ${kuromojiVersion} (devDependency, exact)`,
   dictionary: "IPADIC bundled in kuromoji 0.1.2 dict/ (mecab-ipadic-2.7.0-20070801 per the package NOTICE.md); SHA-256 of the files below",
-  eligibility: "eligibleSearchRowsSql (canonical structured search without q) joined on (record id, revision)",
+  eligibility: "eligibleSearchRowsSql (canonical structured search without q) joined on (record id, revision, md5 of title || ' ' || snippet)",
   tokens: "NFKC + lowercase, then morphemes with pos 名詞/動詞/形容詞/副詞; basic_form unless '*', else surface; duplicates removed",
   document: "array_to_tsvector(tokens of title || ' ' || snippet, untruncated, current revision)", index: "GIN (document)",
   words: "NFKC + lowercase input split on whitespace; a word equal to one side of 珈琲 = コーヒー also matches the other side",
   query: "AND over words of (AND of the word's tokens) | (AND of its alias alternative's tokens); quoted lexemes cast with ::tsquery; a word without tokens is ignored; no token at all matches nothing",
   score: "ts_rank(document, query); 0 for a question without input. array_to_tsvector documents carry no positions or weights, so the score depends only on the query and all matches of a question tie: morph-v1 does not rank (audit 2026-10-25; the fixed setting is kept, a ranking variant would be a separately pre-registered morph-v2)",
   order: "score desc, record id asc; all matches returned; count = number returned",
-  pending: "any lp2.records of the owner with updated_at after the owner's last refresh mark",
+  refresh: "one owner transaction (Lp2Store.transact): rebuilds missing documents and those whose revision, type or source md5 differs, deletes those no longer eligible, records the owner scope row's xmin",
+  pending: "the owner scope row's xmin differs from the one recorded by the owner's last refresh (every writing transaction replaces that row), or that refresh is 2^31 or more transaction IDs old; read in the same snapshot (Lp2Store.read) as the results",
 };
 
 export const morph: Method = {
-  name: "morph", version: "morph-v1", settings,
+  name: "morph", version: "morph-v1.1", settings,
   setup: async ctx => {
     await loadTokenizer();
     settings.kuromoji_version = kuromojiVersion;
     settings.dictionary_sha256 = await dictionarySha256();
     await setupSchema(requireDb(ctx), store);
   },
-  refresh: async ctx => { await refreshAllOwners(requireDb(ctx), store); },
-  rebuild: async ctx => { const db = requireDb(ctx); await clearDocuments(db, store); await refreshAllOwners(db, store); },
+  refresh: async ctx => { await refreshAllOwners(requireDb(ctx), ctx.store, store); },
+  rebuild: async ctx => { const db = requireDb(ctx); await clearDocuments(db, store); await refreshAllOwners(db, ctx.store, store); },
   clear: async ctx => clearDocuments(requireDb(ctx), store),
   sizeRelations: async ctx => documentRelations(requireDb(ctx), store),
   search: async (ctx, question) => {
