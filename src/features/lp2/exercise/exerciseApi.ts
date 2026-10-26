@@ -258,7 +258,13 @@ export const entryCorrectPayload = (key: string, content: EntryContent, entry: E
   title: content.title, note: content.note, items: contentItems(content), time: content.time, domains: content.domains,
 });
 /** The exact cancellation set the read returned, including a source plan's decision refs. */
-export const entryCancelPayload = (key: string, entry: ExerciseEntry) => ({ operation_key: key, entry_id: entry.id, expected_revisions: entry.cancel_refs.map(plainRef) });
+/** #161: keep is sent only when chosen; the default request is unchanged and still cancels the Activity. */
+export const entryCancelPayload = (key: string, entry: ExerciseEntry, keepActivity = false) => ({ operation_key: key, entry_id: entry.id, expected_revisions: entry.cancel_refs.map(plainRef), ...(keepActivity ? { activity_action: "keep" as const } : {}) });
+/** #161: the exercise detail of an existing Activity: a pending plan, a menu, or entered items. */
+export interface AttachDetail { plan: { plan: RecordRef; schedule: RecordRef; linked_activities: RecordRef[] } | null; menu_ref: RecordRef | null; items?: ExerciseItem[]; note: string | null }
+export const planAttachment = (plan: ExerciseEntry): AttachDetail["plan"] => ({ plan: plainRef(plan.decision_refs[0]), schedule: plainRef(plan.decision_refs[1]), linked_activities: linkedActivityRefs(plan) });
+export const attachPayload = (key: string, activity: RecordRef, detail: AttachDetail) => ({ operation_key: key, activity: plainRef(activity), ...detail });
+export const pendingPlansUrl = (date: string, tz: string) => `/api/lp2/exercise?${new URLSearchParams({ from: date, to: date, tz, status: "active", kind: "plan", outcome: "pending", limit: String(pageLimit) })}`;
 export const outcomePayload = (key: string, plan: ExerciseEntry, outcome: "pending" | "skipped") =>
   ({ operation_key: key, plan_id: plan.id, outcome, expected_revisions: plan.decision_refs.map(plainRef) });
 /** Only what differs from the plan is sent; unchanged title, note, items and time come from the plan itself. */

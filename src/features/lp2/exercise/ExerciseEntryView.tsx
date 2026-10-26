@@ -72,6 +72,8 @@ function EntryBody({ entry, fresh, reload, state, here }: { entry: ExerciseEntry
   // A refetch never silently turns an old action into one against newer data; only "compare again" moves base.
   const [base, setBase] = useState<ExerciseEntry | null>(null);
   const [first, setFirst] = useState<ExerciseEntry | null>(null);
+  // #161: a session cancellation keeps its Activity only when chosen; each opening starts from cancelling both.
+  const [keepActivity, setKeepActivity] = useState(false);
   const [proposed, setProposed] = useState<EntryContent | null>(null);
   const [correctSeed, setCorrectSeed] = useState<{ draft: EntryDraft; time: TimeInput } | null>(null);
   const [correctSerial, setCorrectSerial] = useState(0);
@@ -87,7 +89,7 @@ function EntryBody({ entry, fresh, reload, state, here }: { entry: ExerciseEntry
   const canRecord = plan && active && entry.outcome === "pending";
   const canReset = plan && active && entry.outcome === "skipped";
   const open = (next: Step, from: string) => {
-    command.reset(); setMessage(""); setRecorded(null); setProposed(null); setCorrectSeed(null); setChanges(null); setBase(entry); setFirst(entry); setOpener(from); setStep(next);
+    command.reset(); setMessage(""); setRecorded(null); setProposed(null); setCorrectSeed(null); setChanges(null); setKeepActivity(false); setBase(entry); setFirst(entry); setOpener(from); setStep(next);
   };
   const close = () => { setStep("view"); setBase(null); setFirst(null); setProposed(null); setChanges(null); if (opener) focusLater(opener); };
   const finish = (text: string) => {
@@ -112,7 +114,7 @@ function EntryBody({ entry, fresh, reload, state, here }: { entry: ExerciseEntry
   };
   const confirmCancel = () => {
     if (!base) return;
-    void command.send("exercise.entry.cancel", key => entryCancelPayload(key, base), () => finish("取消しました。取消済みの記録として、この画面で読めます。"));
+    void command.send("exercise.entry.cancel", key => entryCancelPayload(key, base, keepActivity), () => finish(keepActivity ? "運動の実績を取消しました。活動は時間とともに残っています。" : "取消しました。取消済みの記録として、この画面で読めます。"));
   };
   const confirmOutcome = (outcome: "pending" | "skipped") => {
     if (!base) return;
@@ -249,14 +251,18 @@ function EntryBody({ entry, fresh, reload, state, here }: { entry: ExerciseEntry
         <section className="lp2-card lp2-stack" aria-labelledby="exercise-cancel-title">
           <FocusHeading id="exercise-cancel-title">この運動の記録を取消しますか？</FocusHeading>
           {movedOn}
-          <DiffTable caption="取消前と取消後" rows={cancelRows(target)} />
+          <DiffTable caption="取消前と取消後" rows={cancelRows(target, keepActivity)} />
           <ul className="lp2-exercise-notes">
             <li>取消した記録は消えず、取消済みとしてこの画面や共通の画面から読めます。元に戻す操作はないため、必要なら新しく記録し直してください。</li>
             {target.kind === "plan"
               ? <li>関連する実績{(target.actual?.activities.length ?? 0) > 0 ? `${target.actual!.activities.length}件` : ""}は取消されず、そのまま残ります。</li>
-              : <li>この活動を実績としているほかの予定があれば、その予定の実績の集計からも外れます。予定そのものは書き換えません。</li>}
+              : <li>{keepActivity ? "活動は時間・領域・予定との関係とともに一般の活動として残り、時間の集計にも残ります。種目の記録だけを取り消します。" : "この活動を実績としているほかの予定があれば、その予定の実績の集計からも外れます。予定そのものは書き換えません。"}</li>}
             {target.from_plan_ref && <li>元の予定は変わりません。ほかに確認済みの実績がなければ、元の予定は未実施の表示に戻ります。</li>}
           </ul>
+          {target.kind === "session" && <fieldset className="lp2-stack" disabled={command.locked}><legend>活動（時間の記録）</legend>
+            <label><input type="radio" name="exercise-cancel-activity" checked={!keepActivity} onChange={() => setKeepActivity(false)} /> 活動も取り消す</label>
+            <label><input type="radio" name="exercise-cancel-activity" checked={keepActivity} onChange={() => setKeepActivity(true)} /> 活動は残す（種目の記録だけを取り消す）</label>
+          </fieldset>}
           {status}
           <div className="lp2-actions">
             <button type="button" className="lp2-button lp2-danger" onClick={confirmCancel} disabled={command.locked || moved || target.status !== "active"}>取消を確定する</button>
@@ -326,11 +332,13 @@ function EntryBody({ entry, fresh, reload, state, here }: { entry: ExerciseEntry
   );
 }
 
-function cancelRows(entry: ExerciseEntry): DiffRow[] {
+function cancelRows(entry: ExerciseEntry, keepActivity: boolean): DiffRow[] {
   const plan = entry.kind === "plan";
   return [
     { label: plan ? "この予定" : "この実績", before: `${entry.title ?? "（内容なし）"}／${describeTime(entry.time)}`, after: "取消済み（履歴として残ります）", changed: true },
-    { label: plan ? "共通の予定" : "共通の活動", before: inclusionText(entry, plan ? "plan" : "actual"), after: inclusionText({ ...entry, status: "cancelled" }, plan ? "plan" : "actual"), changed: true },
+    // #161: a kept Activity stays as it is, counted as before.
+    keepActivity && !plan ? { label: "共通の活動", before: inclusionText(entry, "actual"), after: `${inclusionText(entry, "actual")}（活動は残ります）`, changed: false }
+      : { label: plan ? "共通の予定" : "共通の活動", before: inclusionText(entry, plan ? "plan" : "actual"), after: inclusionText({ ...entry, status: "cancelled" }, plan ? "plan" : "actual"), changed: true },
     ...(plan ? [{ label: "関連する実績", before: `${entry.actual?.activities.length ?? 0}件`, after: `${entry.actual?.activities.length ?? 0}件（取消されず、そのまま残ります）`, changed: false }] : []),
     ...(entry.from_plan_ref ? [{ label: "元の予定", before: "関連付けあり", after: "そのまま（実施の表示だけ数え直します）", changed: false }] : []),
   ];

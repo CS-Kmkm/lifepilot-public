@@ -5,6 +5,7 @@ import { assertRevisions, canonical, fail, parse, registerRecord, runCommand, uu
 import { assertRevisable, normalizeInterval } from "./fields";
 import { Lp2Service } from "./service";
 import { Lp2ActivityService } from "./activity";
+import { Lp2ExerciseService } from "./exercise";
 import { Lp2FoodService } from "./food";
 import { Lp2FinanceService } from "./finance";
 import { checkLocalDate, localDateAt, minuteMs } from "./time";
@@ -39,7 +40,7 @@ export class Lp2IngestionService {
   /** Canonical detail of a source fact, returning to the source item; a posting opens its parent transaction. */
   private href(id: string) {
     const back=encodeURIComponent(`/records/review?source=${id}`);
-    return (e: { id: string; type: string; transaction_id: string | null }) => e.type==='purchase'?`/records/purchase/${e.id}?return=${back}`:e.type==='activity'?`/records/activity/${e.id}?return=${back}`:e.type==='food_entry'?`/domains/food?entry=${e.id}&return=${back}`:e.type==='transaction'||e.type==='account_posting'?`/manage/money?f-kind=transactions&f-id=${e.transaction_id??e.id}&return=${back}`:null;
+    return (e: { id: string; type: string; transaction_id: string | null }) => e.type==='purchase'?`/records/purchase/${e.id}?return=${back}`:e.type==='activity'?`/records/activity/${e.id}?return=${back}`:e.type==='food_entry'?`/domains/food?entry=${e.id}&return=${back}`:e.type==='exercise_entry'?`/records/exercise/${e.id}?return=${back}`:e.type==='transaction'||e.type==='account_posting'?`/manage/money?f-kind=transactions&f-id=${e.transaction_id??e.id}&return=${back}`:null;
   }
   private async load(tx: SqlConnection, owner: string, id: string): Promise<IngestionItem> {
     const row = (await tx.query<IngestionItem & { revision: number }>(`SELECT s.*,c.name AS connection_name,k.method,i.observed_on::text,i.received_at::text,i.interpretation_revision,i.reason,v.candidate,r.revision FROM lp2.source_items s JOIN lp2.ingestion_items i USING(owner_id,id) JOIN lp2.source_connections c ON c.owner_id=s.owner_id AND c.id=s.connection_id JOIN lp2.ingestion_connections k ON k.owner_id=c.owner_id AND k.id=c.id JOIN lp2.ingestion_interpretations v ON v.owner_id=s.owner_id AND v.source_item_id=s.id AND v.revision=i.interpretation_revision JOIN lp2.records r ON r.owner_id=s.owner_id AND r.id=s.id WHERE s.owner_id=$1 AND s.id=$2`,[owner,id])).rows[0];
@@ -180,9 +181,13 @@ export class Lp2IngestionService {
       if(!candidate.transaction_id||!candidate.account_id) conflict=true;
       else {const target=(await tx.query<{purchase_id:string|null;kind:string}>("SELECT purchase_id,kind FROM lp2.transactions WHERE owner_id=$1 AND id=$2",[owner,candidate.transaction_id])).rows[0];if(!target||!target.purchase_id||target.kind!=='expense')conflict=true;else refs.push(...await new Lp2FinanceService(this.store).postRefsInTransaction(tx,owner,candidate.transaction_id,[candidate.account_id]));}
     } else if(candidate.kind==="food") refs.push(...await new Lp2FoodService(this.store).refsInTransaction(tx,owner,candidate.content));
-    else for(const row of await this.overlapping(tx,owner,candidate)) {similar.push({id:row.id,title:row.title??"活動",amount:"",href:`/records/activity/${row.id}`});refs.push(ref(row.id,row.revision,"activity"));}
+    else {
+      for(const row of await this.overlapping(tx,owner,candidate)) {similar.push({id:row.id,title:row.title??"活動",amount:"",href:`/records/activity/${row.id}`});refs.push(ref(row.id,row.revision,"activity"));}
+      if(candidate.exercise&&candidate.content.activity_kind!=='generic') fail("invalid_input","運動の実績は一般の活動にだけ付けられます。",422);
+      if(candidate.exercise) refs.push(...await new Lp2ExerciseService(this.store).attachRefsInTransaction(tx,owner,candidate.exercise));
+    }
     const unique=[...new Map(refs.map(r=>[r.id,r])).values()].sort((a,b)=>a.id.localeCompare(b.id));
-    const effects=candidate.kind==='purchase'?[`購入・明細・支出を一緒に追加（日付 ${candidate.content.purchased_on??'不明'}）`,...candidate.content.lines.map(l=>`${l.name}: ${l.amount}円 / ${l.quantity??'数量不明'}${l.unit}`)]:candidate.kind==='payment'?[`既存の支出に${candidate.amount}円の口座出入金を追加（新しい支出は作成しません）`]:candidate.kind==='activity'?[`活動を追加: ${candidate.content.title??'就床'} / ${candidate.content.time.kind==='duration'?`${candidate.content.time.duration_minutes}分`:candidate.content.time.kind==='unknown'?'時間不明':`${candidate.content.time.start}〜${candidate.content.time.end}`}`]:[`食事を追加: ${candidate.content.title} / ${candidate.content.occurred_on??'日付不明'}`,"指定した品目・数量だけ在庫に反映"];
+    const effects=candidate.kind==='purchase'?[`購入・明細・支出を一緒に追加（日付 ${candidate.content.purchased_on??'不明'}）`,...candidate.content.lines.map(l=>`${l.name}: ${l.amount}円 / ${l.quantity??'数量不明'}${l.unit}`)]:candidate.kind==='payment'?[`既存の支出に${candidate.amount}円の口座出入金を追加（新しい支出は作成しません）`]:candidate.kind==='activity'?[`活動を追加: ${candidate.content.title??'就床'} / ${candidate.content.time.kind==='duration'?`${candidate.content.time.duration_minutes}分`:candidate.content.time.kind==='unknown'?'時間不明':`${candidate.content.time.start}〜${candidate.content.time.end}`}`,...(candidate.exercise?[`運動の実績を一緒に追加（${candidate.exercise.plan?'予定から記録':candidate.exercise.menu_ref?'メニューの種目':`種目${candidate.exercise.items?.length??0}件`}）`]:[])]:[`食事を追加: ${candidate.content.title} / ${candidate.content.occurred_on??'日付不明'}`,"指定した品目・数量だけ在庫に反映"];
     const linkable=changedVersion&&item.state!=="applied"&&item.state!=="reconciled"&&versions.some(v=>v.effects.some(e=>e.status==="active"));
     if(version_selection_required) effects.push('最後に受け取った未反映の候補を採用し、同じ識別子の他の未反映の候補を中止します。取得版の文字列から新旧は判断しません。原文と解釈は履歴に残します。');
     return {item,candidate,refs:unique,similar,effects,conflict,versions,linkable,version_selection_required,latest_version_id,digest:hash({id,candidate,refs:unique,similar,effects,conflict,linkable,version_selection_required,latest_version_id})};
@@ -191,7 +196,14 @@ export class Lp2IngestionService {
   /** Runs the canonical writer and returns exactly the records it created, from its own result, never by scanning the owner. */
   private async write(tx: SqlConnection, owner: string, candidate: IngestionCandidate, operationKey: string): Promise<Created[]> {
     if(candidate.kind==='purchase') return (await new Lp2Service(this.store).createPurchaseInTransaction(tx,owner,candidate.content)).refs.filter(r=>purchaseFacts.has(r.type)).map(r=>({id:r.id,type:r.type}));
-    if(candidate.kind==='activity') return [{id:(await new Lp2ActivityService(this.store).createInTransaction(tx,owner,candidate.content)).activity_id,type:"activity"}];
+    if(candidate.kind==='activity') {
+      // #161: the Activity and its exercise detail in this one transaction; both carry the provenance.
+      const content=candidate.exercise?{...candidate.content,domains:[...new Set([...candidate.content.domains,"exercise" as const])]}:candidate.content;
+      const activity=(await new Lp2ActivityService(this.store).createInTransaction(tx,owner,content)).activity_id;
+      if(!candidate.exercise) return [{id:activity,type:"activity"}];
+      const session=await new Lp2ExerciseService(this.store).attachInTransaction(tx,owner,{...candidate.exercise,activity:ref(activity,1,"activity")});
+      return [{id:activity,type:"activity"},{id:session.entry_id,type:"exercise_entry"}];
+    }
     if(candidate.kind==='food') {
       const food=new Lp2FoodService(this.store),result=await food.recordInTransaction(tx,owner,{...candidate.content,expected_revisions:await food.refsInTransaction(tx,owner,candidate.content)});
       const movements=(await tx.query<{movement_id:string}>("SELECT movement_id FROM lp2.food_parts WHERE owner_id=$1 AND entry_id=$2 AND entry_revision=1 AND movement_id IS NOT NULL ORDER BY movement_id",[owner,result.entry_id])).rows;
@@ -281,6 +293,7 @@ export class Lp2IngestionService {
     for(const e of item.effects) {
       if(e.type==='purchase') refs.push(...await new Lp2Service(this.store).purchaseRefsInTransaction(tx,owner,e.id));
       if(e.type==='food_entry') {food=await new Lp2FoodService(snapshot(tx)).preview(owner,{action:'cancel',entry_id:e.id});refs.push(...food.refs);}
+      if(e.type==='exercise_entry') refs.push(...await new Lp2ExerciseService(this.store).cancelRefsInTransaction(tx,owner,e.id));
       if(e.type==='account_posting') {const posting=(await tx.query<{transaction_id:string;account_id:string}>("SELECT transaction_id,account_id FROM lp2.account_postings WHERE owner_id=$1 AND id=$2",[owner,e.id])).rows[0];refs.push(...await new Lp2FinanceService(this.store).postRefsInTransaction(tx,owner,posting.transaction_id,[posting.account_id]));}
     }
     const unique=[...new Map(refs.map(r=>[r.id,r])).values()].sort((a,b)=>a.id.localeCompare(b.id));
@@ -291,9 +304,10 @@ export class Lp2IngestionService {
     const preview=await this.cancellation(tx,owner,p.source_item_id);assertRevisions(preview.refs,p.expected_revisions);if(preview.digest!==p.preview_digest)return fail('source_preview_changed','取消の差分を確認し直してください。');
     if(preview.food?.blocking) fail('food_conflict',preview.food.blocking.message);
     const effects=preview.item.effects;
-    const purchase=effects.find(e=>e.type==='purchase'),food=effects.find(e=>e.type==='food_entry'),activity=effects.find(e=>e.type==='activity');
+    const purchase=effects.find(e=>e.type==='purchase'),food=effects.find(e=>e.type==='food_entry'),activity=effects.find(e=>e.type==='activity'),exercise=effects.find(e=>e.type==='exercise_entry');
     if(purchase){const service=new Lp2Service(this.store);await service.cancelPurchaseInTransaction(tx,owner,{purchase_id:purchase.id,expected_revisions:await service.purchaseRefsInTransaction(tx,owner,purchase.id)});}
     else if(food){const service=new Lp2FoodService(this.store);await service.cancelInTransaction(tx,owner,{entry_id:food.id,expected_revisions:preview.food!.refs,impact_acknowledgement:preview.food!.acknowledgement});}
+    else if(exercise){const service=new Lp2ExerciseService(this.store);await service.cancelInTransaction(tx,owner,{entry_id:exercise.id,expected_revisions:await service.cancelRefsInTransaction(tx,owner,exercise.id)});}
     else if(activity) await new Lp2ActivityService(this.store).cancelInTransaction(tx,owner,{activity_id:activity.id,expected_revisions:[ref(activity.id,activity.revision,'activity')]});
     else for(const posting of effects.filter(e=>e.type==='account_posting')) {
       const row=(await tx.query<{transaction_id:string;revision:number}>("SELECT p.transaction_id,r.revision FROM lp2.account_postings p JOIN lp2.records r ON r.owner_id=p.owner_id AND r.id=p.transaction_id WHERE p.owner_id=$1 AND p.id=$2",[owner,posting.id])).rows[0];

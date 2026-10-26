@@ -40,6 +40,7 @@ export function validateExerciseRecovery(tables: unknown): void {
   const activities = new Map(data.activities.map(row => [row.id, row]));
   const links = new Set(data.schedule_activity_links.map(row => `${row.activity_id}/${row.schedule_id}`));
   const exerciseDomains = new Set(data.domain_assignments.filter(row => row.domain === "exercise" && row.confirmed).map(row => row.record_id));
+  const sessionActivities = new Set<string>();
   const checkItems = (rows: { position: number }[]) => {
     if (rows.length < 1 || rows.length > 50 || new Set(rows.map(row => row.position)).size !== rows.length || rows.some(row => row.position >= rows.length)) invalid();
   };
@@ -59,7 +60,12 @@ export function validateExerciseRecovery(tables: unknown): void {
       const activeSessions = data.exercise_entries.filter(session => session.kind === "session" && session.from_plan_id === row.id && records.get(session.id)?.status === "active" && records.get(session.activity_id!)?.certainty === "user_confirmed");
       if (!(["pending", "skipped"] as string[]).includes(row.outcome) || (row.outcome === "skipped" && activeActual) || activeSessions.length > 1) invalid();
     } else {
-      if (row.schedule_id !== null || row.activity_id === null || !activities.has(row.activity_id) || activities.get(row.activity_id)?.activity_kind !== "generic" || records.get(row.activity_id)?.status !== status || !exerciseDomains.has(row.activity_id) || row.outcome !== "performed") invalid();
+      if (row.schedule_id !== null || row.activity_id === null || !activities.has(row.activity_id) || row.outcome !== "performed") invalid();
+      // #161: only an active session needs an active generic exercise Activity; a cancelled one may have kept it.
+      if (status !== "active") continue;
+      if (activities.get(row.activity_id!)?.activity_kind !== "generic" || records.get(row.activity_id!)?.status !== "active" || !exerciseDomains.has(row.activity_id!)) invalid();
+      if (sessionActivities.has(row.activity_id!)) invalid();
+      sessionActivities.add(row.activity_id!);
       if (row.from_plan_id !== null) {
         const plan = entries.get(row.from_plan_id);
         if (!plan || plan.kind !== "plan" || !plan.schedule_id || !links.has(`${row.activity_id}/${plan.schedule_id}`)) invalid();
@@ -88,7 +94,7 @@ CREATE TABLE IF NOT EXISTS lp2.exercise_entries(
  CHECK((menu_id IS NULL)=(menu_revision IS NULL)),
  CHECK((kind='plan' AND schedule_id IS NOT NULL AND activity_id IS NULL AND from_plan_id IS NULL)
  OR (kind='session' AND schedule_id IS NULL AND activity_id IS NOT NULL)),
- PRIMARY KEY(owner_id,id),UNIQUE(owner_id,schedule_id),UNIQUE(owner_id,activity_id),
+ PRIMARY KEY(owner_id,id),UNIQUE(owner_id,schedule_id),
  FOREIGN KEY(owner_id,id) REFERENCES lp2.records(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
  FOREIGN KEY(owner_id,menu_id) REFERENCES lp2.exercise_menus(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
  FOREIGN KEY(owner_id,schedule_id) REFERENCES lp2.schedules(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
@@ -103,6 +109,7 @@ CREATE TABLE IF NOT EXISTS lp2.exercise_entry_items(
  PRIMARY KEY(owner_id,entry_id,position),FOREIGN KEY(owner_id,entry_id) REFERENCES lp2.exercise_entries(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED);
 CREATE INDEX IF NOT EXISTS exercise_entries_menu_idx ON lp2.exercise_entries(owner_id,menu_id);
 CREATE INDEX IF NOT EXISTS exercise_entries_from_plan_idx ON lp2.exercise_entries(owner_id,from_plan_id);
+CREATE INDEX IF NOT EXISTS exercise_entries_activity_idx ON lp2.exercise_entries(owner_id,activity_id);
 
 CREATE OR REPLACE FUNCTION lp2.check_exercise_menu(scope text,key uuid) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE amount integer; BEGIN
@@ -137,11 +144,15 @@ DECLARE e lp2.exercise_entries%ROWTYPE; amount integer; own_status text; timed_s
  JOIN lp2.records ar ON ar.owner_id=se.owner_id AND ar.id=se.activity_id
  WHERE se.owner_id=scope AND se.from_plan_id=e.id AND se.kind='session' AND r.status='active' AND ar.certainty='user_confirmed')>1 THEN
  RAISE EXCEPTION 'LP2 exercise invariant: multiple active sessions' USING ERRCODE='23514'; END IF;
- ELSE
+ ELSIF own_status='active' THEN
+ -- #161: an active session's Activity is an active generic exercise Activity; a cancelled session may keep its Activity.
  SELECT r.status INTO timed_status FROM lp2.activities a JOIN lp2.records r ON r.owner_id=a.owner_id AND r.id=a.id
  WHERE a.owner_id=scope AND a.id=e.activity_id AND r.record_type='activity' AND a.activity_kind='generic';
- IF timed_status IS DISTINCT FROM own_status OR NOT EXISTS(SELECT 1 FROM lp2.domain_assignments d WHERE d.owner_id=scope AND d.record_id=e.activity_id AND d.domain='exercise' AND d.confirmed) THEN
+ IF timed_status IS DISTINCT FROM 'active' OR NOT EXISTS(SELECT 1 FROM lp2.domain_assignments d WHERE d.owner_id=scope AND d.record_id=e.activity_id AND d.domain='exercise' AND d.confirmed) THEN
  RAISE EXCEPTION 'LP2 exercise invariant: session Activity' USING ERRCODE='23514'; END IF;
+ IF (SELECT count(*) FROM lp2.exercise_entries se JOIN lp2.records r ON r.owner_id=se.owner_id AND r.id=se.id
+ WHERE se.owner_id=scope AND se.activity_id=e.activity_id AND se.kind='session' AND r.status='active')>1 THEN
+ RAISE EXCEPTION 'LP2 exercise invariant: multiple sessions on one Activity' USING ERRCODE='23514'; END IF;
  IF e.from_plan_id IS NOT NULL THEN
  SELECT * INTO linked_plan FROM lp2.exercise_entries WHERE owner_id=scope AND id=e.from_plan_id AND kind='plan';
  IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM lp2.schedule_activity_links WHERE owner_id=scope AND activity_id=e.activity_id AND schedule_id=linked_plan.schedule_id) THEN

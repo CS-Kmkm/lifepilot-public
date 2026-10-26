@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { activityInputSchema } from "../lp2/activity";
+import { exerciseAttachDetail } from "../lp2/exercise";
 import { foodContentInput } from "../lp2/food-schema";
 import { purchaseInputSchema } from "../lp2/service";
 import { expectedRevisions, operationKey, text, uuid } from "../lp2/kernel";
@@ -12,7 +13,8 @@ const yen = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const ingestionCandidate = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("purchase"), content: purchaseInputSchema.omit({ operation_key: true }) }),
   z.strictObject({ kind: z.literal("payment"), amount: yen, paid_on: z.iso.date().nullable(), transaction_id: uuid.nullable(), account_id: uuid.nullable() }),
-  z.strictObject({ kind: z.literal("activity"), content: activityInputSchema.omit({ operation_key: true }) }),
+  // #161: optional with no default, so an activity candidate without it normalizes and hashes exactly as before.
+  z.strictObject({ kind: z.literal("activity"), content: activityInputSchema.omit({ operation_key: true }), exercise: exerciseAttachDetail.optional() }),
   z.strictObject({ kind: z.literal("food"), content: foodContentInput }),
 ]);
 export type IngestionCandidate = z.infer<typeof ingestionCandidate>;

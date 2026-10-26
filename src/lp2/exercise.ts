@@ -6,7 +6,7 @@ import { assertRevisable, domainList, normalizeInterval, title } from "./fields"
 import { assertRevisions, canonical, expectedRevisions, fail, operationKey, parse, recordRef, registerRecord, requestLabels, runCommand, uuid } from "./kernel";
 import { Lp2ScheduleService, scheduleInputSchema } from "./schedule";
 import { canonicalTimezone, checkLocalDate, dateToMinute, maximumDurationMinutes, maximumPeriodDays } from "./time";
-import type { Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
+import { maximumLinkedSchedules, type Domain, type Lp2Store, type RecordRef, type SqlConnection } from "./types";
 
 const noteText = z.string().trim().refine(value => [...value].length <= 1000 && !value.includes("\0"));
 const note = noteText.nullable().default(null);
@@ -28,7 +28,14 @@ const changesSchema = z.strictObject({ title: title.optional(), note: noteText.n
 const recordFromPlanInputSchema = z.strictObject({ operation_key: operationKey, plan: recordRef, schedule: recordRef, linked_activities: expectedRevisions, changes: changesSchema.default({}) });
 const entryTimeSchema = z.union([scheduleInputSchema.shape.time, activityInputSchema.shape.time]);
 const correctEntryInputSchema = z.strictObject({ operation_key: operationKey, entry_id: uuid, expected_revisions: expectedRevisions, title, note, items: itemsSchema, time: entryTimeSchema, domains: domainList });
-const cancelEntryInputSchema = z.strictObject({ operation_key: operationKey, entry_id: uuid, expected_revisions: expectedRevisions });
+// No default: an omitted activity_action normalizes and hashes exactly as before #161, and still cancels the Activity.
+const cancelEntryInputSchema = z.strictObject({ operation_key: operationKey, entry_id: uuid, expected_revisions: expectedRevisions, activity_action: z.enum(["keep", "cancel"]).optional() });
+/** #161: the plan an attached session carries out, with the same decision refs as exercise.record_from_plan. */
+const attachPlanSchema = z.strictObject({ plan: recordRef, schedule: recordRef, linked_activities: expectedRevisions });
+/** #161: the exercise detail of an existing generic Activity; the ingestion candidate carries the same object. */
+export const exerciseAttachDetail = z.strictObject({ plan: attachPlanSchema.nullable().default(null), menu_ref: recordRef.nullable().default(null), items: itemsSchema.optional(), note });
+const attachSessionInputSchema = exerciseAttachDetail.extend({ operation_key: operationKey, activity: recordRef });
+export type ExerciseAttachDetail = z.infer<typeof exerciseAttachDetail>;
 const outcomeInputSchema = z.strictObject({ operation_key: operationKey, plan_id: uuid, outcome: z.enum(["pending", "skipped"]), expected_revisions: expectedRevisions });
 const listBase = { cursor: z.string().max(1000).optional(), limit: z.number().int().min(1).max(100).default(30) };
 const menuQuerySchema = z.strictObject({ ...listBase, status: z.enum(["active", "cancelled", "all"]).default("active") });
@@ -200,6 +207,65 @@ export class Lp2ExerciseService {
       return { entry_id: id, refs: [ref("exercise_entry", id, 1), ...activity.refs, entryRef(planned)] };
     });
   }
+  /** The plan an attached session carries out, checked as exercise.record_from_plan checks it. */
+  private async attachPlan(tx: SqlConnection, owner: string, chosen: z.infer<typeof attachPlanSchema>): Promise<EntryRow> {
+    requireRefType(chosen.plan, "exercise_entry"); requireRefType(chosen.schedule, "schedule");
+    await tx.query("SELECT id FROM lp2.records WHERE owner_id=$1 AND id=$2 FOR UPDATE", [owner, chosen.plan.id]);
+    const planned = await this.loadEntry(tx, owner, chosen.plan.id);
+    if (planned.kind !== "plan") fail("exercise_conflict", "予定の記録を指定してください。");
+    assertRevisions(await this.decisionRefs(tx, owner, planned), [chosen.plan, chosen.schedule, ...chosen.linked_activities]);
+    if (planned.status !== "active" || planned.outcome !== "pending") fail("exercise_conflict", "この予定から実績は記録できません。");
+    if (await this.activeActual(tx, owner, planned.schedule_id!)) fail("exercise_conflict", "この予定には実績が記録済みです。");
+    return planned;
+  }
+  /** Exact refs an attach of this detail decides on: the chosen menu, and the plan with its Schedule and linked Activities. */
+  async attachRefsInTransaction(tx: SqlConnection, owner: string, detail: ExerciseAttachDetail): Promise<RecordRef[]> {
+    const refs: RecordRef[] = [];
+    if (detail.menu_ref) refs.push(menuRef(await this.loadMenu(tx, owner, detail.menu_ref.id)));
+    if (detail.plan) refs.push(...await this.decisionRefs(tx, owner, await this.loadEntry(tx, owner, detail.plan.plan.id)));
+    return refs;
+  }
+  /**
+   * #161: an exercise detail on an existing active generic Activity, as work.attach and learning.attach. A missing exercise
+   * Domain is added through the canonical correction; a chosen plan is linked to the Activity and becomes the session's
+   * source plan. Caller owns the outer owner transaction and operation.
+   */
+  async attachInTransaction(tx: SqlConnection, owner: string, input: ExerciseAttachDetail & { activity: RecordRef }): Promise<ExerciseEntryResult> {
+    requireRefType(input.activity, "activity");
+    const view = await this.activities.getInTransaction(tx, owner, input.activity.id);
+    assertRevisions(view.refs, [input.activity]);
+    if (view.activity.status !== "active" || view.activity.activity_kind !== "generic") fail("exercise_conflict", "有効な汎用の活動を選んでください。");
+    if ((await tx.query("SELECT 1 FROM lp2.exercise_entries e JOIN lp2.records r USING(owner_id,id) WHERE e.owner_id=$1 AND e.activity_id=$2 AND e.kind='session' AND r.status='active'", [owner, input.activity.id])).rows.length) fail("exercise_conflict", "この活動にはすでに有効な運動の実績があります。");
+    if (input.plan && (input.menu_ref || input.items)) fail("invalid_input", "予定から記録する場合は、メニューや種目を指定しないでください（予定の種目を写します）。", 422);
+    const planned = input.plan ? await this.attachPlan(tx, owner, input.plan) : null;
+    const snapshot = planned ? { menu_id: planned.menu_id, menu_revision: planned.menu_revision, items: await this.items(tx, owner, "exercise_entry_items", planned.id) } : await this.snapshot(tx, owner, input.menu_ref, input.items);
+    let timeRef = view.refs[0];
+    if (!view.activity.domains.includes("exercise")) {
+      const t = view.activity.time, time = t.kind === "interval" ? { kind: "interval" as const, start: t.start, end: t.end, timezone: t.timezone } : t;
+      timeRef = (await this.activities.correctInTransaction(tx, owner, { activity_id: view.activity.id, expected_revisions: view.refs, title: view.activity.title, activity_kind: "generic", time, domains: [...view.activity.domains, "exercise"] })).refs[0];
+    }
+    if (planned) {
+      // The same cap as activity.set_schedules and the restore check. A new link is a new revision of the Activity; an
+      // Activity already linked to the plan (an unconfirmed candidate, say) keeps its link set and revision.
+      const { linked, count } = (await tx.query<{ linked: boolean; count: number }>("SELECT bool_or(schedule_id=$3) IS TRUE AS linked,count(*)::int AS count FROM lp2.schedule_activity_links WHERE owner_id=$1 AND activity_id=$2", [owner, view.activity.id, planned.schedule_id])).rows[0];
+      if (!linked) {
+        if (count >= maximumLinkedSchedules) fail("exercise_conflict", `この活動にはすでに${maximumLinkedSchedules}件の予定が関連付いているため、予定から記録できません。`);
+        await tx.query("INSERT INTO lp2.schedule_activity_links(owner_id,activity_id,schedule_id) VALUES($1,$2,$3)", [owner, view.activity.id, planned.schedule_id]);
+        assertRevisable(timeRef.revision);
+        await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, view.activity.id]);
+        timeRef = ref("activity", view.activity.id, timeRef.revision + 1);
+      }
+    }
+    const id = await registerRecord(tx, owner, "exercise_entry");
+    await tx.query("INSERT INTO lp2.exercise_entries(owner_id,id,kind,note,menu_id,menu_revision,activity_id,from_plan_id,outcome) VALUES($1,$2,'session',$3,$4,$5,$6,$7,'performed')",
+      [owner, id, input.note, snapshot.menu_id, snapshot.menu_revision, view.activity.id, planned?.id ?? null]);
+    await this.replaceItems(tx, owner, "exercise_entry_items", id, snapshot.items);
+    return { entry_id: id, refs: [ref("exercise_entry", id, 1), timeRef, ...(planned ? [entryRef(planned)] : [])] };
+  }
+  async attachSession(owner: string, raw: unknown): Promise<ExerciseEntryResult> {
+    const input = parse(attachSessionInputSchema, raw);
+    return runCommand(this.store, owner, requestLabels["exercise.session.attach"], input, tx => { const { operation_key: _key, ...detail } = input; void _key; return this.attachInTransaction(tx, owner, detail); });
+  }
   async correctEntry(owner: string, raw: unknown): Promise<ExerciseEntryResult> {
     const input = parse(correctEntryInputSchema, raw);
     requireExercise(input.domains);
@@ -225,22 +291,29 @@ export class Lp2ExerciseService {
   }
   async cancelEntry(owner: string, raw: unknown): Promise<ExerciseEntryResult> {
     const input = parse(cancelEntryInputSchema, raw);
-    return runCommand(this.store, owner, requestLabels["exercise.entry.cancel"], input, async tx => {
-      const row = await this.loadEntry(tx, owner, input.entry_id);
-      const currentTime = await this.timeRef(tx, owner, row);
-      const sourcePlan = row.from_plan_id === null ? null : await this.loadEntry(tx, owner, row.from_plan_id);
-      const ownRefs = await this.decisionRefs(tx, owner, row);
-      const planRefs = sourcePlan ? await this.decisionRefs(tx, owner, sourcePlan) : [];
-      assertRevisions([...ownRefs, ...planRefs.filter(value => !ownRefs.some(own => own.id === value.id))], input.expected_revisions);
-      if (row.status !== "active") fail("exercise_conflict", "この運動記録は取消済みです。");
-      assertRevisable(row.revision);
-      let revisedTime: RecordRef;
-      if (row.kind === "plan") revisedTime = (await this.schedules.cancelInTransaction(tx, owner, { schedule_id: row.schedule_id, expected_revisions: [currentTime] })).refs[0];
-      else revisedTime = (await this.activities.cancelInTransaction(tx, owner, { activity_id: row.activity_id, expected_revisions: [currentTime] })).refs[0];
-      const refs = [await this.revise(tx, owner, row, "cancelled"), revisedTime];
-      if (sourcePlan) refs.push(entryRef(sourcePlan));
-      return { entry_id: row.id, refs };
-    });
+    return runCommand(this.store, owner, requestLabels["exercise.entry.cancel"], input, tx => this.cancelInTransaction(tx, owner, input));
+  }
+  /** Exact refs a cancellation of this entry decides on, as the detail's cancel_refs. */
+  async cancelRefsInTransaction(tx: SqlConnection, owner: string, id: string): Promise<RecordRef[]> { return (await this.getEntryInTransaction(tx, owner, id)).cancel_refs; }
+  /** Caller owns the outer owner transaction and operation; the same refs and checks as the public cancellation. */
+  async cancelInTransaction(tx: SqlConnection, owner: string, input: { entry_id: string; expected_revisions: RecordRef[]; activity_action?: "keep" | "cancel" }): Promise<ExerciseEntryResult> {
+    const row = await this.loadEntry(tx, owner, input.entry_id);
+    const currentTime = await this.timeRef(tx, owner, row);
+    const sourcePlan = row.from_plan_id === null ? null : await this.loadEntry(tx, owner, row.from_plan_id);
+    const ownRefs = await this.decisionRefs(tx, owner, row);
+    const planRefs = sourcePlan ? await this.decisionRefs(tx, owner, sourcePlan) : [];
+    assertRevisions([...ownRefs, ...planRefs.filter(value => !ownRefs.some(own => own.id === value.id))], input.expected_revisions);
+    if (row.status !== "active") fail("exercise_conflict", "この運動記録は取消済みです。");
+    if (row.kind === "plan" && input.activity_action !== undefined) fail("invalid_input", "活動を残すかどうかは実績の取消だけで選べます。", 422);
+    assertRevisable(row.revision);
+    let revisedTime: RecordRef;
+    if (row.kind === "plan") revisedTime = (await this.schedules.cancelInTransaction(tx, owner, { schedule_id: row.schedule_id, expected_revisions: [currentTime] })).refs[0];
+    // #161: keep leaves the Activity with its time, Domains and plan links as a generic Activity.
+    else if (input.activity_action === "keep") revisedTime = currentTime;
+    else revisedTime = (await this.activities.cancelInTransaction(tx, owner, { activity_id: row.activity_id, expected_revisions: [currentTime] })).refs[0];
+    const refs = [await this.revise(tx, owner, row, "cancelled"), revisedTime];
+    if (sourcePlan) refs.push(entryRef(sourcePlan));
+    return { entry_id: row.id, refs };
   }
   async setPlanOutcome(owner: string, raw: unknown): Promise<ExerciseEntryResult> {
     const input = parse(outcomeInputSchema, raw);
@@ -268,8 +341,12 @@ export class Lp2ExerciseService {
     const associated = plan ? (await tx.query<{ id: string; source_item_id: string | null; entry_id: string | null; entry_revision: number | null }>(`
       SELECT r.id,r.source_item_id,e.id AS entry_id,er.revision AS entry_revision
       FROM lp2.schedule_activity_links l JOIN lp2.records r ON r.owner_id=l.owner_id AND r.id=l.activity_id
-      LEFT JOIN lp2.exercise_entries e ON e.owner_id=l.owner_id AND e.activity_id=l.activity_id
-      LEFT JOIN lp2.records er ON er.owner_id=e.owner_id AND er.id=e.id
+      -- #161: the active session; a cancelled Activity keeps showing its last cancelled session as history. A kept Activity
+      -- whose sessions are all cancelled is a generic actual.
+      LEFT JOIN LATERAL (SELECT e.id,er.revision FROM lp2.exercise_entries e JOIN lp2.records er ON er.owner_id=e.owner_id AND er.id=e.id
+        WHERE e.owner_id=l.owner_id AND e.activity_id=l.activity_id AND e.kind='session' AND (er.status='active' OR r.status<>'active')
+        ORDER BY er.status='active' DESC,er.updated_at DESC,e.id LIMIT 1) e(id,revision) ON true
+      LEFT JOIN lp2.records er ON er.owner_id=l.owner_id AND er.id=e.id
       WHERE l.owner_id=$1 AND l.schedule_id=$2`, [owner, row.schedule_id])).rows : [];
     const byId = new Map(associated.map(value => [value.id, value]));
     const actual = plan ? { ...plan.actual, activities: plan.actual.activities.map(activity => {
@@ -316,6 +393,7 @@ export class Lp2ExerciseService {
     const values = [owner, from, to, timezone, query.status, query.kind ?? null, query.outcome ?? null];
     const effectiveOutcome = `CASE WHEN e.kind='plan' AND EXISTS(SELECT 1 FROM lp2.schedule_activity_links l JOIN lp2.records ar ON ar.owner_id=l.owner_id AND ar.id=l.activity_id
       WHERE l.owner_id=e.owner_id AND l.schedule_id=e.schedule_id AND ar.status='active' AND ar.certainty='user_confirmed') THEN 'performed'
+      WHEN e.kind='session' AND r.status<>'active' THEN 'cancelled'
       WHEN e.kind='session' AND NOT EXISTS(SELECT 1 FROM lp2.records sr WHERE sr.owner_id=e.owner_id AND sr.id=e.activity_id AND sr.certainty='user_confirmed') THEN 'pending' ELSE e.outcome END`;
     const base = `FROM lp2.exercise_entries e JOIN lp2.records r ON r.owner_id=e.owner_id AND r.id=e.id
       LEFT JOIN lp2.schedules s ON s.owner_id=e.owner_id AND s.id=e.schedule_id
@@ -324,7 +402,7 @@ export class Lp2ExerciseService {
       AND ($5='all' OR r.status=$5) AND ($6::text IS NULL OR e.kind=$6) AND ($7::text IS NULL OR ${effectiveOutcome}=$7)`;
     return this.store.read(owner, async tx => {
       const counts = (await tx.query<{ plans: number; sessions: number; pending: number; skipped: number; performed_plans: number; total: number }>(`SELECT count(*)::integer AS total,
-        count(*) FILTER(WHERE e.kind='plan')::integer AS plans,count(*) FILTER(WHERE e.kind='session' AND ${effectiveOutcome}<>'pending')::integer AS sessions,
+        count(*) FILTER(WHERE e.kind='plan')::integer AS plans,count(*) FILTER(WHERE e.kind='session' AND ${effectiveOutcome}='performed')::integer AS sessions,
         count(*) FILTER(WHERE e.kind='plan' AND ${effectiveOutcome}='pending')::integer AS pending,count(*) FILTER(WHERE ${effectiveOutcome}='skipped')::integer AS skipped,
         count(*) FILTER(WHERE e.kind='plan' AND ${effectiveOutcome}='performed')::integer AS performed_plans ${base}`, values)).rows[0];
       const rows = (await tx.query<{ id: string }>(`SELECT e.id ${base} AND ($8::uuid IS NULL OR e.id>$8::uuid) ORDER BY e.id LIMIT $9`, [...values, after, query.limit + 1])).rows;
