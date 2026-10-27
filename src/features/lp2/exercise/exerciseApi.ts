@@ -1,7 +1,7 @@
 import type { CommandResult, RecordRef } from "../api";
 import { describeTime, sameTime, type DiffRow, type TimeInput } from "../drafts";
-import { domains, domainText, formatMinutes, formatQuantity, hrefWith, isUuid, todayIn, type Domain, type Status, type ViewState } from "../model";
-import { splitZoned } from "../zoned";
+import { addDays, domains, domainText, formatMinutes, formatQuantity, hrefWith, isUuid, todayIn, type Domain, type Status, type ViewState } from "../model";
+import { localDateOf, splitZoned } from "../zoned";
 import type { ExerciseActualSeries, ExerciseEntry, ExerciseItem, ExerciseMenu, ExerciseTime } from "@/contracts/lp2-exercise";
 
 // Read DTOs, URLs, item validation and the exact Command payloads of the Exercise specialist screens.
@@ -264,6 +264,28 @@ export const entryCancelPayload = (key: string, entry: ExerciseEntry, keepActivi
 export interface AttachDetail { plan: { plan: RecordRef; schedule: RecordRef; linked_activities: RecordRef[] } | null; menu_ref: RecordRef | null; items?: ExerciseItem[]; note: string | null }
 export const planAttachment = (plan: ExerciseEntry): AttachDetail["plan"] => ({ plan: plainRef(plan.decision_refs[0]), schedule: plainRef(plan.decision_refs[1]), linked_activities: linkedActivityRefs(plan) });
 export const attachPayload = (key: string, activity: RecordRef, detail: AttachDetail) => ({ operation_key: key, activity: plainRef(activity), ...detail });
+/**
+ * 2026-10-27 「記録Xと同じ」: past confirmed sessions are read in windows of this many days, newest window first. The list
+ * Query orders by id, so every page of a window is read before it is shown and ordered by date here, on the same day
+ * the Query placed it in (listedDate, in the view's zone); an older window never holds a newer day.
+ */
+export const pastWindowDays = 90;
+const pastLimit = 100;
+/** The index-th window ending today: 0 is the last 90 days including today, 1 the 90 days before it, and so on. */
+export function pastWindow(today: string, index: number): { from: string; to: string } {
+  const to = addDays(today, -pastWindowDays * index);
+  return { from: addDays(to, -(pastWindowDays - 1)), to };
+}
+export const pastSessionsUrl = (period: { from: string; to: string }, tz: string) =>
+  `/api/lp2/exercise?${new URLSearchParams({ from: period.from, to: period.to, tz, status: "active", kind: "session", outcome: "performed", limit: String(pastLimit) })}`;
+/** The day the list Query places an entry on in zone tz: its date, or the day of an interval's start seen in tz. */
+export const listedDate = (time: ExerciseTime, tz: string) => time.kind === "interval" ? localDateOf(Date.parse(time.start), tz) : time.local_date;
+const startOf = (entry: ExerciseEntry) => entry.time.kind === "interval" ? Date.parse(entry.time.start) : 0;
+/** Newest listed day in tz first; on one day a timed session by its start, latest first, then the untimed ones. */
+export const newestFirst = (entries: readonly ExerciseEntry[], tz: string) =>
+  [...entries].sort((a, b) => listedDate(b.time, tz).localeCompare(listedDate(a.time, tz)) || startOf(b) - startOf(a) || a.id.localeCompare(b.id));
+/** What 「記録Xと同じ」 copies: the title and the items. Time, Domains and the entry's note stay as the person enters them. */
+export const copiedContent = (entry: ExerciseEntry) => ({ title: entry.title ?? "", items: draftItems(entry.items) });
 export const pendingPlansUrl = (date: string, tz: string) => `/api/lp2/exercise?${new URLSearchParams({ from: date, to: date, tz, status: "active", kind: "plan", outcome: "pending", limit: String(pageLimit) })}`;
 export const outcomePayload = (key: string, plan: ExerciseEntry, outcome: "pending" | "skipped") =>
   ({ operation_key: key, plan_id: plan.id, outcome, expected_revisions: plan.decision_refs.map(plainRef) });
