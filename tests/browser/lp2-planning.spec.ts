@@ -630,6 +630,7 @@ test("a weekly Routine with a schedule makes four weeks of plans; a time change 
   });
   expect(counts).toMatchObject({ confirmations: 1, page_transitions: 0 });
   await panel.getByRole("link", { name: "追加した繰返しを開く" }).click();
+  await expect(page).toHaveURL(/\/records\/routine\//);
   const id = idFrom(page);
   await expect(page.getByTestId("routine-schedule")).toHaveText("07:00から30分・予定（時間を確保する）");
   const list = page.getByTestId("routine-occurrences").getByRole("listitem");
