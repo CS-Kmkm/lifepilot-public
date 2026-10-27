@@ -24,7 +24,10 @@ export const detailTypes = {
   activities: "activity", schedules: "schedule",
   ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes, ...wardrobeDetailTypes, ...householdDetailTypes, ...inventoryDetailTypes, ...foodDetailTypes, ...householdConsumptionDetailTypes, ...financeDetailTypes, ...ingestionDetailTypes,
 } as const;
-/** Physical layout version; older versions are refused, never converted in place. */
+/**
+ * Physical layout version. Versions from baselineSchemaVersion upgrade in place through schemaMigrations
+ * (migrations.ts); older versions are refused, never converted.
+ */
 export const physicalSchemaVersion = 30;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";

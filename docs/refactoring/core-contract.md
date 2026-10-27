@@ -47,4 +47,10 @@ HTTP export/restoreは8 MiBを上限とし、復元できないサイズのexpor
 
 `LIFEPILOT_LP2_DATABASE_URL`へ専用ローカルDBを設定する。接続先はloopbackかつDB名`lifepilot_lp2_`始まりのみ。URI queryによるhost上書き等を拒否し、開発時のmodule再読込でもpoolを共有する。本番起動では`LIFEPILOT_LOCAL_ONLY=1`なしに有効化しない。初期化はこの隔離スキーマだけを作る。使い捨てPostgreSQLの[起動/停止手順](../../.ai/test-results/provision-lp2-postgres.md)を参照する。
 
+### 物理版の更新（#173）
+
+物理版30を基準版とする。基準版以上で現在の版より古いDBは、起動時に`src/lp2/migrations.ts`の`schemaMigrations`を版ごとに順に当てて現在の版へ進める。移行と初期化は1つのトランザクションで行い、失敗すれば版も構造も元に戻る。PostgreSQLでは`pg_advisory_xact_lock`で複数インスタンスの同時起動を直列にする。基準版より古いDB、未版管理のDB、現在の版より新しいDBは、従来どおり変換せず拒否する。
+
+物理版を上げる変更では、`physicalSchemaVersion`を1つ上げ、前の版からの移行を`schemaMigrations[前の版]`に追加する。移行は既存の行を保ち、新しく作ったDBと同じ構造にする。[移行の試験](../../tests/lp2/migrations.test.ts)は、固定した版30のDDL（`tests/lp2/fixtures/physical-schema-v30.sql`。変更しない）に移行だけを当て（現在の`schemaSql`は流さない）、新しく作ったDBとカタログで比べる。比べるのは`lp2`スキーマの表・ビュー・マテリアライズドビュー・シーケンスとRLSの有無、列と複合型の属性（修飾子を含む型、NOT NULL、既定値、identity、生成列、照合順序）、制約、索引、トリガーと有効状態、関数、型（ドメインの既定値を含む）、ポリシーである。列の順序、権限、所有者は比べない。この範囲でDDLを変えたのに版を上げなかった場合や、移行が足りない場合は、この試験が失敗する。既存の行を変換する移行は、その変換の試験も加える。
+
 試験は[DB/復元](../../tests/lp2/database.test.ts)、[購入](../../tests/lp2/purchase.test.ts)、[API](../../tests/lp2/api.test.ts)。実PostgreSQL用には`LIFEPILOT_LP2_TEST_DATABASE_URL`を明示する。PGliteと実PostgreSQLを区別し、結果・監査は[実装記録](../../.ai/reviews/lp2-core-purchase.md)へ残す。未公開の計画/#82資料を参照するので、将来公開時は必要な資料一式と証拠を含める。

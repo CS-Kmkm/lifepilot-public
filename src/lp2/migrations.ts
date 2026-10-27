@@ -1,0 +1,43 @@
+import { physicalSchemaVersion, schemaSql } from "./schema";
+
+/** Oldest physical version that is upgraded in place; older layouts stay refused by schemaSql. */
+export const baselineSchemaVersion = 30;
+/**
+ * schemaMigrations[v] upgrades a database at physical version v to v + 1 inside the initialization
+ * transaction. Raising physicalSchemaVersion requires the step from the previous version: the tests
+ * apply every step to the frozen version-30 DDL and compare the result with a fresh schemaSql database.
+ */
+export const schemaMigrations: Readonly<Record<number, string>> = {};
+/** Transaction-scoped advisory lock key, so concurrent cold starts upgrade once (works behind a transaction pooler). */
+export const schemaLockKey = 0x4c503253; // "LP2S"
+
+export interface SchemaConnection {
+  exec(sql: string): Promise<unknown>;
+  query<R extends object>(sql: string): Promise<{ rows: R[] }>;
+}
+export interface SchemaPlan { baseline: number; target: number; migrations: Readonly<Record<number, string>>; schema: string }
+const currentPlan: SchemaPlan = { baseline: baselineSchemaVersion, target: physicalSchemaVersion, migrations: schemaMigrations, schema: schemaSql };
+
+/** Upgrades a supported older layout step by step; any other version is left for schemaSql to refuse. */
+export async function migrateSchema(db: SchemaConnection, plan: SchemaPlan = currentPlan) {
+  const [{ present }] = (await db.query<{ present: boolean }>("SELECT to_regclass('lp2.schema_version') IS NOT NULL AS present")).rows;
+  if (!present) return;
+  const rows = (await db.query<{ version: number }>("SELECT version FROM lp2.schema_version WHERE singleton")).rows;
+  const found = rows.length ? Number(rows[0].version) : undefined;
+  if (found === undefined || found < plan.baseline || found >= plan.target) return;
+  for (let version = found; version < plan.target; version++) {
+    const step = plan.migrations[version];
+    if (step === undefined) throw new Error(`LP2 physical schema migration from version ${version} is missing`);
+    await db.exec(step);
+    await db.exec(`UPDATE lp2.schema_version SET version=${version + 1} WHERE singleton`);
+  }
+}
+
+/**
+ * Migrates, then runs the idempotent schema, which refuses any version other than the target.
+ * The caller owns the transaction, so a failed step leaves nothing behind.
+ */
+export async function initializeSchema(db: SchemaConnection, plan: SchemaPlan = currentPlan) {
+  await migrateSchema(db, plan);
+  await db.exec(plan.schema);
+}

@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import type { Pool, PoolClient } from "pg";
 import type { Lp2Store, SqlConnection } from "./types";
-import { schemaSql } from "./schema";
+import { initializeSchema, schemaLockKey, type SchemaPlan } from "./migrations";
 
 function checkOwner(owner: string) {
   if (typeof owner !== "string" || !owner.trim()) throw new Error("LP2 owner is required");
@@ -40,7 +40,12 @@ export class EmbeddedLp2Store implements Lp2Store {
       return work(tx);
     }));
   }
-  initialize() { return this.serialized(async () => { await this.db.exec(schemaSql); }); }
+  initialize() {
+    return this.serialized(() => this.db.transaction(tx => initializeSchema({
+      exec: sql => tx.exec(sql),
+      query: async <R extends object>(sql: string) => ({ rows: (await tx.query<R>(sql)).rows }),
+    })));
+  }
   transact<T>(owner: string, work: (tx: SqlConnection) => Promise<T>): Promise<T> {
     return this.run(tx => establish(tx, owner), work);
   }
@@ -54,16 +59,38 @@ export class EmbeddedLp2Store implements Lp2Store {
   close() { return this.serialized(() => this.db.close()); }
 }
 
-export interface PgLp2StoreOptions { sleep?: (ms: number) => Promise<void>; random?: () => number }
+export interface PgLp2StoreOptions { sleep?: (ms: number) => Promise<void>; random?: () => number; schemaPlan?: SchemaPlan }
 
 export class PgLp2Store implements Lp2Store {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly random: () => number;
+  private readonly schemaPlan?: SchemaPlan;
   constructor(private readonly pool: Pool, options: PgLp2StoreOptions = {}) {
+    this.schemaPlan = options.schemaPlan;
     this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
     this.random = options.random ?? Math.random;
   }
-  async initialize() { await this.pool.query(schemaSql); }
+  /**
+   * Upgrades and initializes the schema in one transaction, serialized across instances by an advisory lock.
+   * Keep READ COMMITTED: a waiter must read the version its predecessor committed, not a pre-lock snapshot.
+   */
+  async initialize() {
+    const client = await this.pool.connect();
+    let discard: Error | undefined;
+    try {
+      await client.query("BEGIN");
+      await client.query(`SELECT pg_advisory_xact_lock(${schemaLockKey})`);
+      await initializeSchema({
+        exec: sql => client.query(sql),
+        query: async <R extends object>(sql: string) => ({ rows: (await client.query(sql)).rows as R[] }),
+      }, this.schemaPlan);
+      await client.query("COMMIT");
+    } catch (error) {
+      try { await client.query("ROLLBACK"); }
+      catch { discard = error instanceof Error ? error : new Error("LP2 schema connection failed"); }
+      throw error;
+    } finally { client.release(discard); }
+  }
   /**
    * One transaction per attempt on a fresh client. A retryable failure is rolled back and the
    * client released before the backoff wait; anything else, or the last failure, is rethrown as is.
