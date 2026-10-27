@@ -4,12 +4,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BackLink, LoadState, Missing, MovedOn, RefreshProblem, sameRefs } from "../detail";
 import { DiffTable, Notices } from "../fields";
 import { useCommand, useLoad, useView, type Phase } from "../hooks";
-import { domainText, formatDate, isLocalDate, isUuid, todayIn, type ViewState } from "../model";
+import { detailHref, domainText, formatDate, isLocalDate, isUuid, todayIn, type ViewState } from "../model";
 import { GuardedLink as Link } from "../Shell";
 import { DateField, RoutineForm } from "./forms";
 import { focusPlanning, PlanningStatus, restorePlanningFocus, StateBadge } from "./parts";
 import {
-  estimateText, intendedText, planningReturn, planningSelf, routineActionPayload, routineCorrectPayload, routineDiffRows, routineDraftFrom, routineMaterializePayload,
+  estimateText, intendedText, planningReturn, planningSelf, routineActionPayload, routineCorrectPayload, routineDiffRows, routineDraftFrom, routineMaterializePayload, routineScheduleText,
   routinePausePayload, routineResumePayload, routineStateText, routineUrl, ruleText, taskHref, taskStateText, workspaceHref,
   type PlanningResult, type RoutineContent, type RoutineDetail, type TaskRow,
 } from "./planning";
@@ -88,7 +88,7 @@ function RoutineBody({ detail, fresh, reload, state, today }: { detail: RoutineD
   };
   const confirmCorrection = () => {
     if (!proposed || !base) return;
-    void command.send("routine.correct", key => routineCorrectPayload(key, proposed, target.id, refs()), finished("訂正しました。作成済みのタスクは変わっていません。"));
+    void command.send("routine.correct", key => routineCorrectPayload(key, proposed, target.id, refs(), (base ?? detail).schedule), finished("訂正しました。作成済みのタスクは変わっていません。予定は、これからのまだ使っていない回だけが新しい内容になります。"));
   };
   const materialize = (asOf: string) => {
     if (!base) return;
@@ -99,7 +99,8 @@ function RoutineBody({ detail, fresh, reload, state, today }: { detail: RoutineD
       ) : "次の回を用意しました。")();
     });
   };
-  const rows = proposed ? routineDiffRows(target, proposed) : [];
+  const targetSchedule = (base ?? detail).schedule;
+  const rows = proposed ? routineDiffRows(target, proposed, targetSchedule) : [];
 
   return (
     <div className="lp2-layout">
@@ -116,7 +117,14 @@ function RoutineBody({ detail, fresh, reload, state, today }: { detail: RoutineD
             <div><dt>タイムゾーン</dt><dd>{routine.timezone}</dd></div>
             <div><dt>領域</dt><dd>{domainText(routine.domains)}</dd></div>
             {routine.note && <div><dt>メモ</dt><dd className="lp2-plan-note">{routine.note}</dd></div>}
+            {routine.rule_kind === "weekly" && <div><dt>予定</dt><dd data-testid="routine-schedule">{routineScheduleText(detail.schedule)}</dd></div>}
           </dl>
+          {detail.schedule && <section className="lp2-stack lp2-stack-tight" aria-labelledby="routine-occurrences">
+            <h2 id="routine-occurrences">これからの回</h2>
+            {detail.occurrences.length ? <ul className="lp2-list" data-testid="routine-occurrences">{detail.occurrences.map(o => (
+              <li key={o.ref.id}><Link href={detailHref("schedule", o.ref.id, state, self)}>{formatDate(o.occurrence_on)} {o.start.slice(11, 16)}〜{o.end.slice(11, 16)}</Link></li>
+            ))}</ul> : <p className="lp2-muted">これからの回の予定はありません{routine.state !== "running" ? "（休止中）" : ""}。</p>}
+          </section>}
           {!active && <p className="lp2-notice" data-testid="routine-retired">この繰返しは使用終了しています。次の回は用意しません。作成済みのタスクと履歴はそのまま見られます。</p>}
           {active && step === "view" && (
             <div className="lp2-stack lp2-stack-tight">
@@ -192,7 +200,7 @@ function RoutineBody({ detail, fresh, reload, state, today }: { detail: RoutineD
             <p className="lp2-muted">同じ繰返しを書き換えます。作成済みのタスクの内容は変わらず、次に用意する回から新しい内容を使います。</p>
             {movedOn}
             <div hidden={step === "confirm"}>
-              <RoutineForm id="routine-correct" initial={routineDraftFrom(target)} submitLabel="変更内容を確認" locked={command.locked}
+              <RoutineForm id="routine-correct" initial={routineDraftFrom(target, targetSchedule)} submitLabel="変更内容を確認" locked={command.locked}
                 onSubmit={content => { command.reset(); setProposed(content); setStep("confirm"); }} cancelLabel="訂正をやめる" onCancel={close} />
             </div>
             {step === "confirm" && proposed && (

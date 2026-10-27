@@ -21,7 +21,9 @@ export interface ActivityView {
 export type LinkedActual = RecordRef & { status: string; certainty: string; title: string | null; activity_kind?: string; time: ActivityTime };
 export interface ScheduleView {
   /** occupancy "background" (work background) and "protected" (protected slot) reserve no time (#97) and are never recorded as an actual. */
-  schedule: { id: string; title: string; time: ScheduleTime; planned_minutes: number | null; occupancy: PlanOccupancy; domains: Domain[]; status: string; revision: number; certainty: string; source_item_id: string | null };
+  schedule: { id: string; title: string; time: ScheduleTime; planned_minutes: number | null; occupancy: PlanOccupancy; domains: Domain[]; status: string; revision: number; certainty: string; source_item_id: string | null;
+    /** A Routine occurrence (2026-10-27): its Routine and date; null for an ordinary plan. */
+    routine: { ref: RecordRef; occurrence_on: string } | null };
   actual: { interval_union_minutes: number; duration_only_minutes: number; unknown_time_count: number; recorded_count: number; records: RecordRef[]; excluded: { cancelled: number; not_user_confirmed: number }; activities: LinkedActual[] };
   /** Active protected slots an active reserved interval plan overlaps; empty for any other plan. */
   protected_overlaps: ProtectedOverlap[];

@@ -52,6 +52,13 @@ function suite(name: string, factory: () => Lp2Store) {
       const quiet = await create(owner, { title: "勤務", schedule: template("09:00", 540, "background") });
       const work = await new Lp2ScheduleService(store).getSchedule(owner, (await occurrences(owner, quiet.routine_id))[0].schedule_id);
       expect(work.schedule).toMatchObject({ occupancy: "background", planned_minutes: null });
+      // A protected template creates protected slots, which reserved occurrences can be noticed against.
+      const rest = await create(owner, { title: "休息を守る", schedule: template("06:45", 60, "protected") });
+      const slot = (await occurrences(owner, rest.routine_id))[0];
+      expect(slot.occupancy).toBe("protected");
+      const overlapping = await new Lp2ScheduleService(store).getSchedule(owner, rows[0].schedule_id);
+      expect(overlapping.protected_overlaps.map(o => o.ref.id)).toContain(slot.schedule_id);
+      expect(overlapping.schedule.routine).toMatchObject({ ref: { type: "routine", id: made.routine_id }, occurrence_on: "2093-03-04" });
     });
 
     it("keeps occurrences on a note-only correction, and on a time change recreates only the future unused ones", async () => {

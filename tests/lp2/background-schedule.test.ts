@@ -287,13 +287,13 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(deadlines.items.filter(item => item.occupancy === "protected").map(item => item.title).sort()).toEqual(["休息を守る", "日付の保護枠"]);
     });
 
-    it("round trips a protected slot in a format 25 bundle and refuses a bundle relating anything to it", async () => {
+    it("round trips a protected slot in an export bundle and refuses a bundle relating anything to it", async () => {
       const owner = randomUUID();
       const night = await schedules.createSchedule(owner, slot(tokyo("22:00"), tokyo("23:00")));
       const reserved = await schedules.createSchedule(owner, plan("夜の会議", tokyo("21:00"), tokyo("23:00")));
       await activities.recordFromSchedule(owner, { operation_key: randomUUID(), schedule: reserved.refs[0] });
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(25);
+      expect(bundle.schema_version).toBe(26);
       expect(bundle.tables.schedules.find(row => row.id === night.schedule_id)?.occupancy).toBe("protected");
       const target = randomUUID(); await restoreLp2(store, target, bundle, owner);
       for (const id of [night.schedule_id, reserved.schedule_id]) expect(await schedules.getSchedule(target, id)).toEqual(await schedules.getSchedule(owner, id));

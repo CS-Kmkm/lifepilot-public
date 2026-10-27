@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { measure } from "./burden";
 
 // LP2 Task/Routine slice against a synthetic server (LIFEPILOT_TEST_ORIGIN) with a dedicated LP2 test
 // database. Every story writes far-future dates (2150–2175) with a run tag and asserts what the
@@ -606,4 +607,58 @@ test("keyboard and narrow screens: tabs keep both drafts, a new login keeps them
   await expect(taskTitle).toBeFocused();
   await expect(taskTitle).toHaveValue("");
   await expectNoHorizontalOverflow(page, "/manage/tasks after add 390");
+});
+
+test("a weekly Routine with a schedule makes four weeks of plans; a time change moves the unused ones and keeps a recorded one; pausing cancels them", async ({ page }) => {
+  test.setTimeout(120_000);
+  // Occurrences are created from the server's real today, four weeks ahead: this story uses real dates in Tokyo.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date()), tomorrow = plusDays(today, 1);
+  const names = "日月火水木金土", title = `朝の散歩 ${tag}`;
+  await useSession(page);
+  await page.goto(`/manage/tasks?${tz}`);
+  await page.getByRole("tab", { name: "繰返し" }).click();
+  const panel = routinesPanel(page);
+  const counts = await measure(page, "routine-with-schedule", ["routine.create"], async () => {
+    await panel.getByLabel("繰返しの名前").fill(title);
+    await panel.getByLabel(names[weekday(tomorrow)], { exact: true }).check();
+    await panel.getByLabel("開始日").fill(today);
+    await panel.getByLabel("曜日ごとの回を予定として作る（4週間先まで）").check();
+    await panel.getByLabel("開始時刻").fill("07:00");
+    await panel.getByLabel("長さ（分）").fill("30");
+    await panel.getByRole("button", { name: "繰返しを追加" }).click();
+    await expect(panel.getByRole("link", { name: "追加した繰返しを開く" })).toBeVisible();
+  });
+  expect(counts).toMatchObject({ confirmations: 1, page_transitions: 0 });
+  await panel.getByRole("link", { name: "追加した繰返しを開く" }).click();
+  const id = idFrom(page);
+  await expect(page.getByTestId("routine-schedule")).toHaveText("07:00から30分・予定（時間を確保する）");
+  const list = page.getByTestId("routine-occurrences").getByRole("listitem");
+  await expect(list).toHaveCount(4);
+  await expect(list.first()).toContainText(jp(tomorrow));
+
+  // Record an actual from the first occurrence: it is used, and a time change keeps it.
+  const before = (await api<RoutineBody & { occurrences: { ref: Ref; occurrence_on: string; start: string }[] }>(page, `/api/lp2/routines?id=${id}&as_of=${today}`)).occurrences;
+  const firstPlan = await api<{ refs: Ref[] }>(page, `/api/lp2/schedules?id=${before[0].ref.id}`);
+  await command(page, "activity.record_from_schedule", { schedule: firstPlan.refs[0], changes: {} });
+  await page.reload();
+  await page.getByRole("button", { name: "訂正する" }).click();
+  await page.getByLabel("開始時刻").fill("06:30");
+  await page.getByRole("button", { name: "変更内容を確認" }).click();
+  await expect(page.getByRole("table", { name: "訂正前と訂正後" }).getByRole("row", { name: /^予定/ })).toContainText("06:30から30分");
+  await page.getByRole("button", { name: "この内容で訂正" }).click();
+  await expect(page.getByText("予定は、これからのまだ使っていない回だけが新しい内容になります。")).toBeVisible();
+  const after = (await api<RoutineBody & { occurrences: { ref: Ref; occurrence_on: string; start: string }[] }>(page, `/api/lp2/routines?id=${id}&as_of=${today}`)).occurrences;
+  expect(after[0].ref.id).toBe(before[0].ref.id);
+  expect(after[0].start.slice(11, 16)).toBe("07:00");
+  expect(after.slice(1).every(o => o.start.slice(11, 16) === "06:30" && !before.some(b => b.ref.id === o.ref.id))).toBe(true);
+  // The occurrence's own page names its Routine.
+  await page.getByTestId("routine-occurrences").getByRole("link").nth(1).click();
+  await expect(page.getByTestId("plan-routine")).toContainText("繰返しの");
+  await page.goBack();
+
+  // Pausing cancels the unused future occurrences; the recorded one stays.
+  await page.getByRole("button", { name: "休止する" }).click();
+  await page.getByRole("button", { name: "この日から休止する" }).click();
+  await expect(list).toHaveCount(1);
+  await expect(list.first()).toContainText(jp(tomorrow));
 });

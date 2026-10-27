@@ -7,7 +7,7 @@ import type { Outcome, TimeSummary, TimelineItem, TimelineView } from "./api";
 import { timelineUrl } from "./CalendarView";
 import { Exclusions, LoadState, UnconfirmedBadge } from "./detail";
 import { Notices } from "./fields";
-import { useLoad, useView } from "./hooks";
+import { useLoad, useRoutineExtend, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
 import { detailHref, domainLabels, occupiesNoTime, planOccupancyLabel, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, planQuery, reservedThenBackground, resourceChecks, todayIn, unresolvedText, type ViewState } from "./model";
 import { currentStockText, recordedChangeText, resourcesUrl } from "./resources/resourceApi";
@@ -35,6 +35,7 @@ function HomeBody({config}: {config: SettingsConfig}) {
   const here = hrefWith("/home", state);
   const today = state.from === state.to && state.from === todayIn(state.tz, now);
   const timeline = useLoad<TimelineView>(timelineUrl({ ...state, status: "active" }, homeLimit));
+  useRoutineExtend(todayIn(state.tz, now), timeline.reload);
   const summary = useLoad<TimeSummary>(summaryUrl(state));
   const resources = useLoad<ResourceView>(resourcesUrl(state, resourceLimit));
   const filters = { ...state, status: "active" as const };
