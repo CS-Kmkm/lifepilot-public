@@ -120,7 +120,8 @@ function suite(name: string, factory: () => Lp2Store) {
       const large = await statements(() => spied.listChores(owner, { as_of: monday, limit: 100 }));
       expect(small.result.items).toHaveLength(6); expect(large.result.items).toHaveLength(100);
       expect(small.count).toBe(large.count);
-      expect(large.count).toBeLessThanOrEqual(8);
+      // 8 before the Routine schedule template and upcoming occurrences joined the shared projection (2026-10-27): two set queries, not per row.
+      expect(large.count).toBeLessThanOrEqual(10);
       expect(large.result).toStrictEqual(await household.listChores(owner, { as_of: monday, limit: 100 }));
       const pages = async (limit: number) => {
         const items: HouseholdChoreListItem[] = [];
@@ -246,7 +247,8 @@ function suite(name: string, factory: () => Lp2Store) {
       });
       const many = await statements(() => spied.getChore(owner, busy, monday)), one = await statements(() => spied.getChore(owner, single, monday));
       expect(many.count).toBe(one.count);
-      expect(many.count).toBeLessThanOrEqual(10);
+      // Same two Routine schedule set queries as the list (2026-10-27).
+      expect(many.count).toBeLessThanOrEqual(12);
       const detail = many.result;
       expect(detail).toStrictEqual(await household.getChore(owner, busy, monday));
       expect(detail).toMatchObject({ routines_total_count: 100, history_total_count: 50 });
