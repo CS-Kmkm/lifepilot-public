@@ -24,7 +24,7 @@ export const detailTypes = {
   ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes, ...wardrobeDetailTypes, ...householdDetailTypes, ...inventoryDetailTypes, ...foodDetailTypes, ...householdConsumptionDetailTypes, ...financeDetailTypes, ...ingestionDetailTypes,
 } as const;
 /** Physical layout version; older versions are refused, never converted in place. */
-export const physicalSchemaVersion = 28;
+export const physicalSchemaVersion = 29;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
@@ -136,7 +136,7 @@ ${detail("schedules", `title text NOT NULL CHECK(${titleCheck}),
  time_kind text NOT NULL CHECK(time_kind IN ('interval','date')),
  start_at timestamptz, end_at timestamptz, timezone text CHECK(timezone ~ '${zoneNamePattern}'),
  ${localDateCheck}, estimated_minutes integer CHECK(estimated_minutes BETWEEN 1 AND ${maximumDurationMinutes}),
- occupancy text NOT NULL DEFAULT 'reserved' CHECK(occupancy IN ('reserved','background')),
+ occupancy text NOT NULL DEFAULT 'reserved' CHECK(occupancy IN ('reserved','background','protected')),
  CHECK((time_kind='interval' AND start_at IS NOT NULL AND end_at IS NOT NULL AND timezone IS NOT NULL AND local_date IS NULL AND estimated_minutes IS NULL)
  OR (time_kind='date' AND start_at IS NULL AND end_at IS NULL AND timezone IS NULL AND local_date IS NOT NULL)),
  CHECK(occupancy='reserved' OR estimated_minutes IS NULL),
@@ -167,7 +167,7 @@ ${settingsSchemaSql}
 ${financeSchemaSql}
 ${ingestionSchemaSql}
 ${aiContextSchemaSql}
--- A background or protected-time plan (#97) occupies no time: its kind is fixed at creation, and it is never
+-- A work background or a protected slot (#97, occupancy <> 'reserved') occupies no time: its kind is fixed at creation, and it is never
 -- the plan of an actual, a Task's reserved time, a food plan or an exercise plan, whichever writer links it.
 CREATE OR REPLACE FUNCTION lp2.check_schedule_occupancy() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -179,7 +179,7 @@ CREATE TRIGGER immutable_occupancy BEFORE UPDATE ON lp2.schedules FOR EACH ROW E
 CREATE OR REPLACE FUNCTION lp2.check_background_relations() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE target uuid := (to_jsonb(NEW)->>CASE WHEN TG_TABLE_NAME='schedules' THEN 'id' ELSE 'schedule_id' END)::uuid;
 BEGIN
- IF target IS NULL OR NOT EXISTS(SELECT 1 FROM lp2.schedules s WHERE s.owner_id=NEW.owner_id AND s.id=target AND s.occupancy='background') THEN RETURN NULL; END IF;
+ IF target IS NULL OR NOT EXISTS(SELECT 1 FROM lp2.schedules s WHERE s.owner_id=NEW.owner_id AND s.id=target AND s.occupancy<>'reserved') THEN RETURN NULL; END IF;
  IF EXISTS(SELECT 1 FROM lp2.schedule_activity_links WHERE owner_id=NEW.owner_id AND schedule_id=target)
  OR EXISTS(SELECT 1 FROM lp2.task_schedule_links WHERE owner_id=NEW.owner_id AND schedule_id=target)
  OR EXISTS(SELECT 1 FROM lp2.food_entries WHERE owner_id=NEW.owner_id AND schedule_id=target)

@@ -339,11 +339,20 @@ export function inclusionText(record: { status: string; certainty: string }, ser
 /** Badge text for an active record that is not counted because nobody confirmed it; null otherwise. */
 export const unconfirmedBadge = (record: { status: string; certainty: string }) =>
   inclusionOf(record) === "not_user_confirmed" ? `本人の確認なし（${certaintyName(record.certainty)}）・集計外` : null;
-/** How a background or protected-time plan (#97) is named wherever it is listed or shown. */
-export const backgroundPlanLabel = "背景・保護枠（予定の時間に数えません）";
+/** A plan's occupancy (#97): reserved time, or a work background or protected slot that occupies no time. */
+export type PlanOccupancy = "reserved" | "background" | "protected";
+export const occupancyLabels = { background: "勤務の背景（予定の時間に数えません）", protected: "保護枠（予定の時間に数えません）" } as const;
+/** How a plan that occupies no time is named wherever it is listed or shown; null for reserved time or an Activity. */
+export const planOccupancyLabel = (occupancy: string | null | undefined): string | null =>
+  occupancy === "background" || occupancy === "protected" ? occupancyLabels[occupancy] : null;
+/** Whether a plan occupies no time (a work background or a protected slot). */
+export const occupiesNoTime = (occupancy: string | null | undefined) => planOccupancyLabel(occupancy) !== null;
+/** The mark on a reserved plan that overlaps a protected slot (#97). Saving it is still allowed. */
+export const protectedOverlapLabel = "保護枠と重なります";
 /**
- * The timeline query of one occupancy's active plans (#97). Reserved and background plans are read
- * as separate pages, so however many background plans the period has, they never push a reserved one off.
+ * The timeline query of one occupancy's active plans (#97). Reserved plans and plans that occupy no time
+ * ("background": work backgrounds and protected slots alike) are read as separate pages, so however many
+ * of the latter the period has, they never push a reserved one off.
  */
 export function planQuery(state: ViewState, occupancy: "reserved" | "background", limit: number): string {
   return viewQuery({ ...state, status: "active" }, { limit: String(limit), types: "schedule", occupancy });
@@ -362,7 +371,7 @@ export function reservedThenBackground<T>(reserved: Outcome<{ items: T[]; has_mo
 /** The canonical exclusion counts of one series, each with its own reason; zero counts are omitted. */
 export function exclusionNotes(excluded: { cancelled: number; not_user_confirmed: number; background?: number }, noun: string): string[] {
   const notes: string[] = [];
-  if ((excluded.background ?? 0) > 0) notes.push(`背景・保護枠の${noun}${excluded.background}件は、時間を占有しないため予定の時間に数えていません。`);
+  if ((excluded.background ?? 0) > 0) notes.push(`勤務の背景・保護枠の${noun}${excluded.background}件は、時間を占有しないため予定の時間に数えていません。`);
   if (excluded.not_user_confirmed > 0) notes.push(`本人の確認がない${noun}${excluded.not_user_confirmed}件（推定・観測・確かさ不明）は数えていません。`);
   if (excluded.cancelled > 0) notes.push(`取消済みなど有効でない${noun}${excluded.cancelled}件は数えていません。`);
   return notes;

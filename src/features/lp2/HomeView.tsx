@@ -9,8 +9,9 @@ import { Exclusions, LoadState, UnconfirmedBadge } from "./detail";
 import { Notices } from "./fields";
 import { useLoad, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
-import { backgroundPlanLabel, detailHref, domainLabels, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, planQuery, reservedThenBackground, resourceChecks, todayIn, unresolvedText, type ViewState } from "./model";
+import { detailHref, domainLabels, occupiesNoTime, planOccupancyLabel, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, planQuery, reservedThenBackground, resourceChecks, todayIn, unresolvedText, type ViewState } from "./model";
 import { currentStockText, recordedChangeText, resourcesUrl } from "./resources/resourceApi";
+import { ProtectedOverlapMark } from "./ProtectedOverlap";
 import { GuardedLink as Link } from "./Shell";
 import { itemTimeLabel, TimelineDays } from "./Timeline";
 import { ActualNumbers, summaryUrl } from "./TimeView";
@@ -171,11 +172,11 @@ function NextPlans({ state, here, today }: { state: ViewState; here: string; tod
           {shown.map(item => (
             <li key={item.id}>
               <span className="lp2-next-time">{multiDay ? `${formatDate(item.day)} ` : ""}{itemTimeLabel(item, state.tz)}</span>
-              <span className="lp2-next-title"><Link href={detailHref("schedule", item.id, state, here)}>{item.title ?? "（内容なし）"}</Link> <UnconfirmedBadge record={item} />{item.occupancy === "background" && <> <span className="lp2-badge" data-testid="home-plan-background">{backgroundPlanLabel}</span></>}</span>
+              <span className="lp2-next-title"><Link href={detailHref("schedule", item.id, state, here)}>{item.title ?? "（内容なし）"}</Link> <UnconfirmedBadge record={item} />{occupiesNoTime(item.occupancy) && <> <span className="lp2-badge" data-testid="home-plan-background">{planOccupancyLabel(item.occupancy)}</span></>}<ProtectedOverlapMark item={item} /></span>
             </li>
           ))}
         </ol>
-        {shown.some(item => item.occupancy !== "background") && <p className="lp2-hero-hint" data-testid="home-plans-hint">予定を開いて、記録済みの実績の確認や追加ができます。</p>}
+        {shown.some(item => !occupiesNoTime(item.occupancy)) && <p className="lp2-hero-hint" data-testid="home-plans-hint">予定を開いて、記録済みの実績の確認や追加ができます。</p>}
         {has_more && <p className="lp2-hero-hint"><Link href={hrefWith("/manage/calendar", { ...state, status: "active" })}>予定の一覧で続きを見る</Link></p>}
       </>
     );

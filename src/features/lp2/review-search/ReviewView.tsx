@@ -6,7 +6,8 @@ import { LoadState, Exclusions } from "../detail";
 import { Field } from "../fields";
 import { yenText } from "../finance/model";
 import { useCommand, useLoad, useView } from "../hooks";
-import { backgroundPlanLabel, coverageLines, detailHref, formatDate, hrefWith, planQuery, reservedThenBackground, todayIn, type ViewState } from "../model";
+import { coverageLines, detailHref, formatDate, hrefWith, planOccupancyLabel, planQuery, reservedThenBackground, todayIn, type ViewState } from "../model";
+import { ProtectedOverlapMark } from "../ProtectedOverlap";
 import { GuardedLink as Link } from "../Shell";
 import { ActualNumbers, PlanNumbers } from "../TimeView";
 import { TaskForm } from "../planning/forms";
@@ -72,7 +73,7 @@ const nextPlanCount = 20;
 /** The next period's active plans: each opens its detail, where a change is compared with the current plan before it is saved. */
 function NextPlans({ next, kind, state, here }: { next: string; kind: string; state: ViewState; here: string }) {
   const period = { ...state, from: next, to: nextPeriodEnd(next, kind), domains: [], status: "active" as const };
-  // Plans only, one page per occupancy (#97): neither activities nor background plans push a reserved plan off.
+  // Plans only, one page per occupancy (#97): neither activities nor plans that occupy no time push a reserved plan off.
   const reserved = useLoad<TimelineView>(`/api/lp2/timeline?${planQuery(period, "reserved", nextPlanCount)}`);
   const background = useLoad<TimelineView>(`/api/lp2/timeline?${planQuery(period, "background", nextPlanCount)}`);
   const outcome = reservedThenBackground<TimelineItem>(reserved.outcome, background.outcome, nextPlanCount);
@@ -81,7 +82,7 @@ function NextPlans({ next, kind, state, here }: { next: string; kind: string; st
       const plans = view.items;
       return <>
         {!plans.length && !view.has_more && <p>次の期間の予定はまだありません。</p>}
-        {plans.length > 0 && <><ul className="lp2-search-results">{plans.map(item => <li key={item.id}><Link href={detailHref("schedule", item.id, period, here)}>{item.title ?? "（内容なし）"}</Link><p className="lp2-meta">{itemTimeLabel(item, state.tz)}{item.occupancy === "background" ? `・${backgroundPlanLabel}` : ""}</p></li>)}</ul>
+        {plans.length > 0 && <><ul className="lp2-search-results">{plans.map(item => <li key={item.id}><Link href={detailHref("schedule", item.id, period, here)}>{item.title ?? "（内容なし）"}</Link><p className="lp2-meta">{itemTimeLabel(item, state.tz)}{planOccupancyLabel(item.occupancy) ? `・${planOccupancyLabel(item.occupancy)}` : ""}<ProtectedOverlapMark item={item} /></p></li>)}</ul>
           <p className="lp2-hint">予定を開き、「予定を訂正」から時間や内容を変えます。保存する前に、変更前と変更後を並べて確かめます。記録済みの実績は変わりません。</p></>}
         {view.has_more && <Link href={hrefWith("/manage/calendar", period)}>次の期間の予定をすべて見る</Link>}
       </>;

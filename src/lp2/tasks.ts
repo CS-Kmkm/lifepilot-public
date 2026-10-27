@@ -173,9 +173,9 @@ export class Lp2TaskService {
     const targets: RecordRef[] = [];
     for (const ref of refs) { const target = await planningRecord(tx, owner, ref.id, kind); assertRevisions([planningRef(target)], [ref]); if (target.status !== "active" && !prior.some(p => p.id === ref.id)) fail("planning_conflict", "取消済みの記録は新しく関連付けられません。"); targets.push(planningRef(target)); }
     const row = await this.editableTask(tx, owner, taskId, expected, targets);
-    // A background or protected-time plan reserves no time, so it is never a Task's reserved time. Checked after
+    // A work background or protected slot reserves no time, so it is never a Task's reserved time. Checked after
     // every existence and revision check, like the other state refusals.
-    if (kind === "schedule" && (await tx.query("SELECT 1 FROM lp2.schedules WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND occupancy='background' LIMIT 1", [owner, refs.map(ref => ref.id)])).rows.length) assertReserved({ occupancy: "background" });
+    if (kind === "schedule" && (await tx.query("SELECT 1 FROM lp2.schedules WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND occupancy<>'reserved' LIMIT 1", [owner, refs.map(ref => ref.id)])).rows.length) assertReserved({ occupancy: "background" });
     await tx.query(`DELETE FROM lp2.task_${kind}_links WHERE owner_id=$1 AND task_id=$2`, [owner, row.id]);
     for (const ref of refs) await tx.query(`INSERT INTO lp2.task_${kind}_links(owner_id,task_id,${kind}_id) VALUES($1,$2,$3)`, [owner, row.id, ref.id]);
     return { task_id: row.id, refs: await this.bumpTask(tx, owner, row) };

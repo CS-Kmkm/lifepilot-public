@@ -1,4 +1,4 @@
-import type { Domain } from "./model";
+import type { Domain, PlanOccupancy } from "./model";
 
 // Browser client for the authenticated /api/lp2 boundary. Response shapes mirror the
 // server DTOs; nothing here imports server modules.
@@ -20,14 +20,21 @@ export interface ActivityView {
  */
 export type LinkedActual = RecordRef & { status: string; certainty: string; title: string | null; activity_kind?: string; time: ActivityTime };
 export interface ScheduleView {
-  /** occupancy "background" is background or protected time (#97): it reserves no time and is never recorded as an actual. */
-  schedule: { id: string; title: string; time: ScheduleTime; planned_minutes: number | null; occupancy: "reserved" | "background"; domains: Domain[]; status: string; revision: number; certainty: string; source_item_id: string | null };
+  /** occupancy "background" (work background) and "protected" (protected slot) reserve no time (#97) and are never recorded as an actual. */
+  schedule: { id: string; title: string; time: ScheduleTime; planned_minutes: number | null; occupancy: PlanOccupancy; domains: Domain[]; status: string; revision: number; certainty: string; source_item_id: string | null };
   actual: { interval_union_minutes: number; duration_only_minutes: number; unknown_time_count: number; recorded_count: number; records: RecordRef[]; excluded: { cancelled: number; not_user_confirmed: number }; activities: LinkedActual[] };
+  /** Active protected slots an active reserved interval plan overlaps; empty for any other plan. */
+  protected_overlaps: ProtectedOverlap[];
   refs: RecordRef[];
 }
+/** A protected slot (#97) with its interval in its own zone. */
+export interface ProtectedOverlap { ref: RecordRef; title: string; start: string; end: string; timezone: string }
 export interface TimelineItem {
   type: "activity" | "schedule"; id: string; revision: number; status: string; certainty: string; title: string | null; activity_kind: string | null;
-  time: ActivityTime | ScheduleTime; domains: Domain[]; occupancy: "reserved" | "background" | null; day: string; ref: RecordRef;
+  time: ActivityTime | ScheduleTime; domains: Domain[]; occupancy: PlanOccupancy | null;
+  /** An active reserved interval plan overlapping an active protected slot; null for an Activity. Read as optional. */
+  protected_overlap?: boolean | null;
+  day: string; ref: RecordRef;
 }
 export interface TimelineView { period: { from: string; to: string; timezone: string }; items: TimelineItem[]; has_more: boolean; next_cursor: string | null }
 type DomainNumbers = Partial<Record<Domain, number>>;

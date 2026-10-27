@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { classify, commandBody, commandOutcome, getJson, isDomainRefusal, sendCommand, settles, type Outcome, type TimelineItem } from "../../src/features/lp2/api";
-import { activityCorrectPayload, activityCreatePayload, buildContent, buildTime, describeTime, diffRows, draftFromTime, emptyTimeDraft, parseMinutes, newPlanNotes, recordFromPlanPayload, scheduleCreatePayload, unsavedInput, type Content, type TimeDraft } from "../../src/features/lp2/drafts";
-import { planQuery, reservedThenBackground } from "../../src/features/lp2/model";
+import { activityCorrectPayload, activityCreatePayload, buildContent, buildTime, describeTime, diffRows, draftFromTime, emptyTimeDraft, parseMinutes, newPlanNotes, protectedOverlapUrl, protectedOverlapUrlOf, recordFromPlanPayload, scheduleCreatePayload, unsavedInput, type Content, type TimeDraft } from "../../src/features/lp2/drafts";
+import { planOccupancyLabel, planQuery, reservedThenBackground } from "../../src/features/lp2/model";
 import { certaintyLabel, clockFor, coverageLines, destinationLabel, detailHref, exclusionNotes, formatMinutes, formatQuantity, formatYen, hasUnresolved, inclusionOf, inclusionText, readPageState, readViewState, resourceChecks, safeReturn, unconfirmedBadge, viewIdentity, viewQuery, type ShownClock } from "../../src/features/lp2/model";
 import type { ResourceInventory, ResourceMoneyTotals, ResourceView } from "../../src/contracts/lp2-resources";
 import { Lp2InventoryService } from "../../src/lp2/inventory";
@@ -127,19 +127,40 @@ describe("Command payloads", () => {
     expect(scheduleInputSchema.safeParse(scheduleCreatePayload(key, plan.value)).success).toBe(true);
     // #97: a reserved plan sends no occupancy key; a background plan names it and drops the estimate.
     expect(scheduleCreatePayload(key, plan.value)).not.toHaveProperty("occupancy");
-    const backdrop = scheduleCreatePayload(key, plan.value, true);
+    expect(scheduleCreatePayload(key, plan.value, "reserved")).not.toHaveProperty("occupancy");
+    const backdrop = scheduleCreatePayload(key, plan.value, "background");
     expect(backdrop).toMatchObject({ occupancy: "background", time: { kind: "date", local_date: "2026-10-14", estimated_minutes: null } });
     expect(scheduleInputSchema.safeParse(backdrop).success).toBe(true);
-    expect(scheduleCreatePayload(key, walk.value, true)).toMatchObject({ occupancy: "background", time: walk.value.time });
+    expect(scheduleCreatePayload(key, walk.value, "background")).toMatchObject({ occupancy: "background", time: walk.value.time });
+    // A protected slot names its own kind and drops the estimate the same way.
+    const slot = scheduleCreatePayload(key, plan.value, "protected");
+    expect(slot).toMatchObject({ occupancy: "protected", time: { kind: "date", estimated_minutes: null } });
+    expect(scheduleInputSchema.safeParse(slot).success).toBe(true);
+    expect(scheduleCreatePayload(key, walk.value, "protected")).toMatchObject({ occupancy: "protected", time: walk.value.time });
     // The occupancy choice alone makes the form unsaved, and its notes never offer recording as planned.
     const start = { title: "", time: emptyTimeDraft("date", "2026-10-14", "Asia/Tokyo"), domains: [] };
     expect(unsavedInput(start, start, false)).toBe(false);
     expect(unsavedInput(start, start, false, true)).toBe(true);
     expect(unsavedInput({ ...start, title: "勤務" }, start, false)).toBe(true);
     expect(unsavedInput({ ...start, title: "勤務" }, start, true, true)).toBe(false);
-    expect(newPlanNotes(false).after).toContain("予定どおり記録");
-    expect(Object.values(newPlanNotes(true)).join("")).not.toContain("予定どおり");
-    expect(newPlanNotes(true).after).toContain("実績は記録しません");
+    expect(newPlanNotes("reserved").after).toContain("予定どおり記録");
+    for (const kind of ["background", "protected"] as const) {
+      expect(Object.values(newPlanNotes(kind)).join("")).not.toContain("予定どおり");
+      expect(newPlanNotes(kind).after).toContain("実績は記録しません");
+    }
+    // Each kind that occupies no time has its own label; reserved time and an Activity have none.
+    expect([planOccupancyLabel("background"), planOccupancyLabel("protected"), planOccupancyLabel("reserved"), planOccupancyLabel(null)])
+      .toEqual(["勤務の背景（予定の時間に数えません）", "保護枠（予定の時間に数えません）", null, null]);
+    // The form reads protected slots only for a complete interval, and leaves out the plan being corrected.
+    const proposed = { ...emptyTimeDraft("interval", "2026-10-14", "Asia/Tokyo"), startTime: "21:00", endTime: "23:00" };
+    const overlapUrl = new URL(protectedOverlapUrl(proposed, id)!, "http://lp2.invalid");
+    expect(overlapUrl.pathname).toBe("/api/lp2/schedules");
+    expect(Object.fromEntries(overlapUrl.searchParams)).toEqual({ protected_overlaps: "1", start: "2026-10-14T21:00:00+09:00", end: "2026-10-14T23:00:00+09:00", timezone: "Asia/Tokyo", exclude: id });
+    expect(new URL(protectedOverlapUrl(proposed)!, "http://lp2.invalid").searchParams.has("exclude")).toBe(false);
+    expect(protectedOverlapUrl({ ...proposed, endTime: "" })).toBeNull();
+    expect(protectedOverlapUrl({ ...proposed, endTime: "20:00" })).toBeNull();
+    expect(protectedOverlapUrl(emptyTimeDraft("date", "2026-10-14", "Asia/Tokyo"))).toBeNull();
+    expect(protectedOverlapUrlOf({ kind: "date", local_date: "2026-10-14", estimated_minutes: null })).toBeNull();
     // Next-plan slots read each occupancy's active plans apart and list the reserved page first;
     // background plans fill what is left in their order, and anything left out is reported.
     const state = { from: "2026-10-14", to: "2026-10-20", tz: "Asia/Tokyo", domains: ["work" as const], status: "all" as const };
@@ -503,7 +524,7 @@ describe("record status, certainty and exclusions", () => {
     expect(plan.totals).toMatchObject({ duration_only_minutes: 45, recorded_count: 1 });
     expect(exclusionNotes(plan.excluded, "予定")).toEqual(["本人の確認がない予定2件（推定・観測・確かさ不明）は数えていません。"]);
     expect(exclusionNotes({ cancelled: 0, not_user_confirmed: 0 }, "実績")).toEqual([]);
-    expect(exclusionNotes({ cancelled: 0, not_user_confirmed: 0, background: 2 }, "予定")).toEqual(["背景・保護枠の予定2件は、時間を占有しないため予定の時間に数えていません。"]);
+    expect(exclusionNotes({ cancelled: 0, not_user_confirmed: 0, background: 2 }, "予定")).toEqual(["勤務の背景・保護枠の予定2件は、時間を占有しないため予定の時間に数えていません。"]);
     expect(exclusionNotes({ cancelled: 0, not_user_confirmed: 0, background: 0 }, "予定")).toEqual([]);
   });
   it("reads an empty coverage list as missing coverage information, not as hand entry", () => {

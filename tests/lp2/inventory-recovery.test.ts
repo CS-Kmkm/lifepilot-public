@@ -388,7 +388,7 @@ describe("LP2 physical 25 layout guard", () => {
     const db = new PGlite();
     try {
       await db.exec(`CREATE SCHEMA lp2; CREATE TABLE lp2.schema_version(singleton boolean PRIMARY KEY,version integer); INSERT INTO lp2.schema_version VALUES(true,${retained}); CREATE TABLE lp2.stock_movements(owner_id text,id uuid,quantity numeric); INSERT INTO lp2.stock_movements VALUES('o','00000000-0000-4000-8000-000000000001',-1)`);
-      expect(physicalSchemaVersion).toBe(28);
+      expect(physicalSchemaVersion).toBe(29);
       await expect(db.exec(schemaSql)).rejects.toThrow(/version is incompatible/);
       expect((await db.query<{ version: number }>("SELECT version FROM lp2.schema_version")).rows[0].version).toBe(retained);
       expect((await db.query<{ quantity: string }>("SELECT quantity::text AS quantity FROM lp2.stock_movements")).rows).toEqual([{ quantity: "-1" }]);

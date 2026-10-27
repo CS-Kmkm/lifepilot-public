@@ -11,7 +11,8 @@
 | D3/D4 Command | 予定の作成・訂正・取消、予定からの実績記録（予定どおり／差分だけ）、関係の置換、影響revision | 実装 |
 | D3 Query | 予定の詳細と実績系列、Activityの関係表示、時間集計の予定系列 | 実装 |
 | D6 物理版・出力形式 | 物理schema 4、export形式3、形式1・2の受入れ | 実装 |
-| 背景・保護枠 | 時間を占有しない予定（`occupancy=background`）。[背景・保護枠の予定](#背景保護枠の予定97)で決定 | 実装（#97） |
+| 背景・保護枠 | 時間を占有しない予定（勤務の背景`occupancy=background`）。[背景・保護枠の予定](#背景保護枠の予定97)で決定 | 実装（#97） |
+| 保護枠の種類と重なりの注意 | 保護枠を3つ目の種類`occupancy=protected`に分け、予約の区間予定が保護枠と重なれば入力・詳細・一覧で「保護枠と重なります」と示す（保存は止めない）。2026-10-27決定、[保護枠との重なり](#保護枠との重なり2026-10-27) | 実装（#97、2026-10-27） |
 | 期限・繰返し・Task | 期限（非占有）、Routineからの生成、Taskとの関連・見積 | 未実装（後続） |
 
 ## Schedule正本
@@ -63,14 +64,17 @@ QueryはActivityと同じ読み取り専用snapshotで行い、予定・関連Ac
 
 `GET /api/lp2/schedules?id=UUID`（`id`以外や重複は422）：
 
-- `schedule`：題名、時間（区間は記録timezoneの現地時刻とoffset、`minutes`。日付は`local_date`と`estimated_minutes`）、`planned_minutes`（区間の分数、見積、または不明でnull。背景・保護枠の予定は常にnull）、`occupancy`（`reserved`／`background`）、確定領域、状態、revision、certainty、出所。
+- `schedule`：題名、時間（区間は記録timezoneの現地時刻とoffset、`minutes`。日付は`local_date`と`estimated_minutes`）、`planned_minutes`（区間の分数、見積、または不明でnull。勤務の背景・保護枠の予定は常にnull）、`occupancy`（`reserved`／`background`／`protected`）、確定領域、状態、revision、certainty、出所。
+- `protected_overlaps`：有効な予約の区間予定が重なる、有効な保護枠の区間予定の一覧（`ref`、`title`、`start`・`end`はその保護枠のtimezoneの現地時刻とoffset、`timezone`。開始・id順）。それ以外の予定では空。規則は[保護枠との重なり](#保護枠との重なり2026-10-27)。
 - `actual`：関連するActivityから作る実績系列。`interval_union_minutes`（区間の和集合）、`duration_only_minutes`、`unknown_time_count`、`recorded_count`、`records`（集計に含めたActivityのRecordRef）、`excluded`（`cancelled`、`not_user_confirmed`）、`activities`（関連する全Activityの一覧、id順）。予定と実績を引き算した残りや達成率は出さない。
 - `actual.activities`の各項目は`type,id,revision,status`に加え、`title`（就床区間ではnullがありうる）、`activity_kind`、`time`、`certainty`を持つ。`time`は`GET /api/lp2/activities?id=`の`activity.time`と同じ形（区間はそのActivityのtimezoneでの現地時刻とoffset、`minutes`。所要時間型は`local_date`と`duration_minutes`、時間不明型は`local_date`）。値は集計と同じ一回の関連Activityの読み取り（同じsnapshot）から作り、Activityごとの追加照会はしない。取消済み・未確定のActivityも一覧には残し、集計からは従来どおり除く。確定領域は含めない。Query専用の追加であり、物理schema・export形式・Command・hashは変えない。
 - `refs`：予定一件（次のexpected_revisions）。owner_idは返さない。
 
+`GET /api/lp2/schedules?protected_overlaps=1&start=…&end=…&timezone=…[&exclude=UUID]`：作成・訂正の入力中に、提案した区間に重なる有効な保護枠を`{protected_overlaps:[…]}`（上と同じ形）で返す。`start`・`end`・`timezone`は`schedule.create`の区間と同じ検査（offsetの一致、分単位、31日以内）。`exclude`は訂正中の予定を除く。各keyは一度だけ、ほかのkeyや`protected_overlaps`が`1`以外なら422。読み取りだけで、保存の条件にはしない。
+
 `GET /api/lp2/activities?id=`は`schedules`（関連する予定のRecordRefと状態、id順）を追加する。`refs`はActivity一件のまま。
 
-`GET /api/lp2/time-summary`は既存の実績系列を変えずに`plan`を追加する。activeかつuser_confirmedの予定を同じ暦日窓・同じ領域フィルタで集計し、実績と同じ形（`totals`、`days`、`excluded`、`records`）で返す。予定では`interval_*`が予約区間、`duration_only_*`が日付予定の見積、`unknown_time_*`が見積のない日付予定、`bed_interval_minutes`は常に0、`records`の種別は`schedule`。重なった予定は通常なので`overlaps`は返さない。予定と実績を合算しない。背景・保護枠の予定は状態によらず数えず、期間と領域フィルタに当たる件数を`plan.excluded.background`で示す（#97）。
+`GET /api/lp2/time-summary`は既存の実績系列を変えずに`plan`を追加する。activeかつuser_confirmedの予定を同じ暦日窓・同じ領域フィルタで集計し、実績と同じ形（`totals`、`days`、`excluded`、`records`）で返す。予定では`interval_*`が予約区間、`duration_only_*`が日付予定の見積、`unknown_time_*`が見積のない日付予定、`bed_interval_minutes`は常に0、`records`の種別は`schedule`。重なった予定は通常なので`overlaps`は返さない。予定と実績を合算しない。勤務の背景・保護枠の予定は状態によらず数えず、期間と領域フィルタに当たる件数を合わせて`plan.excluded.background`で示す（#97）。
 
 ## 物理版と新形式の復元（D6、#101）
 
@@ -80,26 +84,39 @@ export形式3は`schedules`と`schedule_activity_links`の表を含む。restore
 
 ## 背景・保護枠の予定（#97）
 
-2026-10-24決定。勤務の背景（例：勤務 9:00〜18:00）と保護枠（例：休息を守る 22:00〜07:00）は、時間を占有しない予定として、既存のScheduleに`occupancy`を加えて表す。予約区間・実施予定日の予定（`reserved`）と違い、実績にも予約した時間にも数えない。
+2026-10-24決定、2026-10-27に保護枠を別の種類に分けた。勤務の背景（例：勤務 9:00〜18:00）と保護枠（例：休息を守る 22:00〜07:00）は、時間を占有しない予定として、既存のScheduleに`occupancy`を加えて表す。予約区間・実施予定日の予定（`reserved`）と違い、実績にも予約した時間にも数えない。以下「時間を占有しない」は`occupancy <> 'reserved'`（`background`と`protected`）を指す。
 
 | 項目 | 決定 | 理由 |
 | --- | --- | --- |
-| 保存 | `schedules.occupancy`（`reserved`／`background`、既定`reserved`）。backgroundは区間または日付で、見積（`estimated_minutes`）を持たない（DBのCHECK） | 予定の題名・時間・領域・状態・復元の規則をそのまま使える。期限のような別の正本は要らない |
-| 種類 | 勤務の背景と保護枠を型で分けず、領域と題名で表す（勤務の背景は仕事の領域） | どちらも「時間を占有せず、実績を作らない」で扱いが同じ。分ける必要は表示の需要が出た時に決める |
-| 作成 | `schedule.create`の任意の`occupancy`。省略はreserved（既定値を持たない任意項目にし、省略した要求のhashは変わらない）。backgroundに見積を付けると422 | 既存の予定の作成と再送を変えない |
-| 変更 | 作成後は変えない。`schedule.correct`は`occupancy`を受け付けず（strictで422）、元の値を保つ。背景の予定の訂正で見積を付けると422。種類を変えるには取り消して作り直す | 予約と背景を行き来すると、実績・Task・専門の予定との関係の扱いが必要になる |
-| 実績との関係 | backgroundの予定は、`activity.record_from_schedule`、`activity.set_schedules`、Taskの確保した時間の関連の対象にしない（409 `schedule_conflict`）。DBの遅延制約でも、backgroundの予定への関係（実績・Task・食事・運動）を拒否する | 「勤務条件から実働を作らない」。予定どおりの一回の確認で勤務の時間を実績にする経路を作らない |
-| 時間の集計 | `GET /api/lp2/time-summary`の予定系列（`plan`）はbackgroundを数えず、件数を`plan.excluded.background`で示す。実績系列は変えない | 予約した時間に数えない |
-| 表示 | 予定の詳細・カレンダー・記録の一覧・検索で「背景・保護枠（予定の時間に数えません）」と示し、「実績を記録」の操作を出さない。作成は記録の追加の画面の予定で「時間を占有しない（勤務の背景・保護枠）」を選ぶ | — |
-| 一覧Query | `GET /api/lp2/timeline`の任意の`occupancy`（`reserved`／`background`）で、その占有の予定だけを読む。`types=schedule`と一緒のときだけ受け付け（実績は占有を持たない。ほかは422 `invalid_input`）、cursorの条件に含める。省略時は従来どおり両方で、既存の応答とcursorを変えない | 一つのページを並べ替えるだけでは、背景の予定が多いと予約の予定がページから押し出される |
-| 次の予定 | ホームの「予定から始める」（4件）と振り返りの「次の期間の予定」（20件）は、有効な予定を予約・背景の2つのページで読み、予約の予定を先に、残りの枠を背景の予定で埋める。どちらかに続きがあれば一覧への続きを示す。背景の予定には上の表示を付ける | 期間内に予約の予定があれば、背景の予定や実績の数によらず先頭の枠に載る |
-| 版 | 物理版25、出力形式23。旧形式は従来どおり受け付けない | 旧形式の変換は非要件（DATA-07） |
+| 保存 | `schedules.occupancy`（`reserved`／`background`／`protected`、既定`reserved`）。時間を占有しない予定は区間または日付で、見積（`estimated_minutes`）を持たない（DBのCHECK） | 予定の題名・時間・領域・状態・復元の規則をそのまま使える。期限のような別の正本は要らない |
+| 種類 | `background`は勤務の背景、`protected`は保護枠（2026-10-27決定）。扱い（時間を占有せず、実績を作らない）は同じで、保護枠だけが重なりの注意の対象になる | 勤務の背景との重なりは通常なので、注意を出すには保護枠を区別する必要がある（[保護枠との重なり](#保護枠との重なり2026-10-27)） |
+| 作成 | `schedule.create`の任意の`occupancy`。省略はreserved（既定値を持たない任意項目にし、省略した要求の正規化とhashは変わらない）。時間を占有しない予定に見積を付けると422 | 既存の予定の作成と再送を変えない |
+| 変更 | 作成後は変えない。`schedule.correct`は`occupancy`を受け付けず（strictで422）、元の値を保つ。時間を占有しない予定の訂正で見積を付けると422。勤務の背景と保護枠のあいだでも変えられない。種類を変えるには取り消して作り直す | 予約と背景を行き来すると、実績・Task・専門の予定との関係の扱いが必要になる |
+| 実績との関係 | 時間を占有しない予定は、`activity.record_from_schedule`、`activity.set_schedules`、Taskの確保した時間の関連の対象にしない（409 `schedule_conflict`）。DBの遅延制約（`background_relations`）でも、`occupancy <> 'reserved'`の予定への関係（実績・Task・食事・運動）を拒否する | 「勤務条件から実働を作らない」。予定どおりの一回の確認で勤務の時間を実績にする経路を作らない |
+| 時間の集計 | `GET /api/lp2/time-summary`の予定系列（`plan`）は時間を占有しない予定を数えず、勤務の背景と保護枠を合わせた件数を`plan.excluded.background`で示す（keyは変えない）。実績系列は変えない | 予約した時間に数えない |
+| 表示 | 予定の詳細・カレンダー・記録の一覧・検索・期限の欄で、勤務の背景は「勤務の背景（予定の時間に数えません）」、保護枠は「保護枠（予定の時間に数えません）」と示し、「実績を記録」の操作を出さない。カレンダーでは両者を別の一覧にする。作成は記録の追加の画面の予定で「予定の種類」を予定（時間を確保する）／勤務の背景／保護枠から選ぶ | — |
+| 一覧Query | `GET /api/lp2/timeline`の任意の`occupancy`（`reserved`／`background`）で、その占有の予定だけを読む。`background`は時間を占有しない予定のすべて（勤務の背景と保護枠）を意味し、keyとcursorの形は変えない（`protected`という値は受け付けず422）。`types=schedule`と一緒のときだけ受け付け（実績は占有を持たない。ほかは422 `invalid_input`）、cursorの条件に含める。省略時は従来どおりすべてで、既存の応答とcursorを変えない。予定の項目は`occupancy`に加えて`protected_overlap`（下記。実績はnull）を持つ | 一つのページを並べ替えるだけでは、背景の予定が多いと予約の予定がページから押し出される |
+| 次の予定 | ホームの「予定から始める」（4件）と振り返りの「次の期間の予定」（20件）は、有効な予定を予約・時間を占有しない予定の2つのページで読み、予約の予定を先に、残りの枠を時間を占有しない予定（保護枠を含む）で埋める。どちらかに続きがあれば一覧への続きを示す。時間を占有しない予定には種類ごとの上の表示を、保護枠と重なる予約の予定には重なりの印を付ける | 期間内に予約の予定があれば、背景の予定や実績の数によらず先頭の枠に載る |
+| 版 | 物理版29（CHECKと遅延制約の変更、[v29の差分](physical-schema-erd-v29.md)）、出力形式25のまま。行の形は変わらないので形式25のbundleはそのまま有効で、復元は`protected`を受け付けて勤務の背景と同じ検査（見積なし、関係なし）をする。旧形式は従来どおり受け付けない | 旧形式の変換は非要件（DATA-07） |
+| 保護枠との重なり | 2026-10-27決定・実装。予約の予定が保護枠と重なれば注意を示し、保存は止めない。下の節 | 保護枠を使い始めたため |
+
+### 保護枠との重なり（2026-10-27）
+
+重なりは、同じownerの**有効な予約の区間予定**と**有効な保護枠の区間予定**のあいだだけで数える（`a.start < b.end AND b.start < a.end`）。端が接するだけ（例：保護枠12:00〜13:00と予定13:00〜15:00）は重ならない。日付だけの予定（予約・保護枠のどちらも）は時刻の窓を持たないので数えない。取消済みの保護枠や予定、勤務の背景、ほかのownerの保護枠も数えない。保護枠は31日以内なので、照会は開始時刻の索引の範囲で済む。
+
+| 場所 | 内容 |
+| --- | --- |
+| 作成・訂正の入力 | 区間を入力し終えると、確認・保存の前に「保護枠と重なります」と重なる保護枠（題名と時間帯）を示す（上の重なりの照会、入力が止まってから読む）。訂正では確認の画面にも示す。保存はそのままできる。照会に失敗しても何も示さず、保存を妨げない |
+| 予定の詳細 | `protected_overlaps`の保護枠を、それぞれの詳細へのリンク付きで示す |
+| カレンダー・記録の一覧・次の予定 | `protected_overlap`がtrueの予定に「保護枠と重なります」の印を付ける。値は一覧のQueryの中でEXISTSで求めるので、ページとcursorは変わらない |
+
+重なりは保存する事実ではなく、照会のたびに現在の保護枠から求める。保護枠を取り消せば、重なっていた予定の注意は消える。物理表・Command・hashは変えない。
 
 残る事項は2026-10-26に本人が決めた。
 
 - 旧画面の勤務形態（`workday.settings`）は取り込まない。曜日ごとと日付を指定した上書きの、勤務形態・昼食の希望・昼食の調達元だけで時刻を持たず、予定の形にならない。旧JSONの移行は非要件（[DATA-07](data-model-v2.md#data-07-新設計への切替)）。必要なら背景の予定として入れる。
 - 繰返しの背景の予定は今は作らない。集計に入らず表示だけのため急がず、Routineからの予定の生成（下の「繰返しとRoutine」）と一緒に決める。
-- 保護枠と重なる予定の注意表示は後回し。勤務の背景との重なりは通常なので、作るなら勤務の背景と保護枠の種類を分けることが前提になる。保護枠を使い始めて必要が出た時に、種類の分離と一緒に決める。
+- ~~保護枠と重なる予定の注意表示は後回し。勤務の背景との重なりは通常なので、作るなら勤務の背景と保護枠の種類を分けることが前提になる。保護枠を使い始めて必要が出た時に、種類の分離と一緒に決める。~~ 2026-10-27に本人が決め、同日実装した。保護枠を`occupancy=protected`として分け、予約の予定との重なりを入力・詳細・一覧で示す（上の表の「種類」と[保護枠との重なり](#保護枠との重なり2026-10-27)）。
 
 ## 後続で決める事項（未実装）
 

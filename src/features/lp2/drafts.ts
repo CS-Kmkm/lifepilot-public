@@ -1,4 +1,4 @@
-import { domains, domainText, formatDate, formatMinutes, isLocalDate, type Domain } from "./model";
+import { domains, domainText, formatDate, formatMinutes, isLocalDate, type Domain, type PlanOccupancy } from "./model";
 import { canonicalZone, isValidTimezone, resolveLocalTime, splitZoned } from "./zoned";
 import type { ActivityTime, RecordRef, ScheduleTime } from "./api";
 
@@ -94,14 +94,32 @@ export const activityCancelPayload = (key: string, id: string, refs: RecordRef[]
 /** Input is unsaved once the draft differs from where it started or a choice outside it was changed, until it is saved. */
 export const unsavedInput = (draft: RecordDraft, initial: RecordDraft, saved: boolean, optionsChanged = false) =>
   !saved && (optionsChanged || JSON.stringify(draft) !== JSON.stringify(initial));
-/** The new-record notes for a plan; a background plan (#97) is never recorded as an actual, so it offers no 予定どおり. */
-export const newPlanNotes = (background: boolean) => background
-  ? { about: "背景・保護枠の予定は、ほかの予定や実績と重ねて置く枠です。日付か時間帯だけで作れます。", after: "保存すると予定の詳細を開きます。この予定は予定の時間に数えず、ここから実績は記録しません。" }
-  : { about: "予定は実績とは別に残ります。日付と見積だけでも作れます。", after: "保存すると予定の詳細を開きます。そこから「予定どおり記録」できます。" };
-/** A background plan names its occupancy and never sends an estimate; a reserved plan omits the key, as before #97. */
-export const scheduleCreatePayload = (key: string, content: Content, background = false) => background
-  ? { operation_key: key, title: content.title, time: content.time.kind === "date" ? { ...content.time, estimated_minutes: null } : content.time, domains: content.domains, occupancy: "background" as const }
+/** The new-record notes for a plan; a work background or protected slot (#97) is never recorded as an actual, so it offers no 予定どおり. */
+export const newPlanNotes = (occupancy: PlanOccupancy) => occupancy === "background"
+  ? { about: "勤務の背景は、勤務時間のようにほかの予定や実績と重ねて置く枠です。日付か時間帯だけで作れます。", after: "保存すると予定の詳細を開きます。この予定は予定の時間に数えず、ここから実績は記録しません。" }
+  : occupancy === "protected"
+    ? { about: "保護枠は、休息を守る時間のように空けておきたい枠です。時間帯で作ると、重なる予定に「保護枠と重なります」と示します。", after: "保存すると予定の詳細を開きます。この予定は予定の時間に数えず、ここから実績は記録しません。" }
+    : { about: "予定は実績とは別に残ります。日付と見積だけでも作れます。", after: "保存すると予定の詳細を開きます。そこから「予定どおり記録」できます。" };
+/** A plan that occupies no time names its occupancy and never sends an estimate; a reserved plan omits the key, as before #97. */
+export const scheduleCreatePayload = (key: string, content: Content, occupancy: PlanOccupancy = "reserved") => occupancy !== "reserved"
+  ? { operation_key: key, title: content.title, time: content.time.kind === "date" ? { ...content.time, estimated_minutes: null } : content.time, domains: content.domains, occupancy }
   : { operation_key: key, title: content.title, time: content.time, domains: content.domains };
+/**
+ * The protected-slot read (#97) for a draft that is a complete, valid interval; null otherwise, since a
+ * date has no time window. exclude leaves out the plan being corrected.
+ */
+export function protectedOverlapUrl(draft: TimeDraft, exclude?: string): string | null {
+  if (draft.mode !== "interval") return null;
+  const built = buildTime(draft);
+  return built.ok ? protectedOverlapUrlOf(built.value, exclude) : null;
+}
+/** The same read for a validated time, such as the one a correction is about to send. */
+export function protectedOverlapUrlOf(time: TimeInput, exclude?: string): string | null {
+  if (time.kind !== "interval") return null;
+  const params = new URLSearchParams({ protected_overlaps: "1", start: time.start, end: time.end, timezone: time.timezone });
+  if (exclude) params.set("exclude", exclude);
+  return `/api/lp2/schedules?${params}`;
+}
 export const scheduleCorrectPayload = (key: string, content: Content, id: string, refs: RecordRef[]) =>
   ({ operation_key: key, title: content.title, time: content.time, domains: content.domains, schedule_id: id, expected_revisions: refs });
 export const scheduleCancelPayload = (key: string, id: string, refs: RecordRef[]) => ({ operation_key: key, schedule_id: id, expected_revisions: refs });

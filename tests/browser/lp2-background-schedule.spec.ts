@@ -1,11 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
+import { measure } from "./burden";
 
-// #97: a background work schedule (勤務の背景) created from the new-record screen reserves no time.
+// #97: a background work schedule (勤務の背景) created from the new-record screen reserves no time, and a
+// protected slot (保護枠, 2026-10-27) marks the reserved plans that overlap it without blocking them.
 // Synthetic far-future dates only, one login per test (the login limiter admits 10 a minute).
 type Totals = { recorded_count: number; interval_union_minutes: number; duration_only_minutes: number; unknown_time_count: number };
 type Summary = { totals: Totals; plan: { totals: Totals; excluded: { cancelled: number; not_user_confirmed: number; background: number }; records: { id: string }[] } };
 const zone = "Asia/Tokyo";
-const label = "背景・保護枠（予定の時間に数えません）";
+const label = "勤務の背景（予定の時間に数えません）";
+const protectedLabel = "保護枠（予定の時間に数えません）";
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
 const view = (day: string) => `from=${day}&to=${day}&tz=${encodeURIComponent(zone)}`;
 async function read<T>(page: Page, path: string): Promise<T> { const response = await page.request.get(path); expect(response.status(), path).toBe(200); return response.json(); }
@@ -35,7 +38,10 @@ test("a background work schedule shows its label, offers no actual and leaves th
   await page.goto(`/records/new?mode=plan&${view(day)}`);
   await page.getByLabel("予定の内容").fill(`勤務 ${tag}`);
   await expect(page.getByLabel("見積（分・任意）")).toBeVisible();
-  await page.getByLabel("時間を占有しない（勤務の背景・保護枠）").check();
+  // The kind is one of three radios in one group.
+  await expect(page.getByRole("group", { name: "予定の種類" }).getByRole("radio")).toHaveCount(3);
+  await expect(page.getByLabel("予定（時間を確保する）")).toBeChecked();
+  await page.getByLabel("勤務の背景", { exact: true }).check();
   // No estimate for a background plan.
   await expect(page.getByLabel("見積（分・任意）")).toHaveCount(0);
   await expect(page.getByTestId("new-record-after")).not.toContainText("予定どおり");
@@ -131,4 +137,109 @@ test("more background plans than a page never push a reserved plan off Home's or
   await expect(rows.nth(1)).toContainText(label);
   await expect(rows.last()).toContainText(`勤務 ${tag} 18`);
   await expect(review.getByRole("link", { name: "次の期間の予定をすべて見る" })).toBeVisible();
+});
+
+test("a protected slot marks an overlapping reserved plan in the form, the detail and the lists, and saving still works", async ({ page }) => {
+  test.setTimeout(180_000);
+  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } });
+  expect(login.status()).toBe(200);
+  const tag = crypto.randomUUID().slice(0, 8);
+  // Two free far-future days (the slot runs past midnight); the same bounds as the first test.
+  let timestamp = Date.UTC(2180, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000, day = "", next = "", free = false;
+  for (let attempt = 0; attempt < 20 && !free; attempt++, timestamp += 3 * 86_400_000) {
+    day = new Date(timestamp).toISOString().slice(0, 10);
+    next = new Date(timestamp + 86_400_000).toISOString().slice(0, 10);
+    free = !(await read<{ items: unknown[] }>(page, `/api/lp2/timeline?from=${day}&to=${next}&tz=${encodeURIComponent(zone)}&status=all&limit=1`)).items.length;
+  }
+  expect(free, "find two independent synthetic days").toBe(true);
+  const rest = `休息を守る ${tag}`, meeting = `夜の会議 ${tag}`;
+
+  // 1. The protected slot, from the new-record screen at phone width: the kind is a keyboard-operable radio group.
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(`/records/new?mode=plan&${view(day)}`);
+  const slot = await measure(page, "97-protected-create", ["schedule.create"], async () => {
+    await page.getByLabel("予定の内容").fill(rest);
+    await page.getByLabel("予定（時間を確保する）").focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByLabel("保護枠", { exact: true })).toBeChecked();
+    await expect(page.locator("#plan-occupancy-hint")).toContainText(protectedLabel);
+    await expect(page.getByLabel("見積（分・任意）")).toHaveCount(0);
+    await page.getByLabel("時間帯（予約しない）").check();
+    await page.getByLabel("開始日").fill(day);
+    await page.getByLabel("開始時刻").fill("22:00");
+    await page.getByLabel("終了日").fill(next);
+    await page.getByLabel("終了時刻").fill("07:00");
+    // A slot itself is never checked against slots.
+    await expect(page.getByTestId("plan-protected-overlap")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await page.getByRole("button", { name: "予定を保存" }).click();
+    await expect(page).toHaveURL(/\/records\/schedule\/[0-9a-f-]{36}/);
+  });
+  expect(slot).toMatchObject({ input_fields: 5, confirmations: 1, page_transitions: 1 });
+  const slotId = new URL(page.url()).pathname.split("/").pop()!;
+  await expect(page.getByTestId("plan-background")).toContainText(protectedLabel);
+  await expect(page.getByTestId("plan-minutes")).toHaveText(protectedLabel);
+  await expect(page.getByRole("button", { name: "予定どおり記録" })).toHaveCount(0);
+  expect((await read<{ schedule: { occupancy: string; planned_minutes: number | null } }>(page, `/api/lp2/schedules?id=${slotId}`)).schedule).toMatchObject({ occupancy: "protected", planned_minutes: null });
+
+  // 2. A reserved plan on the slot: the notice appears before saving, and saving is still one press.
+  await page.goto(`/records/new?mode=plan&${view(day)}`);
+  const plan = await measure(page, "97-reserved-over-protected", ["schedule.create"], async () => {
+    await page.getByLabel("予定の内容").fill(meeting);
+    await page.getByLabel("時間帯を予約").check();
+    await page.getByLabel("開始日").fill(day);
+    await page.getByLabel("開始時刻").fill("21:00");
+    await page.getByLabel("終了日").fill(day);
+    await page.getByLabel("終了時刻").fill("23:00");
+    const notice = page.getByTestId("plan-protected-overlap");
+    await expect(notice).toContainText("保護枠と重なります");
+    await expect(notice).toContainText(rest);
+    await expect(notice).toContainText("このまま保存できます");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await page.getByRole("button", { name: "予定を保存" }).click();
+    await expect(page).toHaveURL(/\/records\/schedule\/[0-9a-f-]{36}/);
+  });
+  // The notice adds no field, choice, confirmation or transition to creating a timed plan.
+  expect(plan).toMatchObject({ input_fields: 5, choice_fields: 1, confirmations: 1, page_transitions: 1 });
+  const planId = new URL(page.url()).pathname.split("/").pop()!;
+
+  // 3. Detail: the slot it overlaps, linked; the plan stays valid and can still be recorded from.
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const overlaps = page.getByTestId("plan-protected-overlaps");
+  await expect(overlaps).toContainText("保護枠と重なります");
+  await expect(overlaps.getByRole("link", { name: rest })).toHaveAttribute("href", new RegExp(`/records/schedule/${slotId}\\?`));
+  await expect(page.getByRole("button", { name: "予定どおり記録" })).toBeVisible();
+  const detail = await read<{ schedule: { occupancy: string; planned_minutes: number }; protected_overlaps: { ref: { id: string } }[] }>(page, `/api/lp2/schedules?id=${planId}`);
+  expect(detail.schedule).toMatchObject({ occupancy: "reserved", planned_minutes: 120 });
+  expect(detail.protected_overlaps.map(item => item.ref.id)).toEqual([slotId]);
+  // Correcting: the notice shows in the form before the confirm step, and goes once the plan moves off the slot.
+  await page.getByRole("button", { name: "予定を訂正" }).click();
+  await expect(page.getByTestId("plan-correct-protected-overlap")).toContainText(rest);
+  await page.getByLabel("終了時刻").fill("22:00");
+  await expect(page.getByTestId("plan-correct-protected-overlap")).toHaveCount(0);
+  await page.getByLabel("終了時刻").fill("22:30");
+  await expect(page.getByTestId("plan-correct-protected-overlap")).toContainText(rest);
+  await page.getByRole("button", { name: "変更内容を確認" }).click();
+  await expect(page.getByTestId("plan-confirm-protected-overlap")).toContainText(rest);
+  await page.getByRole("button", { name: "この内容で訂正" }).click();
+  await expect(page.getByText("予定を訂正しました。")).toBeVisible();
+  await expect(page.getByTestId("plan-protected-overlaps")).toContainText(rest);
+
+  // 4. Calendar and records list: the overlapping reserved plan carries the mark; the slot has its own list.
+  await page.goto(`/manage/calendar?${view(day)}`);
+  const reservedList = page.getByTestId(`plans-interval-${day}`);
+  await expect(reservedList.locator("li").filter({ hasText: meeting }).getByTestId("protected-overlap-mark")).toHaveText("保護枠と重なります");
+  const slots = page.getByTestId(`plans-protected-${day}`);
+  await expect(slots).toContainText(protectedLabel);
+  await expect(slots).toContainText(rest);
+  await expect(slots.getByTestId("protected-overlap-mark")).toHaveCount(0);
+  await page.goto(`/records?${view(day)}`);
+  const list = page.getByTestId("records-timeline");
+  await expect(list.locator("li").filter({ hasText: meeting }).getByTestId("protected-overlap-mark")).toHaveText("保護枠と重なります");
+  await expect(list.locator("li").filter({ hasText: rest }).getByTestId("record-background")).toHaveText(protectedLabel);
+  // The plan total counts the meeting alone (now 90 minutes); the slot is counted apart, with the work backgrounds.
+  const summary = await read<Summary>(page, `/api/lp2/time-summary?${view(day)}`);
+  expect(summary.plan.totals).toMatchObject({ recorded_count: 1, interval_union_minutes: 90 });
+  expect(summary.plan.excluded.background).toBe(1);
 });

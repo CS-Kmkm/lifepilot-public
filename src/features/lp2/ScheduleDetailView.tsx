@@ -3,10 +3,11 @@
 import { useState, type FormEvent } from "react";
 import type { CommandResult, LinkedActual, ScheduleView } from "./api";
 import { BackLink, Exclusions, LoadState, Missing, MovedOn, RefreshProblem, sameRefs, StatusBadge, UnconfirmedBadge } from "./detail";
-import { describeTime, diffRows, draftFromTime, parseMinutes, recordFromPlanPayload, scheduleCancelPayload, scheduleCorrectPayload, type Content, type RecordDraft } from "./drafts";
+import { describeTime, diffRows, draftFromTime, parseMinutes, protectedOverlapUrl, protectedOverlapUrlOf, recordFromPlanPayload, scheduleCancelPayload, scheduleCorrectPayload, type Content, type RecordDraft } from "./drafts";
 import { CommandStatus, DiffTable, Field, Notices } from "./fields";
 import { useCommand, useLoad, useView } from "./hooks";
-import { backgroundPlanLabel, certaintyLabel, certaintyName, detailHref, domainText, formatDate, formatMinutes, hrefWith, inclusionOf, inclusionText, isUuid, safeReturn, type ViewState } from "./model";
+import { ProtectedOverlapList, ProtectedOverlapNotice } from "./ProtectedOverlap";
+import { planOccupancyLabel, certaintyLabel, certaintyName, detailHref, domainText, formatDate, formatMinutes, hrefWith, inclusionOf, inclusionText, isUuid, safeReturn, type ViewState } from "./model";
 import { RecordForm } from "./RecordForm";
 import { confirmDiscard, GuardedLink as Link, useUnsaved } from "./Shell";
 import { splitZoned } from "./zoned";
@@ -90,13 +91,16 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
   const movedOn = drifted && <MovedOn noun="予定" phase={command.phase} onRebase={rebase} />;
   const initial: RecordDraft = { title: target.title, time: draftFromTime(target.time, state.tz), domains: target.domains };
   const active = plan.status === "active";
-  // A background or protected-time plan reserves no time and is never the source of an actual (#97).
-  const background = plan.occupancy === "background";
+  // A work background or protected slot reserves no time and is never the source of an actual (#97).
+  const background = plan.occupancy !== "reserved";
+  const kindLabel = planOccupancyLabel(plan.occupancy) ?? "";
+  // Only a reserved plan is checked against protected slots; a date has no time window.
+  const reserved = target.occupancy === "reserved";
   const unconfirmed = inclusionOf(plan) === "not_user_confirmed";
   return (
     <>
       <article className="lp2-card lp2-stack" aria-labelledby="lp2-plan-title">
-        <p className="lp2-kicker">{background ? `予定・${backgroundPlanLabel}` : "予定"}</p>
+        <p className="lp2-kicker">{background ? `予定・${kindLabel}` : "予定"}</p>
         <h1 id="lp2-plan-title">{plan.title} <StatusBadge status={plan.status} /> <UnconfirmedBadge record={plan} /></h1>
         {message && <p role="status" className="lp2-notice lp2-success">{message}</p>}
         {created && (
@@ -107,13 +111,14 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
         )}
         <dl className="lp2-facts">
           <div><dt>{plan.time.kind === "date" ? "予定日" : background ? "時間帯（時間を予約しません）" : "予約した時間帯"}</dt><dd data-testid="plan-time">{describeTime(plan.time)}</dd></div>
-          <div><dt>予定の時間</dt><dd data-testid="plan-minutes">{background ? backgroundPlanLabel : plan.planned_minutes === null ? "見積なし" : formatMinutes(plan.planned_minutes)}</dd></div>
+          <div><dt>予定の時間</dt><dd data-testid="plan-minutes">{background ? kindLabel : plan.planned_minutes === null ? "見積なし" : formatMinutes(plan.planned_minutes)}</dd></div>
           <div><dt>領域</dt><dd>{domainText(plan.domains)}</dd></div>
           <div><dt>状態</dt><dd data-testid="plan-status">{inclusionText(plan, "plan")}</dd></div>
           <div><dt>記録の確かさ</dt><dd data-testid="plan-certainty">{certaintyLabel(plan.certainty)}</dd></div>
         </dl>
         {unconfirmed && <p className="lp2-notice lp2-warn" data-testid="plan-unconfirmed">この予定は本人の確認がないため、予定の集計に含めていません。「記録の確かさ」は予定という記録そのものについてで、予定の見積（分）とは別です。</p>}
-        {background && <p className="lp2-notice" data-testid="plan-background">{backgroundPlanLabel}。時間を占有しない枠なので、予定の集計に含めず、この予定から実績は記録しません。</p>}
+        {background && <p className="lp2-notice" data-testid="plan-background">{kindLabel}。時間を占有しない枠なので、予定の集計に含めず、この予定から実績は記録しません。</p>}
+        {view.protected_overlaps.length > 0 && <ProtectedOverlapList overlaps={view.protected_overlaps} hrefOf={slot => detailHref("schedule", slot, state, back)} testId="plan-protected-overlaps" saving="予定はそのまま有効です。" />}
         {active && step === "view" && (
           <div className="lp2-actions">
             {!background && <>
@@ -169,11 +174,13 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
           {movedOn}
           <div hidden={step === "confirm"}>
             <RecordForm id="plan-correct" initial={initial} modes={["date", "interval"]} titleLabel="予定の内容" submitLabel="変更内容を確認" locked={command.locked} noEstimate={background}
+              timeNotice={reserved ? time => <ProtectedOverlapNotice url={protectedOverlapUrl(time, target.id)} testId="plan-correct-protected-overlap" /> : undefined}
               onSubmit={content => { command.reset(); setProposed(content); setStep("confirm"); }} cancelLabel="訂正をやめる" onCancel={close} />
           </div>
           {step === "confirm" && proposed && (
             <div className="lp2-stack">
               <DiffTable rows={rows} caption="訂正前と訂正後" />
+              {reserved && <ProtectedOverlapNotice url={protectedOverlapUrlOf(proposed.time, target.id)} testId="plan-confirm-protected-overlap" />}
               {rows.some(row => row.changed) ? (
                 <>
                   {status}
@@ -212,7 +219,7 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
 
       <section className="lp2-card lp2-stack" aria-labelledby="lp2-plan-actuals">
         <h2 id="lp2-plan-actuals">この予定の実績</h2>
-        <p className="lp2-muted">{background ? "背景・保護枠の予定は時間を予約せず、この予定から実績は記録しません。" : "実績は予定とは別の記録です。予定との差や達成率は出しません。"}</p>
+        <p className="lp2-muted">{background ? "勤務の背景・保護枠の予定は時間を予約せず、この予定から実績は記録しません。" : "実績は予定とは別の記録です。予定との差や達成率は出しません。"}</p>
         {actual.recorded_count === 0 && !actual.activities.length ? <p data-testid="plan-actual-empty">{background ? "この予定に関連する実績はありません。" : "実績の記録はまだありません。"}</p> : (
           <>
             <dl className="lp2-numbers">
