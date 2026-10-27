@@ -114,6 +114,7 @@ const handlers = {
   "routine.pause": (s, owner, payload) => s.tasks.pauseRoutine(owner, payload),
   "routine.resume": (s, owner, payload) => s.tasks.resumeRoutine(owner, payload),
   "routine.retire": (s, owner, payload) => s.tasks.retireRoutine(owner, payload),
+  "routine.schedules.extend": (s, owner, payload) => s.tasks.extendSchedules(owner, payload),
   "routine.materialize_next": (s, owner, payload) => s.tasks.materializeNext(owner, payload),
   "goal.create": (s, owner, payload) => s.goals.createGoal(owner, payload),
   "goal.correct": (s, owner, payload) => s.goals.correctGoal(owner, payload),

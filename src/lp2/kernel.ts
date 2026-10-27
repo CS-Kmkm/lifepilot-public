@@ -71,7 +71,7 @@ export const requestLabels = {
   "context.create": "context.create", "context.correct": "context.correct", "context.retire": "context.retire", "context.set_records": "context.set_records",
   "task.create": "task.create", "task.correct": "task.correct", "task.complete": "task.complete", "task.reopen": "task.reopen", "task.skip": "task.skip", "task.cancel": "task.cancel",
   "task.postpone": "task.postpone", "task.set_dependencies": "task.set_dependencies", "task.set_activities": "task.set_activities", "task.set_schedules": "task.set_schedules",
-  "routine.create": "routine.create", "routine.correct": "routine.correct", "routine.pause": "routine.pause", "routine.resume": "routine.resume", "routine.retire": "routine.retire", "routine.materialize_next": "routine.materialize_next",
+  "routine.create": "routine.create", "routine.correct": "routine.correct", "routine.pause": "routine.pause", "routine.resume": "routine.resume", "routine.retire": "routine.retire", "routine.schedules.extend": "routine.schedules.extend", "routine.materialize_next": "routine.materialize_next",
   "goal.create": "goal.create",
   "goal.correct": "goal.correct",
   "goal.set_state": "goal.set_state",

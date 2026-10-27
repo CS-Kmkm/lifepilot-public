@@ -123,7 +123,8 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(await tasks.getRoutine(owner, uppercase, monday)).toStrictEqual(await tasks.getRoutine(owner, ids[0], monday));
       await expect(project([ids[0], uppercase])).rejects.toMatchObject({ code: "invalid_input", status: 422 });
       expect(one.length).toBe(six.length);
-      expect(six.length).toBeLessThanOrEqual(4);
+      // Constant in the number of Routines: two more since 2026-10-27, for the schedule templates and the next occurrences.
+      expect(six.length).toBeLessThanOrEqual(6);
       expect(all.get(ids[0])).toStrictEqual(single.get(ids[0]));
       expect(all.get(ids[0])!.pending_task).not.toBeNull();
       expect(await g.routineRefs(foreign)).toEqual([{ type: "routine", id: foreign, revision: 1 }]);
