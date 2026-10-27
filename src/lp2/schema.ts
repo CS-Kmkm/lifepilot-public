@@ -1,4 +1,5 @@
 import { settingsDetailTypes, settingsSchemaSql } from "./settings-schema";
+import { routineScheduleSchemaSql } from "./routine-schedules";
 import { aiContextDetailTypes, aiContextSchemaSql } from "./ai-context-schema";
 import { productLifecycleSchemaSql } from "./product-lifecycle-schema";
 import { purchaseReconciliationSchemaSql } from "./purchase-reconciliation-schema";
@@ -24,7 +25,7 @@ export const detailTypes = {
   ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes, ...wardrobeDetailTypes, ...householdDetailTypes, ...inventoryDetailTypes, ...foodDetailTypes, ...householdConsumptionDetailTypes, ...financeDetailTypes, ...ingestionDetailTypes,
 } as const;
 /** Physical layout version; older versions are refused, never converted in place. */
-export const physicalSchemaVersion = 29;
+export const physicalSchemaVersion = 30;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
@@ -161,6 +162,7 @@ ${householdSchemaSql}
 ${purchaseReconciliationSchemaSql}
 ${inventorySchemaSql}
 ${foodSchemaSql}
+${routineScheduleSchemaSql}
 ${productLifecycleSchemaSql}
 ${householdConsumptionSchemaSql}
 ${settingsSchemaSql}

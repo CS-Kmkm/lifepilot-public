@@ -56,7 +56,7 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(interval.refs).toEqual([{ type: "schedule", id: interval.schedule_id, revision: 1 }]);
       const view = await schedules.getSchedule(owner, interval.schedule_id.toUpperCase());
       expect(view).toEqual({
-        schedule: { id: interval.schedule_id, title: "運動", time: { kind: "interval", start: tokyo("18:00"), end: tokyo("18:30"), timezone: "Asia/Tokyo", minutes: 30 }, planned_minutes: 30, occupancy: "reserved", domains: ["exercise"], status: "active", revision: 1, certainty: "user_confirmed", source_item_id: null },
+        schedule: { id: interval.schedule_id, title: "運動", time: { kind: "interval", start: tokyo("18:00"), end: tokyo("18:30"), timezone: "Asia/Tokyo", minutes: 30 }, planned_minutes: 30, occupancy: "reserved", domains: ["exercise"], status: "active", revision: 1, certainty: "user_confirmed", source_item_id: null, routine: null },
         actual: { interval_union_minutes: 0, duration_only_minutes: 0, unknown_time_count: 0, recorded_count: 0, records: [], excluded: { cancelled: 0, not_user_confirmed: 0 }, activities: [] },
         protected_overlaps: [],
         refs: interval.refs,
@@ -323,7 +323,7 @@ function suite(name: string, factory: () => Lp2Store) {
       await activities.cancelActivity(owner, { operation_key: randomUUID(), activity_id: asPlanned.activity_id, expected_revisions: asPlanned.refs });
       await schedules.cancelSchedule(owner, { operation_key: randomUUID(), schedule_id: plan.schedule_id, expected_revisions: plan.refs });
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(25);
+      expect(bundle.schema_version).toBe(26);
       expect(bundle.tables.schedules).toHaveLength(2); expect(bundle.tables.schedule_activity_links).toHaveLength(2);
       const target = randomUUID(); await restoreLp2(store, target, bundle, owner);
       for (const id of [plan.schedule_id, dated.schedule_id]) expect(await schedules.getSchedule(target, id)).toEqual(await schedules.getSchedule(owner, id));

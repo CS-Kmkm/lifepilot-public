@@ -3,6 +3,7 @@ import { productLifecycleRecoveryRows, productLifecycleRecoveryTables, validateP
 import { purchaseReplacementRow, validatePurchaseReplacements } from "./purchase-reconciliation-schema";
 import { ingestionRecoveryRows, ingestionRecoveryTables, validateIngestionRecovery } from "./ingestion-schema";
 import { aiContextRecoveryRows, aiContextRecoveryTables, validateAiContextRecovery } from "./ai-context-schema";
+import { routineScheduleRecoveryRows, routineScheduleRecoveryTables, validateRoutineScheduleRecovery } from "./routine-schedules";
 import { householdConsumptionRecoveryRows, householdConsumptionRecoveryTables, validateHouseholdConsumptionRecovery } from "./household-consumption-schema";
 import { foodRecoveryRows, foodRecoveryTables, validateFoodRecovery } from "./food-schema";
 import { financeRecoveryRows, financeRecoveryTables, validateFinanceRecovery } from "./finance-schema";
@@ -73,12 +74,13 @@ const rowSchemas = {
   schedules: scheduleRow,
   schedule_activity_links: z.strictObject({ owner_id, activity_id: id, schedule_id: id }),
   ...planningRecoveryRows, ...advancedPlanningRecoveryRows, ...healthRecoveryRows, ...exerciseRecoveryRows, ...workLearningRecoveryRows, ...wardrobeRecoveryRows, ...householdRecoveryRows, ...inventoryRecoveryRows, ...foodRecoveryRows, ...householdConsumptionRecoveryRows, ...financeRecoveryRows,
-  purchase_line_replacements: purchaseReplacementRow, ...ingestionRecoveryRows, ...aiContextRecoveryRows, ...productLifecycleRecoveryRows, ...settingsRecoveryRows,
+  purchase_line_replacements: purchaseReplacementRow, ...ingestionRecoveryRows, ...aiContextRecoveryRows, ...routineScheduleRecoveryRows, ...productLifecycleRecoveryRows, ...settingsRecoveryRows,
 };
 const currentTables = {
   purchase_line_replacements: rowSchemas.purchase_line_replacements.array(),
   ...Object.fromEntries(Object.entries(ingestionRecoveryRows).map(([key, schema]) => [key, schema.array()])) as { [K in keyof typeof ingestionRecoveryRows]: z.ZodArray<(typeof ingestionRecoveryRows)[K]> },
   ...Object.fromEntries(Object.entries(aiContextRecoveryRows).map(([key, schema]) => [key, schema.array()])) as { [K in keyof typeof aiContextRecoveryRows]: z.ZodArray<(typeof aiContextRecoveryRows)[K]> },
+  ...Object.fromEntries(Object.entries(routineScheduleRecoveryRows).map(([key, schema]) => [key, schema.array()])) as { [K in keyof typeof routineScheduleRecoveryRows]: z.ZodArray<(typeof routineScheduleRecoveryRows)[K]> },
   product_lifecycle: rowSchemas.product_lifecycle.array(), product_lifecycle_history: rowSchemas.product_lifecycle_history.array(),
   owner_settings: rowSchemas.owner_settings.array().max(1),
   ...Object.fromEntries(Object.entries(financeRecoveryRows).map(([key, schema]) => [key, schema.array()])) as { [K in keyof typeof financeRecoveryRows]: z.ZodArray<(typeof financeRecoveryRows)[K]> },
@@ -116,14 +118,14 @@ const currentTables = {
   context_record_links: rowSchemas.context_record_links.array(),
   inventory_states: rowSchemas.inventory_states.array(), stock_observations: rowSchemas.stock_observations.array(),
 };
-export const exportFormatVersion = 25;
+export const exportFormatVersion = 26;
 const currentBundleSchema = z.strictObject({ schema_version: z.literal(exportFormatVersion), source_owner: owner_id, exported_at: timestamp,
   tables: z.strictObject(currentTables) });
 // Fresh schema only: never silently drop specialist facts from an earlier bundle.
 export const recoveryBundleSchema = currentBundleSchema;
 export type Lp2Export = z.infer<typeof currentBundleSchema>;
 // Dependency ordering is fixed here, never taken from untrusted export keys.
-const tables = ["records", "owner_settings", "products", "purchases", "purchase_lines", "purchase_line_replacements", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links", ...planningRecoveryTables, ...advancedPlanningRecoveryTables, ...healthRecoveryTables, ...exerciseRecoveryTables, ...workLearningRecoveryTables, ...wardrobeRecoveryTables, ...householdRecoveryTables, ...inventoryRecoveryTables, ...foodRecoveryTables, ...householdConsumptionRecoveryTables, ...financeRecoveryTables, ...productLifecycleRecoveryTables, ...ingestionRecoveryTables, ...aiContextRecoveryTables] as const;
+const tables = ["records", "owner_settings", "products", "purchases", "purchase_lines", "purchase_line_replacements", "stock_movements", "accounts", "transactions", "allocations", "domain_assignments", "operations", "source_connections", "source_items", "coverage", "activities", "schedules", "schedule_activity_links", ...planningRecoveryTables, ...advancedPlanningRecoveryTables, ...healthRecoveryTables, ...exerciseRecoveryTables, ...workLearningRecoveryTables, ...wardrobeRecoveryTables, ...householdRecoveryTables, ...inventoryRecoveryTables, ...foodRecoveryTables, ...householdConsumptionRecoveryTables, ...financeRecoveryTables, ...productLifecycleRecoveryTables, ...ingestionRecoveryTables, ...aiContextRecoveryTables, ...routineScheduleRecoveryTables] as const;
 
 function validateFacts(bundle: Lp2Export) {
   const invalid = (): never => { throw new DomainError("invalid_recovery_facts", "復元データの記録・関係・状態に不整合があります。", 422); };
@@ -193,6 +195,7 @@ function validateFacts(bundle: Lp2Export) {
   validateProductLifecycleRecovery(bundle.tables);
   validateIngestionRecovery(bundle.tables);
   validateAiContextRecovery(bundle.tables);
+  validateRoutineScheduleRecovery(bundle.tables);
   validateSettingsRecovery(bundle.tables);
 }
 

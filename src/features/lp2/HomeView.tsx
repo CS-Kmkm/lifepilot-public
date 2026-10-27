@@ -1,13 +1,13 @@
 "use client";
 import type { SettingsConfig, SettingsView } from "@/contracts/lp2-settings";
 
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ResourceInventory, ResourcePurchase, ResourceView } from "@/contracts/lp2-resources";
 import type { Outcome, TimeSummary, TimelineItem, TimelineView } from "./api";
 import { timelineUrl } from "./CalendarView";
 import { Exclusions, LoadState, UnconfirmedBadge } from "./detail";
 import { Notices } from "./fields";
-import { useLoad, useView } from "./hooks";
+import { useLoad, useRoutineExtend, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
 import { detailHref, domainLabels, occupiesNoTime, planOccupancyLabel, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, planQuery, reservedThenBackground, resourceChecks, todayIn, unresolvedText, type ViewState } from "./model";
 import { currentStockText, recordedChangeText, resourcesUrl } from "./resources/resourceApi";
@@ -35,6 +35,11 @@ function HomeBody({config}: {config: SettingsConfig}) {
   const here = hrefWith("/home", state);
   const today = state.from === state.to && state.from === todayIn(state.tz, now);
   const timeline = useLoad<TimelineView>(timelineUrl({ ...state, status: "active" }, homeLimit));
+  // New Routine occurrences refresh the timeline and the next plans, which load on their own.
+  const [extended, setExtended] = useState(0);
+  const timelineReload = timeline.reload;
+  const onExtended = useCallback(() => { timelineReload(); setExtended(n => n + 1); }, [timelineReload]);
+  useRoutineExtend(todayIn(state.tz, now), onExtended);
   const summary = useLoad<TimeSummary>(summaryUrl(state));
   const resources = useLoad<ResourceView>(resourcesUrl(state, resourceLimit));
   const filters = { ...state, status: "active" as const };
@@ -58,7 +63,7 @@ function HomeBody({config}: {config: SettingsConfig}) {
       <section className="lp2-hero" aria-labelledby="lp2-next">
         <div className="lp2-hero-plans">
           <h2 id="lp2-next">予定から始める</h2>
-          <NextPlans state={state} here={here} today={today} />
+          <NextPlans state={state} here={here} today={today} refresh={extended} />
         </div>
         <dl className="lp2-glance" aria-label="この期間の見通し">
           <Glance href={hrefWith("/manage/time", state)} icon="time" label="記録した時間（時刻あり）" testId="home-glance-time"
@@ -158,9 +163,11 @@ function Glance({ href, icon, label, value, note, testId }: { href: string; icon
  * activities nor background plans push a reserved plan off. Active is the plan's own status: the
  * timeline cannot tell whether an actual was already recorded, so they are not presented as things still to do.
  */
-function NextPlans({ state, here, today }: { state: ViewState; here: string; today: boolean }) {
+function NextPlans({ state, here, today, refresh }: { state: ViewState; here: string; today: boolean; refresh: number }) {
   const reserved = useLoad<TimelineView>(`/api/lp2/timeline?${planQuery(state, "reserved", nextPlanCount)}`);
   const background = useLoad<TimelineView>(`/api/lp2/timeline?${planQuery(state, "background", nextPlanCount)}`);
+  const reloadReserved = reserved.reload, reloadBackground = background.reload;
+  useEffect(() => { if (refresh > 0) { reloadReserved(); reloadBackground(); } }, [refresh, reloadReserved, reloadBackground]);
   const outcome = reservedThenBackground<TimelineItem>(reserved.outcome, background.outcome, nextPlanCount);
   const reload = () => { reserved.reload(); background.reload(); };
   return <LoadState outcome={outcome} noun="予定" back={here} onReload={reload}>{({ items: shown, has_more }) => {

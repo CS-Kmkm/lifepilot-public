@@ -8,6 +8,7 @@ import { CommandStatus, DiffTable, Field, Notices } from "./fields";
 import { useCommand, useLoad, useView } from "./hooks";
 import { ProtectedOverlapList, ProtectedOverlapNotice } from "./ProtectedOverlap";
 import { planOccupancyLabel, certaintyLabel, certaintyName, detailHref, domainText, formatDate, formatMinutes, hrefWith, inclusionOf, inclusionText, isUuid, safeReturn, type ViewState } from "./model";
+import { routineHref } from "./planning/planning";
 import { RecordForm } from "./RecordForm";
 import { confirmDiscard, GuardedLink as Link, useUnsaved } from "./Shell";
 import { splitZoned } from "./zoned";
@@ -115,6 +116,7 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
           <div><dt>領域</dt><dd>{domainText(plan.domains)}</dd></div>
           <div><dt>状態</dt><dd data-testid="plan-status">{inclusionText(plan, "plan")}</dd></div>
           <div><dt>記録の確かさ</dt><dd data-testid="plan-certainty">{certaintyLabel(plan.certainty)}</dd></div>
+          {plan.routine && <div><dt>繰返し</dt><dd data-testid="plan-routine"><Link href={routineHref(plan.routine.ref.id, state.tz, back)}>繰返しの{formatDate(plan.routine.occurrence_on)}の回</Link>（個別に直すと、繰返しを変えてもこの回は作り直しません）</dd></div>}
         </dl>
         {unconfirmed && <p className="lp2-notice lp2-warn" data-testid="plan-unconfirmed">この予定は本人の確認がないため、予定の集計に含めていません。「記録の確かさ」は予定という記録そのものについてで、予定の見積（分）とは別です。</p>}
         {background && <p className="lp2-notice" data-testid="plan-background">{kindLabel}。時間を占有しない枠なので、予定の集計に含めず、この予定から実績は記録しません。</p>}

@@ -5,8 +5,8 @@ import type { TimelineView } from "./api";
 import { LoadState } from "./detail";
 import { Notices } from "./fields";
 import { FilterBar } from "./FilterBar";
-import { useLoad, useTimelinePages, useView } from "./hooks";
-import { hrefWith, safeDeadlineCursor, viewQuery, type ViewState } from "./model";
+import { useLoad, useRoutineExtend, useTimelinePages, useView } from "./hooks";
+import { hrefWith, safeDeadlineCursor, todayIn, viewQuery, type ViewState } from "./model";
 import { TimelineDays } from "./Timeline";
 import { Deadlines } from "./review-search/Deadlines";
 
@@ -21,6 +21,8 @@ export function CalendarView() {
   const cursor = safeDeadlineCursor(params.get("deadlines_cursor"));
   const here = hrefWith("/manage/calendar", state, { deadlines_cursor: cursor });
   const { outcome, reload } = useLoad<TimelineView>(timelineUrl(state, pageSize));
+  // New Routine occurrences of the next four weeks show up once they are created.
+  useRoutineExtend(todayIn(state.tz), reload);
   return (
     <div className="lp2-stack">
       <h1>予定と記録</h1>

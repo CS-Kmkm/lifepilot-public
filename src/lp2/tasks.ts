@@ -5,6 +5,8 @@ import { assertRevisable, confirmedDomains, replaceConfirmedDomains } from "./fi
 import { assertRevisions, fail, parse, registerRecord, runCommand, uuid } from "./kernel";
 import { checkLocalDate, formatZonedMinute } from "./time";
 import { assertReserved } from "./schedule";
+import { cancelUnusedOccurrences, generateOccurrences, writeTemplate } from "./routine-schedules";
+import { extendRoutineSchedulesInput } from "../contracts/lp2-planning";
 import { bumpPlanning, decodePlanningCursor, encodePlanningCursor, planningQueryFingerprint, planningRecord, planningRef, uniquePlanningRefs, type PlanningRecord } from "./contexts";
 import type { Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
 
@@ -18,7 +20,11 @@ const later = (...days: string[]) => days.sort().at(-1)!;
 /** last_occurrence includes every Task of the Routine, cancelled and skipped ones too; last_completed only active completions. */
 interface RoutineHistory { last_completed: string | null; last_occurrence: string | null }
 const noHistory: RoutineHistory = { last_completed: null, last_occurrence: null };
-interface RoutineProjection { routine: RoutineRow; pending_task: TaskRow | null; last_completion: TaskRow | null; next_candidate: string | null; as_of: string; refs: RecordRef[] }
+type RoutineSchedule = { start_time: string; duration_minutes: number; occupancy: string };
+/** start, end and timezone are null when the person corrected the occurrence to a date plan. */
+type RoutineOccurrence = { ref: RecordRef; occurrence_on: string; start: string | null; end: string | null; timezone: string | null };
+/** schedule and occurrences (2026-10-27): the Routine's schedule template and its next active occurrences, at most 10. */
+interface RoutineProjection { routine: RoutineRow; pending_task: TaskRow | null; last_completion: TaskRow | null; next_candidate: string | null; as_of: string; refs: RecordRef[]; schedule: RoutineSchedule | null; occurrences: RoutineOccurrence[] }
 /** Upper bound of one projection batch: a Query page or a chore's Routine associations. */
 const maximumRoutineProjections = 100;
 /** The one canonical next-candidate arithmetic, shared by materialization and every projection. */
@@ -36,7 +42,8 @@ type CorrectRoutineFields = Omit<z.infer<typeof correctRoutineInput>, "operation
 type MaterializeRoutineFields = Omit<z.infer<typeof materializeRoutineInput>, "operation_key">;
 
 export class Lp2TaskService {
-  constructor(private readonly store: Lp2Store) {}
+  private readonly now: () => Date;
+  constructor(private readonly store: Lp2Store, options: { now?: () => Date } = {}) { this.now = options.now ?? (() => new Date()); }
   private async task(tx: SqlConnection, owner: string, id: string): Promise<TaskRow> {
     const row = (await tx.query<TaskRow>(`SELECT ${taskColumns} FROM lp2.tasks t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.id=$2`, [owner, id])).rows[0];
     if (!row) fail("not_found", "タスクが見つかりません。", 404);
@@ -197,12 +204,35 @@ export class Lp2TaskService {
   private async applyCreateRoutine(tx: SqlConnection, owner: string, input: RoutineFields) {
     const id = await registerRecord(tx, owner, "routine");
     await this.writeRoutine(tx, owner, id, input, false);
+    await writeTemplate(tx, owner, id, input.rule.kind, input.schedule);
+    await generateOccurrences(this.store, tx, owner, id, this.now());
     return { routine_id: id, refs: [{ type: "routine" as const, id, revision: 1 }] };
+  }
+  /** What the generated Schedules are made from: a change of any of it recreates the future unused occurrences. */
+  private async occurrenceShape(tx: SqlConnection, owner: string, id: string) {
+    return JSON.stringify((await tx.query(`SELECT t.title,t.timezone,t.rule_kind,t.anchor_on::text,ARRAY(SELECT w.weekday FROM lp2.routine_weekdays w WHERE w.owner_id=t.owner_id AND w.routine_id=t.id ORDER BY 1) AS weekdays,
+      ARRAY(SELECT d.domain FROM lp2.domain_assignments d WHERE d.owner_id=t.owner_id AND d.record_id=t.id AND d.confirmed ORDER BY 1) AS domains,(SELECT row_to_json(x) FROM (SELECT start_time::text,duration_minutes,occupancy FROM lp2.routine_schedule_templates s WHERE s.owner_id=t.owner_id AND s.routine_id=t.id) x) AS template
+      FROM lp2.routines t WHERE t.owner_id=$1 AND t.id=$2`, [owner, id])).rows[0]);
   }
   private async applyCorrectRoutine(tx: SqlConnection, owner: string, input: CorrectRoutineFields) {
     const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions);
+    const before = await this.occurrenceShape(tx, owner, row.id);
     await this.writeRoutine(tx, owner, row.id, input, true);
+    await writeTemplate(tx, owner, row.id, input.rule.kind, input.schedule);
+    // A note-only correction keeps every occurrence; a change of what they are made from recreates the unused future ones.
+    if (before !== await this.occurrenceShape(tx, owner, row.id)) await cancelUnusedOccurrences(tx, owner, row.id, this.now());
+    await generateOccurrences(this.store, tx, owner, row.id, this.now());
     return { routine_id: row.id, refs: [await bumpPlanning(tx, owner, row)] };
+  }
+  /** Adds the missing occurrences of every running weekly Routine with a schedule template, up to four weeks ahead. */
+  async extendSchedules(owner: string, raw: unknown) {
+    const input = parse(extendRoutineSchedulesInput, raw);
+    return runCommand(this.store, owner, "routine.schedules.extend", input, async tx => {
+      const ids = (await tx.query<{ routine_id: string }>("SELECT t.routine_id FROM lp2.routine_schedule_templates t JOIN lp2.routines r ON r.owner_id=t.owner_id AND r.id=t.routine_id JOIN lp2.records x ON x.owner_id=r.owner_id AND x.id=r.id WHERE t.owner_id=$1 AND r.state='running' AND x.status='active' ORDER BY 1", [owner])).rows;
+      let created = 0;
+      for (const { routine_id } of ids) created += await generateOccurrences(this.store, tx, owner, routine_id, this.now());
+      return { created };
+    });
   }
   async createRoutineInTransaction(tx: SqlConnection, owner: string, rawWithoutOperationKey: unknown) {
     return this.applyCreateRoutine(tx, owner, parse(createRoutineInput.omit({ operation_key: true }), rawWithoutOperationKey));
@@ -224,15 +254,15 @@ export class Lp2TaskService {
   }
   async pauseRoutine(owner: string, raw: unknown) {
     const input = parse(pauseRoutineInput, raw);
-    return runCommand(this.store, owner, "routine.pause", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); if (row.state === "paused") fail("planning_conflict", "すでに休止しています。"); await tx.query("UPDATE lp2.routines SET state='paused',paused_on=$3 WHERE owner_id=$1 AND id=$2", [owner, row.id, input.paused_on]); return { routine_id: row.id, refs: [await bumpPlanning(tx, owner, row)] }; });
+    return runCommand(this.store, owner, "routine.pause", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); if (row.state === "paused") fail("planning_conflict", "すでに休止しています。"); await tx.query("UPDATE lp2.routines SET state='paused',paused_on=$3 WHERE owner_id=$1 AND id=$2", [owner, row.id, input.paused_on]); await cancelUnusedOccurrences(tx, owner, row.id, this.now()); return { routine_id: row.id, refs: [await bumpPlanning(tx, owner, row)] }; });
   }
   async resumeRoutine(owner: string, raw: unknown) {
     const input = parse(resumeRoutineInput, raw);
-    return runCommand(this.store, owner, "routine.resume", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); if (row.state !== "paused") fail("planning_conflict", "休止中の繰返しだけを再開できます。"); if (input.resume_from < row.paused_on!) fail("invalid_resume_date", "再開日は休止日より前にはできません。", 422); await tx.query("UPDATE lp2.routines SET state='running',paused_on=NULL,resume_from=$3 WHERE owner_id=$1 AND id=$2", [owner, row.id, input.resume_from]); return { routine_id: row.id, refs: [await bumpPlanning(tx, owner, row)] }; });
+    return runCommand(this.store, owner, "routine.resume", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); if (row.state !== "paused") fail("planning_conflict", "休止中の繰返しだけを再開できます。"); if (input.resume_from < row.paused_on!) fail("invalid_resume_date", "再開日は休止日より前にはできません。", 422); await tx.query("UPDATE lp2.routines SET state='running',paused_on=NULL,resume_from=$3 WHERE owner_id=$1 AND id=$2", [owner, row.id, input.resume_from]); await generateOccurrences(this.store, tx, owner, row.id, this.now()); return { routine_id: row.id, refs: [await bumpPlanning(tx, owner, row)] }; });
   }
   async retireRoutine(owner: string, raw: unknown) {
     const input = parse(routineActionInput, raw);
-    return runCommand(this.store, owner, "routine.retire", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); const ref = await bumpPlanning(tx, owner, row); await tx.query("UPDATE lp2.records SET status='cancelled' WHERE owner_id=$1 AND id=$2", [owner, row.id]); return { routine_id: row.id, refs: [ref] }; });
+    return runCommand(this.store, owner, "routine.retire", input, async tx => { const row = await this.editableRoutine(tx, owner, input.routine_id, input.expected_revisions); await cancelUnusedOccurrences(tx, owner, row.id, this.now()); const ref = await bumpPlanning(tx, owner, row); await tx.query("UPDATE lp2.records SET status='cancelled' WHERE owner_id=$1 AND id=$2", [owner, row.id]); return { routine_id: row.id, refs: [ref] }; });
   }
   // Set queries keyed by Routine; each returns at most one row per Routine with the exact single-Routine columns.
   /** The pending occurrence: the lowest Task id among active todo Tasks. */
@@ -301,9 +331,19 @@ export class Lp2TaskService {
     const routines = new Map((await tx.query<RoutineRow>(`SELECT ${routineColumns} FROM lp2.routines t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.id=ANY($2::uuid[])`, [owner, ids])).rows.map(row => [row.id, row]));
     if (routines.size !== ids.length) fail("not_found", "繰返しが見つかりません。", 404);
     const pending = await this.pendingTasks(tx, owner, ids), last = await this.lastCompletions(tx, owner, ids), histories = await this.histories(tx, owner, ids);
+    const templates = new Map((await tx.query<RoutineSchedule & { routine_id: string }>("SELECT routine_id,to_char(start_time,'HH24:MI') AS start_time,duration_minutes,occupancy FROM lp2.routine_schedule_templates WHERE owner_id=$1 AND routine_id=ANY($2::uuid[])", [owner, ids])).rows
+      .map(t => [t.routine_id, { start_time: t.start_time, duration_minutes: Number(t.duration_minutes), occupancy: t.occupancy }]));
+    const upcoming = (await tx.query<{ routine_id: string; schedule_id: string; revision: number; occurrence_on: string; start_epoch: number | null; end_epoch: number | null; timezone: string | null }>(`SELECT * FROM (SELECT l.routine_id,l.schedule_id,r.revision,to_char(l.occurrence_on,'YYYY-MM-DD') AS occurrence_on,
+      extract(epoch FROM s.start_at)::float8 AS start_epoch,extract(epoch FROM s.end_at)::float8 AS end_epoch,s.timezone,row_number() OVER (PARTITION BY l.routine_id ORDER BY l.occurrence_on,l.schedule_id) AS n
+      FROM lp2.routine_schedules l JOIN lp2.schedules s ON s.owner_id=l.owner_id AND s.id=l.schedule_id JOIN lp2.records r ON r.owner_id=s.owner_id AND r.id=s.id
+      WHERE l.owner_id=$1 AND l.routine_id=ANY($2::uuid[]) AND r.status='active' AND l.occurrence_on>=$3::date) x WHERE n<=10 ORDER BY routine_id,occurrence_on,schedule_id`, [owner, ids, asOf])).rows;
     for (const id of ids) {
       const routine = routines.get(id)!, pendingTask = pending.get(id) ?? null;
-      projections.set(id, { routine, pending_task: pendingTask, last_completion: last.get(id) ?? null, next_candidate: candidateFor(routine, pendingTask !== null, histories.get(id) ?? noHistory, asOf), as_of: asOf, refs: [planningRef(routine)] });
+      const occurrences = upcoming.filter(o => o.routine_id === id).map(o => ({ ref: { type: "schedule", id: o.schedule_id, revision: Number(o.revision) }, occurrence_on: o.occurrence_on,
+        start: o.start_epoch === null || o.timezone === null ? null : formatZonedMinute(o.start_epoch / 60, o.timezone),
+        end: o.end_epoch === null || o.timezone === null ? null : formatZonedMinute(o.end_epoch / 60, o.timezone), timezone: o.timezone }));
+      projections.set(id, { routine, pending_task: pendingTask, last_completion: last.get(id) ?? null, next_candidate: candidateFor(routine, pendingTask !== null, histories.get(id) ?? noHistory, asOf), as_of: asOf, refs: [planningRef(routine)],
+        schedule: templates.get(id) ?? null, occurrences });
     }
     return projections;
   }

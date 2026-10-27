@@ -198,6 +198,9 @@ export class Lp2ScheduleService {
       : time;
     // Only an active reserved interval can sit on a protected slot; a date has no time window.
     const protected_overlaps = row.occupancy === "reserved" && row.status === "active" && time.kind === "interval" ? await protectedOverlapsOf(tx, owner, time.start, time.end, row.id) : [];
-    return { schedule: { id: row.id, title: row.title, time: view, planned_minutes: plannedMinutes(time, row.occupancy), occupancy: row.occupancy, domains: row.domains, status: row.status, revision: row.revision, certainty: row.certainty, source_item_id: row.source_item_id }, actual, protected_overlaps, refs: [scheduleRef(row)] };
+    // A Routine occurrence names its Routine and date (2026-10-27); an ordinary plan has null.
+    const routine = (await tx.query<{ routine_id: string; revision: number; occurrence_on: string }>("SELECT l.routine_id,r.revision,to_char(l.occurrence_on,'YYYY-MM-DD') AS occurrence_on FROM lp2.routine_schedules l JOIN lp2.records r ON r.owner_id=l.owner_id AND r.id=l.routine_id WHERE l.owner_id=$1 AND l.schedule_id=$2", [owner, normalized])).rows[0];
+    return { schedule: { id: row.id, title: row.title, time: view, planned_minutes: plannedMinutes(time, row.occupancy), occupancy: row.occupancy, domains: row.domains, status: row.status, revision: row.revision, certainty: row.certainty, source_item_id: row.source_item_id,
+      routine: routine ? { ref: { type: "routine", id: routine.routine_id, revision: Number(routine.revision) }, occurrence_on: routine.occurrence_on } : null }, actual, protected_overlaps, refs: [scheduleRef(row)] };
   }
 }

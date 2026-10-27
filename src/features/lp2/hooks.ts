@@ -2,7 +2,7 @@
 
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { commandBody, getJson, newOperationKey, sendCommandBody, settles, type CommandResult, type Outcome, type TimelineView } from "./api";
+import { commandBody, getJson, newOperationKey, postJson, sendCommandBody, settles, type CommandResult, type Outcome, type TimelineView } from "./api";
 import { readPageState } from "./model";
 import { mergeTimelinePages } from "./pages";
 import { useShell, useUnsaved } from "./Shell";
@@ -230,4 +230,17 @@ export function useCommand() {
     setPhase({ kind: "idle" });
   }, []);
   return { phase, send, retry, resolveUnknown, reset, locked };
+}
+
+/**
+ * Routine occurrences (2026-10-27) are created four weeks ahead in Commands only. Opening the calendar or home sends one
+ * routine.schedules.extend a day; the day's operation key makes a second send a replay of the first.
+ */
+export function useRoutineExtend(today: string, onCreated: () => void) {
+  useEffect(() => {
+    let live = true;
+    void postJson<{ created: number }>("/api/lp2/commands", { kind: "routine.schedules.extend", payload: { operation_key: `routine-schedules-extend-${today}` } })
+      .then(outcome => { if (live && outcome.kind === "ok" && outcome.data.created > 0) onCreated(); });
+    return () => { live = false; };
+  }, [today, onCreated]);
 }

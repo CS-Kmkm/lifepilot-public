@@ -5,8 +5,8 @@ import { DomainPicker, Field } from "../fields";
 import { resolveLocalTime, splitZoned } from "../zoned";
 import { confirmDiscard, useUnsaved } from "../Shell";
 import {
-  buildRoutine, buildTask, weekdayName, weekdayOrder,
-  type DeadlineDraft, type RoutineContent, type RoutineDraft, type RoutineErrors, type TaskContent, type TaskDraft, type TaskErrors,
+  buildRoutine, buildTask, routineOccupancyLabels, weekdayName, weekdayOrder,
+  type DeadlineDraft, type RoutineContent, type RoutineDraft, type RoutineErrors, type RoutineOccupancy, type TaskContent, type TaskDraft, type TaskErrors,
 } from "./planning";
 
 const commonZones = ["Asia/Tokyo", "UTC", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Berlin", "Australia/Sydney"];
@@ -157,6 +157,7 @@ export function RoutineForm({ id, initial, submitLabel, locked, saved = false, c
   const dirty = !saved && JSON.stringify(draft) !== JSON.stringify(initial);
   useUnsaved(dirty);
   const set = (patch: Partial<RoutineDraft>) => setDraft({ ...draft, ...patch });
+  const setSchedule = (patch: Partial<RoutineDraft["schedule"]>) => setDraft({ ...draft, schedule: { ...draft.schedule, ...patch } });
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (locked) return;
@@ -218,6 +219,31 @@ export function RoutineForm({ id, initial, submitLabel, locked, saved = false, c
         <DateField id={`${id}-anchor`} label="開始日" value={draft.anchorOn} onChange={anchorOn => set({ anchorOn })} required error={errors.anchorOn}
           hint="この日以降の候補から、次の回を一件ずつ用意します。過去の分をまとめて作りません。" />
       </fieldset>
+      {draft.kind === "weekly" && (
+        <fieldset className="lp2-fieldset lp2-stack lp2-stack-tight" disabled={locked} data-testid={`${id}-schedule`}>
+          <legend>予定</legend>
+          <label htmlFor={`${id}-schedule-on`}><input id={`${id}-schedule-on`} type="checkbox" checked={draft.schedule.on} onChange={event => setSchedule({ on: event.target.checked })} /> 曜日ごとの回を予定として作る（4週間先まで）</label>
+          {draft.schedule.on && <>
+            <div className="lp2-row">
+              <Field id={`${id}-schedule-time`} label="開始時刻" error={errors.scheduleTime}>
+                <input id={`${id}-schedule-time`} type="time" required step={60} value={draft.schedule.startTime} onChange={event => setSchedule({ startTime: event.target.value })}
+                  aria-invalid={!!errors.scheduleTime} aria-describedby={errors.scheduleTime ? `${id}-schedule-time-error` : undefined} />
+              </Field>
+              <Field id={`${id}-schedule-duration`} label="長さ（分）" error={errors.scheduleDuration}>
+                <input id={`${id}-schedule-duration`} type="number" inputMode="numeric" min={1} max={1440} step={1} required value={draft.schedule.duration} onChange={event => setSchedule({ duration: event.target.value })}
+                  aria-invalid={!!errors.scheduleDuration} aria-describedby={errors.scheduleDuration ? `${id}-schedule-duration-error` : undefined} />
+              </Field>
+            </div>
+            <fieldset className="lp2-segmented">
+              <legend>予定の種類</legend>
+              {(Object.keys(routineOccupancyLabels) as RoutineOccupancy[]).map(kind => (
+                <label key={kind} htmlFor={`${id}-schedule-${kind}`}><input id={`${id}-schedule-${kind}`} type="radio" name={`${id}-schedule-kind`} checked={draft.schedule.occupancy === kind} onChange={() => setSchedule({ occupancy: kind })} /><span>{routineOccupancyLabels[kind]}</span></label>
+              ))}
+            </fieldset>
+            <p className="lp2-hint">今日から4週間先までの回を予定にします。日が進むと続きを足します。時刻や曜日を変えると、これからのまだ使っていない回だけを作り直します（実績を記録した回や個別に直した回はそのまま）。休止すると、まだ使っていない回を取り消します。</p>
+          </>}
+        </fieldset>
+      )}
       {compact ? (
         <details className="lp2-plan-more" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
           <summary>タイムゾーン・領域・メモ（任意）</summary>

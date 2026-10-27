@@ -4,6 +4,10 @@ import { domainList, title } from "../lp2/fields";
 import { canonicalTimezone, checkLocalDate, maximumDurationMinutes, parseZonedMinute } from "../lp2/time";
 import type { Domain, RecordRef } from "../lp2/types";
 
+/** A weekly Routine's schedule template (2026-10-27): a local start time, a length and the kind of Schedule it creates. */
+export const routineScheduleOccupancies = ["reserved", "background", "protected"] as const;
+export const routineScheduleInput = z.strictObject({ start_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), duration_minutes: z.number().int().min(1).max(1440), occupancy: z.enum(routineScheduleOccupancies) });
+
 export interface PlanningRecordDto extends RecordRef { status: string; certainty: string; source_item_id: string | null }
 export interface ContextMemberDto extends PlanningRecordDto { added_link: boolean }
 export interface ContextDto extends PlanningRecordDto { name: string; context_kind: "project" | "topic" | "exam" | "other"; note: string; domains: Domain[] }
@@ -52,8 +56,12 @@ export const routineRule = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("after_completion"), timezone: planningZone, anchor_on: planningDate, interval_days: z.number().int().min(1).max(3660) }).strict(),
 ]);
 const routineFields = { title, note: planningNote.default(""), rule: routineRule, domains: domainList.default([]) };
-export const createRoutineInput = z.object({ ...key, ...routineFields }).strict();
-export const correctRoutineInput = z.object({ ...key, ...routineFields, note: planningNote, domains: domainList, routine_id: uuid, ...expected }).strict();
+// #2026-10-27: an optional schedule template (weekly only). No default: a payload without it parses and hashes as before;
+// on a correction, omitted keeps the template and null removes it.
+const routineSchedule = { schedule: routineScheduleInput.nullable().optional() };
+export const createRoutineInput = z.object({ ...key, ...routineFields, ...routineSchedule }).strict();
+export const correctRoutineInput = z.object({ ...key, ...routineFields, ...routineSchedule, note: planningNote, domains: domainList, routine_id: uuid, ...expected }).strict();
+export const extendRoutineSchedulesInput = z.object({ ...key }).strict();
 export const routineActionInput = z.object({ ...key, routine_id: uuid, ...expected }).strict();
 export const pauseRoutineInput = routineActionInput.extend({ paused_on: planningDate }).strict();
 export const resumeRoutineInput = routineActionInput.extend({ resume_from: planningDate }).strict();

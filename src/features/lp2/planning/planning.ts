@@ -19,7 +19,13 @@ export interface LinkedContext { id: string; name: string; revision: number; sta
 /** getTask: refs are the Task, its prerequisites and its Routine; every Task Command expects exactly them. */
 export interface TaskDetail { task: Task; dependencies: Dependency[]; activities: PlanningRecordDto[]; schedules: PlanningRecordDto[]; contexts: LinkedContext[]; refs: RecordRef[] }
 /** getRoutine: next_candidate is a date read as of as_of; reading never creates a Task. */
-export interface RoutineDetail { routine: Routine; pending_task: TaskRow | null; last_completion: TaskRow | null; next_candidate: string | null; as_of: string; refs: RecordRef[] }
+export interface RoutineDetail { routine: Routine; pending_task: TaskRow | null; last_completion: TaskRow | null; next_candidate: string | null; as_of: string; refs: RecordRef[]; schedule: RoutineSchedule | null; occurrences: RoutineOccurrence[] }
+/** A weekly Routine's schedule template (2026-10-27): its occurrences of the next four weeks are real Schedules. */
+export type RoutineOccupancy = "reserved" | "background" | "protected";
+export interface RoutineSchedule { start_time: string; duration_minutes: number; occupancy: RoutineOccupancy }
+export interface RoutineOccurrence { ref: RecordRef; occurrence_on: string; start: string | null; end: string | null; timezone: string | null }
+export const routineOccupancyLabels: Record<RoutineOccupancy, string> = { reserved: "予定（時間を確保する）", background: "勤務の背景", protected: "保護枠" };
+export const routineScheduleText = (schedule: RoutineSchedule | null) => schedule ? `${schedule.start_time}から${schedule.duration_minutes}分・${routineOccupancyLabels[schedule.occupancy]}` : "作らない";
 /** What the planning Commands return beside the refs they leave. */
 export interface PlanningResult { task_id?: string; routine_id?: string; occurrence_on?: string; refs: RecordRef[] }
 
@@ -149,14 +155,17 @@ export function taskDiffRows(before: Task, after: TaskContent): DiffRow[] {
 export type RoutineRule =
   | { kind: "weekly"; timezone: string; anchor_on: string; weekdays: number[] }
   | { kind: "after_completion"; timezone: string; anchor_on: string; interval_days: number };
-export interface RoutineDraft { title: string; note: string; kind: RoutineRule["kind"]; weekdays: number[]; interval: string; anchorOn: string; timezone: string; domains: Domain[] }
-export interface RoutineContent { title: string; note: string; rule: RoutineRule; domains: Domain[] }
-export type RoutineErrors = Partial<Record<"title" | "note" | "weekdays" | "interval" | "anchorOn" | "timezone", string>>;
+export interface ScheduleDraft { on: boolean; startTime: string; duration: string; occupancy: RoutineOccupancy }
+export interface RoutineDraft { title: string; note: string; kind: RoutineRule["kind"]; weekdays: number[]; interval: string; anchorOn: string; timezone: string; domains: Domain[]; schedule: ScheduleDraft }
+export interface RoutineContent { title: string; note: string; rule: RoutineRule; domains: Domain[]; schedule: RoutineSchedule | null }
+export type RoutineErrors = Partial<Record<"title" | "note" | "weekdays" | "interval" | "anchorOn" | "timezone" | "scheduleTime" | "scheduleDuration", string>>;
+const scheduleDraftFrom = (schedule: RoutineSchedule | null): ScheduleDraft =>
+  schedule ? { on: true, startTime: schedule.start_time, duration: String(schedule.duration_minutes), occupancy: schedule.occupancy } : { on: false, startTime: "07:00", duration: "30", occupancy: "reserved" };
 export const emptyRoutineDraft = (anchorOn: string, timezone: string): RoutineDraft =>
-  ({ title: "", note: "", kind: "weekly", weekdays: [], interval: "", anchorOn, timezone, domains: [] });
-export function routineDraftFrom(routine: Routine): RoutineDraft {
+  ({ title: "", note: "", kind: "weekly", weekdays: [], interval: "", anchorOn, timezone, domains: [], schedule: scheduleDraftFrom(null) });
+export function routineDraftFrom(routine: Routine, schedule: RoutineSchedule | null = null): RoutineDraft {
   return { title: routine.title, note: routine.note, kind: routine.rule_kind, weekdays: [...routine.weekdays], interval: routine.interval_days === null ? "" : String(routine.interval_days),
-    anchorOn: routine.anchor_on, timezone: routine.timezone, domains: domainSet(routine.domains) };
+    anchorOn: routine.anchor_on, timezone: routine.timezone, domains: domainSet(routine.domains), schedule: scheduleDraftFrom(schedule) };
 }
 export function buildRoutine(draft: RoutineDraft): Built<RoutineContent, RoutineErrors> {
   const errors: RoutineErrors = {};
@@ -169,13 +178,18 @@ export function buildRoutine(draft: RoutineDraft): Built<RoutineContent, Routine
   const interval = /^[0-9]{1,4}$/.test(draft.interval.trim()) ? Number(draft.interval.trim()) : NaN;
   if (draft.kind === "weekly" && !weekdays.length) errors.weekdays = "曜日を1つ以上選んでください。";
   if (draft.kind === "after_completion" && !(interval >= 1 && interval <= 3660)) errors.interval = "間隔は1〜3660の日数で入力してください。";
+  // Only a weekly Routine has fixed future dates to create Schedules for.
+  const wantsSchedule = draft.kind === "weekly" && draft.schedule.on, duration = /^[0-9]{1,4}$/.test(draft.schedule.duration.trim()) ? Number(draft.schedule.duration.trim()) : NaN;
+  if (wantsSchedule && !/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.schedule.startTime)) errors.scheduleTime = "開始時刻を入力してください。";
+  if (wantsSchedule && !(duration >= 1 && duration <= 1440)) errors.scheduleDuration = "長さは1〜1440分で入力してください。";
   if (Object.keys(errors).length) return { ok: false, errors };
   const base = { timezone: draft.timezone, anchor_on: draft.anchorOn };
   const rule: RoutineRule = draft.kind === "weekly" ? { kind: "weekly", ...base, weekdays } : { kind: "after_completion", ...base, interval_days: interval };
-  return { ok: true, value: { title: draft.title.trim(), note: draft.note, rule, domains: domainSet(draft.domains) } };
+  const schedule: RoutineSchedule | null = wantsSchedule ? { start_time: draft.schedule.startTime, duration_minutes: duration, occupancy: draft.schedule.occupancy } : null;
+  return { ok: true, value: { title: draft.title.trim(), note: draft.note, rule, domains: domainSet(draft.domains), schedule } };
 }
 const contentRule = (rule: RoutineRule) => ({ rule_kind: rule.kind, weekdays: rule.kind === "weekly" ? rule.weekdays : [], interval_days: rule.kind === "after_completion" ? rule.interval_days : null });
-export function routineDiffRows(before: Routine, after: RoutineContent): DiffRow[] {
+export function routineDiffRows(before: Routine, after: RoutineContent, beforeSchedule: RoutineSchedule | null = null): DiffRow[] {
   const a = domainSet(before.domains), b = domainSet(after.domains);
   const ruleBefore = ruleText(before), ruleAfter = ruleText(contentRule(after.rule));
   return [
@@ -185,6 +199,7 @@ export function routineDiffRows(before: Routine, after: RoutineContent): DiffRow
     { label: "開始日", before: formatDate(before.anchor_on), after: formatDate(after.rule.anchor_on), changed: before.anchor_on !== after.rule.anchor_on },
     { label: "タイムゾーン", before: before.timezone, after: after.rule.timezone, changed: canonicalZone(before.timezone) !== canonicalZone(after.rule.timezone) },
     { label: "領域", before: domainText(a), after: domainText(b), changed: a.join() !== b.join() },
+    { label: "予定", before: routineScheduleText(beforeSchedule), after: routineScheduleText(after.schedule), changed: routineScheduleText(beforeSchedule) !== routineScheduleText(after.schedule) },
   ];
 }
 
@@ -215,9 +230,10 @@ export const taskLinksPayload = (kind: "activity" | "schedule", key: string, tas
   return { operation_key: key, task_id: taskId, [kind === "activity" ? "activities" : "schedules"]: refs, expected_revisions: mergeRefs(baseRefs, refs) };
 };
 const routineFields = (content: RoutineContent) => ({ title: content.title, note: content.note, rule: content.rule, domains: content.domains });
-export const routineCreatePayload = (key: string, content: RoutineContent) => ({ operation_key: key, ...routineFields(content) });
-export const routineCorrectPayload = (key: string, content: RoutineContent, routineId: string, refs: RecordRef[]) =>
-  ({ operation_key: key, ...routineFields(content), routine_id: routineId, expected_revisions: refs.map(plainRef) });
+// The schedule key is sent only when it says something: a template to set, or null to remove one that exists.
+export const routineCreatePayload = (key: string, content: RoutineContent) => ({ operation_key: key, ...routineFields(content), ...(content.schedule ? { schedule: content.schedule } : {}) });
+export const routineCorrectPayload = (key: string, content: RoutineContent, routineId: string, refs: RecordRef[], previous: RoutineSchedule | null = null) =>
+  ({ operation_key: key, ...routineFields(content), ...(content.schedule ? { schedule: content.schedule } : previous ? { schedule: null } : {}), routine_id: routineId, expected_revisions: refs.map(plainRef) });
 export const routineActionPayload = (key: string, routineId: string, refs: RecordRef[]) => ({ operation_key: key, routine_id: routineId, expected_revisions: refs.map(plainRef) });
 export const routinePausePayload = (key: string, routineId: string, refs: RecordRef[], pausedOn: string) => ({ ...routineActionPayload(key, routineId, refs), paused_on: pausedOn });
 export const routineResumePayload = (key: string, routineId: string, refs: RecordRef[], resumeFrom: string) => ({ ...routineActionPayload(key, routineId, refs), resume_from: resumeFrom });
