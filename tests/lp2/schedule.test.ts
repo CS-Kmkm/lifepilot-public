@@ -58,6 +58,7 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(view).toEqual({
         schedule: { id: interval.schedule_id, title: "運動", time: { kind: "interval", start: tokyo("18:00"), end: tokyo("18:30"), timezone: "Asia/Tokyo", minutes: 30 }, planned_minutes: 30, occupancy: "reserved", domains: ["exercise"], status: "active", revision: 1, certainty: "user_confirmed", source_item_id: null },
         actual: { interval_union_minutes: 0, duration_only_minutes: 0, unknown_time_count: 0, recorded_count: 0, records: [], excluded: { cancelled: 0, not_user_confirmed: 0 }, activities: [] },
+        protected_overlaps: [],
         refs: interval.refs,
       });
       expect(JSON.stringify(view)).not.toContain("owner_id");

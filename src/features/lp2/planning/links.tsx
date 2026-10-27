@@ -6,7 +6,7 @@ import { StatusBadge } from "../detail";
 import { describeTime } from "../drafts";
 import { Field } from "../fields";
 import { useLoad, useTimelinePages } from "../hooks";
-import { backgroundPlanLabel, dayCount, formatDate, isLocalDate } from "../model";
+import { dayCount, formatDate, isLocalDate, planOccupancyLabel } from "../model";
 import { confirmDiscard, useShell, useUnsaved } from "../Shell";
 import { DateField } from "./forms";
 import { focusPlanning, LinkedTitle, ListState, Pager, StateBadge, usePlanningPages } from "./parts";
@@ -392,9 +392,9 @@ function TimelinePages({ first, url, kind, chosen, disabled, onPick, period }: {
               <div className="lp2-plan-item-main">
                 <span className="lp2-plan-item-title">{item.title ?? "（内容なし）"}</span>
                 <span className="lp2-meta">{describeTime(item.time)}</span>
-                {item.occupancy === "background" && <span className="lp2-meta" data-testid="picker-background">{backgroundPlanLabel}。時間を確保しないため結べません。</span>}
+                {planOccupancyLabel(item.occupancy) && <span className="lp2-meta" data-testid="picker-background">{planOccupancyLabel(item.occupancy)}。時間を確保しないため結べません。</span>}
               </div>
-              {item.occupancy === "background" ? null : (
+              {planOccupancyLabel(item.occupancy) ? null : (
                 <button type="button" className="lp2-button" onClick={() => onPick(item)} disabled={disabled || chosen.has(item.id)} aria-label={`「${item.title ?? "内容なし"}」を結ぶ`}>
                   {chosen.has(item.id) ? "選択済み" : "結ぶ"}
                 </button>

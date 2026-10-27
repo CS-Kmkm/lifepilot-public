@@ -4,6 +4,7 @@ import { z } from "zod";
 import { domains, type ActivityKind, type Domain, type Lp2Store, type RecordRef } from "./types";
 import { canonical, fail, parse } from "./kernel";
 import { confirmedDomains } from "./fields";
+import { protectedOverlapCondition, type ScheduleOccupancy } from "./schedule";
 import { canonicalTimezone, checkLocalDate, dateToMinute, dayWindows, formatZonedMinute, localDateAt, maximumIntervalMinutes, maximumPeriodDays, minuteMs } from "./time";
 
 // Bounded, chronological preview of Activities and plans for list screens. It never
@@ -19,8 +20,9 @@ export const timelineQuerySchema = z.object({
   status: z.enum(timelineStatuses).default("active"),
   // Only these record types, e.g. plans alone; omitted means both.
   types: z.array(z.enum(recordTypes)).min(1).max(2).transform(v => [...new Set(v)].sort()).optional(),
-  // Plans of one occupancy only (#97), so background plans never push reserved ones off a page.
-  // Allowed only with types=[schedule]: an Activity has no occupancy. Omitted means both.
+  // Plans of one occupancy only (#97), so plans that occupy no time never push reserved ones off a page.
+  // "background" means every plan that occupies no time: work backgrounds and protected slots alike.
+  // Allowed only with types=[schedule]: an Activity has no occupancy. Omitted means all plans.
   occupancy: z.enum(timelineOccupancies).optional(),
   limit: z.number().int().min(1).max(maximumTimelineLimit).default(defaultTimelineLimit),
   cursor: z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/).optional(),
@@ -40,15 +42,17 @@ export type TimelineTime =
 export interface TimelineItem {
   type: "activity" | "schedule"; id: string; revision: number; status: string; certainty: string;
   title: string | null; activity_kind: ActivityKind | null; time: TimelineTime; domains: Domain[];
-  /** A plan's occupancy: reserved time, or background/protected time that reserves none (#97); null for an Activity. */
-  occupancy: "reserved" | "background" | null;
+  /** A plan's occupancy: reserved time, or a work background or protected slot that reserves none (#97); null for an Activity. */
+  occupancy: ScheduleOccupancy | null;
+  /** An active reserved interval plan that overlaps an active protected slot (#97); false for other plans, null for an Activity. */
+  protected_overlap: boolean | null;
   /** Calendar date in the display zone where the item is listed: the interval's first in-period minute, or the fixed local_date. */
   day: string; ref: RecordRef;
 }
 interface Row {
   type: "activity" | "schedule"; id: string; sort_minute: number; rank: 0 | 1; title: string | null; activity_kind: ActivityKind | null; time_kind: string;
   start_epoch: number | null; end_epoch: number | null; timezone: string | null; local_date: string | null; minutes: number | null;
-  status: string; revision: number; certainty: string; domains: Domain[]; occupancy: "reserved" | "background" | null;
+  status: string; revision: number; certainty: string; domains: Domain[]; occupancy: ScheduleOccupancy | null; protected_overlap: boolean | null;
 }
 
 const invalid = (code: string, message: string) => fail(code, message, 422);
@@ -87,7 +91,7 @@ export class Lp2TimelineService {
     const lookback = p(iso(periodStart - maximumIntervalMinutes)), end = p(iso(periodEnd)), start = p(iso(periodStart));
     const days = p(windows.map(w => w.date)), starts = p(windows.map(w => w.start)), status = p(statuses);
     const domainCondition = (alias: string) => (surface ? ` AND ${displayAllowedSql(alias, surface)}` : "") + (filter === null ? "" : ` AND EXISTS(SELECT 1 FROM lp2.domain_assignments d WHERE d.owner_id=${alias}.owner_id AND d.record_id=${alias}.id AND d.confirmed AND d.domain=ANY(${p(filter)}::text[]))`);
-    const occupancyCondition = query.occupancy === undefined ? "" : ` AND s.occupancy=${p(query.occupancy)}::text`;
+    const occupancyCondition = query.occupancy === undefined ? "" : query.occupancy === "reserved" ? " AND s.occupancy='reserved'" : " AND s.occupancy<>'reserved'";
     const branch = (type: "activity" | "schedule", table: string, alias: string, datedKind: string, extra = "") => `
       SELECT '${type}'::text AS type,${alias}.id,floor(extract(epoch FROM ${alias}.start_at)/60)::float8 AS sort_minute,1 AS rank
         FROM lp2.${table} ${alias} JOIN lp2.records r ON r.owner_id=${alias}.owner_id AND r.id=${alias}.id
@@ -108,6 +112,8 @@ export class Lp2TimelineService {
       SELECT p.type,p.id,p.sort_minute,p.rank,COALESCE(a.title,s.title) AS title,a.activity_kind,COALESCE(a.time_kind,s.time_kind) AS time_kind,
         extract(epoch FROM COALESCE(a.start_at,s.start_at))::float8 AS start_epoch,extract(epoch FROM COALESCE(a.end_at,s.end_at))::float8 AS end_epoch,
         COALESCE(a.timezone,s.timezone) AS timezone,COALESCE(a.local_date,s.local_date)::text AS local_date,COALESCE(a.duration_minutes,s.estimated_minutes) AS minutes,s.occupancy,
+        CASE WHEN p.type='activity' THEN NULL WHEN s.occupancy='reserved' AND s.time_kind='interval' AND r.status='active'
+          THEN EXISTS(SELECT 1 FROM lp2.schedules ps WHERE ${protectedOverlapCondition("$1", "s.start_at", "s.end_at")}) ELSE false END AS protected_overlap,
         r.status,r.revision,r.certainty,${confirmedDomains("r")} AS domains
       FROM page p JOIN lp2.records r ON r.owner_id=$1 AND r.id=p.id
       LEFT JOIN lp2.activities a ON p.type='activity' AND a.owner_id=$1 AND a.id=p.id
@@ -136,7 +142,8 @@ export class Lp2TimelineService {
     }
     return {
       type: row.type, id: row.id, revision: row.revision, status: row.status, certainty: row.certainty, title: row.title,
-      activity_kind: row.type === "activity" ? row.activity_kind : null, time, domains: row.domains, occupancy: row.type === "schedule" ? row.occupancy : null, day, ref: { type: row.type, id: row.id, revision: row.revision },
+      activity_kind: row.type === "activity" ? row.activity_kind : null, time, domains: row.domains, occupancy: row.type === "schedule" ? row.occupancy : null,
+      protected_overlap: row.type === "schedule" ? row.protected_overlap === true : null, day, ref: { type: row.type, id: row.id, revision: row.revision },
     };
   }
 }

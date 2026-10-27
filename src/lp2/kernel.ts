@@ -140,7 +140,7 @@ export function runCommand<R>(store: Lp2Store, owner: string, kind: RequestLabel
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 settings invariant")) fail("settings_conflict", "表示と許可の設定が一致しません。最新の設定を確認してください。");
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string"
       && (error.message.startsWith("LP2 background schedules cannot be related") || error.message === "LP2 schedule occupancy is immutable")) {
-      fail("schedule_conflict", "背景・保護枠の予定は、実績・タスク・食事・運動に関連付けられず、種類も変えられません。");
+      fail("schedule_conflict", "勤務の背景・保護枠の予定は、実績・タスク・食事・運動に関連付けられず、種類も変えられません。");
     }
     throw error;
   });

@@ -4,7 +4,8 @@ import type { TimelineView } from "../api";
 import { LoadState, RefreshProblem, StatusBadge, UnconfirmedBadge } from "../detail";
 import { Notices } from "../fields";
 import { useLoad, useTimelinePages, useView } from "../hooks";
-import { backgroundPlanLabel, detailHref, domainText, formatDate, hrefWith, viewQuery, type ViewState } from "../model";
+import { detailHref, domainText, formatDate, hrefWith, planOccupancyLabel, viewQuery, type ViewState } from "../model";
+import { ProtectedOverlapMark } from "../ProtectedOverlap";
 import { GuardedLink as Link } from "../Shell";
 import { itemTimeLabel } from "../Timeline";
 import { PurchaseRows, ResourceFilters } from "./ResourceParts";
@@ -69,11 +70,12 @@ function TimelinePages({ first, state, here }: { first: TimelineView; state: Vie
         {items.map(item => (
           <li key={`${item.type}-${item.id}`} className={item.status === "active" ? undefined : "lp2-cancelled"}>
             <span className="lp2-badge">{item.type === "schedule" ? "予定" : "記録（実績）"}</span>{" "}
-            {item.occupancy === "background" && <><span className="lp2-badge" data-testid="record-background">{backgroundPlanLabel}</span>{" "}</>}
+            {planOccupancyLabel(item.occupancy) && <><span className="lp2-badge" data-testid="record-background">{planOccupancyLabel(item.occupancy)}</span>{" "}</>}
             <Link href={detailHref(item.type, item.id, state, here)}>{item.title ?? (item.activity_kind === "bed_interval" ? "就床区間" : "（内容なし）")}</Link>
             <span className="lp2-muted"> {formatDate(item.day)} {itemTimeLabel(item, state.tz)}・{domainText(item.domains)}</span>
             {item.status !== "active" && <> <StatusBadge status={item.status} /></>}
             <UnconfirmedBadge record={item} />
+            <ProtectedOverlapMark item={item} />
           </li>
         ))}
       </ul>

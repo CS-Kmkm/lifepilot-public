@@ -161,4 +161,22 @@ describe('LP2 authenticated route to normalized database', () => {
     context.cookie = createSession(config);
     expect((await POST(request('commands', { kind: 'schedule.create', payload: { ...plan, operation_key: randomUUID() } }, 'https://foreign.example'))).status).toBe(403);
   });
+  it('reads the protected slots a proposed interval overlaps through authenticated HTTP (#97)', async () => {
+    const at = (time: string) => `2026-11-02T${time}:00+09:00`;
+    const created = await POST(request('commands', { kind: 'schedule.create', payload: { operation_key: randomUUID(), title: '休息を守る', occupancy: 'protected', domains: [], time: { kind: 'interval', start: at('22:00'), end: at('23:30'), timezone: 'Asia/Tokyo' } } }));
+    expect(created.status).toBe(200);
+    const { schedule_id } = await created.json();
+    const overlapUrl = (query: Record<string, string>) => new Request(`http://localhost:3000/api/lp2/schedules?${new URLSearchParams(query)}`);
+    const proposed = { protected_overlaps: '1', start: at('21:00'), end: at('22:30'), timezone: 'Asia/Tokyo' };
+    const found = await scheduleRoute(overlapUrl(proposed));
+    expect(found.status).toBe(200);
+    expect(await found.json()).toEqual({ protected_overlaps: [{ ref: { type: 'schedule', id: schedule_id, revision: 1 }, title: '休息を守る', start: at('22:00'), end: at('23:30'), timezone: 'Asia/Tokyo' }] });
+    expect((await (await scheduleRoute(overlapUrl({ ...proposed, end: at('22:00') }))).json()).protected_overlaps).toEqual([]);
+    expect((await (await scheduleRoute(overlapUrl({ ...proposed, exclude: schedule_id }))).json()).protected_overlaps).toEqual([]);
+    for (const query of [{ ...proposed, protected_overlaps: '0' }, { ...proposed, id: schedule_id }, { ...proposed, owner: 'other' }, { protected_overlaps: '1', start: at('21:00'), timezone: 'Asia/Tokyo' }, { ...proposed, exclude: 'x' }, { ...proposed, start: at('23:00') }])
+      expect((await scheduleRoute(overlapUrl(query))).status, JSON.stringify(query)).toBe(422);
+    expect((await scheduleRoute(new Request(`http://localhost:3000/api/lp2/schedules?${new URLSearchParams(proposed)}&start=${encodeURIComponent(at('21:30'))}`))).status).toBe(422);
+    context.cookie = undefined;
+    expect((await scheduleRoute(overlapUrl(proposed))).status).toBe(401);
+  });
 });

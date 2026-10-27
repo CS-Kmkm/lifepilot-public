@@ -2,10 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { activityCreatePayload, emptyTimeDraft, newPlanNotes, scheduleCreatePayload, type Content, type RecordDraft } from "./drafts";
+import { activityCreatePayload, emptyTimeDraft, newPlanNotes, protectedOverlapUrl, scheduleCreatePayload, type Content, type RecordDraft } from "./drafts";
 import { CommandStatus, Notices } from "./fields";
 import { useCommand, useView } from "./hooks";
-import { backgroundPlanLabel, detailHref, domainText, hrefWith, safeReturn, todayIn, viewIdentity, zoneQuery, type ViewState } from "./model";
+import { detailHref, domainText, hrefWith, occupancyLabels, protectedOverlapLabel, safeReturn, todayIn, viewIdentity, zoneQuery, type PlanOccupancy, type ViewState } from "./model";
+import { ProtectedOverlapNotice } from "./ProtectedOverlap";
 import { RecordForm } from "./RecordForm";
 import { GuardedLink as Link } from "./Shell";
 
@@ -19,9 +20,9 @@ export function NewRecordView() {
   const safe = safeReturn(params.get("return"), now);
   const returnTo = safe ?? `/home?${zoneQuery(state)}`;
   // The occupancy choice belongs to one form identity, like the form's own input.
-  const [choice, setChoice] = useState<{ identity: string; background: boolean } | null>(null);
-  const background = plan && choice?.identity === identity && choice.background;
-  const notes = newPlanNotes(background);
+  const [choice, setChoice] = useState<{ identity: string; occupancy: PlanOccupancy } | null>(null);
+  const occupancy: PlanOccupancy = plan && choice?.identity === identity ? choice.occupancy : "reserved";
+  const notes = newPlanNotes(occupancy);
   const tab = (asPlan: boolean) => hrefWith("/records/new", state, { mode: asPlan ? "plan" : undefined, return: safe ?? undefined });
   return (
     <div className="lp2-stack lp2-stack-loose">
@@ -42,7 +43,7 @@ export function NewRecordView() {
           {/* One action per form identity, not per query text: another URL of the same form (query order,
               defaults spelled out) keeps the input. A different form is reached only by a navigation the
               person accepted, which ends the old action: a late answer never acts on the new form. */}
-          <NewRecordAction key={identity} plan={plan} state={state} now={now} returnTo={returnTo} background={background} onBackground={value => setChoice({ identity, background: value })} />
+          <NewRecordAction key={identity} plan={plan} state={state} now={now} returnTo={returnTo} occupancy={occupancy} onOccupancy={value => setChoice({ identity, occupancy: value })} />
         </section>
         <aside className="lp2-layout-aside lp2-panel lp2-panel-quiet" aria-label="この入力について">
           <p>{plan ? notes.about : "必要なのは内容・日付・時間だけです。予定やタスク、領域の設定は任意です。"}</p>
@@ -54,32 +55,49 @@ export function NewRecordView() {
   );
 }
 
-function NewRecordAction({ plan, state, now, returnTo, background, onBackground }: { plan: boolean; state: ViewState; now: Date; returnTo: string; background: boolean; onBackground(value: boolean): void }) {
+const occupancyChoices: { value: PlanOccupancy; label: string }[] = [
+  { value: "reserved", label: "予定（時間を確保する）" },
+  { value: "background", label: "勤務の背景" },
+  { value: "protected", label: "保護枠" },
+];
+const occupancyHints: Record<PlanOccupancy, string> = {
+  reserved: "時間を確保する予定です。時間帯で作ると、保護枠と重なる場合に知らせます。",
+  background: `${occupancyLabels.background}。勤務時間のように、ほかの予定と重ねて置く枠です。見積は付けず、この予定から実績は記録しません。保存後は種類を変えられません。`,
+  protected: `${occupancyLabels.protected}。休息を守る時間のように空けておきたい枠です。重なる予定に「${protectedOverlapLabel}」と示します。見積は付けず、この予定から実績は記録しません。保存後は種類を変えられません。`,
+};
+
+function NewRecordAction({ plan, state, now, returnTo, occupancy, onOccupancy }: { plan: boolean; state: ViewState; now: Date; returnTo: string; occupancy: PlanOccupancy; onOccupancy(value: PlanOccupancy): void }) {
   const router = useRouter();
   const command = useCommand();
-  // A background or protected-time plan (#97) reserves no time; its kind is fixed once saved.
+  const background = occupancy !== "reserved";
+  const done = command.locked || command.phase.kind === "done";
+  // Only a reserved interval can sit on a protected slot (timeNotice); the notice is advice and never blocks saving.
+  // A work background or protected slot (#97) reserves no time; its kind is fixed once saved.
   // Today in the zone is the default date, and the Domains of the validated URL are the default Domains.
   // Both are fixed per form, so passing midnight never resets typed input.
   const initial = useMemo<RecordDraft>(() => ({ title: "", time: emptyTimeDraft(plan ? "date" : "duration", todayIn(state.tz, now), state.tz), domains: [...state.domains] }), [plan, state.tz, state.domains, now]);
   const submit = (content: Content) => {
-    if (plan) void command.send("schedule.create", key => scheduleCreatePayload(key, content, background), result => router.push(detailHref("schedule", result.schedule_id!, state, returnTo)));
+    if (plan) void command.send("schedule.create", key => scheduleCreatePayload(key, content, occupancy), result => router.push(detailHref("schedule", result.schedule_id!, state, returnTo)));
     else void command.send("activity.create", key => activityCreatePayload(key, content), result => router.push(detailHref("activity", result.activity_id!, state, returnTo)));
   };
   return (
     <RecordForm id={plan ? "plan" : "activity"} initial={initial} modes={plan ? ["date", "interval"] : ["duration", "interval", "unknown"]}
       titleLabel={plan ? "予定の内容" : "内容"} submitLabel={plan ? "予定を保存" : "記録を保存"} locked={command.locked || command.phase.kind === "done"} saved={command.phase.kind === "done"} onSubmit={submit}
       noEstimate={background} optionsChanged={background} options={plan && (
-        <fieldset className="lp2-fieldset" disabled={command.locked || command.phase.kind === "done"}>
-          <legend>時間の扱い</legend>
-          <div className="lp2-chips">
-            <label className="lp2-chip" htmlFor="plan-background">
-              <input id="plan-background" type="checkbox" checked={background} onChange={event => onBackground(event.target.checked)} aria-describedby="plan-background-hint" />
-              <span>時間を占有しない（勤務の背景・保護枠）</span>
-            </label>
+        <fieldset className="lp2-fieldset" disabled={done} aria-describedby="plan-occupancy-hint">
+          <legend>予定の種類</legend>
+          <div className="lp2-segmented">
+            {occupancyChoices.map(choice => (
+              <label key={choice.value} htmlFor={`plan-occupancy-${choice.value}`}>
+                <input id={`plan-occupancy-${choice.value}`} type="radio" name="plan-occupancy" value={choice.value} checked={occupancy === choice.value} onChange={() => onOccupancy(choice.value)} />
+                <span>{choice.label}</span>
+              </label>
+            ))}
           </div>
-          <p id="plan-background-hint" className="lp2-hint">{background ? `${backgroundPlanLabel}。見積は付けず、この予定から実績は記録しません。保存後は種類を変えられません。` : "勤務時間や休息を守る時間など、ほかの予定と重ねて置く枠に使います。"}</p>
+          <p id="plan-occupancy-hint" className="lp2-hint">{occupancyHints[occupancy]}</p>
         </fieldset>
-      )}>
+      )}
+      timeNotice={plan && occupancy === "reserved" ? time => <ProtectedOverlapNotice url={protectedOverlapUrl(time)} testId="plan-protected-overlap" /> : undefined}>
       <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} success={<p>保存しました。詳細を開いています…</p>} />
     </RecordForm>
   );

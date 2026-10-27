@@ -3,7 +3,8 @@
 import Link from "next/link";
 import type { TimelineItem } from "./api";
 import { StatusBadge, UnconfirmedBadge } from "./detail";
-import { backgroundPlanLabel, detailHref, domainText, formatDate, formatMinutes, type ViewState } from "./model";
+import { detailHref, domainText, formatDate, formatMinutes, occupancyLabels, occupiesNoTime, type ViewState } from "./model";
+import { ProtectedOverlapMark } from "./ProtectedOverlap";
 import { localPartsIn } from "./zoned";
 
 /** Clock range of an interval in the display zone; a part on another date names that date. */
@@ -18,7 +19,7 @@ export function itemTimeLabel(item: TimelineItem, timezone: string): string {
     case "interval": return `${intervalLabel(time.start, time.end, item.day, timezone)}（${formatMinutes(time.minutes)}${time.timezone === timezone ? "" : `、記録は${time.timezone}`}）`;
     case "duration": return `時間だけ ${formatMinutes(time.duration_minutes)}（時刻なし）`;
     case "unknown": return "時間不明";
-    case "date": return item.occupancy === "background" ? "日付だけ" : time.estimated_minutes === null ? "日付だけ（見積なし）" : `日付だけ（見積 ${formatMinutes(time.estimated_minutes)}）`;
+    case "date": return occupiesNoTime(item.occupancy) ? "日付だけ" : time.estimated_minutes === null ? "日付だけ（見積なし）" : `日付だけ（見積 ${formatMinutes(time.estimated_minutes)}）`;
   }
 }
 const itemTitle = (item: TimelineItem) => item.title ?? (item.activity_kind === "bed_interval" ? "就床区間" : "（内容なし）");
@@ -36,6 +37,7 @@ function Items({ items, state, returnTo, label, testId, level }: { items: Timeli
             <span className="lp2-muted"> {itemTimeLabel(item, state.tz)}・{domainText(item.domains)}</span>
             {item.status !== "active" && <> <StatusBadge status={item.status} /></>}
             <UnconfirmedBadge record={item} />
+            <ProtectedOverlapMark item={item} />
           </li>
         ))}
       </ul>
@@ -44,9 +46,9 @@ function Items({ items, state, returnTo, label, testId, level }: { items: Timeli
 }
 
 /**
- * Items grouped by display day. Within a day, reserved plan intervals, date-only plans,
- * background or protected-time plans and actual records are separate lists so a plan is never
- * read as an actual and a background plan never as reserved time.
+ * Items grouped by display day. Within a day, reserved plan intervals, date-only plans, work
+ * backgrounds, protected slots and actual records are separate lists so a plan is never read as an
+ * actual and a plan that occupies no time never as reserved time.
  */
 export function TimelineDays({ items, state, returnTo, headingLevel = 3 }: { items: TimelineItem[]; state: ViewState; returnTo: string; headingLevel?: 2 | 3 }) {
   const days = [...new Set(items.map(item => item.day))];
@@ -59,9 +61,10 @@ export function TimelineDays({ items, state, returnTo, headingLevel = 3 }: { ite
         return (
           <section key={day} className="lp2-day" aria-label={formatDate(day)}>
             <Heading>{formatDate(day)}</Heading>
-            <Items level={level} items={of.filter(item => item.type === "schedule" && item.occupancy !== "background" && item.time.kind === "interval")} state={state} returnTo={returnTo} label="予約した時間帯（予定）" testId={`plans-interval-${day}`} />
-            <Items level={level} items={of.filter(item => item.type === "schedule" && item.occupancy !== "background" && item.time.kind === "date")} state={state} returnTo={returnTo} label="日付の予定（見積）" testId={`plans-date-${day}`} />
-            <Items level={level} items={of.filter(item => item.type === "schedule" && item.occupancy === "background")} state={state} returnTo={returnTo} label={backgroundPlanLabel} testId={`plans-background-${day}`} />
+            <Items level={level} items={of.filter(item => item.type === "schedule" && !occupiesNoTime(item.occupancy) && item.time.kind === "interval")} state={state} returnTo={returnTo} label="予約した時間帯（予定）" testId={`plans-interval-${day}`} />
+            <Items level={level} items={of.filter(item => item.type === "schedule" && !occupiesNoTime(item.occupancy) && item.time.kind === "date")} state={state} returnTo={returnTo} label="日付の予定（見積）" testId={`plans-date-${day}`} />
+            <Items level={level} items={of.filter(item => item.type === "schedule" && item.occupancy === "background")} state={state} returnTo={returnTo} label={occupancyLabels.background} testId={`plans-background-${day}`} />
+            <Items level={level} items={of.filter(item => item.type === "schedule" && item.occupancy === "protected")} state={state} returnTo={returnTo} label={occupancyLabels.protected} testId={`plans-protected-${day}`} />
             <Items level={level} items={of.filter(item => item.type === "activity")} state={state} returnTo={returnTo} label="記録（実績）" testId={`actuals-${day}`} />
           </section>
         );

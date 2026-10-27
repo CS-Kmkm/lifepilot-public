@@ -50,10 +50,10 @@ const activityRow = z.strictObject({ ...base, title: activityTitle.nullable(), a
 });
 const scheduleRow = z.strictObject({ ...base, title: activityTitle, time_kind: z.enum(["interval", "date"]),
   start_at: timestamp.nullable(), end_at: timestamp.nullable(), timezone: z.string().nullable(), local_date: date.nullable(), estimated_minutes: z.number().int().min(1).max(maximumDurationMinutes).nullable(),
-  occupancy: z.enum(["reserved", "background"]) }).superRefine((row, context) => {
+  occupancy: z.enum(["reserved", "background", "protected"]) }).superRefine((row, context) => {
   const shaped = row.time_kind === "interval" ? timedShape(row) && row.local_date === null && row.estimated_minutes === null : untimedShape(row) && row.local_date !== null;
-  // A background or protected-time plan holds no estimate.
-  if (!shaped || !validTime(row) || (row.occupancy === "background" && row.estimated_minutes !== null)) context.addIssue({ code: "custom", message: "Schedule time shape, range or timezone is invalid" });
+  // A work background or protected slot holds no estimate.
+  if (!shaped || !validTime(row) || (row.occupancy !== "reserved" && row.estimated_minutes !== null)) context.addIssue({ code: "custom", message: "Schedule time shape, range or timezone is invalid" });
 });
 const rowSchemas = {
   records: z.strictObject({ ...base, record_type: z.enum(recordTypes), revision: z.number().int().positive().max(2147483647), status: z.enum(["active", "cancelled", "deleted"]), certainty: z.enum(["unknown", "estimated", "observed", "user_confirmed"]), source_item_id: id.nullable(), created_at: timestamp, updated_at: timestamp }),
@@ -175,8 +175,8 @@ function validateFacts(bundle: Lp2Export) {
     perActivity.set(row.activity_id, (perActivity.get(row.activity_id) ?? 0) + 1);
   }
   if ([...perActivity.values()].some(count => count > maximumLinkedSchedules)) invalid();
-  // A background plan reserves no time: no actual, Task, food plan or exercise plan refers to it.
-  const background = new Set(bundle.tables.schedules.filter(row => row.occupancy === "background").map(row => row.id));
+  // A work background or protected slot reserves no time: no actual, Task, food plan or exercise plan refers to it.
+  const background = new Set(bundle.tables.schedules.filter(row => row.occupancy !== "reserved").map(row => row.id));
   if ([...bundle.tables.schedule_activity_links, ...bundle.tables.task_schedule_links, ...bundle.tables.food_entries, ...bundle.tables.exercise_entries].some(row => row.schedule_id !== null && background.has(row.schedule_id))) invalid();
   validatePlanningRecovery(bundle.tables);
   validateAdvancedPlanningRecovery(bundle.tables);

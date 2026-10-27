@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import { buildContent, unsavedInput, type Content, type FieldErrors, type RecordDraft, type TimeMode } from "./drafts";
+import { buildContent, unsavedInput, type Content, type FieldErrors, type RecordDraft, type TimeDraft, type TimeMode } from "./drafts";
 import { DomainPicker, Field, TimeFields } from "./fields";
 import { confirmDiscard, useUnsaved } from "./Shell";
 
@@ -11,7 +11,7 @@ import { confirmDiscard, useUnsaved } from "./Shell";
  * sent. Input that differs from initial counts as unsaved until saved is set; cancelling asks
  * before discarding it.
  */
-export function RecordForm({ id, initial, modes, titleLabel, titleRequired = true, submitLabel, locked, saved = false, onSubmit, cancelLabel, onCancel, children, noEstimate = false, options, optionsChanged = false }: {
+export function RecordForm({ id, initial, modes, titleLabel, titleRequired = true, submitLabel, locked, saved = false, onSubmit, cancelLabel, onCancel, children, noEstimate = false, options, optionsChanged = false, timeNotice }: {
   id: string; initial: RecordDraft; modes: TimeMode[]; titleLabel: string; titleRequired?: boolean; submitLabel: string; locked: boolean; saved?: boolean;
   onSubmit(content: Content): void; cancelLabel?: string; onCancel?: () => void; children?: ReactNode;
   /** A background plan's date has no estimate field, and a typed estimate is never sent. */
@@ -20,6 +20,8 @@ export function RecordForm({ id, initial, modes, titleLabel, titleRequired = tru
   options?: ReactNode;
   /** A choice in options differs from its default: unsaved like any typed field. */
   optionsChanged?: boolean;
+  /** Advice about the time being typed, shown under the time fields, such as a protected-slot overlap. */
+  timeNotice?: (time: TimeDraft) => ReactNode;
 }) {
   const [draft, setDraft] = useState(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -47,6 +49,7 @@ export function RecordForm({ id, initial, modes, titleLabel, titleRequired = tru
       </Field>
       {options}
       <TimeFields id={`${id}-time`} draft={draft.time} onChange={time => setDraft({ ...draft, time })} modes={modes} errors={errors} disabled={locked} noEstimate={noEstimate} />
+      {timeNotice?.(draft.time)}
       <DomainPicker id={`${id}-domains`} value={draft.domains} onChange={domains => setDraft({ ...draft, domains })} disabled={locked} />
       {children}
       <div className="lp2-actions">

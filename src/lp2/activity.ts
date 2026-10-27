@@ -113,7 +113,7 @@ export class Lp2ActivityService {
     const plan = await loadSchedule(tx, owner, input.schedule.id);
     assertRevisions([scheduleRef(plan)], [input.schedule]);
     if (plan.status !== "active") fail("schedule_conflict", "取消済みの予定から実績は記録できません。");
-    // Working conditions never become worked time: a background plan is not a source of actuals.
+    // Working conditions never become worked time: a work background or protected slot is not a source of actuals.
     assertReserved(plan);
     const planned = scheduleTime(plan), c = input.changes;
     const base: NormalizedTime = planned.kind === "interval" ? planned
@@ -220,10 +220,10 @@ export class Lp2ActivityService {
       const activities: TimedActivity[] = rows.map(row => ({ id: row.id, revision: row.revision, status: row.status, certainty: row.certainty, activity_kind: row.activity_kind, time_kind: row.time_kind, start: minutesOf(row.start_epoch), end: minutesOf(row.end_epoch), local_date: row.local_date, duration_minutes: row.duration_minutes, domains: row.domains }));
       const summary = summarizeTime(activities, windows, timezone, query.domains ?? null);
       // Plans are a separate series under the same windows and conditions; overlapping plans are normal, so no overlap groups.
-      // Background and protected-time plans reserve no time: they are left out and only counted.
+      // Work backgrounds and protected slots reserve no time: they are left out and counted together as background.
       const plans = await plansInPeriod(tx, owner, periodStart - maximumIntervalMinutes, periodStart, periodEnd, from, to);
       const reserved = plans.filter(row => row.occupancy === "reserved");
-      const background = plans.filter(row => row.occupancy === "background" && (!query.domains || row.domains.some(domain => query.domains!.includes(domain)))).length;
+      const background = plans.filter(row => row.occupancy !== "reserved" && (!query.domains || row.domains.some(domain => query.domains!.includes(domain)))).length;
       const planned = summarizeTime(reserved, windows, timezone, query.domains ?? null, "schedule");
       const plan = { totals: planned.totals, days: planned.days, excluded: { ...planned.excluded, background }, records: planned.records };
       return { period: { from, to, timezone }, conditions: { status: "active", domains: "confirmed", certainty: "user_confirmed", domain_filter: query.domains ?? null }, domain_minutes_additive: false, completeness: "unknown", ...summary, plan, coverage };

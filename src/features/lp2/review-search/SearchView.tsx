@@ -4,7 +4,7 @@ import { yenText } from "../finance/model";
 import { LoadState, StatusBadge } from "../detail";
 import { Field } from "../fields";
 import { useLoad, useView } from "../hooks";
-import { backgroundPlanLabel, domains, domainLabels, viewQuery } from "../model";
+import { domains, domainLabels, planOccupancyLabel, viewQuery } from "../model";
 import { GuardedLink as Link } from "../Shell";
 import "./review-search.css";
 
@@ -20,7 +20,7 @@ export function SearchResults({ items, here }: { items: SearchItem[]; here: stri
   return <ul className="lp2-search-results">{items.map(item => <li key={`${item.type}:${item.id}`} className="lp2-card lp2-stack lp2-stack-tight">
     <div><StatusBadge status={item.status} /> <span className="lp2-meta">{typeLabel(item)} · {item.date ?? "日付不明"} · {certaintyLabels[item.certainty] ?? "確かさ不明"}</span></div>
     {item.href ? <Link href={`${item.href}${item.href.includes("?") ? "&" : "?"}return=${encodeURIComponent(here)}`}><strong>{item.title}</strong></Link> : <strong>{item.title}</strong>}
-    {item.type === "schedule" && item.subtype === "background" && <p className="lp2-meta" data-testid="search-background">{backgroundPlanLabel}</p>}
+    {item.type === "schedule" && planOccupancyLabel(item.subtype) && <p className="lp2-meta" data-testid="search-background">{planOccupancyLabel(item.subtype)}</p>}
     {item.amount !== null && <p>{yenText(item.amount)}</p>}
     {item.material_title && <p>教材：{item.material_title}</p>}
     {item.snippet && <p className="lp2-search-snippet">{item.snippet}</p>}

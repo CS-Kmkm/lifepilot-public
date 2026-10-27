@@ -2,16 +2,18 @@ import { z } from "zod";
 import type { ActivityKind, Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
 import { assertRevisions, expectedRevisions, fail, operationKey, parse, registerRecord, requestLabels, runCommand, uuid } from "./kernel";
 import { assertRevisable, confirmedDomains, domainList, intervalInput, normalizeInterval, replaceConfirmedDomains, title, type NormalizedInterval } from "./fields";
-import { checkLocalDate, countsAsConfirmed, formatZonedMinute, localDateAt, maximumDurationMinutes, minuteMs, unionMinutes, type TimedActivity, type TimeExclusions } from "./time";
+import { checkLocalDate, countsAsConfirmed, formatZonedMinute, localDateAt, maximumDurationMinutes, maximumIntervalMinutes, minuteMs, unionMinutes, type TimedActivity, type TimeExclusions } from "./time";
 
 // A plan is its own canonical record: a reserved interval, or a planned date with an optional estimate.
 const dateInput = z.object({ kind: z.literal("date"), local_date: z.string().max(10), estimated_minutes: z.number().int().min(1).max(maximumDurationMinutes).nullable().default(null) }).strict();
 const scheduleTimeInput = z.discriminatedUnion("kind", [intervalInput, dateInput]);
 const scheduleFields = { operation_key: operationKey, title, time: scheduleTimeInput, domains: domainList };
-// Background or protected time (#97) reserves no time. The key is optional without a default, so a payload
-// without it parses, hashes and replays exactly as before; the kind is fixed at creation.
-export const scheduleOccupancies = ["reserved", "background"] as const;
+// A work background (background) or a protected slot (protected) reserves no time (#97). The key is optional
+// without a default, so a payload without it parses, hashes and replays exactly as before; the kind is fixed at creation.
+export const scheduleOccupancies = ["reserved", "background", "protected"] as const;
 export type ScheduleOccupancy = (typeof scheduleOccupancies)[number];
+/** Only a reserved plan occupies time; a work background and a protected slot never do. */
+export const occupiesTime = (occupancy: ScheduleOccupancy) => occupancy === "reserved";
 export const scheduleInputSchema = z.object({ ...scheduleFields, occupancy: z.enum(scheduleOccupancies).optional() }).strict();
 export const correctScheduleInputSchema = z.object({ ...scheduleFields, schedule_id: uuid, expected_revisions: expectedRevisions }).strict();
 export const cancelScheduleInputSchema = z.object({ operation_key: operationKey, schedule_id: uuid, expected_revisions: expectedRevisions }).strict();
@@ -40,8 +42,8 @@ export function scheduleTime(row: ScheduleRow): ScheduleTime {
 }
 /** The plan's own calendar date: a date plan's date, or the local date of an interval's start in the plan's zone. */
 export function planDate(time: ScheduleTime): string { return time.kind === "date" ? time.local_date : localDateAt(time.start, time.timezone); }
-/** Planned minutes are the reserved length or the estimate; a date plan without an estimate is unknown, never 0; a background plan has none. */
-const plannedMinutes = (time: ScheduleTime, occupancy: ScheduleOccupancy) => occupancy === "background" ? null : time.kind === "interval" ? time.end - time.start : time.estimated_minutes;
+/** Planned minutes are the reserved length or the estimate; a date plan without an estimate is unknown, never 0; a plan that occupies no time has none. */
+const plannedMinutes = (time: ScheduleTime, occupancy: ScheduleOccupancy) => !occupiesTime(occupancy) ? null : time.kind === "interval" ? time.end - time.start : time.estimated_minutes;
 /** A linked Activity's time in the same shape as its own detail: offset-qualified local interval, or its local date. */
 function linkedTime(a: LinkedActivity) {
   if (a.time_kind === "interval") {
@@ -56,14 +58,35 @@ export async function loadSchedule(tx: SqlConnection, owner: string, id: string)
   if (!row) fail("not_found", "予定が見つかりません。", 404);
   return row;
 }
-/** A background plan never holds an estimate: the database refuses it too, but the caller gets a 422 first. */
+/** A work background or protected slot never holds an estimate: the database refuses it too, but the caller gets a 422 first. */
 function checkOccupancy(occupancy: ScheduleOccupancy, time: ScheduleTime) {
-  if (occupancy === "background" && time.kind === "date" && time.estimated_minutes !== null) fail("invalid_input", "背景・保護枠の予定には見積を付けられません。", 422);
+  if (!occupiesTime(occupancy) && time.kind === "date" && time.estimated_minutes !== null) fail("invalid_input", "勤務の背景・保護枠の予定には見積を付けられません。", 422);
 }
 /** Only a reserved plan can be the plan of an actual or a Task's reserved time. */
 export function assertReserved(plan: Pick<ScheduleRow, "occupancy">) {
-  if (plan.occupancy === "background") fail("schedule_conflict", "背景・保護枠の予定は、実績やタスクの確保した時間に関連付けられません。");
+  if (!occupiesTime(plan.occupancy)) fail("schedule_conflict", "勤務の背景・保護枠の予定は、実績やタスクの確保した時間に関連付けられません。");
 }
+/**
+ * Protected slots (#97) that a reserved interval [start, end) overlaps: active protected interval plans of the
+ * same owner with slot.start < end AND start < slot.end, so touching intervals do not overlap. A date plan has
+ * no time window and never counts. A slot lasts at most 31 days, which bounds the index range on start_at.
+ * The arguments are SQL expressions (columns or placeholders), never user text.
+ */
+export const protectedOverlapCondition = (owner: string, start: string, end: string, alias = "ps") => `${alias}.owner_id=${owner} AND ${alias}.occupancy='protected' AND ${alias}.time_kind='interval'
+  AND ${alias}.start_at>(${start})-interval '${maximumIntervalMinutes} minutes' AND ${alias}.start_at<(${end}) AND ${alias}.end_at>(${start})
+  AND EXISTS(SELECT 1 FROM lp2.records pr WHERE pr.owner_id=${alias}.owner_id AND pr.id=${alias}.id AND pr.status='active')`;
+export interface ProtectedOverlap { ref: RecordRef; title: string; start: string; end: string; timezone: string }
+async function protectedOverlapsOf(tx: SqlConnection, owner: string, start: number, end: number, exclude: string | null): Promise<ProtectedOverlap[]> {
+  const rows = (await tx.query<{ id: string; revision: number; title: string; start_epoch: number; end_epoch: number; timezone: string }>(
+    `SELECT ps.id,r.revision,ps.title,extract(epoch FROM ps.start_at)::float8 AS start_epoch,extract(epoch FROM ps.end_at)::float8 AS end_epoch,ps.timezone
+      FROM lp2.schedules ps JOIN lp2.records r ON r.owner_id=ps.owner_id AND r.id=ps.id
+      WHERE ${protectedOverlapCondition("$1", "$2::timestamptz", "$3::timestamptz")} AND ps.id IS DISTINCT FROM $4::uuid
+      ORDER BY ps.start_at,ps.id`, [owner, iso(start), iso(end), exclude])).rows;
+  return rows.map(row => ({ ref: scheduleRef(row), title: row.title, start: formatZonedMinute(row.start_epoch / 60, row.timezone), end: formatZonedMinute(row.end_epoch / 60, row.timezone), timezone: row.timezone }));
+}
+/** The form's read: a proposed interval under the same rules as schedule.create, optionally without the plan being corrected. */
+export const protectedOverlapQuerySchema = z.object({ start: z.string().max(40), end: z.string().max(40), timezone: z.string().max(64), exclude: uuid.optional() }).strict();
+
 /** Plans in the time-summary shape: reserved intervals, estimates as duration-only, a date plan without estimate as unknown time. */
 export async function plansInPeriod(tx: SqlConnection, owner: string, lookback: number, periodStart: number, periodEnd: number, from: string, to: string): Promise<(TimedActivity & { occupancy: ScheduleOccupancy })[]> {
   const rows = (await tx.query<ScheduleRow>(`SELECT ${scheduleColumns} FROM lp2.schedules s JOIN lp2.records r USING(owner_id,id)
@@ -140,6 +163,12 @@ export class Lp2ScheduleService {
     const input = parse(cancelScheduleInputSchema, raw);
     return runCommand(this.store, owner, requestLabels["schedule.cancel"], input, tx => this.applyCancel(tx, owner, input));
   }
+  /** Protected slots overlapping a proposed interval, read before a reserved plan is created or corrected. */
+  async protectedOverlaps(owner: string, raw: unknown): Promise<{ protected_overlaps: ProtectedOverlap[] }> {
+    const query = parse(protectedOverlapQuerySchema, raw);
+    const interval = normalizeInterval({ kind: "interval", start: query.start, end: query.end, timezone: query.timezone });
+    return { protected_overlaps: await this.store.read(owner, tx => protectedOverlapsOf(tx, owner, interval.start, interval.end, query.exclude ?? null)) };
+  }
   async getSchedule(owner: string, id: string) {
     return this.store.read(owner, tx => this.getInTransaction(tx, owner, id));
   }
@@ -167,6 +196,8 @@ export class Lp2ScheduleService {
     const view = time.kind === "interval"
       ? { kind: "interval" as const, start: formatZonedMinute(time.start, time.timezone), end: formatZonedMinute(time.end, time.timezone), timezone: time.timezone, minutes: time.end - time.start }
       : time;
-    return { schedule: { id: row.id, title: row.title, time: view, planned_minutes: plannedMinutes(time, row.occupancy), occupancy: row.occupancy, domains: row.domains, status: row.status, revision: row.revision, certainty: row.certainty, source_item_id: row.source_item_id }, actual, refs: [scheduleRef(row)] };
+    // Only an active reserved interval can sit on a protected slot; a date has no time window.
+    const protected_overlaps = row.occupancy === "reserved" && row.status === "active" && time.kind === "interval" ? await protectedOverlapsOf(tx, owner, time.start, time.end, row.id) : [];
+    return { schedule: { id: row.id, title: row.title, time: view, planned_minutes: plannedMinutes(time, row.occupancy), occupancy: row.occupancy, domains: row.domains, status: row.status, revision: row.revision, certainty: row.certainty, source_item_id: row.source_item_id }, actual, protected_overlaps, refs: [scheduleRef(row)] };
   }
 }
