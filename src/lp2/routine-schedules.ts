@@ -16,7 +16,7 @@ export const routineScheduleSchemaSql = `
 CREATE TABLE IF NOT EXISTS lp2.routine_schedule_templates(owner_id text NOT NULL,routine_id uuid NOT NULL,start_time time NOT NULL CHECK(date_trunc('minute',start_time)=start_time),
  duration_minutes integer NOT NULL CHECK(duration_minutes BETWEEN 1 AND 1440),occupancy text NOT NULL CHECK(occupancy IN (${routineScheduleOccupancies.map(v => `'${v}'`).join(",")})),
  PRIMARY KEY(owner_id,routine_id),FOREIGN KEY(owner_id,routine_id) REFERENCES lp2.routines(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED);
-CREATE TABLE IF NOT EXISTS lp2.routine_schedules(owner_id text NOT NULL,schedule_id uuid NOT NULL,routine_id uuid NOT NULL,occurrence_on date NOT NULL,
+CREATE TABLE IF NOT EXISTS lp2.routine_schedules(owner_id text NOT NULL,schedule_id uuid NOT NULL,routine_id uuid NOT NULL,occurrence_on date NOT NULL,auto_cancelled boolean NOT NULL DEFAULT false,
  PRIMARY KEY(owner_id,schedule_id),FOREIGN KEY(owner_id,schedule_id) REFERENCES lp2.schedules(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
  FOREIGN KEY(owner_id,routine_id) REFERENCES lp2.routines(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED);
 CREATE INDEX IF NOT EXISTS routine_schedules_occurrence_idx ON lp2.routine_schedules(owner_id,routine_id,occurrence_on);
@@ -40,7 +40,7 @@ const owner_id = z.string().min(1), id = z.uuid();
 export const routineScheduleRecoveryTables = ["routine_schedule_templates", "routine_schedules"] as const;
 export const routineScheduleRecoveryRows = {
   routine_schedule_templates: z.strictObject({ owner_id, routine_id: id, start_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d:00$/), duration_minutes: z.number().int().min(1).max(1440), occupancy: z.enum(routineScheduleOccupancies) }),
-  routine_schedules: z.strictObject({ owner_id, schedule_id: id, routine_id: id, occurrence_on: z.iso.date() }),
+  routine_schedules: z.strictObject({ owner_id, schedule_id: id, routine_id: id, occurrence_on: z.iso.date(), auto_cancelled: z.boolean() }),
 };
 type Tables = { [K in keyof typeof routineScheduleRecoveryRows]: z.infer<(typeof routineScheduleRecoveryRows)[K]>[] } & {
   records: { id: string; record_type: string; status: string }[]; routines: { id: string; rule_kind: string }[]; schedules: { id: string; occupancy: string }[];
@@ -81,7 +81,11 @@ export async function cancelUnusedOccurrences(tx: SqlConnection, owner: string, 
     AND NOT EXISTS(SELECT 1 FROM lp2.task_schedule_links x WHERE x.owner_id=s.owner_id AND x.schedule_id=s.id)
     AND NOT EXISTS(SELECT 1 FROM lp2.food_entries x WHERE x.owner_id=s.owner_id AND x.schedule_id=s.id)
     AND NOT EXISTS(SELECT 1 FROM lp2.exercise_entries x WHERE x.owner_id=s.owner_id AND x.schedule_id=s.id)`, [owner, routineId, now.toISOString()])).rows;
-  for (const row of rows) await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, row.id]);
+  for (const row of rows) {
+    await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, row.id]);
+    // An automatic cancellation does not keep its date: a later generation may make that occurrence again.
+    await tx.query("UPDATE lp2.routine_schedules SET auto_cancelled=true WHERE owner_id=$1 AND schedule_id=$2", [owner, row.id]);
+  }
   return rows.length;
 }
 /**
@@ -96,8 +100,9 @@ export async function generateOccurrences(store: Lp2Store, tx: SqlConnection, ow
   const template = (await tx.query<{ start_time: string; duration_minutes: number; occupancy: RoutineScheduleTemplate["occupancy"] }>("SELECT to_char(start_time,'HH24:MI') AS start_time,duration_minutes,occupancy FROM lp2.routine_schedule_templates WHERE owner_id=$1 AND routine_id=$2", [owner, routineId])).rows[0];
   if (!routine || !template || routine.status !== "active" || routine.state !== "running" || routine.rule_kind !== "weekly") return 0;
   const today = localDateAt(Math.floor(now.getTime() / minuteMs), routine.timezone);
+  // A date is taken by an active occurrence, or by one the person cancelled: an occurrence cancelled on its own is not made again.
   const taken = new Set((await tx.query<{ occurrence_on: string }>(`SELECT to_char(l.occurrence_on,'YYYY-MM-DD') AS occurrence_on FROM lp2.routine_schedules l JOIN lp2.records r ON r.owner_id=l.owner_id AND r.id=l.schedule_id
-    WHERE l.owner_id=$1 AND l.routine_id=$2 AND r.status='active'`, [owner, routineId])).rows.map(r => r.occurrence_on));
+    WHERE l.owner_id=$1 AND l.routine_id=$2 AND (r.status='active' OR NOT l.auto_cancelled)`, [owner, routineId])).rows.map(r => r.occurrence_on));
   let from = today;
   for (const floor of [routine.anchor_on, routine.resume_from]) if (floor && floor > from) from = floor;
   const schedules = new Lp2ScheduleService(store);
@@ -118,7 +123,12 @@ export async function generateOccurrences(store: Lp2Store, tx: SqlConnection, ow
 }
 /** Writes, replaces or removes a Routine's template; omitted keeps it, as a Routine correction without the key always did. */
 export async function writeTemplate(tx: SqlConnection, owner: string, routineId: string, ruleKind: string, template: RoutineScheduleTemplate | null | undefined) {
-  if (template === undefined) return;
+  if (template === undefined) {
+    // Omitted keeps the template, which only a weekly Routine may have: send null to remove it when changing the rule.
+    if (ruleKind !== "weekly" && (await tx.query("SELECT 1 FROM lp2.routine_schedule_templates WHERE owner_id=$1 AND routine_id=$2", [owner, routineId])).rows.length)
+      fail("invalid_routine", "予定を作れるのは曜日で繰り返す繰返しだけです。予定の型を外す（schedule: null）か、曜日で繰り返すままにしてください。", 422);
+    return;
+  }
   await tx.query("DELETE FROM lp2.routine_schedule_templates WHERE owner_id=$1 AND routine_id=$2", [owner, routineId]);
   if (template === null) return;
   if (ruleKind !== "weekly") fail("invalid_routine", "予定を作れるのは曜日で繰り返す繰返しだけです。", 422);

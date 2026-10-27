@@ -9,7 +9,7 @@
 | 対象 | 変更 |
 | --- | --- |
 | `routine_schedule_templates` | Routineごとに一つの予定の型。現地の開始時刻（分単位）、長さ（1〜1440分）、占有の種類（`reserved`／`background`／`protected`）。曜日で繰り返すRoutineだけが持てる（遅延制約） |
-| `routine_schedules` | Routineが作った予定と、その回の日付。同じRoutineの同じ日付に有効な予定は一件まで（遅延制約。取り消した回は履歴として並んで残る） |
+| `routine_schedules` | Routineが作った予定と、その回の日付、自動で取り消したかどうか（`auto_cancelled`）。同じRoutineの同じ日付に有効な予定は一件まで（遅延制約。取り消した回は履歴として並んで残る）。本人が取り消した回の日付には、新しい回を作らない |
 | 検査 | 遅延制約トリガー `routine_schedule_rules`（`lp2.check_routine_schedules`）を上の2表と `routines` に置く |
 | 出力形式26 | 上の2表を持つ。復元は型の対象が曜日のRoutineであること、Routineと予定の存在、同じ回の有効な予定が一件までであることを検査する。形式25は従来どおり受け付けない |
 

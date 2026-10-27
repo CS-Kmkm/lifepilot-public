@@ -122,7 +122,7 @@ function RoutineBody({ detail, fresh, reload, state, today }: { detail: RoutineD
           {detail.schedule && <section className="lp2-stack lp2-stack-tight" aria-labelledby="routine-occurrences">
             <h2 id="routine-occurrences">これからの回</h2>
             {detail.occurrences.length ? <ul className="lp2-list" data-testid="routine-occurrences">{detail.occurrences.map(o => (
-              <li key={o.ref.id}><Link href={detailHref("schedule", o.ref.id, state, self)}>{formatDate(o.occurrence_on)} {o.start.slice(11, 16)}〜{o.end.slice(11, 16)}</Link></li>
+              <li key={o.ref.id}><Link href={detailHref("schedule", o.ref.id, state, self)}>{formatDate(o.occurrence_on)} {o.start && o.end ? `${o.start.slice(11, 16)}〜${o.end.slice(11, 16)}` : "（日付だけに直した回）"}</Link></li>
             ))}</ul> : <p className="lp2-muted">これからの回の予定はありません{routine.state !== "running" ? "（休止中）" : ""}。</p>}
           </section>}
           {!active && <p className="lp2-notice" data-testid="routine-retired">この繰返しは使用終了しています。次の回は用意しません。作成済みのタスクと履歴はそのまま見られます。</p>}

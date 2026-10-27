@@ -21,7 +21,8 @@ const later = (...days: string[]) => days.sort().at(-1)!;
 interface RoutineHistory { last_completed: string | null; last_occurrence: string | null }
 const noHistory: RoutineHistory = { last_completed: null, last_occurrence: null };
 type RoutineSchedule = { start_time: string; duration_minutes: number; occupancy: string };
-type RoutineOccurrence = { ref: RecordRef; occurrence_on: string; start: string; end: string; timezone: string };
+/** start, end and timezone are null when the person corrected the occurrence to a date plan. */
+type RoutineOccurrence = { ref: RecordRef; occurrence_on: string; start: string | null; end: string | null; timezone: string | null };
 /** schedule and occurrences (2026-10-27): the Routine's schedule template and its next active occurrences, at most 10. */
 interface RoutineProjection { routine: RoutineRow; pending_task: TaskRow | null; last_completion: TaskRow | null; next_candidate: string | null; as_of: string; refs: RecordRef[]; schedule: RoutineSchedule | null; occurrences: RoutineOccurrence[] }
 /** Upper bound of one projection batch: a Query page or a chore's Routine associations. */
@@ -332,14 +333,15 @@ export class Lp2TaskService {
     const pending = await this.pendingTasks(tx, owner, ids), last = await this.lastCompletions(tx, owner, ids), histories = await this.histories(tx, owner, ids);
     const templates = new Map((await tx.query<RoutineSchedule & { routine_id: string }>("SELECT routine_id,to_char(start_time,'HH24:MI') AS start_time,duration_minutes,occupancy FROM lp2.routine_schedule_templates WHERE owner_id=$1 AND routine_id=ANY($2::uuid[])", [owner, ids])).rows
       .map(t => [t.routine_id, { start_time: t.start_time, duration_minutes: Number(t.duration_minutes), occupancy: t.occupancy }]));
-    const upcoming = (await tx.query<{ routine_id: string; schedule_id: string; revision: number; occurrence_on: string; start_epoch: number; end_epoch: number; timezone: string }>(`SELECT * FROM (SELECT l.routine_id,l.schedule_id,r.revision,to_char(l.occurrence_on,'YYYY-MM-DD') AS occurrence_on,
+    const upcoming = (await tx.query<{ routine_id: string; schedule_id: string; revision: number; occurrence_on: string; start_epoch: number | null; end_epoch: number | null; timezone: string | null }>(`SELECT * FROM (SELECT l.routine_id,l.schedule_id,r.revision,to_char(l.occurrence_on,'YYYY-MM-DD') AS occurrence_on,
       extract(epoch FROM s.start_at)::float8 AS start_epoch,extract(epoch FROM s.end_at)::float8 AS end_epoch,s.timezone,row_number() OVER (PARTITION BY l.routine_id ORDER BY l.occurrence_on,l.schedule_id) AS n
       FROM lp2.routine_schedules l JOIN lp2.schedules s ON s.owner_id=l.owner_id AND s.id=l.schedule_id JOIN lp2.records r ON r.owner_id=s.owner_id AND r.id=s.id
       WHERE l.owner_id=$1 AND l.routine_id=ANY($2::uuid[]) AND r.status='active' AND l.occurrence_on>=$3::date) x WHERE n<=10 ORDER BY routine_id,occurrence_on,schedule_id`, [owner, ids, asOf])).rows;
     for (const id of ids) {
       const routine = routines.get(id)!, pendingTask = pending.get(id) ?? null;
       const occurrences = upcoming.filter(o => o.routine_id === id).map(o => ({ ref: { type: "schedule", id: o.schedule_id, revision: Number(o.revision) }, occurrence_on: o.occurrence_on,
-        start: formatZonedMinute(o.start_epoch / 60, o.timezone), end: formatZonedMinute(o.end_epoch / 60, o.timezone), timezone: o.timezone }));
+        start: o.start_epoch === null || o.timezone === null ? null : formatZonedMinute(o.start_epoch / 60, o.timezone),
+        end: o.end_epoch === null || o.timezone === null ? null : formatZonedMinute(o.end_epoch / 60, o.timezone), timezone: o.timezone }));
       projections.set(id, { routine, pending_task: pendingTask, last_completion: last.get(id) ?? null, next_candidate: candidateFor(routine, pendingTask !== null, histories.get(id) ?? noHistory, asOf), as_of: asOf, refs: [planningRef(routine)],
         schedule: templates.get(id) ?? null, occurrences });
     }

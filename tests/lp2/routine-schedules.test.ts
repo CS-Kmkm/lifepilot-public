@@ -85,6 +85,29 @@ function suite(name: string, factory: () => Lp2Store) {
       expect((await occurrences(owner, made.routine_id, "cancelled")).map(r => r.schedule_id)).toContain(before[2].schedule_id);
     });
 
+    it("never remakes an occurrence the person cancelled, reads one corrected to a date plan, and refuses a kept template on an after-completion rule", async () => {
+      const owner = key(), made = await create(owner), schedules = new Lp2ScheduleService(store);
+      const rows = await occurrences(owner, made.routine_id);
+      // The person cancels one occurrence and corrects another to a date plan.
+      const gone = await schedules.getSchedule(owner, rows[2].schedule_id);
+      await schedules.cancelSchedule(owner, { operation_key: key(), schedule_id: rows[2].schedule_id, expected_revisions: gone.refs });
+      const dated = await schedules.getSchedule(owner, rows[3].schedule_id);
+      await schedules.correctSchedule(owner, { operation_key: key(), schedule_id: rows[3].schedule_id, expected_revisions: dated.refs, title: "朝の運動", time: { kind: "date", local_date: rows[3].occurrence_on, estimated_minutes: null }, domains: ["exercise"] });
+      // A day later the horizon gains Monday 03-30 only; the cancelled date is not made again.
+      expect((await tasks(later(1440)).extendSchedules(owner, { operation_key: key() })).created).toBe(1);
+      expect((await occurrences(owner, made.routine_id)).at(-1)!.occurrence_on).toBe("2093-03-30");
+      expect((await occurrences(owner, made.routine_id)).map(r => r.occurrence_on)).not.toContain(rows[2].occurrence_on);
+      const detail = await tasks().getRoutine(owner, made.routine_id, "2093-03-02");
+      expect(detail.occurrences.find(o => o.ref.id === rows[3].schedule_id)).toMatchObject({ start: null, end: null, timezone: null });
+      // An automatic cancellation (a time change) does not block its date: the new time is made there.
+      await correct(owner, made.routine_id, { schedule: template("06:00") });
+      expect((await occurrences(owner, made.routine_id)).some(r => r.occurrence_on === rows[4].occurrence_on)).toBe(true);
+      expect((await occurrences(owner, made.routine_id)).map(r => r.occurrence_on)).not.toContain(rows[2].occurrence_on);
+      // Omitting the schedule keeps the template, which an after-completion rule cannot have.
+      await expect(correct(owner, made.routine_id, { rule: { kind: "after_completion", timezone: zone, anchor_on: "2093-03-02", interval_days: 7 } })).rejects.toMatchObject({ code: "invalid_routine", status: 422 });
+      await correct(owner, made.routine_id, { rule: { kind: "after_completion", timezone: zone, anchor_on: "2093-03-02", interval_days: 7 }, schedule: null });
+    });
+
     it("pausing cancels the future unused occurrences, resuming recreates them from the resume date, and retiring cancels them", async () => {
       const owner = key(), made = await create(owner);
       const t = tasks();

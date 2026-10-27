@@ -23,7 +23,7 @@ export interface RoutineDetail { routine: Routine; pending_task: TaskRow | null;
 /** A weekly Routine's schedule template (2026-10-27): its occurrences of the next four weeks are real Schedules. */
 export type RoutineOccupancy = "reserved" | "background" | "protected";
 export interface RoutineSchedule { start_time: string; duration_minutes: number; occupancy: RoutineOccupancy }
-export interface RoutineOccurrence { ref: RecordRef; occurrence_on: string; start: string; end: string; timezone: string }
+export interface RoutineOccurrence { ref: RecordRef; occurrence_on: string; start: string | null; end: string | null; timezone: string | null }
 export const routineOccupancyLabels: Record<RoutineOccupancy, string> = { reserved: "予定（時間を確保する）", background: "勤務の背景", protected: "保護枠" };
 export const routineScheduleText = (schedule: RoutineSchedule | null) => schedule ? `${schedule.start_time}から${schedule.duration_minutes}分・${routineOccupancyLabels[schedule.occupancy]}` : "作らない";
 /** What the planning Commands return beside the refs they leave. */
