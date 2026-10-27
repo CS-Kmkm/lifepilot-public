@@ -9,7 +9,7 @@
 - `DATABASE_URL` を設定するとPGliteを読み込まず、PostgreSQLへ接続します。接続数は1関数インスタンスあたり既定で2本です（`LIFEPILOT_DB_POOL_MAX` で1〜20に変更可）。
 - 外部ホストへの接続では、証明書を検証するTLSを常に使います。URLに `sslmode` や `ssl` などのTLS指定があっても取り除き、検証を無効にする指定は効きません。接続先を変えうる `host`・`hostaddr`・`port` などのクエリーパラメーターを含むURLは、起動時に拒否します。パスワードに記号がある場合はURLエンコードします。
 - ログインの試行回数（全体で60秒あたり10回、正しいパスワードも数える）はDBに保存し、複数の関数インスタンスで共有します。保存するのは時刻だけで、パスワードやIPアドレスは保存しません。
-- アプリが作るテーブルはすべて行単位セキュリティ（RLS）を有効にし、ポリシーは作りません。SupabaseのData APIからは読めません。アプリはテーブル所有者として接続するため、影響を受けません。
+- 旧版のアプリが `public` に作るテーブルはすべて行単位セキュリティ（RLS）を有効にし、ポリシーは作りません。SupabaseのData APIからは読めません。アプリはテーブル所有者として接続するため、影響を受けません。LP2の `lp2` スキーマの表にはRLSを設定していません。Data APIに `lp2` スキーマを公開しないことで守ります（[LP2のデータベース](#lp2のデータベース)）。
 - Supabaseのトランザクションプーラー（ポート6543）向けに、セッション単位の状態を使っていません。名前付きprepared statement、トランザクション外の `SET`、`LISTEN`、advisory lockを使わず、複数文の更新は `BEGIN`〜`COMMIT` の中で実行します。
 
 ## 1. アカウントの保護
@@ -23,7 +23,7 @@
 1. Supabaseで新しいプロジェクトを作ります。プランはFree、リージョンは「Northeast Asia (Tokyo)」を選びます。
 2. DBパスワードは自動生成を使い、パスワードマネージャーへ保存します。英数字だけの値にしておくと、接続URLで文字のエスケープが不要です。
 3. 東京リージョンやFreeプランを選べない場合は作成を中止し、代替のPrisma Postgres（東京）を検討します。代替時も接続文字列を `DATABASE_URL` に入れる点は同じですが、TLSとプーラーの条件を改めて確認します。
-4. Data APIを無効にします。プロジェクト設定のData API（またはIntegrations）でAPIの公開を止めます（画面名は初回デプロイ時に確認）。無効にできない場合も、アプリの初回接続後にTable Editorで `lifepilot_state` と `lifepilot_rate_limits` が「RLS enabled」と表示されることを確認します。ポリシーは追加しません。
+4. Data APIを無効にします。プロジェクト設定のData API（またはIntegrations）でAPIの公開を止めます（画面名は初回デプロイ時に確認）。無効にできない場合も、アプリの初回接続後にTable Editorで `lifepilot_state` と `lifepilot_rate_limits` が「RLS enabled」と表示されることを確認します。ポリシーは追加しません。LP2の表は `lp2` スキーマにあります。Data APIの「Exposed schemas」に `lp2` を加えません。
 5. Database設定のSSL Configurationで「Enforce SSL on incoming connections」を有効にし、CA証明書（`prod-ca-2021.crt` など）をダウンロードします（初回デプロイ時に確認）。証明書は公開情報ですが、配置場所は控えておきます。
 
 ### 接続文字列
@@ -118,7 +118,17 @@ Settings → Environment Variablesで、すべて「Sensitive」を有効にし�
 | `CRON_SECRET` | 3節で作成 |
 | `LIFEPILOT_DATABASE_CA` | 必要な場合だけ。CA証明書の中身（複数行のまま貼り付け。改行を `\n` と書いた1行でも可） |
 
-`LIFEPILOT_LOCAL_ONLY` と `LIFEPILOT_DATA_DIR` は設定しません。`LIFEPILOT_APP_ORIGIN` と異なるURL（デプロイごとのURLなど）からはログインできません。設定後、Deploymentsから最新の本番デプロイを「Redeploy」します。
+`LIFEPILOT_LOCAL_ONLY`、`LIFEPILOT_DATA_DIR`、`LIFEPILOT_LP2_DATABASE_URL` は設定しません。`LIFEPILOT_APP_ORIGIN` と異なるURL（デプロイごとのURLなど）からはログインできません。設定後、Deploymentsから最新の本番デプロイを「Redeploy」します。
+
+### LP2のデータベース
+
+LP2（`/home` 以下の画面と `/api/lp2`）は、旧版と同じ `DATABASE_URL` のDBに `lp2` スキーマを作って使います（#173）。接続の検証（TLS、`LIFEPILOT_DATABASE_CA`、パラメーターの制限）と接続数（`LIFEPILOT_DB_POOL_MAX`）は旧版と同じで、旧版とは別のプールを持ちます。追加の環境変数はありません。
+
+- 最初の接続で `lp2` スキーマを作ります。以後の起動では、DBの物理版が古ければ、同じトランザクションの中で現在の版まで移行します。複数の関数インスタンスが同時に起動しても、移行は1回だけ行われます。
+- 移行のSQLが `COMMIT` より前に失敗した場合、そのトランザクションは取り消され、DBは移行前の版のままです。LP2の画面とAPIはエラーを返します。ただし、`COMMIT` の直後に接続が切れた場合や、別のインスタンスが先に移行を終えていた場合は、アプリがエラーを受け取っていてもDBは新しい版になっています。
+- 新しい版のDBは古い版のデプロイから使えません（古い版は新しい版のDBを拒否します）。直前のデプロイへ戻す前に、Supabaseの SQL Editor で `SELECT version FROM lp2.schema_version;` を実行し、戻す先のデプロイの版（`src/lp2/schema.ts` の `physicalSchemaVersion`）と一致することを確かめます。一致しなければ戻さず、原因を直した変更を出します。
+- 版を上げる変更を本番に出す前に、ローカルで[移行の試験](../tests/lp2/migrations.test.ts)が通っていることを確かめます。
+- 旧版のデータ（`lifepilot_state` など `public` の表）は、LP2へ移しません。2026-10-28の本人の判断で、退避もしません。
 
 ## 5. Deployment Protection
 

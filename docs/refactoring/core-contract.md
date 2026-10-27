@@ -45,7 +45,7 @@
 
 HTTP export/restoreは8 MiBを上限とし、復元できないサイズのexportも413で止める。大容量の出力/復元経路は後続課題で、保存済みデータを削除しない。
 
-`LIFEPILOT_LP2_DATABASE_URL`へ専用ローカルDBを設定する。接続先はloopbackかつDB名`lifepilot_lp2_`始まりのみ。URI queryによるhost上書き等を拒否し、開発時のmodule再読込でもpoolを共有する。本番起動では`LIFEPILOT_LOCAL_ONLY=1`なしに有効化しない。初期化はこの隔離スキーマだけを作る。使い捨てPostgreSQLの[起動/停止手順](../../.ai/test-results/provision-lp2-postgres.md)を参照する。
+`LIFEPILOT_LP2_DATABASE_URL`へ専用ローカルDBを設定する。接続先はloopbackかつDB名`lifepilot_lp2_`始まりのみ。URI queryによるhost上書き等を拒否し、開発時のmodule再読込でもpoolを共有する。初期化はこの隔離スキーマだけを作る。本番（`NODE_ENV=production`で`LIFEPILOT_LOCAL_ONLY=1`なし）では、この変数を使わず、旧版と同じ`DATABASE_URL`の`lp2`スキーマへ、同じ検証（証明書を検証するTLS、接続先を変えるパラメーターの拒否、`LIFEPILOT_DATABASE_CA`）で接続する（#173、[配備手順](../deployment.md#lp2のデータベース)）。`DATABASE_URL`がない、または不正なら503を返す。使い捨てPostgreSQLの[起動/停止手順](../../.ai/test-results/provision-lp2-postgres.md)を参照する。
 
 ### 物理版の更新（#173）
 
