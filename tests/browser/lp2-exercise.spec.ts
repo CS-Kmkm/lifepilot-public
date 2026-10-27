@@ -1189,7 +1189,17 @@ test("2026-10-27 a new session takes the title and items of a chosen past sessio
   const typed = `入力中 ${tag}`;
   await page.getByLabel("内容", { exact: true }).fill(typed);
   await page.getByText("過去の実績と同じ内容にする（任意）", { exact: true }).click();
-  await page.getByTestId("past-sessions").getByRole("radio", { name: new RegExp(run) }).check();
+  const jog = page.getByTestId("past-sessions").getByRole("radio", { name: new RegExp(run) });
+  await jog.check();
+  // Closing the section forgets the choice: after reopening, the list is read again and nothing is chosen.
+  await page.getByText("過去の実績と同じ内容にする（任意）", { exact: true }).click();
+  await expect(page.getByTestId("past-sessions")).toHaveCount(0);
+  await page.getByText("過去の実績と同じ内容にする（任意）", { exact: true }).click();
+  await expect(jog).not.toBeChecked();
+  await copy.click();
+  await expect(page.getByTestId("past-sessions").getByRole("alert")).toHaveText("写す実績を選んでください。");
+  await expect(page.getByLabel("内容", { exact: true })).toHaveValue(typed);
+  await jog.check();
   const dialogs: string[] = [];
   page.once("dialog", dialog => { dialogs.push(dialog.message()); void dialog.dismiss(); });
   await copy.click();

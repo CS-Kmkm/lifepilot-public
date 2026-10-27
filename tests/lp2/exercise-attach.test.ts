@@ -3,6 +3,7 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { IngestionCandidate, IngestionPreview } from "../../src/contracts/lp2-ingestion";
 import { Lp2ActivityService } from "../../src/lp2/activity";
+import { pastSessionsUrl } from "../../src/features/lp2/exercise/exerciseApi";
 import { Lp2ExerciseService } from "../../src/lp2/exercise";
 import { Lp2IngestionService } from "../../src/lp2/ingestion";
 import { z } from "zod";
@@ -80,6 +81,11 @@ function suite(name: string, factory: () => Lp2Store) {
       // Its time is still unconfirmed, so the session reads as unconfirmed and the plan stays pending (the #94 rule).
       expect((await exercise.getEntry(owner, linkedAttach.entry_id)).outcome).toBe("pending");
       expect((await exercise.getEntry(owner, second.entry_id)).outcome).toBe("pending");
+      // 2026-10-27 「記録Xと同じ」: the exact Query of the past-session list offers the confirmed session, never the unconfirmed one.
+      const offered = Object.fromEntries(new URL(pastSessionsUrl({ from: day, to: day }, zone), "http://local").searchParams);
+      const past = await exercise.listEntries(owner, { ...offered, limit: Number(offered.limit) });
+      expect(past.items.map(entry => entry.id)).toEqual([attached.entry_id]);
+      expect((await sessions(owner)).items.map(entry => entry.id).sort()).toEqual([attached.entry_id, linkedAttach.entry_id].sort());
       // A plan with an actual is not carried out again.
       const other = await generic(owner, "Second run");
       await expect(attach(owner, other.activity_id, { plan: await planDecision(owner, planned.entry_id) })).rejects.toMatchObject({ code: "exercise_conflict", status: 409 });

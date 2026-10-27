@@ -7,7 +7,7 @@ import { useLoad } from "../hooks";
 import { formatDate, type Domain } from "../model";
 import { confirmDiscard, useUnsaved } from "../Shell";
 import {
-  checkNote, copiedContent, draftItems, emptyItem, entryDate, exerciseDomains, itemRows, itemsSignature, menusUrl, menuUrl, noteValue, parseItems,
+  checkNote, copiedContent, draftItems, emptyItem, exerciseDomains, itemRows, itemsSignature, listedDate, menusUrl, menuUrl, noteValue, parseItems,
   type EntryContent, type EntryKind, type ExerciseEntry, type ExerciseList, type ExerciseMenu, type ItemDraft, type ItemErrors, type ItemSource,
 } from "./exerciseApi";
 import { ItemsEditor } from "./ItemsEditor";
@@ -51,7 +51,7 @@ export function EntryForm({ id, kind, mode, initial, baseline = initial, keptTim
     if (typed && !window.confirm("入力済みの内容と種目を、選んだ実績の内容と種目で置き換えますか？時間・領域・メモはそのまま残します。")) return false;
     const content = copiedContent(entry);
     set({ title: content.title, source: "items", items: content.items.length ? content.items : [emptyItem()] });
-    setCopied(`${formatDate(entryDate(entry.time))}の実績「${entry.title ?? "内容なし"}」の内容と種目を写しました。時間は写していません。`);
+    setCopied(`${formatDate(listedDate(entry.time, past!.tz))}の実績「${entry.title ?? "内容なし"}」の内容と種目を写しました。時間は写していません。`);
     focusLater(`${id}-title`);
     return true;
   };
