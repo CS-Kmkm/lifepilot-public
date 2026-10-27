@@ -319,7 +319,8 @@ function EntryCreateForm({ kind, state, now, returnTo, menu, notice, onSaved, on
         ? "予定は「予定」の画面にも同じ記録として表れます。実施したら、予定の詳細から実績を記録できます。"
         : "実績は「時間」の画面にも同じ活動として表れます。予定から記録する場合は、予定の詳細の「実施を記録」を使ってください。"}</p>
       <EntryForm id={`${kind}-create`} kind={kind} mode="create" initial={initial} locked={command.locked || done} busy={command.locked} saved={done}
-        submitLabel={kind === "plan" ? "予定を保存" : "実績を保存"} onSubmit={submit} cancelLabel={done ? "閉じる" : "やめる"} onCancel={onClose} menuConflict={conflict}>
+        submitLabel={kind === "plan" ? "予定を保存" : "実績を保存"} onSubmit={submit} cancelLabel={done ? "閉じる" : "やめる"} onCancel={onClose} menuConflict={conflict}
+        past={kind === "session" ? { today: todayIn(state.tz, now), tz: state.tz } : undefined}>
         <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()}
           success={<Created text={kind === "plan" ? "運動の予定を一覧に加えました。" : "運動の実績を一覧に加えました。"} href={created ? entryHref(created, state, returnTo) : null}
             label={kind === "plan" ? "保存した予定を開く" : "保存した実績を開く"} onNext={onNext} />} />

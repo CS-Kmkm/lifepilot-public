@@ -1113,3 +1113,94 @@ test("#161 the attach form reaches every active menu past the first page", async
   while (await more.isVisible()) { const before = await all.count(); await more.click(); await expect.poll(() => all.count()).toBeGreaterThan(before); }
   await expect(options).toHaveCount(31);
 });
+
+test("2026-10-27 a new session takes the title and items of a chosen past session, never its time, and is saved only by the form", async ({ page }) => {
+  const older = dayAt(20), newer = dayAt(21), today = dayAt(22);
+  const run = `ジョグの日 ${tag}`, gym = `ジムの日 ${tag}`, squat = `スクワット ${tag}`, pullUps = `懸垂 ${tag}`;
+  await page.setViewportSize({ width: 360, height: 900 });
+  // The browser's today is the story's own far-future day, so the newest window holds its past sessions.
+  await page.clock.setFixedTime(new Date(`${today}T12:00:00+09:00`));
+  await useSession(page);
+  await command(page, "exercise.session.create", { title: run, note: null, items: [item(`ジョグ ${tag}`, { distance_m: "5000" })], time: { kind: "duration", local_date: older, duration_minutes: 30 }, domains: exercise });
+  const gymItems = [item(squat, { sets: 3, reps: 10, load_kg: "40.500", note: "深めに" }), item(pullUps, { sets: 2, load_kg: "0.000" })];
+  await command(page, "exercise.session.create", {
+    title: gym, note: "前回のメモ", items: gymItems, time: { kind: "interval", start: `${newer}T18:00:00+09:00`, end: `${newer}T18:45:00+09:00`, timezone: zone }, domains: exercise,
+  });
+
+  await page.goto(`/domains/exercise?${view(today)}`);
+  const bodies = commandBodies(page);
+  const copy = page.getByRole("button", { name: "選んだ実績の内容を写す" });
+  const counts = await measure(page, "exercise-session-same-as-past", ["exercise.session.create"], async () => {
+    await press(page, page.getByRole("button", { name: "実績を記録", exact: true }), "Enter");
+    await expect(page.getByRole("heading", { name: "運動の実績を記録" })).toBeFocused();
+    await press(page, page.getByText("過去の実績と同じ内容にする（任意）", { exact: true }), "Enter");
+    const picker = page.getByTestId("past-sessions");
+    // Newest day first: of this story's sessions the gym day comes before the jog day (other stories of the run share the window).
+    const mine = picker.getByRole("radio", { name: new RegExp(`(ジムの日|ジョグの日) ${tag}`) });
+    await expect(mine).toHaveCount(2);
+    await expect(mine.nth(0)).toHaveAccessibleName(new RegExp(gym));
+    await expect(mine.nth(1)).toHaveAccessibleName(new RegExp(run));
+    await expectNoHorizontalOverflow(page);
+    // Nothing chosen yet: copying asks for a choice instead of guessing.
+    await copy.click();
+    await expect(picker.getByRole("alert")).toHaveText("写す実績を選んでください。");
+    await mine.nth(0).focus();
+    await page.keyboard.press("Space");
+    await expect(mine.nth(0)).toBeChecked();
+    await press(page, copy, "Enter");
+    await expect(picker).toHaveCount(0);
+    await expect(page.getByLabel("内容", { exact: true })).toBeFocused();
+    await expect(page.getByTestId("past-copied")).toContainText(`「${gym}」の内容と種目を写しました。時間は写していません。`);
+    await expect(page.getByLabel("内容", { exact: true })).toHaveValue(gym);
+    await expect(page.getByTestId("exercise-item-input")).toHaveCount(2);
+    await expect(group(page, 1).getByLabel("種目名", { exact: true })).toHaveValue(squat);
+    await expect(group(page, 1).getByLabel("セット数（任意）", { exact: true })).toHaveValue("3");
+    await expect(group(page, 1).getByLabel("回数（任意）", { exact: true })).toHaveValue("10");
+    await expect(group(page, 1).getByLabel("負荷（kg・任意）", { exact: true })).toHaveValue("40.5");
+    await expect(group(page, 1).getByLabel("種目のメモ（任意）", { exact: true })).toHaveValue("深めに");
+    await expect(group(page, 2).getByLabel("種目名", { exact: true })).toHaveValue(pullUps);
+    await expect(group(page, 2).getByLabel("回数（任意）", { exact: true })).toHaveValue("");
+    await expect(group(page, 2).getByLabel("負荷（kg・任意）", { exact: true })).toHaveValue("0");
+    // The time stays this form's own (today, no minutes), the entry's note is not copied, and nothing is sent yet.
+    await expect(page.getByLabel("日付", { exact: true })).toHaveValue(today);
+    await expect(page.getByLabel("かかった時間（分）", { exact: true })).toHaveValue("");
+    await expect(page.getByLabel("メモ（任意）", { exact: true })).toHaveValue("");
+    expect(bodies).toHaveLength(0);
+    await page.getByLabel("かかった時間（分）", { exact: true }).fill("50");
+    await page.getByRole("button", { name: "実績を保存", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "保存しました" })).toBeFocused();
+  });
+  expect(counts).toMatchObject({ input_fields: 1, choice_fields: 1, confirmations: 1, page_transitions: 0 });
+  expect(counts.activations).toEqual(["実績を記録", "過去の実績と同じ内容にする（任意）", "選んだ実績の内容を写す", "選んだ実績の内容を写す", "実績を保存"]);
+  expect(bodies).toHaveLength(1);
+  expect(JSON.parse(bodies[0])).toMatchObject({ kind: "exercise.session.create", payload: { title: gym, note: null, menu_ref: null, time: { kind: "duration", local_date: today, duration_minutes: 50 }, domains: exercise } });
+  const saved = (await entries(page, today, "&kind=session")).items.filter(found => found.title === gym);
+  expect(saved).toHaveLength(1);
+  expect(saved[0].items).toEqual(gymItems);
+  expect(saved[0].time).toMatchObject({ kind: "duration", local_date: today, duration_minutes: 50 });
+  expect(saved[0].note).toBeNull();
+  // The copied session itself is unchanged.
+  const source = (await entries(page, newer, "&kind=session")).items.filter(found => found.title === gym);
+  expect(source).toHaveLength(1);
+  expect(source[0]).toMatchObject({ note: "前回のメモ", items: gymItems, time: { kind: "interval", minutes: 45 } });
+
+  // Typed input is replaced only after the person agrees.
+  await page.getByRole("button", { name: "続けてもう1件入力する" }).click();
+  const typed = `入力中 ${tag}`;
+  await page.getByLabel("内容", { exact: true }).fill(typed);
+  await page.getByText("過去の実績と同じ内容にする（任意）", { exact: true }).click();
+  await page.getByTestId("past-sessions").getByRole("radio", { name: new RegExp(run) }).check();
+  const dialogs: string[] = [];
+  page.once("dialog", dialog => { dialogs.push(dialog.message()); void dialog.dismiss(); });
+  await copy.click();
+  await expect.poll(() => dialogs.length).toBe(1);
+  expect(dialogs[0]).toContain("時間・領域・メモはそのまま残します。");
+  await expect(page.getByLabel("内容", { exact: true })).toHaveValue(typed);
+  await expect(page.getByTestId("past-sessions")).toBeVisible();
+  page.once("dialog", dialog => void dialog.accept());
+  await copy.click();
+  await expect(page.getByLabel("内容", { exact: true })).toHaveValue(run);
+  await expect(group(page, 1).getByLabel("距離（m・任意）", { exact: true })).toHaveValue("5000");
+  await expectUniqueIds(page);
+  expect(bodies).toHaveLength(1);
+});

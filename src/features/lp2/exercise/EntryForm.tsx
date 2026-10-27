@@ -4,14 +4,15 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { buildTime, checkTitle, type FieldErrors, type TimeDraft, type TimeInput } from "../drafts";
 import { DiffTable, Field, TimeFields } from "../fields";
 import { useLoad } from "../hooks";
-import type { Domain } from "../model";
+import { formatDate, type Domain } from "../model";
 import { confirmDiscard, useUnsaved } from "../Shell";
 import {
-  checkNote, draftItems, exerciseDomains, itemRows, itemsSignature, menusUrl, menuUrl, noteValue, parseItems,
-  type EntryContent, type EntryKind, type ExerciseList, type ExerciseMenu, type ItemDraft, type ItemErrors, type ItemSource,
+  checkNote, copiedContent, draftItems, emptyItem, entryDate, exerciseDomains, itemRows, itemsSignature, menusUrl, menuUrl, noteValue, parseItems,
+  type EntryContent, type EntryKind, type ExerciseEntry, type ExerciseList, type ExerciseMenu, type ItemDraft, type ItemErrors, type ItemSource,
 } from "./exerciseApi";
 import { ItemsEditor } from "./ItemsEditor";
 import { ExerciseDomains, focusLater, ItemsList, PageMore, usePages } from "./parts";
+import { PastSessionPicker } from "./PastSessionPicker";
 
 export interface EntryDraft { title: string; note: string; source: "menu" | "items"; menu: ExerciseMenu | null; items: ItemDraft[]; time: TimeDraft; domains: Domain[] }
 const signature = (draft: EntryDraft) =>
@@ -25,10 +26,11 @@ const described = (...ids: (string | false | undefined)[]) => ids.filter(Boolean
  * from a menu (snapshotted at the version read) or from typed items; a correction replaces the
  * entry's own items and never refreshes them from the menu. When the time is left as it was, the
  * stored time is sent exactly as read (keptTime), so nothing is reinterpreted in another zone.
+ * A new session can also take the title and items of a past session (past: the day and zone it reads back from).
  */
-export function EntryForm({ id, kind, mode, initial, baseline = initial, keptTime, locked, busy, saved = false, submitLabel, onSubmit, cancelLabel, onCancel, menuConflict = false, children }: {
+export function EntryForm({ id, kind, mode, initial, baseline = initial, keptTime, locked, busy, saved = false, submitLabel, onSubmit, cancelLabel, onCancel, menuConflict = false, past, children }: {
   id: string; kind: EntryKind; mode: "create" | "correct"; initial: EntryDraft; baseline?: EntryDraft; keptTime?: TimeInput; locked: boolean; busy: boolean; saved?: boolean;
-  submitLabel: string; onSubmit(content: EntryContent): void; cancelLabel: string; onCancel(): void; menuConflict?: boolean; children?: ReactNode;
+  submitLabel: string; onSubmit(content: EntryContent): void; cancelLabel: string; onCancel(): void; menuConflict?: boolean; past?: { today: string; tz: string }; children?: ReactNode;
 }) {
   const [draft, setDraft] = useState(initial);
   const [errors, setErrors] = useState<Errors>(noErrors);
@@ -41,6 +43,17 @@ export function EntryForm({ id, kind, mode, initial, baseline = initial, keptTim
     if (typed && !window.confirm("入力済みの種目を、このメニューの種目で置き換えますか？")) return;
     set({ source: "items", items: draftItems(menu.items) });
     focusLater(`${id}-items-1-name`);
+  };
+  const [copied, setCopied] = useState("");
+  // Asks only when typed title or items, or a chosen menu, would be replaced; an untouched form takes the copy at once.
+  const copyPast = (entry: ExerciseEntry) => {
+    const typed = draft.title !== initial.title || itemsSignature(draft.items) !== itemsSignature(initial.items) || (draft.source === "menu" && draft.menu !== null);
+    if (typed && !window.confirm("入力済みの内容と種目を、選んだ実績の内容と種目で置き換えますか？時間・領域・メモはそのまま残します。")) return false;
+    const content = copiedContent(entry);
+    set({ title: content.title, source: "items", items: content.items.length ? content.items : [emptyItem()] });
+    setCopied(`${formatDate(entryDate(entry.time))}の実績「${entry.title ?? "内容なし"}」の内容と種目を写しました。時間は写していません。`);
+    focusLater(`${id}-title`);
+    return true;
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -68,6 +81,12 @@ export function EntryForm({ id, kind, mode, initial, baseline = initial, keptTim
   const itemsEditor = <ItemsEditor id={`${id}-items`} items={draft.items} onChange={next => set({ items: next })} errors={errors.items} message={errors.itemsMessage} disabled={locked} />;
   return (
     <form ref={form} className="lp2-stack lp2-form" onSubmit={submit} noValidate>
+      {mode === "create" && kind === "session" && past && (
+        <>
+          <PastSessionPicker id={`${id}-past`} today={past.today} tz={past.tz} disabled={locked} onCopy={copyPast} />
+          {copied && <p role="status" className="lp2-notice lp2-success" data-testid="past-copied">{copied}</p>}
+        </>
+      )}
       <Field id={`${id}-title`} label="内容" hint={kind === "plan" ? "例: 朝のジョギング、筋力トレーニング" : "例: 夕方のウォーキング"} error={errors.title}>
         <input id={`${id}-title`} type="text" required maxLength={500} autoComplete="off" value={draft.title} disabled={locked}
           onChange={event => set({ title: event.target.value })} aria-invalid={!!errors.title} aria-describedby={described(`${id}-title-hint`, errors.title && `${id}-title-error`)} />
