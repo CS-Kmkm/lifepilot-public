@@ -80,7 +80,7 @@
 
 ## 物理版と新形式の復元（D6、#101）
 
-この節はActivity増分時点の記述。予定の増分で物理版4・export形式3へ更新した（[予定契約](schedule-contract.md#物理版と新形式の復元d6101)）。
+この節はActivity増分時点の記述。物理版30以降は、版が変わっても起動時の移行で同じDBを使い続ける（[物理版の更新](core-contract.md#物理版の更新173)）。予定の増分で物理版4・export形式3へ更新した（[予定契約](schedule-contract.md#物理版と新形式の復元d6101)）。
 
 物理schemaを3にする。版3以外（版2以前、未版管理、将来の版）のDBは変換せず起動を拒否し、新しい空のDBを使う。版3のbuildは版2のDBでは初期化を拒否し、export APIも使えないため、データの移動は次の順に行う。(1) 物理版2の旧build（このActivity増分より前、例えばcommit 6cf489d）で形式1をexportする。(2) `LIFEPILOT_LP2_DATABASE_URL`を新しい空の`lifepilot_lp2_`DBへ切り替える。(3) 物理版3のbuildでrestoreする。旧DBは変更せず残す。
 

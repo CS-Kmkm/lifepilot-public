@@ -79,7 +79,7 @@ QueryはActivityと同じ読み取り専用snapshotで行い、予定・関連Ac
 
 ## 物理版と新形式の復元（D6、#101）
 
-物理schemaを4にする。版3以前のDBは変換せず起動を拒否する。移行は、物理版3のbuild（この増分より前、例えばcommit 5e17488）で形式2をexportし、新しい空の`lifepilot_lp2_`DBへ切り替え、物理版4のbuildでrestoreする。旧DBは変更せず残す。
+物理schemaを4にする（この増分時点の記述。物理版30以降は起動時に移行する。[物理版の更新](core-contract.md#物理版の更新173)）。版3以前のDBは変換せず起動を拒否する。移行は、物理版3のbuild（この増分より前、例えばcommit 5e17488）で形式2をexportし、新しい空の`lifepilot_lp2_`DBへ切り替え、物理版4のbuildでrestoreする。旧DBは変更せず残す。
 
 export形式3は`schedules`と`schedule_activity_links`の表を含む。restoreは形式1・2をそれぞれ専用のstrict形式（`schedule`種別も新しい表もない）で検証してから空の表を加え、形式3は両表を必須とする。それ以外の版や形式の取り違えは422。予定の行は形・範囲・分単位・題名・見積を検査し、timezoneは解決できるIANA名であることを検査して表記を保持する。状態はactive/cancelledのみ。関係の行は両端がbundle内の同ownerのActivityとScheduleであること、重複がないことを検査する（取消済みの予定への関係も復元する）。復元した操作は同じkeyと内容の再送で保存済み結果を返す。
 
