@@ -4,7 +4,7 @@
 
 ## 0. アプリ側で用意済みのこと
 
-- `vercel.json` で関数リージョンを `hnd1` に固定し、Vercel Cronが毎日 `0 23 * * *`（UTC、日本時間8:00〜8:59）に `GET /api/jobs/morning` を呼びます。既定の送信時刻08:00から60分以内の呼出しで、当日の朝一覧を1件作ります。
+- `vercel.json` で関数リージョンを `hnd1` に固定しています。旧版の朝の処理（Vercel Cron の `/api/jobs/morning`）と、iPhoneショートカット用の `/api/capture` は、LP2への切替に合わせて削除しました（#173）。
 - `package.json` の `engines` でNode.js 22系を指定しています（CIは22.18.0）。
 - `DATABASE_URL` を設定するとPGliteを読み込まず、PostgreSQLへ接続します。接続数は1関数インスタンスあたり既定で2本です（`LIFEPILOT_DB_POOL_MAX` で1〜20に変更可）。
 - 外部ホストへの接続では、証明書を検証するTLSを常に使います。URLに `sslmode` や `ssl` などのTLS指定があっても取り除き、検証を無効にする指定は効きません。接続先を変えうる `host`・`hostaddr`・`port` などのクエリーパラメーターを含むURLは、起動時に拒否します。パスワードに記号がある場合はURLエンコードします。
@@ -65,10 +65,6 @@ $bytes = [byte[]]::new(32); [System.Security.Cryptography.RandomNumberGenerator]
 |---|---|
 | `LIFEPILOT_PASSWORD` | ログイン用。パスワードマネージャーで長いパスフレーズを作るか、上の方法で生成 |
 | `LIFEPILOT_SESSION_SECRET` | 上の方法で生成（32文字以上） |
-| `LIFEPILOT_JOB_SECRET` | 上の方法で生成（32文字以上）。手動の `POST /api/jobs/morning` 用 |
-| `CRON_SECRET` | 上の方法で生成（32文字以上）。Vercel Cronが `Authorization: Bearer` で送る |
-
-`CRON_SECRET` と `LIFEPILOT_JOB_SECRET` は別の値にします。どちらかを設定していて32文字未満の場合、朝の処理は503で止まります。
 
 ## 4. Vercelプロジェクト
 
@@ -114,8 +110,6 @@ Settings → Environment Variablesで、すべて「Sensitive」を有効にし�
 | `LIFEPILOT_PASSWORD` | 3節で作成 |
 | `LIFEPILOT_SESSION_SECRET` | 3節で作成 |
 | `LIFEPILOT_APP_ORIGIN` | `https://<project>.vercel.app`（本番ドメイン。末尾の `/` なし） |
-| `LIFEPILOT_JOB_SECRET` | 3節で作成 |
-| `CRON_SECRET` | 3節で作成 |
 | `LIFEPILOT_DATABASE_CA` | 必要な場合だけ。CA証明書の中身（複数行のまま貼り付け。改行を `\n` と書いた1行でも可） |
 
 `LIFEPILOT_LOCAL_ONLY`、`LIFEPILOT_DATA_DIR`、`LIFEPILOT_LP2_DATABASE_URL` は設定しません。`LIFEPILOT_APP_ORIGIN` と異なるURL（デプロイごとのURLなど）からはログインできません。設定後、Deploymentsから最新の本番デプロイを「Redeploy」します。
@@ -136,39 +130,18 @@ LP2（`/home` 以下の画面と `/api/lp2`）は、旧版と同じ `DATABASE_UR
 2. 本人のブラウザーでは、Vercelにログインした状態でアプリを開きます。
 3. アプリのログインで「少し待ってからログインしてください」と出た場合は、60秒待ってから再度試します。回数制限は本人1名向けに全体で共有しているためです。続けて出る場合は、保護が外れていないかと、Vercelのログで `/api/auth/login` への見覚えのないアクセスがないかを確認します。
 
-### iPhoneショートカット用のバイパス
-
-1. 同じ画面の「Protection Bypass for Automation」で秘密値を作成し、パスワードマネージャーへ保存します（Hobbyでの提供は初回デプロイ時に確認）。
-2. ショートカットの「URLの内容を取得」で `https://<project>.vercel.app/api/capture` へ `POST` し、ヘッダーに次の3つを入れます。
-   - `x-vercel-protection-bypass: <バイパス秘密値>`
-   - `Authorization: Bearer <アプリで作ったCapture資格情報>`
-   - `Content-Type: application/json`
-3. 本文は `{"raw_text": "<メモ>", "operation_key": "<送信ごとに新しいUUID>"}` です。ショートカットでのUUIDの作り方は実機で確認します。
-4. 紛失・漏えい時は、Vercelでバイパス秘密値を削除して作り直し、アプリの設定画面で該当のCapture資格情報を取り消します。どちらか一方だけでも、もう一方の値だけでは書き込めません。
-
-## 6. 朝の処理（Vercel Cron）の確認
-
-- Vercel Cronは本番デプロイに対して `GET /api/jobs/morning` を `Authorization: Bearer <CRON_SECRET>` 付きで呼びます。アプリは `CRON_SECRET` または `LIFEPILOT_JOB_SECRET` と一致した場合だけ処理します。同じ日の枠で複数回呼ばれても、朝の一覧は1件だけ作ります。
-- 当日の朝一覧は、通知設定の送信時刻から60分以内（当日23:59まで、日付をまたがない）の最初の呼出しで作ります。それより遅い呼出しでは作らず、追送もしません。ルーティンの展開は毎回行います。
-- スケジュール `0 23 * * *`（UTC）は日本時間8:00〜8:59です。HobbyのCronは指定した1時間のどこかで起動するため（Vercelの仕様、初回デプロイ時に確認）、既定の送信時刻08:00（Asia/Tokyo）から60分以内に必ず入ります。送信時刻を変える場合は、その時刻を含む日本時間の時（例：07:00なら `0 22 * * *`）に合わせて `vercel.json` を変えます。時の途中（例：07:30）にすると、起動時刻によっては60分の範囲を外れます。
-- 初回の確認手順：
-  1. Settings → Cron Jobsにジョブが登録されていることを確認します。「Run」で手動実行できます。
-  2. Logsで `/api/jobs/morning` の結果を確認します。200で、応答が `{"mode":"local_preview",...}` ならアプリまで届いています。401・503はアプリの応答（秘密値の不一致・未設定）です。
-  3. Vercel Authenticationの画面（HTML）やリダイレクトが返る場合は、Deployment Protectionに止められています（Cronが保護を通過するかは初回デプロイ時に確認）。Cronにはバイパス用ヘッダーを追加できないため、その場合は `vercel.json` の `crons` を外し、GitHub Actionsの定期実行など別の起動元から `scripts/morning-job.mjs` を実行します。環境変数 `LIFEPILOT_URL`（`https://<project>.vercel.app`）、`LIFEPILOT_JOB_SECRET`、`LIFEPILOT_PROTECTION_BYPASS`（5節のバイパス秘密値。設定時だけ `x-vercel-protection-bypass` ヘッダーを送ります）を起動元の秘密値として設定します。起動時刻は同じく送信時刻から60分以内にします。
-
-## 7. WAFのレート制限
+## 6. WAFのレート制限
 
 アプリの制限に加えて、Firewall → Rulesで `/api/auth/login` へのレート制限ルールを1件追加します（Hobbyで使えるルール数は初回デプロイ時に確認）。例：パスが `/api/auth/login` と一致、IPごとに60秒あたり10リクエスト、超過時は429またはDeny。アプリ側の制限は本人アカウント全体で共有されるため、第三者の連続試行で本人も1分間ログインできなくなることがあります。Vercel AuthenticationとWAFで、アプリに届く前に止めます。
 
-## 8. 初回ログインとCapture資格情報
+## 7. 初回ログイン
 
 1. `https://<project>.vercel.app` を開き、Vercelのログインを通過した後、`LIFEPILOT_PASSWORD` でログインします。
-2. 設定画面の「追加専用Capture資格情報」で資格情報を作成します。表示されるトークンは一度だけなので、すぐパスワードマネージャーとショートカットへ保存します。
-3. 必要なら設定画面で朝の一覧を有効にします。
+2. iPhoneからは、Safariで同じURLを開いて入力します（取り込みは `/capture`）。アプリを開かずに送る入口と朝の通知は、#2 の判断まで設けません。
 
-## 9. バックアップ（自動化 #15 まで、週1回）
+## 8. バックアップ（自動化 #15 まで、週1回）
 
-1. 設定画面の「JSON出力」で書き出します（Capture資格情報は含まれません）。
+1. 設定画面の「JSON出力」で書き出します。
 2. Session pooler（5432）の接続文字列で `pg_dump` を実行します。`pg_dump` はSupabaseのPostgreSQLと同じか新しい版を使います（例：`winget install PostgreSQL.PostgreSQL.17`、版は初回デプロイ時に確認）。CA証明書で検証するため、URLを `sslmode=verify-full&sslrootcert=<証明書のパス>` にします。
 
    ```powershell
@@ -181,21 +154,18 @@ LP2（`/home` 以下の画面と `/api/lp2`）は、旧版と同じ `DATABASE_UR
 3. 2つのファイルをパスワード付きで暗号化してからオフライン媒体へ移し、平文のファイルを削除します。例：7-Zipで `7z a -t7z -mhe=on -p lifepilot-YYYYMMDD.7z <ファイル>`（パスワードはパスワードマネージャーへ）。クラウド同期フォルダーには置きません。
 4. 月に1回程度、手元のPGliteか合成データ用のPostgreSQLで復元できることを確かめます。本番DBへのテスト実行はしません。
 
-## 10. Supabase Freeの一時停止
+## 9. Supabase Freeの一時停止
 
-Freeプランは一定期間アクセスが少ないとプロジェクトを一時停止し、事前に警告メールが届きます（期間と、Cronによる毎日の接続で停止を避けられるかは初回デプロイ時に確認）。警告が来たらアプリを開いて利用します。停止された場合は、Supabaseのダッシュボードでプロジェクトを開き「Restore」で再開します。再開まで数分かかり、その間アプリは503になります。長期間停止したままにすると復元できなくなる場合があるため、警告メールは見落とさないようにします。
+Freeプランは一定期間アクセスが少ないとプロジェクトを一時停止し、事前に警告メールが届きます（期間は初回デプロイ時に確認）。警告が来たらアプリを開いて利用します。停止された場合は、Supabaseのダッシュボードでプロジェクトを開き「Restore」で再開します。再開まで数分かかり、その間アプリは503になります。長期間停止したままにすると復元できなくなる場合があるため、警告メールは見落とさないようにします。
 
-## 11. 秘密値のローテーション
+## 10. 秘密値のローテーション
 
 漏えいの疑いがある時、または半年ごとに行います。新しい値を3節の方法で作り、Vercelの環境変数を更新して再デプロイします。
 
 | 変数 | 更新後の影響 |
 |---|---|
 | `LIFEPILOT_PASSWORD` | 次回ログインから新しいパスワード |
-| `LIFEPILOT_SESSION_SECRET` | 全セッションがログアウト。Capture資格情報はそのまま |
-| `CRON_SECRET`・`LIFEPILOT_JOB_SECRET` | 次回の呼出しから新しい値。手動呼出し側も更新 |
+| `LIFEPILOT_SESSION_SECRET` | 全セッションがログアウト |
 | DBパスワード | Supabaseでリセットし、`DATABASE_URL` を更新 |
-| バイパス秘密値 | Vercelで作り直し、ショートカットを更新 |
-| Capture資格情報 | 設定画面で取り消して作り直し、ショートカットを更新 |
 
 GitHub・Vercel・Supabaseのアカウントが侵害された疑いがある場合は、パスキーとリカバリーコードを再発行してから、上の全項目を更新します。

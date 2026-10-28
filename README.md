@@ -55,11 +55,11 @@ pnpm exec playwright install chromium
 pnpm exec playwright test
 ```
 
-朝の一覧は `local_preview` または設定済みのWebhook経路を選べます。設定で有効にし、32文字以上の `LIFEPILOT_JOB_SECRET` をサーバーと呼出元に設定すると `node scripts/morning-job.mjs` から保護された処理を呼べます。Vercelでは `vercel.json` のCron（毎日UTC 23時台＝日本時間8時台）が `CRON_SECRET` 付きで呼び出します。Webhookの接続設定・受付と端末到達の違いは[朝のWebhook](docs/morning-webhook.md)を参照してください。当日の朝一覧は、設定時刻から60分以内（当日23:59まで）の最初の呼出しで1件だけ作り、それより遅れた呼出しでの自動追送はしません。既定の08:00から送信時刻を変える場合は、`vercel.json` のスケジュールも対応するUTCの時に変えます。詳細は[実装状況](docs/implementation-status.md)を参照してください。
+旧版の朝の処理（Cron と `/api/jobs/morning`）と、iPhoneショートカット用の `/api/capture` は、LP2への切替に合わせて削除しました（#173）。LP2で同じ入口を設けるかは #2 で判断します。
 
 ## 配備
 
-配備先はVercel Hobby（関数は東京 `hnd1`）とSupabase Free（東京）です。`vercel.json` で関数リージョンと朝の処理の定時実行（`GET /api/jobs/morning`、`CRON_SECRET` で保護）を指定しています。アカウント保護、接続文字列とTLS、環境変数、Deployment Protection、バックアップ、秘密値の更新は[配備手順](docs/deployment.md)を参照してください。
+配備先はVercel Hobby（関数は東京 `hnd1`）とSupabase Free（東京）です。`vercel.json` で関数リージョンを指定しています。アカウント保護、接続文字列とTLS、環境変数、Deployment Protection、バックアップ、秘密値の更新は[配備手順](docs/deployment.md)を参照してください。
 
 ## 資料の読み分け
 

@@ -1,5 +1,7 @@
 # 朝の件数をWebhookで送る
 
+> 旧版の記録です。起動元の `/api/jobs/morning`、Vercel Cron、`scripts/morning-job.mjs` は、LP2への切替に合わせて削除しました（#173、2026-10-28）。LP2で朝の通知を設けるかは #2 で判断します。
+
 設定画面で通知経路を「Webhookで件数を送る」にし、有効化すると、朝の処理が設定した接続先へJSONをPOSTします。初期値は無効です。接続先はサーバーの `LIFEPILOT_NOTIFICATION_WEBHOOK_URL`、Todayのリンクは `LIFEPILOT_APP_ORIGIN` に設定します。どちらもHTTPSです。Webhook URLは画面・JSONバックアップへ保存しません。
 
 ```text
