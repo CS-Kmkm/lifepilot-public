@@ -19,8 +19,8 @@ test('PR policy retains main targeting, state transitions and required gate wiri
   assert.ok(gate, 'Required gate must be present');
   assert.match(gate, /name:\s*Quality gate/);
   assert.match(gate, /if:\s*always\(\)/);
-  assert.match(gate, /needs:\s*\[plan, checks, windows-backup\]/);
-  for (const [binding, result] of [['PLAN_RESULT', 'plan'], ['CHECKS_RESULT', 'checks'], ['BACKUP_RESULT', 'windows-backup']]) {
+  assert.match(gate, /needs:\s*\[plan, checks\]/);
+  for (const [binding, result] of [['PLAN_RESULT', 'plan'], ['CHECKS_RESULT', 'checks']]) {
     assert.ok(gate.includes(binding + ': ${{ needs.' + result + '.result }}'));
   }
   assert.ok(gate.includes('VERIFICATION_PLAN: ${{ needs.plan.outputs.plan }}'));

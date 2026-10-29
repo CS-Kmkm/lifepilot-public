@@ -8,19 +8,17 @@ import { planChanges, planEvent, lastSuccessfulRun } from './plan.mjs';
 
 test('documentation and documentation images need only the planning gate', () => {
   assert.deepEqual(planChanges(['README.md', 'docs/ci.md', 'docs/diagram.svg']), {
-    deferred: false, checks: false, backup: false, matrix: { cache: ['cached'] },
+    deferred: false, checks: false, matrix: { cache: ['cached'] },
   });
 });
-test('UI changes retain production browser coverage but omit Windows recovery', () => {
+test('UI changes retain production browser coverage', () => {
   assert.deepEqual(planChanges(['src/app/page.tsx', 'README.md']), {
-    deferred: false, checks: true, backup: false, matrix: { cache: ['cached'] },
+    deferred: false, checks: true, matrix: { cache: ['cached'] },
   });
 });
-test('backup and shared dependency changes retain Windows verification', () => {
-  for (const path of ['scripts/backup/run.ps1', 'src/contracts/domain.ts', 'src/platform/database/schema.ts',
-    'src/modules/application/lifecycle.ts', 'src/modules/rules/time.ts', 'tests/new.test.ts', 'unknown.config',
+test('code, test, unknown and non-documentation Markdown changes are checked', () => {
+  for (const path of ['src/contracts/domain.ts', 'src/lp2/schema.ts', 'tests/new.test.ts', 'unknown.config',
     'src/content.md', 'tests/fixture.md']) {
-    assert.equal(planChanges([path]).backup, true, path);
     assert.equal(planChanges([path]).checks, true, path);
   }
 });
@@ -28,7 +26,7 @@ test('dependency and CI changes exercise both cache modes', () => {
   for (const path of ['package.json', 'pnpm-lock.yaml', '.npmrc', '.github/workflows/quality.yml',
     'scripts/ci/plan.mjs', '.github/new.md']) {
     assert.deepEqual(planChanges([path]).matrix.cache, ['cached', 'cold'], path);
-    assert.equal(planChanges([path]).backup, true, path);
+    assert.equal(planChanges([path]).checks, true, path);
   }
 });
 test('scheduled, manual, missing and unknown comparisons run full verification', () => {
@@ -40,7 +38,7 @@ test('scheduled, manual, missing and unknown comparisons run full verification',
 test('weekly runs skip only when main matches the last successful weekly run', () => {
   const sha = 'a'.repeat(40);
   assert.deepEqual(planEvent('schedule', {}, process.cwd(), sha, sha), {
-    deferred: false, checks: false, backup: false, matrix: { cache: ['cached'] },
+    deferred: false, checks: false, matrix: { cache: ['cached'] },
   });
   for (const [baseline, head] of [['b'.repeat(40), sha], [undefined, sha], [undefined, undefined], ['', '']]) {
     assert.deepEqual(planEvent('schedule', {}, process.cwd(), baseline, head), planChanges([], true));
@@ -51,7 +49,7 @@ test('weekly runs skip only when main matches the last successful weekly run', (
 test('Draft open, updates and conversion defer heavy verification without needing a diff', () => {
   for (const action of ['opened', 'synchronize', 'reopened', 'converted_to_draft']) {
     assert.deepEqual(planEvent('pull_request', { action, pull_request: { draft: true } }), {
-      deferred: true, checks: false, backup: false, matrix: { cache: ['cached'] },
+      deferred: true, checks: false, matrix: { cache: ['cached'] },
     });
   }
 });
