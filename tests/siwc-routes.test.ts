@@ -34,15 +34,15 @@ it("callback landing has CSP and no credential exchange; forged callbacks cannot
   for(const callbackOrigin of [origin,"https://other.example"]){const result=await callback(request("/api/assistant/chatgpt/callback",{callback:`${origin}/api/assistant/chatgpt/callback?state=wrong&code=wrong`},"POST",callbackOrigin));expect(result.cookies.getAll()).toHaveLength(0);expect(await result.json()).toMatchObject({connected:false});}
   expect(fetch).not.toHaveBeenCalled();
 });
-it("disconnect and owner logout clear both cookies and invalidate hosted consent",async()=>{
+it("disconnect invalidates hosted consent; disconnect and owner logout clear both cookies",async()=>{
   const connection_id=randomUUID();state.assistant={consent:{version:1,provider:"chatgpt",model:"synthetic-model",terms_version:"a0-siwc-v1",connection_id,granted:true,confirmed_at:new Date().toISOString()},messages:[]};
   const result=await disconnect(request("/api/assistant/chatgpt",{},"DELETE"));expect(state.assistant.consent!.granted).toBe(false);expect(state.assistant.consent!.version).toBe(2);expect(result.cookies.get(SIWC_COOKIE)?.maxAge).toBe(0);
   expect(result.cookies.get(SIWC_PENDING_COOKIE)?.maxAge).toBe(0);
   const out=await logout(request("/api/auth/logout"));for(const name of [SESSION_COOKIE,SIWC_COOKIE,SIWC_PENDING_COOKIE])expect(out.cookies.get(name)?.maxAge).toBe(0);
 });
-it("logout still deletes credentials on database failure but rejects cross-site logout",async()=>{
+it("logout deletes credentials without touching the database but rejects cross-site logout",async()=>{
   mocks.store.mockImplementation(()=>{throw new Error("Synthetic database failure");});
-  const out=await logout(request("/api/auth/logout"));expect(out.status).toBe(503);
+  const out=await logout(request("/api/auth/logout"));expect(out.status).toBe(200);expect(mocks.store).not.toHaveBeenCalled();
   for(const name of [SESSION_COOKIE,SIWC_COOKIE,SIWC_PENDING_COOKIE])expect(out.cookies.get(name)?.maxAge).toBe(0);
   const rejected=await logout(request("/api/auth/logout",{},"POST","https://other.example"));expect(rejected.status).toBe(403);expect(rejected.cookies.getAll()).toHaveLength(0);
 });
