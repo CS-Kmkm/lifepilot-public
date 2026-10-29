@@ -122,7 +122,7 @@ LP2（`/home` 以下の画面と `/api/lp2`、ログイン）は、`DATABASE_URL
 - 移行のSQLが `COMMIT` より前に失敗した場合、そのトランザクションは取り消され、DBは移行前の版のままです。LP2の画面とAPIはエラーを返します。ただし、`COMMIT` の直後に接続が切れた場合や、別のインスタンスが先に移行を終えていた場合は、アプリがエラーを受け取っていてもDBは新しい版になっています。
 - 新しい版のDBは古い版のデプロイから使えません（古い版は新しい版のDBを拒否します）。直前のデプロイへ戻す前に、Supabaseの SQL Editor で `SELECT version FROM lp2.schema_version;` を実行し、戻す先のデプロイの版（`src/lp2/schema.ts` の `physicalSchemaVersion`）と一致することを確かめます。一致しなければ戻さず、原因を直した変更を出します。
 - 版を上げる変更を本番に出す前に、ローカルで[移行の試験](../tests/lp2/migrations.test.ts)が通っていることを確かめます。
-- 旧版（LP2以前）のアプリとそのデータは使いません。旧版の `public` の表（`lifepilot_state`、`lifepilot_receipt_originals`、`lifepilot_rate_limits`）は2026-10-28に空にし（本人の判断、退避なし）、旧版のコードは #176 で削除しました。アプリはもう `public` の表を作らず、読み書きもしません。表そのものの削除は本人の判断で別に行います。
+- 旧版（LP2以前）のアプリとそのデータは使いません。旧版の `public` の表（`lifepilot_state`、`lifepilot_receipt_originals`、`lifepilot_rate_limits`）は2026-10-28に空にし（本人の判断、退避なし）、旧版のコードは #176 で削除しました。表そのものも2026-10-29に削除しました（Issue #2 に記録）。アプリは `public` の表を作らず、読み書きもしません。
 
 ## 5. Deployment Protection
 
