@@ -28,7 +28,7 @@ export const detailTypes = {
  * Physical layout version. Versions from baselineSchemaVersion upgrade in place through schemaMigrations
  * (migrations.ts); older versions are refused, never converted.
  */
-export const physicalSchemaVersion = 30;
+export const physicalSchemaVersion = 31;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
@@ -47,6 +47,10 @@ const localDateCheck = `local_date date CHECK(local_date BETWEEN '${minimumLocal
 const detail = (name: string, columns: string) => `CREATE TABLE IF NOT EXISTS lp2.${name} (
  owner_id text NOT NULL, id uuid NOT NULL, ${columns}, PRIMARY KEY(owner_id,id),
  FOREIGN KEY(owner_id,id) REFERENCES lp2.records(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED);`;
+
+/** Login attempt windows, shared before any owner is known, so outside owner scopes. Added in version 31. */
+export const rateLimitsTableSql = `CREATE TABLE IF NOT EXISTS lp2.rate_limits(limiter_key text PRIMARY KEY CHECK(length(limiter_key) BETWEEN 1 AND 200),
+ attempts jsonb NOT NULL DEFAULT '[]'::jsonb CHECK(jsonb_typeof(attempts)='array'), updated_at timestamptz NOT NULL DEFAULT now());`;
 
 export const schemaSql = `
 CREATE SCHEMA IF NOT EXISTS lp2;
@@ -68,6 +72,7 @@ DO $$ BEGIN
  RAISE EXCEPTION 'LP2 draft permanent session uniqueness is incompatible; initialize a new database'; END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS lp2.owner_scopes(owner_id text PRIMARY KEY CHECK(length(owner_id)>0));
+${rateLimitsTableSql}
 CREATE TABLE IF NOT EXISTS lp2.records(
  owner_id text NOT NULL REFERENCES lp2.owner_scopes(owner_id) ON DELETE RESTRICT,
  id uuid NOT NULL, record_type text NOT NULL CHECK(record_type IN (${Object.values(detailTypes).map(t => `'${t}'`).join(",")})),

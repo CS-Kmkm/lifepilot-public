@@ -1,4 +1,4 @@
-import { physicalSchemaVersion, schemaSql } from "./schema";
+import { physicalSchemaVersion, rateLimitsTableSql, schemaSql } from "./schema";
 
 /** Oldest physical version that is upgraded in place; older layouts stay refused by schemaSql. */
 export const baselineSchemaVersion = 30;
@@ -7,7 +7,10 @@ export const baselineSchemaVersion = 30;
  * transaction. Raising physicalSchemaVersion requires the step from the previous version: the tests
  * apply every step to the frozen version-30 DDL and compare the result with a fresh schemaSql database.
  */
-export const schemaMigrations: Readonly<Record<number, string>> = {};
+export const schemaMigrations: Readonly<Record<number, string>> = {
+  // 31: the login limit moves from public.lifepilot_rate_limits into lp2. Old windows are not copied.
+  30: rateLimitsTableSql,
+};
 /** Transaction-scoped advisory lock key, so concurrent cold starts upgrade once (works behind a transaction pooler). */
 export const schemaLockKey = 0x4c503253; // "LP2S"
 

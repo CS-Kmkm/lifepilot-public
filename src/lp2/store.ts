@@ -2,6 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import type { Pool, PoolClient } from "pg";
 import type { Lp2Store, SqlConnection } from "./types";
 import { initializeSchema, schemaLockKey, type SchemaPlan } from "./migrations";
+import { consumeAttempt } from "./login-limiter";
 
 function checkOwner(owner: string) {
   if (typeof owner !== "string" || !owner.trim()) throw new Error("LP2 owner is required");
@@ -56,6 +57,9 @@ export class EmbeddedLp2Store implements Lp2Store {
   query<T extends object>(owner: string, sql: string, values?: unknown[]) {
     return this.read(owner, tx => tx.query<T>(sql, values));
   }
+  consumeAttempt(key: string, now: number, limit: number, windowMs: number): Promise<boolean> {
+    return this.run(async () => undefined, tx => consumeAttempt(tx, key, now, limit, windowMs));
+  }
   close() { return this.serialized(() => this.db.close()); }
 }
 
@@ -95,8 +99,8 @@ export class PgLp2Store implements Lp2Store {
    * One transaction per attempt on a fresh client. A retryable failure is rolled back and the
    * client released before the backoff wait; anything else, or the last failure, is rethrown as is.
    */
-  private async run<T>(owner: string, begin: string, prepare: (tx: SqlConnection) => Promise<void>, work: (tx: SqlConnection) => Promise<T>): Promise<T> {
-    checkOwner(owner);
+  private async run<T>(owner: string | null, begin: string, prepare: (tx: SqlConnection) => Promise<void>, work: (tx: SqlConnection) => Promise<T>): Promise<T> {
+    if (owner !== null) checkOwner(owner);
     for (let attempt = 1; ; attempt++) {
       const client: PoolClient = await this.pool.connect();
       let discard: Error | undefined;
@@ -129,6 +133,10 @@ export class PgLp2Store implements Lp2Store {
   }
   query<T extends object>(owner: string, sql: string, values?: unknown[]) {
     return this.read(owner, tx => tx.query<T>(sql, values));
+  }
+  /** Login limit outside any owner scope. READ COMMITTED, so a waiter on the row lock reads the committed window. */
+  consumeAttempt(key: string, now: number, limit: number, windowMs: number): Promise<boolean> {
+    return this.run(null, "BEGIN ISOLATION LEVEL READ COMMITTED", async () => undefined, tx => consumeAttempt(tx, key, now, limit, windowMs));
   }
   close() { return this.pool.end(); }
 }
