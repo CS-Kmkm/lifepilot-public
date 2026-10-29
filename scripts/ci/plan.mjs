@@ -7,8 +7,6 @@ const dependencyOrCi = path => /^(package\.json|pnpm-lock\.yaml|\.npmrc|pnpm-wor
 // Only explicitly non-executable documentation can bypass application checks.
 const documentation = path => /^(?:[^/]+\.md|docs\/.*\.md|\.ai\/.*\.md)$/.test(path)
   || /^docs\/.*\.(png|jpg|jpeg|svg|webp)$/.test(path);
-// Everything else is conservatively treated as a potential backup dependency.
-const unrelatedToBackup = path => /^(src\/app\/|src\/components\/|public\/|tests\/browser\/)/.test(path);
 
 export function planChanges(paths, full = false) {
   const cold = full || paths.length === 0 || paths.some(dependencyOrCi);
@@ -16,19 +14,18 @@ export function planChanges(paths, full = false) {
   return {
     deferred: false,
     checks: full || paths.length === 0 || executable.length > 0,
-    backup: full || paths.length === 0 || executable.some(path => !unrelatedToBackup(path)),
     matrix: { cache: cold ? ['cached', 'cold'] : ['cached'] },
   };
 }
 
 export function planEvent(eventName, event, cwd = process.cwd(), baseline, head) {
   if (eventName === 'pull_request' && event.pull_request?.draft === true) {
-    return { deferred: true, checks: false, backup: false, matrix: { cache: ['cached'] } };
+    return { deferred: true, checks: false, matrix: { cache: ['cached'] } };
   }
   // A weekly run repeats nothing when main has not moved since the last successful weekly run.
   if (eventName === 'schedule' && /^[a-f0-9]{40}$/.test(head ?? '') && baseline === head) {
     console.log('Main unchanged since the last successful weekly run; skipping verification.');
-    return { deferred: false, checks: false, backup: false, matrix: { cache: ['cached'] } };
+    return { deferred: false, checks: false, matrix: { cache: ['cached'] } };
   }
   if (eventName === 'schedule' || eventName === 'workflow_dispatch') return planChanges([], true);
   try {

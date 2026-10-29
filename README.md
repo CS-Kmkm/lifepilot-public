@@ -1,37 +1,26 @@
 # LifePilot
 
-> **再設計の仕様:** [LP2 仕様索引](docs/refactoring/README.md)。生活全体の記録・自動取得/照合・専門/横断管理を統合する新設計です。既存互換性は不要とし、下記の現行機能の説明とは区別します。
+> **仕様:** [LP2 仕様索引](docs/refactoring/README.md)。生活全体の記録・自動取得/照合・専門/横断管理を統合する設計です。
 
-少ない記録から、本人の目的と現在の制約に合う次の行動を示し、判断と着手の負担を減らす本人専用のウェブアプリです。食事・タスク・支出の記録と管理、在庫・買い物、Todayをローカルで利用できます。#1で議論した生活領域がM0の外へ先送りされていたため、LP2以前の要件見直しで三領域を現在の提供範囲に戻しました。
+少ない記録から、本人の目的と現在の制約に合う次の行動を示し、判断と着手の負担を減らす本人専用のウェブアプリです。現在のアプリはLP2（`/home` 以下の画面と `/api/lp2`）で、本番はVercelとSupabaseで動いています（#173）。
 
-食事の予定を「予定どおり食べた」で実績にし、指定した食材の在庫を消費できます。買い物を確定すると、入庫と支払済み支出を一緒に記録します。支出は月別・分類別・店別に集計し、任意の支出／食費予算と比較できます。予定・未記録・不明を実績やゼロと混同しません。
-
-食事入力から支出を同時作成したり、既存支出へリンクしたりできます。金額不明なら食事だけ保存し、後からリンクできます。同時作成した支出の取消・削除は食事と連動します。詳しくは[一括記録の実装記録](docs/meal-expense-link.md)を参照してください。
-
-「在庫・買い物」の「調理を記録」で原材料と出来上がり量を保存できます。作り置きを食べる時は食事画面で調理済み品を選び、食べた量だけ在庫を減らします。段階での残量確認、購入分の期限入力、廃棄の訂正もできます。詳しくは[調理在庫の実装記録](docs/cooking-inventory.md)を参照してください。
-
-レシート画像から日付・店名・品目・カテゴリの候補を読み取り、訂正後に支出へまとめて登録できます。解析はこのPC上のOpenAI互換ローカルLLM（llama.cpp `llama-server` など）、または既存ChatGPT利用枠を使うCodex接続を設定します。詳しくは[レシート読取りの手順と費用](docs/receipt-ocr.md)を参照してください。実レシートの精度評価は未実施です。
-
-CSVの取引取込・表示出力、健康と運動の記録、目標と管理状態、朝のWebhook送信、タスクだけのAI会話をローカル実装しました。使い方は[CSV](docs/csv-transactions.md)、[健康・運動](docs/health-exercise.md)、[目標・管理](docs/goals-management.md)、[Webhook](docs/morning-webhook.md)、[次の一歩の相談](docs/task-assistant.md)を参照してください。会話はローカルLLM／Codexを選択でき、専用の接続設定と送信許可が必要です。
-
-外出先への配備、iPhone実機でのCapture・通知到達、実モデルによるA0試用、AIによる献立提案は未検証・未導入です。元要件すべての完成ではありません。提供範囲と検証は[実装状況](docs/implementation-status.md)、受け入れ条件は[機能要件](docs/requirements.md)を参照してください。
+LP2以前の旧版（Today・Inbox、レシート読取り、朝の通知、タスクのAI会話、Windowsの自動バックアップなど）は、#176 でコードを削除しました。旧版の機能の文書と実装記録は、判断の経緯として残しています（[資料の読み分け](#資料の読み分け)）。
 
 ## ローカルで起動
 
 確認した環境はWindows 11／PowerShell、Node.js 22.18.0、pnpm 10.33.0です。依存版はpackage.jsonとpnpm-lock.yamlに固定しています。
 
+LP2はローカルのPostgreSQLを使います。合成データ専用のDBを用意し、`LIFEPILOT_LP2_DATABASE_URL` に設定します。接続先はループバック（`127.0.0.1` など）で、DB名が `lifepilot_lp2_` で始まるものに限ります。実データのDBは使いません。
+
 ```powershell
 pnpm install --frozen-lockfile
+$env:LIFEPILOT_LP2_DATABASE_URL = 'postgresql://<user>:<password>@127.0.0.1:5432/lifepilot_lp2_dev'
 pnpm dev
 ```
 
-ブラウザーで `http://127.0.0.1:3000` を開き、開発用パスワード `lifepilot-local` でログインします。起動コマンドはローカル接続に限定しています。初回は埋め込みPostgreSQLの起動に時間がかかる場合があります。
+ブラウザーで `http://127.0.0.1:3000` を開き、開発用パスワード `lifepilot-local` でログインします。起動コマンドはローカル接続に限定しています。ローカルの秘密値は `.data/session-secret` に保存し、Gitの対象外にしています。
 
-すぐメモからInboxへ保存し、「タスクにする」で予定日と期限を確認します。Todayで完了・延期・見送りができます。設定画面にはJSON出力・復元、Undo、ごみ箱、追加専用Capture資格情報があります。時間の設定と配置候補の採用は任意です。
-
-DATABASE_URL未設定時はPGlite（埋め込みPostgreSQL）を使い、`.data/lifepilot` に入力した記録を保存します。これは外部PostgreSQL接続の検証を代替しません。ローカルの秘密値は `.data/session-secret` に保存します。両方をGitの対象外にしています。開発サーバーは一つだけ起動してください。
-
-通常の本番モードにはPostgreSQLの `DATABASE_URL`、`LIFEPILOT_PASSWORD`、32文字以上の `LIFEPILOT_SESSION_SECRET`、公開先の `LIFEPILOT_APP_ORIGIN` が必要です。設定例は [.env.example](.env.example) にあります。費用・配備先・認証運用・バックアップ保持を確認してから採用します。
+通常の本番モードにはPostgreSQLの `DATABASE_URL`、`LIFEPILOT_PASSWORD`、32文字以上の `LIFEPILOT_SESSION_SECRET`、公開先の `LIFEPILOT_APP_ORIGIN` が必要です。設定例は [.env.example](.env.example) にあります。
 
 ```powershell
 pnpm typecheck
@@ -40,26 +29,16 @@ pnpm test
 pnpm build
 ```
 
-ブラウザーテストは起動中のローカル開発版へ合成メモ・タスクを追加します。実データを使うサーバーでは実行せず、通常の開発サーバーを停止してから、別の開発用データディレクトリで起動してください。サーバー用PowerShellで実行します。
-
-```powershell
-$env:LIFEPILOT_DATA_DIR = '.data/browser-fixtures'
-pnpm dev
-```
-
-別のPowerShellでブラウザーを作業ディレクトリへ導入し、テストを実行します。
+実PostgreSQLでのLP2の試験は、合成データ専用のPostgreSQLを `LIFEPILOT_LP2_TEST_DATABASE_URL` に指定すると実行されます（未指定ならskip）。ブラウザーテストは、合成データのDBで起動したアプリへ記録を追加します。実データを使うサーバーでは実行しません。
 
 ```powershell
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path (Get-Location) '.ai/browser-cache'
 pnpm exec playwright install chromium
 pnpm exec playwright test
 ```
-
-旧版の朝の処理（Cron と `/api/jobs/morning`）と、iPhoneショートカット用の `/api/capture` は、LP2への切替に合わせて削除しました（#173）。LP2で同じ入口を設けるかは #2 で判断します。
-
 ## 配備
 
-配備先はVercel Hobby（関数は東京 `hnd1`）とSupabase Free（東京）です。`vercel.json` で関数リージョンを指定しています。アカウント保護、接続文字列とTLS、環境変数、Deployment Protection、バックアップ、秘密値の更新は[配備手順](docs/deployment.md)を参照してください。
+配備先はVercel Hobby（関数は東京 `hnd1`）とSupabase Free（東京）です。`vercel.json` で関数リージョンを指定しています。アカウント保護、接続文字列とTLS、環境変数、Deployment Protection、手動のバックアップ、秘密値の更新は[配備手順](docs/deployment.md)を参照してください。
 
 ## 資料の読み分け
 
@@ -77,9 +56,9 @@ pnpm exec playwright test
 
 次は #82 の要件対応確定から #100 → #101 → #88 の順に進めます。具体的な先行条件は[LP2実装計画](docs/refactoring/implementation-plan.md)を参照してください。
 
-### 現行実装の参考
+### 旧版（#176 で削除）の参考
 
-[実装状況](docs/implementation-status.md)と冒頭の各機能の手順を参照してください。現行コードの利用・検証の記録であり、LP2の完成を示すものではありません。
+[実装状況](docs/implementation-status.md)と、旧版の各機能の文書（[調理在庫](docs/cooking-inventory.md)、[レシート読取り](docs/receipt-ocr.md)、[Windowsバックアップ](docs/windows-backup.md) など）は、削除した旧版のコードの利用・検証の記録です。いまのアプリの手順ではありません。
 
 ### 従来設計と監査（履歴）
 

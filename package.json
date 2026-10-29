@@ -16,7 +16,6 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "0.3.14",
-    "jose": "6.2.12",
     "next": "16.3.8",
     "pg": "8.16.3",
     "react": "19.1.1",
