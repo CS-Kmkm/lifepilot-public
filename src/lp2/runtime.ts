@@ -15,7 +15,7 @@ import { Lp2GoalService } from "./goals";
 import { Lp2ProcedureService } from "./procedures";
 import pg from "pg";
 import { DomainError } from "@/contracts/domain";
-import { postgresPoolConfig } from "@/platform/database/store";
+import { postgresPoolConfig } from "@/platform/database/connection";
 import { PgLp2Store } from "./store";
 import { Lp2Service } from "./service";
 import { Lp2ActivityService } from "./activity";
