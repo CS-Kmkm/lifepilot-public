@@ -7,7 +7,8 @@ import { baselineSchemaVersion, initializeSchema, migrateSchema, schemaLockKey, 
 import { physicalSchemaVersion } from "../../src/lp2/schema";
 import { PgLp2Store } from "../../src/lp2/store";
 
-const frozenBaseline = readFileSync(new URL("./fixtures/physical-schema-v30.sql", import.meta.url), "utf8");
+// A CRLF checkout (core.autocrlf on Windows) would otherwise put \r into the frozen function bodies.
+const frozenBaseline = readFileSync(new URL("./fixtures/physical-schema-v30.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 type Query = <R extends object>(sql: string) => Promise<{ rows: R[] }>;
 
 /**
