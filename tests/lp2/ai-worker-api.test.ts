@@ -97,6 +97,7 @@ describe("LP2 PC worker routes", () => {
     const bearer = { authorization: `Bearer ${token}`, origin, "content-type": "application/json" };
     expect((await commandRoute(new Request(`${origin}/api/lp2/commands`, { method: "POST", headers: bearer, body: JSON.stringify({ kind: "ai.context.answer.ack", payload: { operation_key: key(), context_id: id } }) }))).status).toBe(401);
     expect((await aiContextRoute(new Request(`${origin}/api/lp2/ai-context?context=${id}`, { headers: bearer }))).status).toBe(401);
+    expect((await aiContextRoute(new Request(`${origin}/api/lp2/ai-context?kind=consultations`, { headers: bearer }))).status).toBe(401);
     expect((await tokenStatus(new Request(`${origin}/api/lp2/ai-worker-token`, { headers: bearer }))).status).toBe(401);
     expect((await issueToken(new Request(`${origin}/api/lp2/ai-worker-token`, { method: "POST", headers: bearer }))).status).toBe(401);
     // Drain the queue for the next test.
@@ -130,8 +131,10 @@ describe("LP2 PC worker routes", () => {
     expect(stale.status).toBe(409);
     expect((await stale.json()).code).toBe("ai_claim_stale");
     expect((await failRoute(worker("fail", token, { claim_token: claim.claim_token, reason: "tool_output" }))).status).toBe(422);
-    // The owner reads the answer through the read route, then acknowledges it.
+    // The owner finds it again in the list of consultations, reads the answer through the read route, then acknowledges it.
     context.cookie = createSession(config);
+    const listed = await (await aiContextRoute(new Request(`${origin}/api/lp2/ai-context?kind=consultations`))).json();
+    expect(listed.items).toContainEqual(expect.objectContaining({ id, state: "answered", answer_available: true }));
     expect((await (await aiContextRoute(new Request(`${origin}/api/lp2/ai-context?answer=${id}`))).json()).lines).toEqual([{ text: "合成の回答", refs: [] }]);
   });
 

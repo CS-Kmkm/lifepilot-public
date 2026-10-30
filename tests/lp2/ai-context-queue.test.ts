@@ -495,6 +495,35 @@ function suite(name: string, factory: () => Lp2Store) {
       expect((await ai.getContext(owner, id)).proposals.length).toBe(outcomes[0].state === "answered" ? 1 : 0);
       expect(await answerCount(owner)).toBe(outcomes[0].state === "answered" ? 1 : 0);
     });
+    it("lists the consultations still waiting or with an answer not shown, newest first, and the PC as alive for a minute, without writing", async () => {
+      const owner = key(), s = await setup(owner);
+      const first = await queue(owner, s.granted.refs[0]);
+      clock = at(0, 30);
+      const second = await queue(owner, s.granted.refs[0]);
+      writes = 0;
+      expect(await ai.listConsultations(owner)).toEqual({ worker_alive: false, items: [
+        expect.objectContaining({ id: second, state: "queued", attempts: 0, requested_at: iso(at(0, 30)), expires_at: iso(at(30, 30)), answer_available: false, shopping: next, nutrition: last }),
+        expect.objectContaining({ id: first, state: "queued", requested_at: iso(start), expires_at: iso(at(30)) })] });
+      expect(writes).toBe(0);
+      const claim = (await claimAt(owner, at(1)))!;
+      expect(claim.context_id).toBe(first);
+      // Alive while seen within the last minute by the server's clock.
+      clock = at(1, 59);
+      expect((await ai.listConsultations(owner)).worker_alive).toBe(true);
+      expect(await ai.getContext(owner, first)).toMatchObject({ state: "claimed", worker_alive: true });
+      clock = at(2);
+      expect((await ai.listConsultations(owner)).worker_alive).toBe(false);
+      expect((await ai.getContext(owner, first)).worker_alive).toBe(false);
+      await ai.answer(owner, await workerAnswer(claim));
+      expect((await ai.listConsultations(owner)).items.map(x => [x.id, x.state, x.answer_available])).toEqual([[second, "queued", false], [first, "answered", true]]);
+      // Shown and acknowledged: no longer offered. Past its expiry the waiting one is not offered either.
+      await ai.ackAnswer(owner, { operation_key: key(), context_id: first });
+      writes = 0;
+      expect((await ai.listConsultations(owner)).items.map(x => x.id)).toEqual([second]);
+      clock = at(30, 30);
+      expect((await ai.listConsultations(owner)).items).toEqual([]);
+      expect(writes).toBe(0);
+    });
   });
 }
 suite("LP2 embedded AI queue", () => new EmbeddedLp2Store());
