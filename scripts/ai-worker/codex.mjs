@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -40,13 +40,28 @@ const tomlPath = path => JSON.stringify(path.replaceAll("\\", "/"));
 export const appServerArgs = ({ catalog = null, sqliteHome = null } = {}) => ["app-server", "--listen", "stdio://", ...configOverrides.flatMap(c => ["-c", c]),
   ...(catalog ? ["-c", `model_catalog_json=${tomlPath(catalog)}`] : []), ...(sqliteHome ? ["-c", `sqlite_home=${tomlPath(sqliteHome)}`] : []),
   ...disabledFeatures.flatMap(f => ["--disable", f])];
+/** The prefix of every work folder in the temporary folder; sweepWorkFolders removes what an earlier run left. */
+export const workPrefix = "lifepilot-worker-run-";
 /**
- * The folders of one app-server, outside any repository: an empty working folder and the folder of its databases. Both
- * are removed once the process has exited; a folder Windows still holds is left to the system's temporary-file cleanup.
+ * The folders of one app-server, under one new temporary folder outside any repository: an empty working folder, the
+ * folder of Codex's databases and the model catalog of this consultation alone. remove() is called once the process has
+ * exited and returns false when Windows still holds a file; the folder is then swept again later (sweepWorkFolders).
  */
 export function workFolders() {
-  const cwd = mkdtempSync(join(tmpdir(), "lifepilot-worker-")), sqliteHome = mkdtempSync(join(tmpdir(), "lifepilot-worker-db-"));
-  return { cwd, sqliteHome, remove() { for (const folder of [cwd, sqliteHome]) try { rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* left to the system */ } } };
+  const root = mkdtempSync(join(tmpdir(), workPrefix)), cwd = join(root, "work"), sqliteHome = join(root, "db");
+  mkdirSync(cwd);
+  mkdirSync(sqliteHome);
+  return { root, cwd, sqliteHome, catalog: join(root, "model-catalog.json"), remove: () => removeFolder(root) };
+}
+function removeFolder(folder) {
+  try { rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* reported by the caller */ }
+  return !existsSync(folder);
+}
+/** Removes the work folders an earlier consultation could not; returns the number still left. */
+export function sweepWorkFolders(base = tmpdir()) {
+  let left = 0;
+  for (const name of readdirSync(base)) if (name.startsWith(workPrefix) && !removeFolder(join(base, name))) left += 1;
+  return left;
 }
 
 /**
@@ -58,27 +73,42 @@ export function restrictedModel(entry) {
   return { ...rest, multi_agent_version: "disabled", experimental_supported_tools: [] };
 }
 /**
- * Writes a catalog of the one model, restricted, from the model list Codex keeps in CODEX_HOME. A missing list is asked
- * for once (model/list on an app-server with no thread). Throws when the model is not listed: no consultation then.
+ * Writes a catalog of the one model, restricted, from the model list Codex keeps in CODEX_HOME, to a new file of this
+ * consultation. A missing list is asked for once (model/list on an app-server with no thread), within timeoutMs and
+ * until the signal aborts. Throws when the model is not listed: no consultation then. A catalog Codex cannot read stops
+ * the app-server before any input (step 6 trial).
  */
-export async function prepareModelCatalog({ exe, codexHome, path, model = codexModel }) {
+export async function prepareModelCatalog({ exe, codexHome, path, model = codexModel, signal, timeoutMs = 60_000 }) {
   const cache = join(codexHome, "models_cache.json");
   const entry = () => { try { return JSON.parse(readFileSync(cache, "utf8")).models?.find(m => m?.slug === model) ?? null; } catch { return null; } };
   if (!entry()) {
+    signal?.throwIfAborted();
     const folders = workFolders();
     const server = new AppServer(spawnTransport({ exe, codexHome, cwd: folders.cwd, args: appServerArgs({ sqliteHome: folders.sqliteHome }) }));
+    let timer, stop;
+    const stopped = new Promise((_, reject) => {
+      stop = () => reject(new Error("the model list was not refreshed in time"));
+      timer = setTimeout(stop, timeoutMs);
+      signal?.addEventListener("abort", stop, { once: true });
+    });
     try {
-      await server.request("initialize", { clientInfo: { name: "lifepilot-worker", title: "LifePilot PC worker", version: workerVersion }, capabilities: { experimentalApi: true, requestAttestation: false } });
-      server.notify("initialized");
-      await server.request("model/list", { includeHidden: true });
+      await Promise.race([stopped, (async () => {
+        await server.request("initialize", { clientInfo: { name: "lifepilot-worker", title: "LifePilot PC worker", version: workerVersion }, capabilities: { experimentalApi: true, requestAttestation: false } });
+        server.notify("initialized");
+        await server.request("model/list", { includeHidden: true });
+      })()]);
     } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+      stopped.catch(() => {});
       await server.close();
       folders.remove();
     }
   }
+  signal?.throwIfAborted();
   const found = entry();
   if (!found) throw new Error(`${model} is not in ${cache}`);
-  writeFileSync(path, JSON.stringify({ models: [restrictedModel(found)] }));
+  writeFileSync(path, JSON.stringify({ models: [restrictedModel(found)] }), { flag: "wx" });
   return path;
 }
 export function childEnv(codexHome, env = process.env) {

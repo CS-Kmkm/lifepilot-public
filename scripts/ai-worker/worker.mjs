@@ -1,9 +1,8 @@
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { answerClaim, appServerArgs, checkedCodexPath, defaultCodexPath, prepareModelCatalog, spawnTransport, workFolders } from "./codex.mjs";
+import { answerClaim, appServerArgs, checkedCodexPath, defaultCodexPath, prepareModelCatalog, spawnTransport, sweepWorkFolders, workFolders } from "./codex.mjs";
 import { maximumAnswerBytes } from "./consultation.mjs";
 import { lifepilotApi, NetworkError, Unauthorized } from "./lifepilot.mjs";
-import { codexHomePath, readSecrets, workerHome } from "./secrets.mjs";
+import { codexHomePath, readSecrets } from "./secrets.mjs";
 
 // #182: the resident program on the owner's PC (ai-async-consultation-design-20261029.md, PCの常駐プログラム). It asks
 // LifePilot for a consultation every 10 seconds, answers one at a time with Codex, and returns the answer or the failure.
@@ -98,16 +97,24 @@ export async function runWorker({ api, answer, log, signal, every = pollMs, ...o
 }
 
 /**
- * The real answer: a new app-server in new folders (workFolders), all gone afterwards, on the model catalog written for
- * it (a catalog that cannot be written is a Codex error, before any material is sent).
+ * The real answer: a new app-server in new folders (workFolders) on the model catalog written for this consultation, all
+ * removed afterwards. A catalog that cannot be written is a Codex error, before any material is sent; one stopped by the
+ * deadline or Ctrl+C fails with that reason. Folders left by an earlier consultation are swept first, and a folder that
+ * cannot be removed is logged (cleanup_failed, no content) and swept again by the next consultation and at start.
  */
-export function codexAnswer({ exe, codexHome, catalogPath = join(workerHome(), "model-catalog.json") }) {
+export function codexAnswer({ exe, codexHome, log = () => {}, folders = workFolders, sweep = sweepWorkFolders, prepare = prepareModelCatalog }) {
   return async (claim, signal) => {
-    const catalog = await prepareModelCatalog({ exe, codexHome, path: catalogPath });
-    const { cwd, sqliteHome, remove } = workFolders();
-    try { return await answerClaim(claim, { transport: () => spawnTransport({ exe, codexHome, cwd, args: appServerArgs({ catalog, sqliteHome }) }), cwd, signal }); }
-    // The app-server has exited by now.
-    finally { remove(); }
+    if (sweep() > 0) log({ context_id: claim.context_id, state: "cleanup_failed" });
+    const work = folders();
+    try {
+      let catalog;
+      try { catalog = await prepare({ exe, codexHome, path: work.catalog, signal }); }
+      catch { return { kind: "fail", reason: signal?.aborted ? signal.reason ?? "no_answer" : "codex_error" }; }
+      return await answerClaim(claim, { transport: () => spawnTransport({ exe, codexHome, cwd: work.cwd, args: appServerArgs({ catalog, sqliteHome: work.sqliteHome }) }), cwd: work.cwd, signal });
+    } finally {
+      // The app-server has exited by now.
+      if (!work.remove()) log({ context_id: claim.context_id, state: "cleanup_failed" });
+    }
   };
 }
 
@@ -117,7 +124,8 @@ async function main(argv) {
   // The first Ctrl+C stops the current work and the loop; a second one exits at once.
   process.on("SIGINT", () => { if (controller.signal.aborted) process.exit(130); controller.abort(); });
   const log = jsonLog();
-  try { await runWorker({ api: lifepilotApi(secrets), answer: codexAnswer({ exe, codexHome: codexHomePath() }), log, signal: controller.signal }); }
+  if (sweepWorkFolders() > 0) log({ state: "cleanup_failed" });
+  try { await runWorker({ api: lifepilotApi(secrets), answer: codexAnswer({ exe, codexHome: codexHomePath(), log }), log, signal: controller.signal }); }
   catch (error) {
     if (error instanceof Unauthorized) { log({ state: "token_refused", failure: failureOf(error) }); process.exitCode = 2; return; }
     throw error;

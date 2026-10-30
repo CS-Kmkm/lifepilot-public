@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { answerClaim, appServerArgs, approvalPolicy, childEnv, prepareModelCatalog, spawnTransport } from "./codex.mjs";
+import { answerClaim, appServerArgs, approvalPolicy, childEnv, prepareModelCatalog, spawnTransport, sweepWorkFolders, workFolders, workPrefix } from "./codex.mjs";
 import { consultationPrompt, outputSchema, readAnswer } from "./consultation.mjs";
 import { lifepilotApi, NetworkError, Unauthorized } from "./lifepilot.mjs";
 import { readSecrets } from "./secrets.mjs";
-import { handleClaim, jsonLog, runWorker } from "./worker.mjs";
+import { schemaErrors } from "./trial.mjs";
+import { codexAnswer, handleClaim, jsonLog, runWorker } from "./worker.mjs";
 
 // #182 step 4: the PC worker against a fake Codex app-server and a fake LifePilot API. Nothing connects to Codex or
 // LifePilot. Synthetic material only; MARKER must never reach a log line.
@@ -96,7 +97,55 @@ test("the model catalog keeps the model's entry without its sub-agents, patch to
     writeFileSync(join(home, "models_cache.json"), JSON.stringify({ models: [{ slug: "other" }] }));
     await assert.rejects(prepareModelCatalog({ exe: join(home, "no-codex.exe"), codexHome: home, path: join(home, "catalog-2.json") }));
     assert.ok(!existsSync(join(home, "catalog-2.json")));
+    // A refresh is not started once the consultation was stopped, and a catalog is never written over.
+    const stopped = new AbortController();
+    stopped.abort("stopped");
+    await assert.rejects(prepareModelCatalog({ exe: join(home, "no-codex.exe"), codexHome: home, path: join(home, "catalog-3.json"), signal: stopped.signal }));
+    writeFileSync(join(home, "models_cache.json"), JSON.stringify({ models: [entry] }));
+    await assert.rejects(prepareModelCatalog({ exe: join(home, "no-codex.exe"), codexHome: home, path }));
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("work folders: an empty working folder, a database folder and a catalog path under one folder, swept when left behind", () => {
+  const base = mkdtempSync(join(tmpdir(), "lifepilot-worker-test-"));
+  try {
+    const work = workFolders();
+    assert.ok(work.root.startsWith(join(tmpdir(), workPrefix)));
+    assert.deepEqual(readdirSync(work.cwd), []);
+    assert.ok(existsSync(work.sqliteHome));
+    assert.equal(work.catalog, join(work.root, "model-catalog.json"));
+    assert.equal(work.remove(), true);
+    assert.ok(!existsSync(work.root));
+    mkdirSync(join(base, `${workPrefix}left`, "db"), { recursive: true });
+    writeFileSync(join(base, `${workPrefix}left`, "db", "logs_2.sqlite"), "x");
+    mkdirSync(join(base, "lifepilot-worker-child-other"));
+    assert.equal(sweepWorkFolders(base), 0);
+    assert.deepEqual(readdirSync(base), ["lifepilot-worker-child-other"]);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("codexAnswer: no app-server without a catalog, the stop reason kept, and a folder left behind logged without content", async () => {
+  const run = async ({ prepare, remove = () => true, left = 0, signal = new AbortController().signal }) => {
+    const { lines, log } = quietLog();
+    const answer = codexAnswer({ exe: "C:/no/codex.exe", codexHome: "C:/no/home", log, prepare, sweep: () => left,
+      folders: () => ({ root: "C:/no/run", cwd: "C:/no/run/work", sqliteHome: "C:/no/run/db", catalog: "C:/no/run/model-catalog.json", remove }) });
+    return { result: await answer(claimOf(), signal), lines };
+  };
+  const failing = async () => { throw new Error("no catalog"); };
+  assert.deepEqual((await run({ prepare: failing })).result, { kind: "fail", reason: "codex_error" });
+  const deadline = new AbortController();
+  deadline.abort("no_answer");
+  assert.deepEqual((await run({ prepare: failing, signal: deadline.signal })).result, { kind: "fail", reason: "no_answer" });
+  const { lines } = await run({ prepare: failing, remove: () => false, left: 1 });
+  assert.deepEqual(lines.map(line => JSON.parse(line).state), ["cleanup_failed", "cleanup_failed"]);
+  assert.ok(lines.every(line => !line.includes(MARKER) && !line.includes("C:/no")));
+});
+
+test("the trial checks the raw answer against the whole outputSchema", () => {
+  assert.deepEqual(schemaErrors(outputSchema, goodAnswer), []);
+  const extra = { ...goodAnswer, answer: [{ ...goodAnswer.answer[0], note: "x" }] };
+  assert.deepEqual(schemaErrors(outputSchema, extra), ["$.answer[0]: extra property note"]);
+  assert.deepEqual(schemaErrors(outputSchema, { ...goodAnswer, proposals: [{ kind: "meal", title: "x", occurred_on: "2093-06-02", ingredients: [] }] }), ["$.proposals[0].kind: not in enum"]);
 });
 
 test("claim to answer: one text input with the outputSchema, an ephemeral read-only thread, and the answer and model returned", async () => {
