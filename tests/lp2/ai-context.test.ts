@@ -30,7 +30,7 @@ function suite(name: string, factory: () => Lp2Store) {
     let store: Lp2Store, food: Lp2FoodService, products: Lp2ProductService, inventory: Lp2InventoryService, ingestion: Lp2IngestionService, settings: Lp2SettingsService;
     beforeAll(async () => { store = factory(); await store.initialize(); food = new Lp2FoodService(store); products = new Lp2ProductService(store); inventory = new Lp2InventoryService(store); ingestion = new Lp2IngestionService(store); settings = new Lp2SettingsService(store); }, 120_000);
     afterAll(async () => { await store?.close(); });
-    const ai = (now: Date, responders?: Partial<Record<"synthetic" | "sign_in_with_chatgpt", AiResponder>>) => new Lp2AiContextService(store, { now: () => now, ...(responders ? { responders } : {}) });
+    const ai = (now: Date, responders?: { synthetic?: AiResponder }) => new Lp2AiContextService(store, { now: () => now, ...(responders ? { responders } : {}) });
     const product = async (owner: string, name: string, unit = "g") => (await products.createProduct(owner, { operation_key: key(), name, unit, product_kind: "material", domains: ["food"] })).product_id;
     const observe = async (owner: string, id: string, quantity: number) => {
       const impact = await inventory.previewImpact(owner, { action: "observation.record_current", product_id: id, value: { kind: "exact", quantity } });
@@ -48,7 +48,7 @@ function suite(name: string, factory: () => Lp2Store) {
       for (const [i, protein] of [20, 22, null].entries()) await record(owner, intake(`昼食${i}`, `2093-05-2${6 + i}`, protein));
       return { pork, thigh, egg, breast, p1: p1.entry_id, p2: p2.entry_id };
     }
-    const grant = (service: Lp2AiContextService, owner: string, destination: "synthetic" | "sign_in_with_chatgpt" = "synthetic", purpose = "food_planning") =>
+    const grant = (service: Lp2AiContextService, owner: string, destination: "synthetic" | "codex_pc" = "synthetic", purpose = "food_planning") =>
       service.grant(owner, { operation_key: key(), expected_revisions: [], purpose, destination, period: { from: last.from, to: next.to }, timezone: zone });
     const build = (service: Lp2AiContextService, owner: string, permission: RecordRef) => service.build(owner, { operation_key: key(), permission, shopping: next, nutrition: last });
     const send = (service: Lp2AiContextService, owner: string, context: RecordRef) => service.send(owner, { operation_key: key(), context });
@@ -204,27 +204,25 @@ function suite(name: string, factory: () => Lp2Store) {
         candidate: { kind: "food", content: breastPlan(s) } })).rejects.toMatchObject({ code: "source_conflict" });
     });
 
-    it("counts only external sends against the daily limit of 5, and refuses an external destination without the health setting or a responder", async () => {
+    it("counts only external sends against the daily limit of 5, and refuses an external destination without the health setting", async () => {
       const owner = key(); await scenario(owner);
-      const external: AiResponder = async material => ({ answer: (await syntheticResponder(material)).answer, proposals: [] });
-      const service = ai(start, { synthetic: syntheticResponder, sign_in_with_chatgpt: external }), granted = await grant(service, owner, "sign_in_with_chatgpt");
+      const service = ai(start), granted = await grant(service, owner, "codex_pc");
       await expect(send(service, owner, (await build(service, owner, granted.refs[0])).refs[0])).rejects.toMatchObject({ code: "source_stopped" });
       const current = await settings.get(owner);
       await settings.save(owner, { operation_key: key(), expected_revision: current.revision, config: { ...current.config, external_ai_health: true } });
-      for (let n = 0; n < 5; n++) await send(service, owner, (await build(service, owner, granted.refs[0])).refs[0]);
+      // An external send only queues: no answer and no proposal until the worker answers (ai-context-queue.test.ts).
+      const queued = await send(service, owner, (await build(service, owner, granted.refs[0])).refs[0]);
+      expect(queued).toMatchObject({ state: "queued", answer: null, source_item_ids: [], refused_proposals: 0 });
+      for (let n = 1; n < 5; n++) await send(service, owner, (await build(service, owner, granted.refs[0])).refs[0]);
       await expect(send(service, owner, (await build(service, owner, granted.refs[0])).refs[0])).rejects.toMatchObject({ code: "ai_daily_limit" });
       // The cap counts the last 24 hours, whatever the permission's timezone: a permission in another zone does not pass it.
-      const elsewhere = ai(start, { sign_in_with_chatgpt: external });
-      const other = await elsewhere.grant(owner, { operation_key: key(), expected_revisions: [], purpose: "food_planning", destination: "sign_in_with_chatgpt", period: { from: last.from, to: next.to }, timezone: "America/Los_Angeles" });
-      await expect(send(elsewhere, owner, (await build(elsewhere, owner, other.refs[0])).refs[0])).rejects.toMatchObject({ code: "ai_daily_limit" });
+      const other = await service.grant(owner, { operation_key: key(), expected_revisions: [], purpose: "food_planning", destination: "codex_pc", period: { from: last.from, to: next.to }, timezone: "America/Los_Angeles" });
+      await expect(send(service, owner, (await build(service, owner, other.refs[0])).refs[0])).rejects.toMatchObject({ code: "ai_daily_limit" });
       // 24 hours after the first sends the cap counts again; synthetic sends are never counted.
-      const tomorrow = ai(minutes(start, 1441), { sign_in_with_chatgpt: external }), later = await grant(tomorrow, owner, "sign_in_with_chatgpt");
-      await send(tomorrow, owner, (await build(tomorrow, owner, later.refs[0])).refs[0]);
+      const tomorrow = ai(minutes(start, 1441)), later = await grant(tomorrow, owner, "codex_pc");
+      expect((await send(tomorrow, owner, (await build(tomorrow, owner, later.refs[0])).refs[0])).state).toBe("queued");
       const local = await grant(service, owner);
-      for (let n = 0; n < 6; n++) await send(service, owner, (await build(service, owner, local.refs[0])).refs[0]);
-      // Without a responder the chosen provider stays unavailable until #2 starts external sending.
-      const plain = ai(start), chosen = await grant(plain, owner, "sign_in_with_chatgpt");
-      await expect(send(plain, owner, (await build(plain, owner, chosen.refs[0])).refs[0])).rejects.toMatchObject({ code: "ai_destination_unavailable", status: 422 });
+      for (let n = 0; n < 6; n++) expect((await send(service, owner, (await build(service, owner, local.refs[0])).refs[0])).state).toBe("sent");
     }, 120_000);
 
     it("takes only values from a responder: no Command, owner or other kind, and no evidence outside the manifest", async () => {
@@ -251,7 +249,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const owner = key(), s = await scenario(owner), service = ai(start, { synthetic: scripted(() => [breastPlan(s)]) }), granted = await grant(service, owner);
       const sent = await send(service, owner, (await build(service, owner, granted.refs[0])).refs[0]);
       const bundle = await exportLp2(store, owner), destination = key();
-      expect(bundle.schema_version).toBe(26);
+      expect(bundle.schema_version).toBe(27);
       await restoreLp2(store, destination, bundle, owner);
       const restored = ai(start);
       expect((await restored.getPermission(destination, granted.permission_id)).status).toBe("cancelled");

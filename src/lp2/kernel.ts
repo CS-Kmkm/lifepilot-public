@@ -92,7 +92,7 @@ export const requestLabels = {
   "procedure.step.correct": "procedure.step.correct",
   "procedure.step.set_state": "procedure.step.set_state",
   "procedure.step.cancel": "procedure.step.cancel",
-  "ai.permission.grant": "ai.permission.grant", "ai.permission.revoke": "ai.permission.revoke", "ai.context.build": "ai.context.build", "ai.context.send": "ai.context.send",
+  "ai.permission.grant": "ai.permission.grant", "ai.permission.revoke": "ai.permission.revoke", "ai.context.build": "ai.context.build", "ai.context.send": "ai.context.send", "ai.context.answer.ack": "ai.context.answer.ack",
   "exercise.menu.create": "exercise.menu.create", "exercise.menu.correct": "exercise.menu.correct", "exercise.menu.retire": "exercise.menu.retire",
   "exercise.plan.create": "exercise.plan.create", "exercise.session.create": "exercise.session.create", "exercise.session.attach": "exercise.session.attach", "exercise.record_from_plan": "exercise.record_from_plan",
   "exercise.entry.correct": "exercise.entry.correct", "exercise.entry.cancel": "exercise.entry.cancel", "exercise.plan.set_outcome": "exercise.plan.set_outcome",

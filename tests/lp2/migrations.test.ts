@@ -70,6 +70,32 @@ describe("LP2 physical schema migrations", () => {
     } finally { await fresh.close(); await upgraded.close(); }
   }, 120_000);
 
+  it("upgrades 31 to 32 keeping a synthetic Context, and stops on a row of the replaced destination sign_in_with_chatgpt", async () => {
+    const to31: SchemaPlan = { baseline: baselineSchemaVersion, target: 31, migrations: schemaMigrations, schema: "SELECT 1" };
+    for (const destination of ["synthetic", "sign_in_with_chatgpt"]) {
+      const db = new PGlite();
+      try {
+        await db.exec(frozenBaseline);
+        await db.transaction(tx => migrateSchema(connection(tx), to31));
+        // Rows as version 31 stored them; replica mode skips the relation triggers that need the rest of the owner's records.
+        await db.exec(`SET session_replication_role=replica;
+INSERT INTO lp2.owner_scopes VALUES('o');
+INSERT INTO lp2.ai_permissions VALUES('o','00000000-0000-4000-8000-000000000001','food_planning','${destination}','2093-05-25','2093-06-07','Asia/Tokyo','2093-05-31T11:00:00Z','2093-05-31T14:59:00Z','00000000-0000-4000-8000-000000000002');
+INSERT INTO lp2.ai_contexts(owner_id,id,permission_id,permission_revision,purpose,destination,shopping_from,shopping_to,rule_version,created_at,expires_at,state,sent_at)
+ VALUES('o','00000000-0000-4000-8000-000000000003','00000000-0000-4000-8000-000000000001',1,'food_planning','${destination}','2093-06-01','2093-06-07','food_planning/v1','2093-05-31T11:00:00Z','2093-05-31T11:30:00Z','sent','2093-05-31T11:01:00Z');
+SET session_replication_role=origin;`);
+        if (destination === "synthetic") {
+          await migrateIn(db);
+          expect((await db.query("SELECT version FROM lp2.schema_version")).rows).toEqual([{ version: physicalSchemaVersion }]);
+          expect((await db.query("SELECT state,attempts,requested_at,claim_token FROM lp2.ai_contexts")).rows).toEqual([{ state: "sent", attempts: 0, requested_at: null, claim_token: null }]);
+        } else {
+          await expect(migrateIn(db)).rejects.toThrow(/sign_in_with_chatgpt/);
+          expect((await db.query("SELECT version FROM lp2.schema_version")).rows).toEqual([{ version: 31 }]);
+        }
+      } finally { await db.close(); }
+    }
+  }, 120_000);
+
   it("applies steps in order and rolls every step back when a later one fails", async () => {
     const schema = `CREATE SCHEMA IF NOT EXISTS lp2;
 CREATE TABLE IF NOT EXISTS lp2.schema_version(singleton boolean PRIMARY KEY DEFAULT true, version integer NOT NULL);

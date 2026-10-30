@@ -1,3 +1,4 @@
+import { aiQueueMigrationSql } from "./ai-context-schema";
 import { physicalSchemaVersion, rateLimitsTableSql, schemaSql } from "./schema";
 
 /** Oldest physical version that is upgraded in place; older layouts stay refused by schemaSql. */
@@ -10,6 +11,8 @@ export const baselineSchemaVersion = 30;
 export const schemaMigrations: Readonly<Record<number, string>> = {
   // 31: the login limit moves from public.lifepilot_rate_limits into lp2. Old windows are not copied.
   30: rateLimitsTableSql,
+  // 32: the asynchronous AI consultation (#182): queue columns and states, answers, worker status, credentials and reports.
+  31: aiQueueMigrationSql,
 };
 /** Transaction-scoped advisory lock key, so concurrent cold starts upgrade once (works behind a transaction pooler). */
 export const schemaLockKey = 0x4c503253; // "LP2S"

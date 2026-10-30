@@ -88,8 +88,8 @@ test("settings grant a food_planning permission under its conditions and revoke 
   for (const label of ["短文の記録候補化", "次週の学習計画案", "支出の振り返り", "関連記録の探索補助"]) await expect(panel.getByRole("radio", { name: new RegExp(`${label}（まだ使えません）`) })).toBeDisabled();
   await expect(panel.getByRole("radio", { name: /合成の応答（LifePilotの外には何も送りません）/ })).toBeChecked();
 
-  // Sign in with ChatGPT can be chosen, but needs the data-setting confirmation and says it cannot send yet.
-  await panel.getByRole("radio", { name: /Sign in with ChatGPT/ }).check();
+  // The owner's PC can be chosen, but needs the data-setting confirmation and says it cannot send yet (the screens are #182 step 3).
+  await panel.getByRole("radio", { name: /本人のPCのCodex/ }).check();
   await expect(panel.getByText("この宛先で許可しても、相談を送ることはできません。")).toBeVisible();
   await panel.getByRole("button", { name: "この条件で許可する" }).click();
   await expect(panel.getByRole("alert").filter({ hasText: "確認の欄にチェック" })).toBeVisible();
