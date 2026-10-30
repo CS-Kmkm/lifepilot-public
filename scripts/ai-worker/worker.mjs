@@ -1,11 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { answerClaim, defaultCodexPath, spawnTransport } from "./codex.mjs";
+import { answerClaim, appServerArgs, checkedCodexPath, defaultCodexPath, prepareModelCatalog, spawnTransport, workFolders } from "./codex.mjs";
 import { maximumAnswerBytes } from "./consultation.mjs";
 import { lifepilotApi, NetworkError, Unauthorized } from "./lifepilot.mjs";
-import { codexHomePath, readSecrets } from "./secrets.mjs";
+import { codexHomePath, readSecrets, workerHome } from "./secrets.mjs";
 
 // #182: the resident program on the owner's PC (ai-async-consultation-design-20261029.md, PCの常駐プログラム). It asks
 // LifePilot for a consultation every 10 seconds, answers one at a time with Codex, and returns the answer or the failure.
@@ -99,18 +97,22 @@ export async function runWorker({ api, answer, log, signal, every = pollMs, ...o
   log({ state: "stopped" });
 }
 
-/** The real answer: a new app-server in a new empty folder outside any repository, both gone afterwards. */
-export function codexAnswer({ exe, codexHome }) {
+/**
+ * The real answer: a new app-server in new folders (workFolders), all gone afterwards, on the model catalog written for
+ * it (a catalog that cannot be written is a Codex error, before any material is sent).
+ */
+export function codexAnswer({ exe, codexHome, catalogPath = join(workerHome(), "model-catalog.json") }) {
   return async (claim, signal) => {
-    const cwd = mkdtempSync(join(tmpdir(), "lifepilot-worker-"));
-    try { return await answerClaim(claim, { transport: () => spawnTransport({ exe, codexHome, cwd }), cwd, signal }); }
-    // The app-server has exited by now; a folder Windows still holds is left to the system's temporary-file cleanup.
-    finally { try { rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* not a failure of the answer */ } }
+    const catalog = await prepareModelCatalog({ exe, codexHome, path: catalogPath });
+    const { cwd, sqliteHome, remove } = workFolders();
+    try { return await answerClaim(claim, { transport: () => spawnTransport({ exe, codexHome, cwd, args: appServerArgs({ catalog, sqliteHome }) }), cwd, signal }); }
+    // The app-server has exited by now.
+    finally { remove(); }
   };
 }
 
 async function main(argv) {
-  const at = argv.indexOf("--codex"), exe = at >= 0 ? argv[at + 1] : defaultCodexPath();
+  const at = argv.indexOf("--codex"), exe = at >= 0 ? checkedCodexPath(argv[at + 1]) : defaultCodexPath();
   const secrets = readSecrets(), controller = new AbortController();
   // The first Ctrl+C stops the current work and the loop; a second one exits at once.
   process.on("SIGINT", () => { if (controller.signal.aborted) process.exit(130); controller.abort(); });

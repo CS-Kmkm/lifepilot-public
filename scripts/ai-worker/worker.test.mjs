@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { answerClaim, appServerArgs, approvalPolicy, childEnv, spawnTransport } from "./codex.mjs";
+import { answerClaim, appServerArgs, approvalPolicy, childEnv, prepareModelCatalog, spawnTransport } from "./codex.mjs";
 import { consultationPrompt, outputSchema, readAnswer } from "./consultation.mjs";
 import { lifepilotApi, NetworkError, Unauthorized } from "./lifepilot.mjs";
 import { readSecrets } from "./secrets.mjs";
@@ -72,12 +72,31 @@ const quietLog = () => { const lines = []; return { lines, log: jsonLog(line => 
 test("starts the app-server with the tools off, its own CODEX_HOME and none of the owner's other variables", () => {
   const args = appServerArgs();
   assert.deepEqual(args.slice(0, 3), ["app-server", "--listen", "stdio://"]);
-  for (const feature of ["shell_tool", "apps", "plugins", "multi_agent", "browser_use", "computer_use", "image_generation", "hooks", "memories", "guardian_approval"]) assert.ok(args.includes(feature), feature);
-  for (const setting of ['web_search="disabled"', "tools.view_image=false", 'sandbox_mode="read-only"', 'history.persistence="none"', "analytics.enabled=false", "project_root_markers=[]", "project_doc_fallback_filenames=[]"])
+  for (const feature of ["shell_tool", "apps", "plugins", "multi_agent", "browser_use", "computer_use", "image_generation", "hooks", "memories", "guardian_approval", "view_image"]) assert.ok(args.includes(feature), feature);
+  for (const setting of ['web_search="disabled"', 'sandbox_mode="read-only"', 'history.persistence="none"', "analytics.enabled=false", "project_root_markers=[]", "project_doc_fallback_filenames=[]"])
     assert.ok(args.includes(setting), setting);
   assert.notEqual(approvalPolicy, "never");
   const env = childEnv("C:/w/codex-home", { PATH: "C:/bin", SystemRoot: "C:/Windows", OPENAI_API_KEY: "secret", CODEX_HOME: "C:/Users/me/.codex", LIFEPILOT_WORKER_TOKEN: "lpw_x" });
   assert.deepEqual(env, { CODEX_HOME: "C:/w/codex-home", PATH: "C:/bin", SystemRoot: "C:/Windows" });
+});
+
+test("the model catalog keeps the model's entry without its sub-agents, patch tool and experimental tools", async () => {
+  const home = mkdtempSync(join(tmpdir(), "lifepilot-worker-test-"));
+  try {
+    const entry = { slug: "gpt-6.1-sol", tool_mode: "code_mode_only", multi_agent_version: "v2", apply_patch_tool_type: "freeform", experimental_supported_tools: ["clock"], context_window: 500000 };
+    writeFileSync(join(home, "models_cache.json"), JSON.stringify({ etag: "e", models: [{ slug: "other" }, entry] }));
+    const path = await prepareModelCatalog({ exe: join(home, "no-codex.exe"), codexHome: home, path: join(home, "catalog.json") });
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")),
+      { models: [{ slug: "gpt-6.1-sol", tool_mode: "code_mode_only", multi_agent_version: "disabled", experimental_supported_tools: [], context_window: 500000 }] });
+    const args = appServerArgs({ catalog: "C:\\w\\catalog.json", sqliteHome: "C:\\Temp\\lifepilot-worker-db-1" });
+    assert.equal(args[args.indexOf('model_catalog_json="C:/w/catalog.json"') - 1], "-c");
+    assert.equal(args[args.indexOf('sqlite_home="C:/Temp/lifepilot-worker-db-1"') - 1], "-c");
+    assert.ok(!appServerArgs().some(arg => arg.startsWith("model_catalog_json") || arg.startsWith("sqlite_home")));
+    // A model missing from the list, even after asking Codex for it (here: no codex.exe to ask), means no consultation.
+    writeFileSync(join(home, "models_cache.json"), JSON.stringify({ models: [{ slug: "other" }] }));
+    await assert.rejects(prepareModelCatalog({ exe: join(home, "no-codex.exe"), codexHome: home, path: join(home, "catalog-2.json") }));
+    assert.ok(!existsSync(join(home, "catalog-2.json")));
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("claim to answer: one text input with the outputSchema, an ephemeral read-only thread, and the answer and model returned", async () => {
