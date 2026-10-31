@@ -207,6 +207,8 @@ test("calls the PC API with the token, the bypass header and no redirect, and re
   await assert.rejects(claimed({ lease_expires_at: undefined }).claim(), NetworkError);
   await assert.rejects(claimed({ server_now: "soon" }).claim(), NetworkError);
   await assert.rejects(claimed({ lease_expires_at: claimOf().server_now }).claim(), NetworkError);
+  // The server never leases past the consultation's expiry; a claim that does is not worked on either.
+  await assert.rejects(claimed({ expires_at: new Date(Date.parse(claimOf().server_now) + 60_000).toISOString() }).claim(), NetworkError);
 });
 
 test("reads the secrets back from a DPAPI file of the current user", { skip: process.platform !== "win32" }, () => {
