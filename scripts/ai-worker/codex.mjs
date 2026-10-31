@@ -40,7 +40,10 @@ const tomlPath = path => JSON.stringify(path.replaceAll("\\", "/"));
 export const appServerArgs = ({ catalog = null, sqliteHome = null } = {}) => ["app-server", "--listen", "stdio://", ...configOverrides.flatMap(c => ["-c", c]),
   ...(catalog ? ["-c", `model_catalog_json=${tomlPath(catalog)}`] : []), ...(sqliteHome ? ["-c", `sqlite_home=${tomlPath(sqliteHome)}`] : []),
   ...disabledFeatures.flatMap(f => ["--disable", f])];
-/** The prefix of every work folder in the temporary folder; sweepWorkFolders removes what an earlier run left. */
+/**
+ * The prefix of every work folder in the temporary folder, followed by the id of the process that made it (part of the
+ * name, so it is there from the moment the folder exists); sweepWorkFolders removes what an earlier run left.
+ */
 export const workPrefix = "lifepilot-worker-run-";
 /**
  * The folders of one app-server, under one new temporary folder outside any repository: an empty working folder, the
@@ -48,7 +51,7 @@ export const workPrefix = "lifepilot-worker-run-";
  * exited and returns false when Windows still holds a file; the folder is then swept again later (sweepWorkFolders).
  */
 export function workFolders() {
-  const root = mkdtempSync(join(tmpdir(), workPrefix)), cwd = join(root, "work"), sqliteHome = join(root, "db");
+  const root = mkdtempSync(join(tmpdir(), `${workPrefix}${process.pid}-`)), cwd = join(root, "work"), sqliteHome = join(root, "db");
   mkdirSync(cwd);
   mkdirSync(sqliteHome);
   return { root, cwd, sqliteHome, catalog: join(root, "model-catalog.json"), remove: () => removeFolder(root) };
@@ -57,10 +60,20 @@ function removeFolder(folder) {
   try { rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* reported by the caller */ }
   return !existsSync(folder);
 }
-/** Removes the work folders an earlier consultation could not; returns the number still left. */
+const running = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
+/**
+ * Removes the work folders an earlier consultation could not; returns the number still left. A folder of another
+ * process that is still running (a second worker, a trial) is its own and is left alone. This process works on one
+ * consultation at a time and sweeps before making its next folder, so its own folders found here are leftovers.
+ */
 export function sweepWorkFolders(base = tmpdir()) {
   let left = 0;
-  for (const name of readdirSync(base)) if (name.startsWith(workPrefix) && !removeFolder(join(base, name))) left += 1;
+  for (const name of readdirSync(base)) {
+    if (!name.startsWith(workPrefix)) continue;
+    const pid = Number(name.slice(workPrefix.length).split("-")[0]);
+    if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && running(pid)) continue;
+    if (!removeFolder(join(base, name))) left += 1;
+  }
   return left;
 }
 

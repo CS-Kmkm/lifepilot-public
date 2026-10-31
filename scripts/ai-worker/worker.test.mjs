@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -110,17 +110,21 @@ test("work folders: an empty working folder, a database folder and a catalog pat
   const base = mkdtempSync(join(tmpdir(), "lifepilot-worker-test-"));
   try {
     const work = workFolders();
-    assert.ok(work.root.startsWith(join(tmpdir(), workPrefix)));
+    assert.ok(work.root.startsWith(join(tmpdir(), `${workPrefix}${process.pid}-`)));
     assert.deepEqual(readdirSync(work.cwd), []);
     assert.ok(existsSync(work.sqliteHome));
     assert.equal(work.catalog, join(work.root, "model-catalog.json"));
     assert.equal(work.remove(), true);
     assert.ok(!existsSync(work.root));
-    mkdirSync(join(base, `${workPrefix}left`, "db"), { recursive: true });
-    writeFileSync(join(base, `${workPrefix}left`, "db", "logs_2.sqlite"), "x");
+    // Left by this process, by a process that has ended, or unnamed: swept. In use by another running process: kept.
+    const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+    for (const name of [`${process.pid}-own`, `${ended}-ended`, "unnamed", `${process.ppid}-active`]) {
+      mkdirSync(join(base, `${workPrefix}${name}`, "db"), { recursive: true });
+      writeFileSync(join(base, `${workPrefix}${name}`, "db", "logs_2.sqlite"), "x");
+    }
     mkdirSync(join(base, "lifepilot-worker-child-other"));
     assert.equal(sweepWorkFolders(base), 0);
-    assert.deepEqual(readdirSync(base), ["lifepilot-worker-child-other"]);
+    assert.deepEqual(readdirSync(base).sort(), ["lifepilot-worker-child-other", `${workPrefix}${process.ppid}-active`]);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
@@ -145,6 +149,10 @@ test("the trial checks the raw answer against the whole outputSchema", () => {
   assert.deepEqual(schemaErrors(outputSchema, goodAnswer), []);
   const extra = { ...goodAnswer, answer: [{ ...goodAnswer.answer[0], note: "x" }] };
   assert.deepEqual(schemaErrors(outputSchema, extra), ["$.answer[0]: extra property note"]);
+  // Names every object inherits are still extra properties, also when JSON makes them own ones (__proto__).
+  assert.deepEqual(schemaErrors(outputSchema, { ...goodAnswer, constructor: "x" }), ["$: extra property constructor"]);
+  assert.deepEqual(schemaErrors(outputSchema, JSON.parse('{"answer":[{"text":"x","refs":[],"__proto__":{},"toString":"y"}],"proposals":[]}')),
+    ["$.answer[0]: extra property __proto__", "$.answer[0]: extra property toString"]);
   assert.deepEqual(schemaErrors(outputSchema, { ...goodAnswer, proposals: [{ kind: "meal", title: "x", occurred_on: "2093-06-02", ingredients: [] }] }), ["$.proposals[0].kind: not in enum"]);
 });
 

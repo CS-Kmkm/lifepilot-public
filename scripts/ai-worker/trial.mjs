@@ -88,7 +88,7 @@ export function schemaErrors(schema, value, at = "$") {
   if (typeOf(value) === "object") {
     for (const key of schema.required ?? []) if (!(key in value)) errors.push(`${at}: missing ${key}`);
     for (const [key, item] of Object.entries(value)) {
-      if (schema.properties?.[key]) errors.push(...schemaErrors(schema.properties[key], item, `${at}.${key}`));
+      if (schema.properties && Object.hasOwn(schema.properties, key)) errors.push(...schemaErrors(schema.properties[key], item, `${at}.${key}`));
       else if (schema.additionalProperties === false) errors.push(`${at}: extra property ${key}`);
     }
   }
