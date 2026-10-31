@@ -94,7 +94,7 @@ function GrantForm({ onDone }: { onDone(): void }) {
       <p>許可の条件</p>
       <ul>
         <li>許可は、期間にかかわらず今日（{today}）の23:59（{state.tz}）までです。明日以降は、もう一度許可してください。</li>
-        <li>外部の宛先で受け付けるのは、直近24時間で{externalDailyLimit}回までです。期限切れ・失敗・取消で送られなかった相談も数えます。合成の応答は数えません。</li>
+        <li>外部の宛先で受け付けるのは、直近24時間で{externalDailyLimit}回までです。受け付けた後に期限切れ・失敗・停止・取消になった相談も、PCに送られなかった相談も数えます。合成の応答は数えません。</li>
         <li>本人のPCのCodexでは、ChatGPTのデータの設定の「Improve the model for everyone」と、Codexの設定の「Include environments」を、どちらもオフにしていることを条件にします。LifePilotからはこれらの設定を確かめられません。</li>
         <li>本人のPCのCodexでは、PCの常駐プログラムが止まっている間は回答が来ません。相談の期限（作成から{contextLifetimeMinutes}分、ただし許可の期限まで）までに受け取られなければ、期限切れになります。</li>
         <li>途中で止まった相談は自動で送り直すため、同じ内容を最大{maximumAttempts}回送ることがあります。</li>

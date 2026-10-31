@@ -156,6 +156,9 @@ export function defaultCodexPath() {
 export function spawnTransport({ exe, codexHome, cwd, args = appServerArgs() }) {
   const child = spawn(exe, args, { cwd, env: childEnv(codexHome), stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
   const lines = createInterface({ input: child.stdout });
+  // A write racing the process's end fails on stdin (EPIPE), an event of its own: it ends the process like a crash
+  // (onClose, codex_error) instead of ending the worker.
+  child.stdin.on("error", () => child.kill());
   const closed = [];
   const exited = new Promise(resolve => {
     child.on("exit", () => { closed.forEach(listener => listener()); resolve(); });
@@ -211,10 +214,11 @@ export async function answerClaim(claim, { transport, cwd, signal, model = codex
       }
     },
     async onRequest(method) {
+      // A request for a tool or for input is itself a sign the turn tried to go beyond the material. One this worker
+      // does not know (a newer codex-cli) stops the turn too, before it is answered with an error.
+      stop("tool_use");
       const answer = decline[method];
       if (!answer) throw new Error("unsupported");
-      // A request for a tool or for input is itself a sign the turn tried to go beyond the material.
-      stop("tool_use");
       return answer;
     },
     // A process that ends before the turn did (a crash) is a Codex error at once, not a wait until the deadline.
