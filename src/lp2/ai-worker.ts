@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { fail, parse } from "./kernel";
-import type { Lp2Store } from "./types";
+import type { Lp2Store, SqlConnection } from "./types";
 
 /**
  * #182 step 2: the credential of the owner's PC worker (ai-async-consultation-design-20261029.md, PC用のAPI). One token per
@@ -54,9 +54,16 @@ export class Lp2AiWorkerCredentials {
     });
   }
   /** Whether the presented token is the owner's active one. Read only; the hashes are compared in constant time. */
-  async verify(owner: string, presented: string): Promise<boolean> {
+  verify(owner: string, presented: string): Promise<boolean> {
+    return this.store.read(owner, tx => this.activeIn(tx, owner, presented));
+  }
+  /**
+   * The same check inside a worker transaction. Issue and revoke write-lock the owner scope like every worker write, so
+   * a request that passed verify before a revoke or a new issue committed is refused here instead of claiming or reporting.
+   */
+  async activeIn(tx: SqlConnection, owner: string, presented: string): Promise<boolean> {
     if (!presented.startsWith(prefix) || presented.length > maximumWorkerTokenLength) return false;
-    const row = (await this.store.query<Row>(owner, "SELECT token_hash,issued_at,revoked_at FROM lp2.ai_worker_credentials WHERE owner_id=$1", [owner])).rows[0];
+    const row = (await tx.query<Row>("SELECT token_hash,issued_at,revoked_at FROM lp2.ai_worker_credentials WHERE owner_id=$1", [owner])).rows[0];
     if (!row || row.revoked_at !== null) return false;
     return timingSafeEqual(digest(presented), Buffer.from(row.token_hash, "hex"));
   }

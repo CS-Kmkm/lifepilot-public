@@ -2,6 +2,7 @@ import { randomUUID as key } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Lp2AiContextService } from "@/lp2/ai-context";
 import { Lp2AiWorkerCredentials } from "@/lp2/ai-worker";
+import { requireWorker } from "@/platform/ai-worker-auth";
 import { Lp2SettingsService } from "@/lp2/settings";
 import { EmbeddedLp2Store } from "@/lp2/store";
 import { createSession } from "@/platform/auth/session";
@@ -73,6 +74,22 @@ describe("LP2 PC worker routes", () => {
     const dump = JSON.stringify((await store.query(owner, "SELECT to_jsonb(c) AS row FROM lp2.ai_worker_credentials c")).rows) + JSON.stringify((await store.query(owner, "SELECT result FROM lp2.operations")).rows);
     expect(dump).not.toContain(issued.token);
     expect(dump).not.toContain(issued.token.slice(4));
+  });
+
+  it("refuses a request that passed the token check before a revoke or a new issue committed", async () => {
+    const { token } = await issue(), id = await queue();
+    // The route has checked the token; the owner's revoke commits before the claim's transaction runs.
+    const passed = await requireWorker(worker("claim", token));
+    expect((await revokeToken(tokenRequest("DELETE"))).status).toBe(200);
+    await expect(ai.claim(passed.owner, passed.recheck)).rejects.toMatchObject({ code: "WORKER_UNAUTHENTICATED", status: 401 });
+    expect(await ai.getContext(owner, id)).toMatchObject({ state: "queued", attempts: 0 });
+    // A new issue stops the older token in the same way, for reports too.
+    const second = await issue(), claimed = await requireWorker(worker("claim", second.token));
+    const claim = (await ai.claim(claimed.owner, claimed.recheck))!;
+    const before = await requireWorker(worker("fail", second.token));
+    await issue();
+    await expect(ai.failClaim(before.owner, { claim_token: claim.claim_token, reason: "codex_error" }, before.recheck)).rejects.toMatchObject({ code: "WORKER_UNAUTHENTICATED" });
+    expect(await ai.getContext(owner, id)).toMatchObject({ state: "claimed", attempts: 1 });
   });
 
   it("takes only the worker token: no cookie, no other credential, and no origin check", async () => {
