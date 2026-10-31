@@ -254,7 +254,7 @@ GitHub・Vercel・Supabaseのアカウントが侵害された疑いがある場
 前提:
 
 - Windows 11、PowerShell 7、Node.js 22系。
-- `codex-cli` 0.166.0（`npm install -g @openai/codex@0.166.0`）。常駐プログラムは、npmの全体のフォルダー（常駐プログラムを動かすNodeのもの、次に `npm root -g` のもの）にある `@openai/codex-win32-x64` の `codex.exe` を直接起動します。起動の前に版が0.166.0（`scripts/ai-worker/codex.mjs` の `codexVersion`）であることを確かめ、違えば止まります（nvmなどでnpmの全体のフォルダーが2つあると、古い版が見つかることがあるため）。別の場所にある時は `--codex <codex.exe のパス>` で渡します。版を上げる時は `codexVersion` も合わせて直します。合成の材料での試行は0.160.1で行い、0.166.0へは本人の判断（2026-10-31）で試行し直さずに移しました（起動の引数がすべて受け付けられることだけを確かめました）。app-serverはexperimentalで版の更新で壊れることがあるので、気になる時は試行し直します。試行は `node scripts/ai-worker/trial.mjs` で行い（本番にはつなぎません）、結果を#182と同じ項目で確かめます。
+- `codex-cli` 0.166.0（`npm install -g @openai/codex@0.166.0`）。常駐プログラムは、npmの全体のフォルダー（常駐プログラムを動かすNodeのもの、次に `npm root -g` のもの）にある `@openai/codex-win32-x64` の `codex.exe` を直接起動します。起動の前に版が0.166.0（`scripts/ai-worker/codex.mjs` の `codexVersion`）であることを確かめ、違えば止まります（nvmなどでnpmの全体のフォルダーが2つあると、古い版が見つかることがあるため）。別の場所にある時は `--codex <codex.exe のパス>` で渡します。版を上げる時は、合成の材料で試行し直してから `codexVersion` を直します（app-serverはexperimentalで、版の更新で壊れることがあるため）。ただし0.160.1から0.166.0へは、本人の判断（2026-10-31）による例外として試行し直さずに移しました（起動の引数がすべて受け付けられることだけを確かめました）。試行は `node scripts/ai-worker/trial.mjs` で行い（本番にはつなぎません）、結果を#182と同じ項目で確かめます。
 - ChatGPTの「Improve the model for everyone」と、Codexの「Include environments」をオフにしておきます（許可の画面で本人が確認する条件）。
 
 準備（最初に1回）:
