@@ -503,3 +503,54 @@ test("the PC worker token is shown once, issued again and revoked only after a c
   await expect(status).toContainText("トークンは取り消されています");
   await worker(page, second, "claim", {}, 401);
 });
+
+// #191: the expiry cannot be reached in a browser run (the server's clock is real and the expiry is 30 minutes away), so
+// the server's own manifest is read and only its computed state is replaced, as the server computes it near and past the
+// expiry (tests/lp2/ai-context-queue.test.ts covers that computation). Kept last: its Context stays queued, and the queue
+// hands out the oldest one, so no later story may claim; it is the fifth external send of a run, the daily cap.
+test("a consultation too close to its expiry says it will not be sent, and an expired one says whether it left and stops reading", async ({ page }) => {
+  const day = 140;
+  await useSession(page);
+  await allowExternal(page);
+  await scenario(page, day);
+  const { permission_id: permission } = await grant(page, dayAt(day - 7), dayAt(day + 7), "codex_pc");
+  const context = await queueExternal(page, permission, day);
+  let shown: Fields = { state: "queued", attempts: 0, claim_closed: true, worker_alive: false };
+  const reads: string[] = [];
+  await page.route(url => url.pathname === "/api/lp2/ai-context" && url.searchParams.get("context") === context, async route => {
+    reads.push(route.request().url());
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), ...shown } });
+  });
+  await page.route(url => url.pathname === "/api/lp2/ai-context" && url.searchParams.get("kind") === "consultations", async route => {
+    const response = await route.fetch(), list = await response.json();
+    await route.fulfill({ response, json: { ...list, worker_alive: false, items: list.items.map((item: Fields) => item.id === context ? { ...item, claim_closed: true } : item) } });
+  });
+  await page.goto(`/domains/food?${view(dayAt(day))}`);
+  const consult = page.getByRole("region", { name: "献立・買い物の相談" });
+  const item = consult.locator(`[data-testid="consult-open"][data-context-id="${context}"]`);
+  // The PC being down does not matter for a Context no claim takes any more: no prompt to start it.
+  await expect(item).toContainText("期限切れ間近");
+  await expect(consult.getByTestId("consult-open-list").getByTestId("consult-worker-down")).toHaveCount(0);
+  await item.getByRole("button", { name: "状態を見る" }).click();
+  const queue = consult.getByTestId("consult-queue");
+  await expect(consultState(queue)).toContainText("期限切れ間近");
+  await expect(consultState(queue)).toContainText("外部には送らずに期限切れになります");
+  await expect(queue.getByTestId("consult-worker-down")).toHaveCount(0);
+  await expect(queue.getByTestId("consult-worker")).toHaveCount(0);
+
+  // Past the expiry, never claimed: nothing left the app, and the state is no longer read again.
+  shown = { state: "expired", attempts: 0, claim_closed: false, worker_alive: false };
+  await expect(consultState(queue)).toContainText("期限切れ");
+  await expect(consultState(queue)).toContainText("外部には送っていません");
+  const settled = reads.length;
+  await page.waitForTimeout(6_000);
+  expect(reads.length - settled, "reads after the expiry").toBe(0);
+
+  // Expired after a claim: the PC may have sent it.
+  shown = { state: "expired", attempts: 1, claim_closed: false, worker_alive: false };
+  await page.reload();
+  await consult.locator(`[data-testid="consult-open"][data-context-id="${context}"]`).getByRole("button", { name: "状態を見る" }).click();
+  await expect(consultState(queue)).toContainText("外部に送った可能性があります");
+  await expect(queue.getByTestId("consult-worker-down")).toHaveCount(0);
+});
