@@ -167,7 +167,7 @@ LP2（`/home` 以下の画面と `/api/lp2`、ログイン）は、`DATABASE_URL
 
 PCの常駐プログラムの要求は、そのままでは Vercel Authentication のログイン画面に止められます。Vercelの「Protection Bypass for Automation」（Hobbyでも使える。[公式資料](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation)、2026-10-29確認）の秘密値を、PC用に作ります。常駐プログラムはこれを `x-vercel-protection-bypass` ヘッダーで送ります。
 
-1. Settings → Deployment Protection → Protection Bypass for Automation で、PC専用の秘密値を作ります（画面名は初回に確認）。環境変数 `VERCEL_AUTOMATION_BYPASS_SECRET` に入るものとは別にします。PC用の秘密値を作り直したり取り消したりする時に、再デプロイを要らなくするためです。再デプロイなしで効くかは初回に確かめ、#182へ記録します。
+1. Settings → Deployment Protection → Protection Bypass for Automation で、PC専用の秘密値を作ります（画面名は初回に確認）。環境変数 `VERCEL_AUTOMATION_BYPASS_SECRET` に入るものとは別にします。PC用の秘密値を作り直したり取り消したりする時に、再デプロイを要らなくするためです。作った秘密値は再デプロイなしで効きました（2026-10-31、#182に記録）。
 2. 値をクリップボードに写し、11節の `setup.ps1` に入力します。この資料、チャット、スクリーンショットには残しません。
 
 注意:
@@ -227,7 +227,7 @@ AI相談のPCの常駐プログラムの値は、Vercelの環境変数ではな�
 | 値 | 更新の仕方 | 更新後の影響 |
 |---|---|---|
 | PC用のトークン | 下の手順1〜5 | 前のトークンは発行し直した時点で使えなくなる |
-| PC用のVercelの秘密値 | 下の手順1〜6（トークンも発行し直す） | 前の秘密値を消すと、それを使う要求は Vercel のログイン画面で止まる（再デプロイが要るかは初回に確認） |
+| PC用のVercelの秘密値 | 下の手順1〜6（トークンも発行し直す） | 前の秘密値を消すと、それを使う要求は Vercel のログイン画面で止まる（新しい秘密値は再デプロイなしで効く。2026-10-31、作成時に確認。消した時に再デプロイなしで止まるかは未確認） |
 | 常駐プログラム用のCodexのログイン | 常駐プログラムを止め、下のコマンドでログアウトし、11節の手順4でログインし直してから起動する | ふだんの `~/.codex` のログインには影響しない |
 
 `setup.ps1` は3つの値をすべて求めて上書きし、トークンは発行時の1回しか表示されないので、トークンとVercelの秘密値はまとめて更新します。常駐プログラムは起動時に一度だけ値を読むため、止めてから更新します。
