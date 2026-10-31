@@ -114,6 +114,15 @@ function suite(name: string, factory: () => Lp2Store) {
       expect((await ingestion.apply(owner, { operation_key: key(), source_item_id: item, expected_revisions: preview.refs, preview_digest: preview.digest })).state).toBe("applied");
     });
 
+    it("queues a send handled on an instance whose clock is behind the build no earlier than the Context's creation", async () => {
+      const owner = key(), s = await setup(owner);
+      clock = at(0, 30);
+      const built = await ai.build(owner, { operation_key: key(), permission: s.granted.refs[0], shopping: next, nutrition: last });
+      clock = start;
+      expect(await ai.send(owner, { operation_key: key(), context: built.refs[0] })).toMatchObject({ state: "queued" });
+      expect(await ai.getContext(owner, built.context_id)).toMatchObject({ state: "queued", requested_at: iso(at(0, 30)) });
+    });
+
     it("computes the state on read without writing, and stores it on the next claim", async () => {
       const owner = key(), s = await setup(owner);
       const id = await queue(owner, s.granted.refs[0]);

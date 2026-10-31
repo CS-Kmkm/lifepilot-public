@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AiAnswerLine, AiConsultationList, AiContextAnswer, AiContextManifest, AiPermission, FoodPlanningMaterial } from "@/contracts/lp2-ai-context";
 import type { RecordRef } from "../api";
 import { consultPeriodProblem, consultPollMilliseconds, consultStatus, contextLifetimeMinutes, defaultConsultPeriods, destinationLabels, localStamp, maximumAttempts, problemOf, purposeLabels, refHref, refNoun, usablePermissions, withheldText, type Period } from "../ai/model";
@@ -267,12 +267,14 @@ function QueueView({ id, labels }: { id: string; labels: Labels }) {
   const shown = answer.current?.kind === "ok" ? answer.current.data : null;
   const ack = useCommand(), acked = useRef(false), { send: sendAck } = ack;
   const settings = `/settings?tz=${encodeURIComponent(state.tz)}`;
+  // The same content reuses the same operation key, so sending again after a refusal (an expired session) is one ack.
+  const acknowledge = useCallback(() => void sendAck("ai.context.answer.ack", key => ({ operation_key: key, context_id: id }), reload), [sendAck, id, reload]);
   // Acknowledged once the answer is on screen, never before: a lost read must not delete an answer nobody saw.
   useEffect(() => {
     if (!shown || acked.current) return;
     acked.current = true;
-    void sendAck("ai.context.answer.ack", key => ({ operation_key: key, context_id: id }), reload);
-  }, [shown, sendAck, id, reload]);
+    acknowledge();
+  }, [shown, acknowledge]);
   if (!manifest) return load.current === null ? <p role="status" className="lp2-muted">相談の状態を読み込んでいます…</p>
     : <p role="alert">相談の状態を読み込めませんでした。<button type="button" className="lp2-button" onClick={reload}>再読込</button></p>;
   const expiry = localStamp(manifest.expires_at, state.tz), current = status!;
@@ -296,7 +298,7 @@ function QueueView({ id, labels }: { id: string; labels: Labels }) {
       {shown ? <>
         {shown.stale && <p role="alert" className="lp2-notice lp2-warn" data-testid="consult-answer-stale">根拠が変わったため古い回答です。回答の後に、相談に使った記録が更新されました。この相談の候補は反映できません。</p>}
         <AnswerLines lines={shown.lines} labels={labels} />
-        <AckStatus phase={ack.phase} expiry={expiry} onRetry={() => void ack.retry()} onResolve={() => void ack.resolveUnknown()} />
+        <AckStatus phase={ack.phase} expiry={expiry} onRetry={() => void ack.retry()} onResolve={() => void ack.resolveUnknown()} onAgain={acknowledge} />
       </> : manifest.answer_available ? <>
         <p className="lp2-hint">回答は、表示した後にLifePilotから消します。消せなかった時は、相談の期限（{expiry}）まではもう一度表示できます。</p>
         <div className="lp2-actions"><button type="button" className="lp2-button lp2-primary" disabled={answerUrl !== null && answer.current === null} onClick={() => answerUrl ? answer.reload() : setAnswerUrl(`/api/lp2/ai-context?answer=${id}`)}>回答を表示</button></div>
@@ -308,11 +310,15 @@ function QueueView({ id, labels }: { id: string; labels: Labels }) {
 }
 
 /** Whether the shown answer's text was deleted: a lost acknowledgement leaves it showable until the expiry. */
-function AckStatus({ phase, expiry, onRetry, onResolve }: { phase: Phase; expiry: string; onRetry(): void; onResolve(): void }) {
+function AckStatus({ phase, expiry, onRetry, onResolve, onAgain }: { phase: Phase; expiry: string; onRetry(): void; onResolve(): void; onAgain(): void }) {
   if (phase.kind === "done") return <p role="status" className="lp2-notice" data-testid="consult-answer-acked">表示した回答はLifePilotから消しました。この画面を離れると、もう一度は表示できません。</p>;
   if (phase.kind === "idle" || phase.kind === "sending") return <p role="status" className="lp2-muted">表示した回答をLifePilotから消しています…</p>;
   return <div className="lp2-stack lp2-stack-tight" data-testid="consult-answer-unacked">
     <p role="alert" className="lp2-notice lp2-warn">表示した回答を消せたか確認できません。消えていなければ、相談の期限（{expiry}）までは、もう一度表示できます。</p>
-    <CommandStatus phase={phase} onRetry={onRetry} onResolve={onResolve} />
+    {phase.kind === "auth"
+      // Refused before anything changed: after logging in, the same ack is sent again from here.
+      ? <div role="alert" className="lp2-notice lp2-warn"><p>ログインの有効期限が切れたため、回答を消していません。ログインし直してから、消してください。</p>
+        <button type="button" className="lp2-button" onClick={onAgain} data-testid="consult-answer-ack-again">表示した回答を消す</button></div>
+      : <CommandStatus phase={phase} onRetry={onRetry} onResolve={onResolve} />}
   </div>;
 }

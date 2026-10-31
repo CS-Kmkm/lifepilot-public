@@ -25,14 +25,19 @@ export function AiWorkerPanel() {
     const outcome = await postJson<TokenStatus & { token: string }>(tokenUrl, { expected: { issued_at: shown.issued_at, revoked_at: shown.revoked_at } });
     setBusy(false); load.reload();
     if (outcome.kind === "ok") { setToken(outcome.data.token); setMessage({ ok: true, text: "発行しました。前のトークンはもう使えません。" }); }
-    // A lost answer may still have replaced the token: only a new issue makes one known again.
-    else setMessage({ ok: false, text: outcome.kind === "rejected" ? outcome.message : "発行できたか確認できません。前のトークンも使えなくなっている場合があります。状態を読み直してから、もう一度発行してください。" });
+    // An expired session is refused before any write; a lost answer may still have replaced the token: only a new issue
+    // makes one known again.
+    else setMessage({ ok: false, text: outcome.kind === "rejected" ? outcome.message
+      : outcome.kind === "unauthenticated" ? "ログインの有効期限が切れたため、発行していません。前のトークンはそのまま使えます。ログインし直してから発行してください。"
+      : "発行できたか確認できません。前のトークンも使えなくなっている場合があります。状態を読み直してから、もう一度発行してください。" });
   };
   const revoke = async () => {
     setBusy(true); setConfirming(null); setMessage(null); setToken("");
     const outcome = await deleteJson<TokenStatus>(tokenUrl);
     setBusy(false); load.reload();
-    setMessage(outcome.kind === "ok" ? { ok: true, text: "取り消しました。PCの常駐プログラムは相談を受け取れません。" } : { ok: false, text: outcome.kind === "rejected" ? outcome.message : "取り消せたか確認できません。状態を読み直して、必要ならもう一度取り消してください。" });
+    setMessage(outcome.kind === "ok" ? { ok: true, text: "取り消しました。PCの常駐プログラムは相談を受け取れません。" } : { ok: false, text: outcome.kind === "rejected" ? outcome.message
+      : outcome.kind === "unauthenticated" ? "ログインの有効期限が切れたため、取り消していません。ログインし直してから取り消してください。"
+      : "取り消せたか確認できません。状態を読み直して、必要ならもう一度取り消してください。" });
   };
   return <section id="ai-worker" className="lp2-card lp2-stack" aria-labelledby="ai-worker-title">
     <h2 id="ai-worker-title">PCの常駐プログラムのトークン</h2>
