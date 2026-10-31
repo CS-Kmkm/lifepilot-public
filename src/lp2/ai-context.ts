@@ -259,10 +259,12 @@ export class Lp2AiContextService {
         // The cap counts every external send queued in the last 24 hours, whatever its state afterwards (expired, failed,
         // stopped or revoked) and whatever the timezone of each permission: the owner has no single stored timezone, and a
         // calendar day per permission would let two permissions pass the cap. A resend is the same send and is not counted.
-        const since = new Date(now.getTime() - 1440 * minuteMs);
-        const { queued } = (await tx.query<{ queued: number }>("SELECT count(*)::int AS queued FROM lp2.ai_contexts WHERE owner_id=$1 AND requested_at>$2 AND requested_at<=$3", [owner, since.toISOString(), now.toISOString()])).rows[0];
+        // An instance whose clock is behind the one that built the Context still queues it no earlier than its creation
+        // (ai_contexts_queue_order), as claim does with requested_at; the cap is counted at that same instant.
+        const requested = notBefore(now, x.created_at), since = new Date(requested.getTime() - 1440 * minuteMs);
+        const { queued } = (await tx.query<{ queued: number }>("SELECT count(*)::int AS queued FROM lp2.ai_contexts WHERE owner_id=$1 AND requested_at>$2 AND requested_at<=$3", [owner, since.toISOString(), requested.toISOString()])).rows[0];
         if (queued >= externalDailyLimit) fail("ai_daily_limit", `外部のAIへの相談は直近24時間で${externalDailyLimit}回までです。`);
-        await tx.query("UPDATE lp2.ai_contexts SET state='queued',requested_at=$3 WHERE owner_id=$1 AND id=$2", [owner, x.id, now.toISOString()]);
+        await tx.query("UPDATE lp2.ai_contexts SET state='queued',requested_at=$3 WHERE owner_id=$1 AND id=$2", [owner, x.id, requested.toISOString()]);
         await this.bump(tx, owner, x.id, x.revision);
         return { context_id: x.id, refs: [ref("ai_context", x.id, x.revision + 1)], state: "queued" as const, source_item_ids: [], refused_proposals: 0 };
       }
