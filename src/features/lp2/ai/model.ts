@@ -1,4 +1,4 @@
-import type { AiDestination, AiPermission, AiPurpose } from "@/contracts/lp2-ai-context";
+import type { AiContextState, AiDestination, AiFailureReason, AiPermission, AiPurpose, AiStopReason } from "@/contracts/lp2-ai-context";
 import type { RecordRef } from "../api";
 import { addDays, dayCount, hrefWith, isLocalDate, type ViewState } from "../model";
 import { localPartsIn } from "../zoned";
@@ -8,12 +8,15 @@ import { localPartsIn } from "../zoned";
 export const maximumPermissionDays = 31;
 export const externalDailyLimit = 5;
 export const contextLifetimeMinutes = 30;
+export const maximumAttempts = 2;
+/** How often the food page reads the state of a consultation again while it waits (design, 本人の判断（2026-10-29）). */
+export const consultPollMilliseconds = 5000;
 
 export const purposeLabels: Record<AiPurpose, string> = { food_planning: "献立・買い物の相談", short_text_candidates: "短文の記録候補化", learning_plan: "次週の学習計画案", spending_review: "支出の振り返り", search_help: "関連記録の探索補助" };
 export const aiPurposes = Object.keys(purposeLabels) as AiPurpose[];
 /** Only food_planning has a Context builder; the others are shown as not yet available. */
 export const availablePurposes: readonly AiPurpose[] = ["food_planning"];
-export const destinationLabels: Record<AiDestination, string> = { synthetic: "合成の応答（LifePilotの外には何も送りません）", codex_pc: "本人のPCのCodex（まだ使えません）" };
+export const destinationLabels: Record<AiDestination, string> = { synthetic: "合成の応答（LifePilotの外には何も送りません）", codex_pc: "本人のPCのCodex" };
 /** What a food_planning Context never carries (ai-context-material.ts). */
 export const withheldText = "メモ、購入金額、店名は送りません。";
 
@@ -74,9 +77,38 @@ export function problemOf(code: string, message: string): { text: string; recove
     case "source_stopped": return { text: `${message} 設定で許可し直すと、新しく相談できます。`, recovery: "settings" };
     case "ai_permission_expired": return { text: "この許可は期限（許可した日の23:59）を過ぎています。設定で許可し直してください。", recovery: "settings" };
     case "ai_daily_limit": return { text: `外部のAIへの相談は直近24時間で${externalDailyLimit}回までです。何も送っていません。時間をおいてから相談してください。`, recovery: "none" };
-    case "ai_destination_unavailable": return { text: "Sign in with ChatGPTへの送信はまだ使えません。何も送っていません。合成の応答の許可で相談してください。", recovery: "settings" };
     case "ai_out_of_scope": return { text: "許可した期間の外は相談に使えません。期間を選び直してください。", recovery: "periods" };
     case "ai_conflict": return { text: `${message}`, recovery: "rebuild" };
     default: return { text: message, recovery: "none" };
+  }
+}
+
+/** What the food page says about an external consultation in each state, and whether it waits for a later state. */
+export interface ConsultStatus { label: string; text: string; waiting: boolean }
+const failureTexts: Record<AiFailureReason, string> = {
+  no_answer: `PCから回答が届きませんでした（${maximumAttempts}回とも）。`,
+  invalid_answer: "PCから届いた回答の形が正しくありませんでした。",
+  tool_use: "Codexがツールを使おうとしたため、回答を作るのを止めました。",
+  codex_error: "PCのCodexで回答を作れませんでした。",
+};
+const stopTexts: Record<AiStopReason, string> = {
+  source_stopped: "設定で外部のAIへの送信が止められたため、回答を使いません。設定で許可し直してから、新しく相談してください。",
+  revision_conflict: "相談に使う記録が送った後に更新されたため、回答を使いません。最新の記録から新しく相談してください。",
+};
+export function consultStatus(x: { state: AiContextState; attempts: number; failure_reason: AiFailureReason | null; stop_reason: AiStopReason | null }): ConsultStatus {
+  switch (x.state) {
+    case "built": return { label: "未送信", text: "まだ送っていません。", waiting: false };
+    case "queued": return x.attempts > 0
+      ? { label: "待機中（送り直し）", text: `1回目の回答が届かなかったため、PCの常駐プログラムがもう一度受け取るのを待っています（最大${maximumAttempts}回）。`, waiting: true }
+      : { label: "待機中", text: "PCの常駐プログラムが受け取るのを待っています。", waiting: true };
+    case "claimed": return { label: `処理中（${x.attempts}回目）`, text: "PCの常駐プログラムが受け取り、Codexで回答を作っています。", waiting: true };
+    case "answered": return { label: "回答あり", text: "回答が届きました。", waiting: false };
+    case "sent": return { label: "回答済み", text: "合成の応答で回答しました。", waiting: false };
+    case "failed": return { label: "失敗", text: `${x.failure_reason ? failureTexts[x.failure_reason] : "回答が得られませんでした。"}新しく相談してください。`, waiting: false };
+    case "stopped": return { label: "停止", text: x.stop_reason ? stopTexts[x.stop_reason] : "相談を止めました。新しく相談してください。", waiting: false };
+    case "expired": return { label: "期限切れ", text: x.attempts > 0
+      ? "回答を受け取る前に相談の期限が来ました。PCに渡した後のため、外部に送った可能性があります。新しく相談してください。"
+      : "PCの常駐プログラムが受け取る前に相談の期限が来ました。外部には送っていません。新しく相談してください。", waiting: false };
+    case "revoked": return { label: "取消", text: "許可を取り消したため、この相談は止まっています。", waiting: false };
   }
 }

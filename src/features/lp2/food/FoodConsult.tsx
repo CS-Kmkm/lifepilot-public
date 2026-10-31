@@ -1,31 +1,69 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import type { AiAnswerLine, AiContextManifest, AiPermission, FoodPlanningMaterial } from "@/contracts/lp2-ai-context";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import type { AiAnswerLine, AiConsultationList, AiContextAnswer, AiContextManifest, AiPermission, FoodPlanningMaterial } from "@/contracts/lp2-ai-context";
 import type { RecordRef } from "../api";
-import { consultPeriodProblem, contextLifetimeMinutes, defaultConsultPeriods, destinationLabels, localStamp, problemOf, purposeLabels, refHref, refNoun, usablePermissions, withheldText, type Period } from "../ai/model";
+import { consultPeriodProblem, consultPollMilliseconds, consultStatus, contextLifetimeMinutes, defaultConsultPeriods, destinationLabels, localStamp, maximumAttempts, problemOf, purposeLabels, refHref, refNoun, usablePermissions, withheldText, type Period } from "../ai/model";
 import { CommandStatus, Field } from "../fields";
 import { useCommand, useLoad, useView, type Phase } from "../hooks";
 import { todayIn } from "../model";
 import { GuardedLink as Link } from "../Shell";
 
 interface Built { id: string; ref: RecordRef; permission: AiPermission; shopping: Period; nutrition: Period | null }
-interface Sent { answer: AiAnswerLine[] | null; source_item_ids: string[]; refused_proposals: number; labels: Record<string, string> }
-const permissionsUrl = "/api/lp2/ai-context?kind=permissions";
+interface Sent { state: "sent" | "queued"; answer: AiAnswerLine[] | null; source_item_ids: string[]; refused_proposals: number; labels: Record<string, string> }
+type Labels = Record<string, string>;
+const permissionsUrl = "/api/lp2/ai-context?kind=permissions", consultationsUrl = "/api/lp2/ai-context?kind=consultations";
 
 /**
  * #165: the 献立・買い物の相談 entry of the food page. It sits outside the food workspace that remounts on every URL change,
  * so an answer shown once survives opening one of its food records on this page. The steps follow the design: choose a
- * permission and periods, build the Context, read what will be used, send, and show the answer once with the proposals.
+ * permission and periods, build the Context, read what will be used, send, and show the answer with the proposals. An
+ * external send waits in the queue for the owner's PC (#182): the page follows its state, and offers again the
+ * consultations still waiting or with an answer not shown yet when it is opened again.
  */
 export function FoodConsult() {
-  const [round, setRound] = useState(0), [open, setOpen] = useState(false);
+  const [round, setRound] = useState(0), [open, setOpen] = useState(false), [followed, setFollowed] = useState<string | null>(null);
+  // Leaving a consultation or a followed one reads the list again: it may have been answered meanwhile.
+  const back = () => { setFollowed(null); setRound(n => n + 1); };
   return <section id="food-consult" className="lp2-card lp2-stack" aria-labelledby="food-consult-title">
     <h2 id="food-consult-title">献立・買い物の相談</h2>
     <p className="lp2-hint">許可した期間の献立・在庫・摂取の記録から、買い足しと栄養の様子をAIに相談します。回答から献立の候補が届いたら、確認待ちで一件ずつ確かめてから反映します。</p>
-    {!open ? <div className="lp2-actions"><button type="button" className="lp2-button" aria-expanded={false} onClick={() => setOpen(true)}>相談を始める</button></div>
+    {followed ? <div className="lp2-stack">
+      <QueueView key={followed} id={followed} labels={{}} />
+      <div className="lp2-actions"><button type="button" className="lp2-button lp2-quiet" onClick={back}>相談の一覧に戻る</button></div>
+    </div>
+      : !open ? <>
+        <OpenConsultations key={round} onFollow={setFollowed} />
+        <div className="lp2-actions"><button type="button" className="lp2-button" aria-expanded={false} onClick={() => setOpen(true)}>相談を始める</button></div>
+      </>
       : <Consultation key={round} onRestart={() => setRound(n => n + 1)} onClose={() => { setOpen(false); setRound(n => n + 1); }} />}
   </section>;
+}
+
+/**
+ * #182: the external consultations kept by the server after the page was left; each opens its state and answer. Read
+ * again every 5 seconds while it offers any, like the state view: each may be claimed, answered or reach its expiry.
+ */
+function OpenConsultations({ onFollow }: { onFollow(id: string): void }) {
+  const { state } = useView(), load = useLoad<AiConsultationList>(consultationsUrl);
+  const list = load.current?.kind === "ok" ? load.current.data : null, { outcome, reload } = load;
+  const offering = (list?.items.length ?? 0) > 0;
+  useEffect(() => {
+    if (!offering || outcome === null) return;
+    const timer = setTimeout(reload, consultPollMilliseconds);
+    return () => clearTimeout(timer);
+  }, [offering, outcome, reload]);
+  if (load.current && load.current.kind !== "ok") return <p role="alert">続きのある相談を読み込めませんでした。<button type="button" className="lp2-button" onClick={load.reload}>再読込</button></p>;
+  if (!list?.items.length) return null;
+  return <div className="lp2-stack lp2-stack-tight" data-testid="consult-open-list">
+    <h3>続きのある相談</h3>
+    {!list.worker_alive && list.items.some(item => item.state !== "answered") && <p className="lp2-notice lp2-warn" data-testid="consult-worker-down">PCの常駐プログラムが動いていません。起動するまで、待っている相談は受け取られません。</p>}
+    <ul className="lp2-list">{list.items.map(item => <li key={item.id} className="lp2-stack lp2-stack-tight" data-testid="consult-open" data-context-id={item.id}>
+      <p><span className="lp2-badge">{consultStatus({ ...item, failure_reason: null, stop_reason: null }).label}</span> 買い足し {item.shopping.from}〜{item.shopping.to}</p>
+      <p className="lp2-hint">{localStamp(item.requested_at, state.tz)}に送信 ／ 期限 {localStamp(item.expires_at, state.tz)}</p>
+      <div className="lp2-actions"><button type="button" className="lp2-button" onClick={() => onFollow(item.id)}>{item.answer_available ? "回答を見る" : "状態を見る"}</button></div>
+    </li>)}</ul>
+  </div>;
 }
 
 function Consultation({ onRestart, onClose }: { onRestart(): void; onClose(): void }) {
@@ -66,9 +104,9 @@ function Consultation({ onRestart, onClose }: { onRestart(): void; onClose(): vo
     const labels: Record<string, string> = {};
     for (const line of materialData.shopping.lines) { labels[line.product_id] = `${line.name}の在庫`; for (const plan of line.plans) labels[plan.id] = `献立「${plan.title}」`; }
     void send.send("ai.context.send", key => ({ operation_key: key, context: built.ref }), result => {
-      const value = result as unknown as Omit<Sent, "labels">;
-      // A send settled by looking up an unknown outcome has no answer: the stored result never carries it.
-      setSent({ answer: value.answer ?? null, source_item_ids: value.source_item_ids ?? [], refused_proposals: value.refused_proposals ?? 0, labels });
+      const value = result as unknown as Partial<Omit<Sent, "labels">>;
+      // A send settled by looking up an unknown outcome has no answer: the stored result never carries it. Its state does.
+      setSent({ state: value.state === "queued" ? "queued" : "sent", answer: value.answer ?? null, source_item_ids: value.source_item_ids ?? [], refused_proposals: value.refused_proposals ?? 0, labels });
     });
   };
   const settingsHref = `/settings?tz=${encodeURIComponent(state.tz)}#ai-permissions`;
@@ -115,12 +153,18 @@ function Consultation({ onRestart, onClose }: { onRestart(): void; onClose(): vo
         {materialData && <MaterialView material={materialData} built={built} expiresAt={manifest.current?.kind === "ok" ? manifest.current.data.expires_at : null} />}
         {materialData && <>
           <h3>送る</h3>
-          <p className="lp2-hint">{built.permission.destination === "synthetic" ? "合成の応答はLifePilotの中で答えます。外には何も送りません。" : "送った内容は取り戻せません。"}</p>
+          {built.permission.destination === "synthetic" ? <p className="lp2-hint">合成の応答はLifePilotの中で答えます。外には何も送りません。</p>
+            : <ul className="lp2-hint" data-testid="consult-send-external">
+              <li>相談は待ち行列に入り、本人のPCの常駐プログラムが受け取って、PCのCodexに送ります。送った内容は取り戻せません。</li>
+              <li>PCの常駐プログラムが止まっている間は回答が来ません。期限までに受け取られなければ、期限切れになります。</li>
+              <li>途中で止まると自動で送り直すため、同じ内容を最大{maximumAttempts}回送ることがあります。</li>
+            </ul>}
           <div className="lp2-actions"><button type="button" className="lp2-button lp2-primary" disabled={busy} onClick={submitSend}>この内容で相談する</button><button type="button" className="lp2-button" disabled={busy} onClick={onRestart}>やめて選び直す</button></div>
         </>}
         <PhaseView phase={send.phase} onRetry={() => void send.retry()} onResolve={() => void send.resolveUnknown()} recover={recover} />
       </li>}
-      {sent && <li className="lp2-stack lp2-stack-tight" data-testid="consult-answer"><AnswerView sent={sent} /></li>}
+      {sent && sent.state === "sent" && <li className="lp2-stack lp2-stack-tight" data-testid="consult-answer"><AnswerView sent={sent} /></li>}
+      {sent && sent.state === "queued" && built && <li className="lp2-stack lp2-stack-tight"><QueueView id={built.id} labels={sent.labels} /></li>}
     </ol>
     <div className="lp2-actions">
       {sent && <button type="button" className="lp2-button" onClick={onRestart}>新しく相談する</button>}
@@ -175,18 +219,106 @@ function MaterialView({ material, built, expiresAt }: { material: FoodPlanningMa
   </div>;
 }
 
+/** The synthetic destination's answer: given once in the send's response and never stored. */
 function AnswerView({ sent }: { sent: Sent }) {
-  const { state } = useView();
-  const label = (ref: RecordRef, index: number) => sent.labels[ref.id] ?? `${refNoun(ref.type)}${index + 1}`;
   return <div className="lp2-stack lp2-stack-tight">
     <h3>回答</h3>
-    <p className="lp2-notice" role="status">この回答は今だけ表示し、LifePilotには残しません。この画面を離れると、もう一度は表示できません。</p>
-    {sent.answer === null ? <p className="lp2-muted">この相談は送信済みです。回答は最初の応答でだけ表示するため、ここでは表示できません。</p>
-      : <ul className="lp2-list" data-testid="consult-answer-lines">{sent.answer.map((line, i) => { const links = line.refs.flatMap((ref, n) => { const href = refHref(ref, state); return href ? [{ href, text: label(ref, n), key: `${ref.type}/${ref.id}` }] : []; });
-        return <li key={i}><p>{line.text}</p>{links.length > 0 && <p className="lp2-hint">根拠：{links.map((link, n) => <span key={link.key}>{n ? "、" : ""}<Link href={link.href}>{link.text}</Link></span>)}</p>}</li>; })}</ul>}
-    <h3>献立の候補</h3>
-    {sent.source_item_ids.length ? <ul className="lp2-list" data-testid="consult-proposals">{sent.source_item_ids.map((id, i) => <li key={id}><Link href={`/records/review?source=${id}`}>候補{i + 1}を確認待ちで確かめる</Link></li>)}</ul>
-      : <p className="lp2-muted" data-testid="consult-no-proposals">確認待ちに加えた候補はありません。</p>}
+    <p className="lp2-notice" role="status">合成の応答の回答は今だけ表示し、LifePilotには残しません。この画面を離れると、もう一度は表示できません。</p>
+    {sent.answer === null ? <p className="lp2-muted">この相談は送信済みです。合成の応答の回答は最初の応答でだけ表示するため、ここでは表示できません。</p>
+      : <AnswerLines lines={sent.answer} labels={sent.labels} />}
+    <Proposals ids={sent.source_item_ids} />
     <p className="lp2-hint" data-testid="consult-refused">受け取らなかった候補 {sent.refused_proposals}件（許可の期間外・献立以外・メモや説明を含むものは受け取りません）。</p>
+  </div>;
+}
+
+function AnswerLines({ lines, labels }: { lines: readonly AiAnswerLine[]; labels: Labels }) {
+  const { state } = useView();
+  // Names come from the material shown before the send; a consultation opened again has none and numbers the refs of
+  // each kind within the line.
+  const label = (refs: readonly RecordRef[], index: number) => labels[refs[index].id] ?? `${refNoun(refs[index].type)}${refs.slice(0, index).filter(r => r.type === refs[index].type).length + 1}`;
+  return <ul className="lp2-list" data-testid="consult-answer-lines">{lines.map((line, i) => { const links = line.refs.flatMap((ref, n) => { const href = refHref(ref, state); return href ? [{ href, text: label(line.refs, n), key: `${ref.type}/${ref.id}` }] : []; });
+    return <li key={i}><p>{line.text}</p>{links.length > 0 && <p className="lp2-hint">根拠：{links.map((link, n) => <span key={link.key}>{n ? "、" : ""}<Link href={link.href}>{link.text}</Link></span>)}</p>}</li>; })}</ul>;
+}
+
+function Proposals({ ids }: { ids: readonly string[] }) {
+  return <>
+    <h3>献立の候補</h3>
+    {ids.length ? <ul className="lp2-list" data-testid="consult-proposals">{ids.map((id, i) => <li key={id}><Link href={`/records/review?source=${id}`}>候補{i + 1}を確認待ちで確かめる</Link></li>)}</ul>
+      : <p className="lp2-muted" data-testid="consult-no-proposals">確認待ちに加えた候補はありません。</p>}
+  </>;
+}
+
+/**
+ * #182: an external consultation after its send. Its state is read again every 5 seconds while it waits (each read only
+ * after the previous one answered), and no longer once it has ended. A stored answer is read on request, and its text is
+ * deleted by the acknowledgement sent once it is shown; if that is lost, it can be shown again until the expiry.
+ */
+function QueueView({ id, labels }: { id: string; labels: Labels }) {
+  const { state } = useView(), load = useLoad<AiContextManifest>(`/api/lp2/ai-context?context=${id}`);
+  const manifest = load.current?.kind === "ok" ? load.current.data : null, status = manifest ? consultStatus(manifest) : null;
+  const waiting = status ? status.waiting : load.current?.kind !== "rejected" && load.current?.kind !== "not_found";
+  const { outcome, reload } = load;
+  useEffect(() => {
+    if (!waiting || outcome === null) return;
+    const timer = setTimeout(reload, consultPollMilliseconds);
+    return () => clearTimeout(timer);
+  }, [waiting, outcome, reload]);
+  const [answerUrl, setAnswerUrl] = useState<string | null>(null), answer = useLoad<AiContextAnswer>(answerUrl);
+  const shown = answer.current?.kind === "ok" ? answer.current.data : null;
+  const ack = useCommand(), acked = useRef(false), { send: sendAck } = ack;
+  const settings = `/settings?tz=${encodeURIComponent(state.tz)}`;
+  // The same content reuses the same operation key, so sending again after a refusal (an expired session) is one ack.
+  const acknowledge = useCallback(() => void sendAck("ai.context.answer.ack", key => ({ operation_key: key, context_id: id }), reload), [sendAck, id, reload]);
+  // Acknowledged once the answer is on screen, never before: a lost read must not delete an answer nobody saw.
+  useEffect(() => {
+    if (!shown || acked.current) return;
+    acked.current = true;
+    acknowledge();
+  }, [shown, acknowledge]);
+  if (!manifest) return load.current === null ? <p role="status" className="lp2-muted">相談の状態を読み込んでいます…</p>
+    : <p role="alert">相談の状態を読み込めませんでした。<button type="button" className="lp2-button" onClick={reload}>再読込</button></p>;
+  const expiry = localStamp(manifest.expires_at, state.tz), current = status!;
+  return <div className="lp2-stack lp2-stack-tight" data-testid="consult-queue" data-context-id={id} data-state={manifest.state}>
+    <h3>相談の状態</h3>
+    <div role="status" className={`lp2-notice${current.waiting ? "" : manifest.state === "answered" ? " lp2-success" : " lp2-warn"}`} data-testid="consult-state">
+      <p><strong>{current.label}</strong></p>
+      <p>{current.text}</p>
+    </div>
+    {current.waiting && (manifest.worker_alive ? <p className="lp2-hint" data-testid="consult-worker">PCの常駐プログラムは動いています（直近1分以内に受け取りに来ました）。</p>
+      : <div className="lp2-notice lp2-warn" data-testid="consult-worker-down"><p>PCの常駐プログラムが動いていません。起動するまで、この相談は受け取られません。</p><p><Link href={`${settings}#ai-worker`}>設定でPCの常駐プログラムのトークンを確かめる</Link></p></div>)}
+    <dl className="lp2-facts">
+      <div><dt>この相談の期限</dt><dd data-testid="consult-expiry">{expiry}</dd></div>
+    </dl>
+    <p className="lp2-hint">回答の表示と候補の反映は、この期限までです（作成から{contextLifetimeMinutes}分、ただし許可の期限まで）。期限までに回答が届かなければ期限切れになります。</p>
+    {load.problem && <p role="alert">最新の状態を読み込めませんでした。表示は前回の内容です。{current.waiting ? "続けて読み直します。" : ""}</p>}
+    {manifest.state === "revoked" && <p><Link href={`${settings}#ai-permissions`}>設定で許可を確かめる</Link></p>}
+    {manifest.state === "stopped" && manifest.stop_reason === "source_stopped" && <p><Link href={settings}>設定で外部のAIへの送信を確かめる</Link></p>}
+    {manifest.state === "answered" && <div className="lp2-stack lp2-stack-tight" data-testid="consult-answer">
+      <h3>回答</h3>
+      {shown ? <>
+        {shown.stale && <p role="alert" className="lp2-notice lp2-warn" data-testid="consult-answer-stale">根拠が変わったため古い回答です。回答の後に、相談に使った記録が更新されました。この相談の候補は反映できません。</p>}
+        <AnswerLines lines={shown.lines} labels={labels} />
+        <AckStatus phase={ack.phase} expiry={expiry} onRetry={() => void ack.retry()} onResolve={() => void ack.resolveUnknown()} onAgain={acknowledge} />
+      </> : manifest.answer_available ? <>
+        <p className="lp2-hint">回答は、表示した後にLifePilotから消します。消せなかった時は、相談の期限（{expiry}）まではもう一度表示できます。</p>
+        <div className="lp2-actions"><button type="button" className="lp2-button lp2-primary" disabled={answerUrl !== null && answer.current === null} onClick={() => answerUrl ? answer.reload() : setAnswerUrl(`/api/lp2/ai-context?answer=${id}`)}>回答を表示</button></div>
+        {answer.current && answer.current.kind !== "ok" && <p role="alert">{answer.current.kind === "rejected" ? answer.current.message : "回答を読み込めませんでした。もう一度「回答を表示」を押してください。"}</p>}
+      </> : <p className="lp2-muted" data-testid="consult-answer-gone">回答はすでに表示して消したか、相談の期限を過ぎたため、もう表示できません。</p>}
+      <Proposals ids={manifest.proposals.map(p => p.source_item_id)} />
+    </div>}
+  </div>;
+}
+
+/** Whether the shown answer's text was deleted: a lost acknowledgement leaves it showable until the expiry. */
+function AckStatus({ phase, expiry, onRetry, onResolve, onAgain }: { phase: Phase; expiry: string; onRetry(): void; onResolve(): void; onAgain(): void }) {
+  if (phase.kind === "done") return <p role="status" className="lp2-notice" data-testid="consult-answer-acked">表示した回答はLifePilotから消しました。この画面を離れると、もう一度は表示できません。</p>;
+  if (phase.kind === "idle" || phase.kind === "sending") return <p role="status" className="lp2-muted">表示した回答をLifePilotから消しています…</p>;
+  return <div className="lp2-stack lp2-stack-tight" data-testid="consult-answer-unacked">
+    <p role="alert" className="lp2-notice lp2-warn">表示した回答を消せたか確認できません。消えていなければ、相談の期限（{expiry}）までは、もう一度表示できます。</p>
+    {phase.kind === "auth"
+      // Refused before anything changed: after logging in, the same ack is sent again from here.
+      ? <div role="alert" className="lp2-notice lp2-warn"><p>ログインの有効期限が切れたため、回答を消していません。ログインし直してから、消してください。</p>
+        <button type="button" className="lp2-button" onClick={onAgain} data-testid="consult-answer-ack-again">表示した回答を消す</button></div>
+      : <CommandStatus phase={phase} onRetry={onRetry} onResolve={onResolve} />}
   </div>;
 }

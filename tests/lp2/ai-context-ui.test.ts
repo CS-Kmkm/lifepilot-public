@@ -14,7 +14,7 @@ const state = { from: "2093-06-01", to: "2093-06-01", tz: zone, domains: [], sta
 
 describe("AI consultation helpers", () => {
   it("mirror the contract's limits, uses and labels", () => {
-    expect([ui.maximumPermissionDays, ui.externalDailyLimit, ui.contextLifetimeMinutes]).toEqual([contract.maximumPermissionDays, contract.externalDailyLimit, contract.contextLifetimeMinutes]);
+    expect([ui.maximumPermissionDays, ui.externalDailyLimit, ui.contextLifetimeMinutes, ui.maximumAttempts]).toEqual([contract.maximumPermissionDays, contract.externalDailyLimit, contract.contextLifetimeMinutes, contract.maximumAttempts]);
     expect(ui.aiPurposes).toEqual([...contract.aiPurposes]);
     expect(Object.keys(ui.destinationLabels)).toEqual([...contract.aiDestinations]);
   });
@@ -55,8 +55,24 @@ describe("AI consultation helpers", () => {
     expect(ui.problemOf("revision_conflict", "").recovery).toBe("rebuild");
     expect(ui.problemOf("source_stopped", "取り消されています。").recovery).toBe("settings");
     expect(ui.problemOf("ai_daily_limit", "").text).toMatch(/5回/);
-    expect(ui.problemOf("ai_destination_unavailable", "").recovery).toBe("settings");
-    for (const [status, code] of [[409, "ai_context_expired"], [409, "ai_daily_limit"], [409, "ai_permission_expired"], [409, "ai_conflict"], [409, "source_stopped"], [422, "ai_destination_unavailable"], [422, "ai_out_of_scope"], [422, "invalid_period"]] as const)
+    for (const [status, code] of [[409, "ai_context_expired"], [409, "ai_daily_limit"], [409, "ai_permission_expired"], [409, "ai_conflict"], [409, "source_stopped"], [422, "ai_out_of_scope"], [422, "invalid_period"]] as const)
       expect(isDomainRefusal({ kind: "rejected", status, code, message: "" }), code).toBe(true);
+  });
+  it("says what each state of an external consultation means and waits only while queued or claimed (#182)", () => {
+    const status = (state: contract.AiContextState, attempts = 0, failure_reason: contract.AiFailureReason | null = null, stop_reason: contract.AiStopReason | null = null) => ui.consultStatus({ state, attempts, failure_reason, stop_reason });
+    expect(contract.aiContextStates.filter(s => status(s, 1).waiting)).toEqual(["queued", "claimed"]);
+    expect(status("queued")).toMatchObject({ label: "待機中" });
+    expect(status("queued", 1).label).toBe("待機中（送り直し）");
+    expect(status("claimed", 2).label).toBe("処理中（2回目）");
+    expect(status("answered").label).toBe("回答あり");
+    for (const reason of contract.aiFailureReasons) expect(status("failed", 2, reason)).toMatchObject({ label: "失敗", text: expect.stringMatching(/新しく相談してください。$/) });
+    expect(status("failed", 2, "tool_use").text).toMatch(/ツール/);
+    for (const reason of contract.aiStopReasons) expect(status("stopped", 1, null, reason).label).toBe("停止");
+    expect(status("stopped", 1, null, "revision_conflict").text).toMatch(/更新された.*最新の記録から/);
+    // Stopped by the setting: consulting again only helps after the setting allows it again.
+    expect(status("stopped", 1, null, "source_stopped").text).toMatch(/設定で許可し直してから/);
+    // Expired after a claim may have reached the destination; expired before any claim did not.
+    expect(status("expired", 0).text).toMatch(/外部には送っていません/);
+    expect(status("expired", 1).text).toMatch(/外部に送った可能性があります/);
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { AiDestination, AiPermission, AiPurpose } from "@/contracts/lp2-ai-context";
-import { aiPurposes, availablePurposes, defaultGrantPeriod, destinationLabels, externalDailyLimit, grantPeriodProblem, localStamp, maximumPermissionDays, purposeLabels, type Period } from "../ai/model";
+import { aiPurposes, availablePurposes, contextLifetimeMinutes, defaultGrantPeriod, destinationLabels, externalDailyLimit, grantPeriodProblem, localStamp, maximumAttempts, maximumPermissionDays, purposeLabels, type Period } from "../ai/model";
 import { CommandStatus, Field } from "../fields";
 import { useCommand, useLoad, useView } from "../hooks";
 import { todayIn } from "../model";
@@ -69,7 +69,7 @@ function GrantForm({ onDone }: { onDone(): void }) {
   useUnsaved(dirty);
   const change = (patch: () => void) => { patch(); setError(""); command.reset(); };
   const submit = () => {
-    const problem = grantPeriodProblem(period) ?? (external && !noTraining ? "ChatGPTのデータの設定を確かめて、確認の欄にチェックしてください。" : null);
+    const problem = grantPeriodProblem(period) ?? (external && !noTraining ? "ChatGPTとCodexのデータの設定を確かめて、確認の欄にチェックしてください。" : null);
     if (problem) { setError(problem); return; }
     void command.send("ai.permission.grant", key => ({ operation_key: key, expected_revisions: [], purpose, destination, period, timezone: state.tz }), onDone);
   };
@@ -82,8 +82,8 @@ function GrantForm({ onDone }: { onDone(): void }) {
     <fieldset className="lp2-fieldset">
       <legend>宛先</legend>
       <label htmlFor="ai-destination-synthetic"><input id="ai-destination-synthetic" type="radio" name="ai-destination" checked={destination === "synthetic"} onChange={() => change(() => setDestination("synthetic"))} /> {destinationLabels.synthetic}</label>
-      <label htmlFor="ai-destination-chatgpt"><input id="ai-destination-chatgpt" type="radio" name="ai-destination" checked={destination === "codex_pc"} aria-describedby="ai-destination-chatgpt-hint" onChange={() => change(() => setDestination("codex_pc"))} /> {destinationLabels.codex_pc}</label>
-      <p id="ai-destination-chatgpt-hint" className="lp2-hint">ChatGPTへの送信はまだ始めていません。この宛先で許可しても、相談を送ることはできません。</p>
+      <label htmlFor="ai-destination-codex-pc"><input id="ai-destination-codex-pc" type="radio" name="ai-destination" checked={destination === "codex_pc"} aria-describedby="ai-destination-codex-pc-hint" onChange={() => change(() => setDestination("codex_pc"))} /> {destinationLabels.codex_pc}</label>
+      <p id="ai-destination-codex-pc-hint" className="lp2-hint">本人のPCで動く常駐プログラムが相談を受け取り、PCのCodexで回答を作ります。常駐プログラムには、下の「PCの常駐プログラムのトークン」で発行したトークンを設定します。</p>
     </fieldset>
     <div className="lp2-row">
       <Field id="ai-grant-from" label="期間の開始日"><input id="ai-grant-from" type="date" required value={period.from} onChange={e => change(() => setPeriod({ ...period, from: e.target.value }))} /></Field>
@@ -94,12 +94,14 @@ function GrantForm({ onDone }: { onDone(): void }) {
       <p>許可の条件</p>
       <ul>
         <li>許可は、期間にかかわらず今日（{today}）の23:59（{state.tz}）までです。明日以降は、もう一度許可してください。</li>
-        <li>外部の宛先へ送るのは、直近24時間で{externalDailyLimit}回までです。合成の応答は数えません。</li>
-        <li>Sign in with ChatGPTでは、本人のChatGPTのデータの設定で「すべての人のためにモデルを改善する」をオフにしていることを条件にします。LifePilotからはこの設定を確かめられません。</li>
-        <li>LifePilotに残すのは、相談に使った記録の一覧（manifest）と候補だけです。相談の本文とAIの回答は残しません。</li>
+        <li>外部の宛先で受け付けるのは、直近24時間で{externalDailyLimit}回までです。受け付けた後に期限切れ・失敗・停止・取消になった相談も、PCに送られなかった相談も数えます。合成の応答は数えません。</li>
+        <li>本人のPCのCodexでは、ChatGPTのデータの設定の「Improve the model for everyone」と、Codexの設定の「Include environments」を、どちらもオフにしていることを条件にします。LifePilotからはこれらの設定を確かめられません。</li>
+        <li>本人のPCのCodexでは、PCの常駐プログラムが止まっている間は回答が来ません。相談の期限（作成から{contextLifetimeMinutes}分、ただし許可の期限まで）までに受け取られなければ、期限切れになります。</li>
+        <li>途中で止まった相談は自動で送り直すため、同じ内容を最大{maximumAttempts}回送ることがあります。</li>
+        <li>LifePilotに残すのは、相談に使った記録の一覧（manifest）と候補だけです。相談の本文は残しません。本人のPCのCodexの回答は、表示した後に消し、表示しなくても相談の期限で消します。</li>
       </ul>
     </div>
-    {external && <label htmlFor="ai-grant-no-training"><input id="ai-grant-no-training" type="checkbox" checked={noTraining} onChange={e => change(() => setNoTraining(e.target.checked))} /> ChatGPTのデータの設定で「すべての人のためにモデルを改善する」をオフにしています</label>}
+    {external && <label htmlFor="ai-grant-no-training"><input id="ai-grant-no-training" type="checkbox" checked={noTraining} onChange={e => change(() => setNoTraining(e.target.checked))} /> ChatGPTの「Improve the model for everyone」と、Codexの「Include environments」を、どちらもオフにしています</label>}
     {error && <p role="alert" className="lp2-error">{error}</p>}
     <div className="lp2-actions"><button type="button" className="lp2-button lp2-primary" onClick={submit}>この条件で許可する</button></div>
     <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} />

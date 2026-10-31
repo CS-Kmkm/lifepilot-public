@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { foodContentInput } from "./food-schema";
 import {
   ackAnswerInput, buildContextInput, claimLeaseMinutes, contextLifetimeMinutes, externalDailyLimit, foodPlanningProposalShape, grantPermissionInput, maximumAnswerLineLength, maximumAnswerLines, maximumAttempts,
-  maximumPermissionDays, maximumProposals, minimumClaimMinutes, purposeDomains, revokePermissionInput, sendContextInput, workerAnswerInput, workerFailInput, workerHeartbeatInput, workerInstructionVersion, workerSeenWriteSeconds,
-  type AiAnswerAckResult, type AiAnswerLine, type AiContextAnswer, type AiContextGap, type AiContextManifest, type AiContextSendResult, type AiContextState, type AiDestination, type AiFailureReason, type AiPermission,
+  maximumPermissionDays, maximumProposals, minimumClaimMinutes, purposeDomains, revokePermissionInput, sendContextInput, workerAnswerInput, workerFailInput, workerHeartbeatInput, workerAliveSeconds, workerInstructionVersion, workerSeenWriteSeconds,
+  type AiAnswerAckResult, type AiAnswerLine, type AiConsultationList, type AiConsultationSummary, type AiContextAnswer, type AiContextGap, type AiContextManifest, type AiContextSendResult, type AiContextState, type AiDestination, type AiFailureReason, type AiPermission,
   type AiPermissionResult, type AiPurpose, type AiStopReason, type AiWorkerClaim, type AiWorkerHeartbeat, type AiWorkerOutcome, type FoodPlanningMaterial,
 } from "../contracts/lp2-ai-context";
 import { DomainError } from "../contracts/domain";
@@ -89,6 +89,8 @@ const notBefore = (now: Date, earlier: Date | null) => earlier !== null && ms(ea
 export const wellFormed = (value: unknown): boolean => typeof value === "string" ? value.isWellFormed() : Array.isArray(value) ? value.every(wellFormed)
   : value !== null && typeof value === "object" ? Object.entries(value).every(([k, v]) => k.isWellFormed() && wellFormed(v)) : true;
 const workerSeenStale =(lastSeen: Date | null, now: Date) => lastSeen === null || ms(lastSeen) <= now.getTime() - workerSeenWriteSeconds * 1000 || ms(lastSeen) > now.getTime();
+const workerAlive = (lastSeen: Date | null, now: Date) => lastSeen !== null && ms(lastSeen) > now.getTime() - workerAliveSeconds * 1000;
+const workerSeenSql = "SELECT last_seen_at FROM lp2.ai_worker_status WHERE owner_id=$1";
 
 /** #103 purpose-limited AI, and #182 the queue an external send goes through. See ai-async-consultation-design-20261029.md. */
 export class Lp2AiContextService {
@@ -385,7 +387,7 @@ export class Lp2AiContextService {
   async heartbeat(owner: string, raw: unknown): Promise<AiWorkerHeartbeat> {
     const input = parse(workerHeartbeatInput, raw), now = this.now();
     const { x, seen } = await this.store.read(owner, async tx => ({ x: await this.claimed(tx, owner, input.claim_token, now),
-      seen: (await tx.query<{ last_seen_at: Date }>("SELECT last_seen_at FROM lp2.ai_worker_status WHERE owner_id=$1", [owner])).rows[0]?.last_seen_at ?? null }));
+      seen: (await tx.query<{ last_seen_at: Date }>(workerSeenSql, [owner])).rows[0]?.last_seen_at ?? null }));
     if (workerSeenStale(seen, now)) await this.store.transact(owner, tx => this.markSeen(tx, owner, now));
     return { context_id: x.id, lease_expires_at: iso(x.lease_expires_at!), expires_at: iso(x.expires_at), server_now: now.toISOString() };
   }
@@ -437,14 +439,35 @@ export class Lp2AiContextService {
       const gaps = (await tx.query<AiContextGap>("SELECT kind,subject_id,reason,count FROM lp2.ai_context_gaps WHERE owner_id=$1 AND context_id=$2 ORDER BY ordinal", [owner, id])).rows;
       const proposals = (await tx.query<{ source_item_id: string; state: string }>("SELECT a.source_item_id,s.state FROM lp2.ai_context_proposals a JOIN lp2.source_items s ON s.owner_id=a.owner_id AND s.id=a.source_item_id WHERE a.owner_id=$1 AND a.context_id=$2 ORDER BY a.ordinal", [owner, id])).rows;
       const stored = (await tx.query("SELECT 1 FROM lp2.ai_context_answers WHERE owner_id=$1 AND context_id=$2", [owner, id])).rows.length > 0;
-      const seen = (await tx.query<{ last_seen_at: Date }>("SELECT last_seen_at FROM lp2.ai_worker_status WHERE owner_id=$1", [owner])).rows[0]?.last_seen_at ?? null;
+      const seen = (await tx.query<{ last_seen_at: Date }>(workerSeenSql, [owner])).rows[0]?.last_seen_at ?? null;
       const expired = now.getTime() >= ms(x.expires_at);
       return { id: x.id, purpose: x.purpose as AiPurpose, permission_ref: ref("ai_permission", x.permission_id, x.permission_revision), destination: x.destination as AiDestination,
         shopping: { from: x.shopping_from, to: x.shopping_to }, nutrition: x.nutrition_from ? { from: x.nutrition_from, to: x.nutrition_to! } : null, rule_version: x.rule_version, model_version: x.model_version,
         created_at: iso(x.created_at), expires_at: iso(x.expires_at), expired, state: shown.state, sent_at: isoOrNull(x.sent_at), requested_at: isoOrNull(x.requested_at),
         attempts: Number(x.attempts), lease_expires_at: isoOrNull(shown.lease_expires_at), answered_at: isoOrNull(x.answered_at), finished_at: isoOrNull(shown.finished_at),
-        stop_reason: x.stop_reason, failure_reason: shown.failure_reason, answer_available: stored && shown.state === "answered" && !expired, worker_last_seen_at: isoOrNull(seen),
+        stop_reason: x.stop_reason, failure_reason: shown.failure_reason, answer_available: stored && shown.state === "answered" && !expired, worker_last_seen_at: isoOrNull(seen), worker_alive: workerAlive(seen, now),
         refs: refs.map(r => ref(r.record_type, r.record_id, r.revision)), gaps: gaps.map(g => ({ ...g, count: g.count === null ? null : Number(g.count) })), proposals, ref: ref("ai_context", x.id, x.revision) };
+    });
+  }
+  /**
+   * The consultations the food page offers again after it was left (design, 画面): external sends still waiting or being
+   * answered, and answered ones whose answer can still be shown, newest first. Read only, with the states computed as in
+   * getContext; an acknowledged, ended or expired one is not offered.
+   */
+  async listConsultations(owner: string): Promise<AiConsultationList> {
+    return this.store.read(owner, async tx => {
+      const now = this.now();
+      const rows = (await tx.query<ContextRow & { stored: boolean }>(`SELECT q.*,EXISTS(SELECT 1 FROM lp2.ai_context_answers a WHERE a.owner_id=$1 AND a.context_id=q.id) AS stored
+        FROM (${contextSql} WHERE x.owner_id=$1 AND x.state IN ('queued','claimed','answered') AND x.expires_at>$2) q ORDER BY q.requested_at DESC,q.id LIMIT 20`, [owner, now.toISOString()])).rows;
+      const seen = (await tx.query<{ last_seen_at: Date }>(workerSeenSql, [owner])).rows[0]?.last_seen_at ?? null;
+      const items: AiConsultationSummary[] = [];
+      for (const x of rows) {
+        const { state } = settledState(x, now);
+        if (state !== "queued" && state !== "claimed" && !(state === "answered" && x.stored)) continue;
+        items.push({ id: x.id, ref: ref("ai_context", x.id, x.revision), state, attempts: Number(x.attempts), requested_at: iso(x.requested_at!), expires_at: iso(x.expires_at),
+          answer_available: state === "answered", shopping: { from: x.shopping_from, to: x.shopping_to }, nutrition: x.nutrition_from ? { from: x.nutrition_from, to: x.nutrition_to! } : null });
+      }
+      return { items, worker_alive: workerAlive(seen, now) };
     });
   }
 }

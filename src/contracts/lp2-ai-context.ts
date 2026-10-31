@@ -81,6 +81,8 @@ export interface AiContextManifest {
   answer_available: boolean;
   /** When the owner's worker was last seen, for the screens' "the PC is running" line; null when never. */
   worker_last_seen_at: string | null;
+  /** Seen within workerAliveSeconds by the server's clock, so a skewed browser clock does not decide it. */
+  worker_alive: boolean;
   refs: RecordRef[]; gaps: AiContextGap[]; proposals: { source_item_id: string; state: string }[]; ref: RecordRef;
 }
 export interface AiShoppingLine {
@@ -101,6 +103,15 @@ export interface AiAnswerLine { text: string; refs: RecordRef[] }
 export interface AiContextBuildResult { context_id: string; refs: RecordRef[]; material: FoodPlanningMaterial }
 /** A synthetic send answers at once (`sent`); an external send only queues (`queued`), with no answer and no proposals yet. */
 export interface AiContextSendResult { context_id: string; refs: RecordRef[]; state: "sent" | "queued"; answer: AiAnswerLine[] | null; source_item_ids: string[]; refused_proposals: number }
+/**
+ * A consultation the food page offers again after it was left (#182): an external send still waiting or answering, or one
+ * whose stored answer was not shown yet. The state is the computed one, as in the manifest.
+ */
+export interface AiConsultationSummary {
+  id: string; ref: RecordRef; state: "queued" | "claimed" | "answered"; attempts: number; requested_at: string; expires_at: string;
+  answer_available: boolean; shopping: { from: string; to: string }; nutrition: { from: string; to: string } | null;
+}
+export interface AiConsultationList { items: AiConsultationSummary[]; worker_alive: boolean }
 /** A stored answer read for display; stale when its evidence changed after it was stored. */
 export interface AiContextAnswer { context_id: string; lines: AiAnswerLine[]; stored_at: string; expires_at: string; stale: boolean; model_version: string | null; ref: RecordRef }
 export interface AiAnswerAckResult { context_id: string; deleted: boolean }
