@@ -9,6 +9,7 @@ export const maximumPermissionDays = 31;
 export const externalDailyLimit = 5;
 export const contextLifetimeMinutes = 30;
 export const maximumAttempts = 2;
+export const minimumClaimMinutes = 2;
 /** How often the food page reads the state of a consultation again while it waits (design, 本人の判断（2026-10-29）). */
 export const consultPollMilliseconds = 5000;
 
@@ -95,10 +96,17 @@ const stopTexts: Record<AiStopReason, string> = {
   source_stopped: "設定で外部のAIへの送信が止められたため、回答を使いません。設定で許可し直してから、新しく相談してください。",
   revision_conflict: "相談に使う記録が送った後に更新されたため、回答を使いません。最新の記録から新しく相談してください。",
 };
-export function consultStatus(x: { state: AiContextState; attempts: number; failure_reason: AiFailureReason | null; stop_reason: AiStopReason | null }): ConsultStatus {
+/**
+ * `claim_closed`: queued, but too close to its expiry for the worker to take it (the server's minimumClaimMinutes), so it
+ * expires unsent; it is still read again until it shows expired, and starting the PC would not help.
+ */
+export function consultStatus(x: { state: AiContextState; attempts: number; failure_reason: AiFailureReason | null; stop_reason: AiStopReason | null; claim_closed?: boolean }): ConsultStatus {
   switch (x.state) {
     case "built": return { label: "未送信", text: "まだ送っていません。", waiting: false };
-    case "queued": return x.attempts > 0
+    case "queued": if (x.claim_closed) return { label: "期限切れ間近", text: x.attempts > 0
+      ? `相談の期限まで${minimumClaimMinutes}分を切ったため、PCの常駐プログラムはもう受け取りません。このまま期限切れになります。1回目でPCに渡した後のため、外部に送った可能性があります。新しく相談してください。`
+      : `相談の期限まで${minimumClaimMinutes}分を切ったため、PCの常駐プログラムはもう受け取りません。外部には送らずに期限切れになります。新しく相談してください。`, waiting: true };
+    return x.attempts > 0
       ? { label: "待機中（送り直し）", text: `1回目の回答が届かなかったため、PCの常駐プログラムがもう一度受け取るのを待っています（最大${maximumAttempts}回）。`, waiting: true }
       : { label: "待機中", text: "PCの常駐プログラムが受け取るのを待っています。", waiting: true };
     case "claimed": return { label: `処理中（${x.attempts}回目）`, text: "PCの常駐プログラムが受け取り、Codexで回答を作っています。", waiting: true };

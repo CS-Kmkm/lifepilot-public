@@ -83,6 +83,8 @@ export interface AiContextManifest {
   worker_last_seen_at: string | null;
   /** Seen within workerAliveSeconds by the server's clock, so a skewed browser clock does not decide it. */
   worker_alive: boolean;
+  /** Queued with less than minimumClaimMinutes to its expiry by the server's clock: no claim takes it any more, so it expires unsent. */
+  claim_closed: boolean;
   refs: RecordRef[]; gaps: AiContextGap[]; proposals: { source_item_id: string; state: string }[]; ref: RecordRef;
 }
 export interface AiShoppingLine {
@@ -109,7 +111,7 @@ export interface AiContextSendResult { context_id: string; refs: RecordRef[]; st
  */
 export interface AiConsultationSummary {
   id: string; ref: RecordRef; state: "queued" | "claimed" | "answered"; attempts: number; requested_at: string; expires_at: string;
-  answer_available: boolean; shopping: { from: string; to: string }; nutrition: { from: string; to: string } | null;
+  answer_available: boolean; claim_closed: boolean; shopping: { from: string; to: string }; nutrition: { from: string; to: string } | null;
 }
 export interface AiConsultationList { items: AiConsultationSummary[]; worker_alive: boolean }
 /** A stored answer read for display; stale when its evidence changed after it was stored. */

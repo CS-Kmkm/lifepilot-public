@@ -14,7 +14,7 @@ const state = { from: "2093-06-01", to: "2093-06-01", tz: zone, domains: [], sta
 
 describe("AI consultation helpers", () => {
   it("mirror the contract's limits, uses and labels", () => {
-    expect([ui.maximumPermissionDays, ui.externalDailyLimit, ui.contextLifetimeMinutes, ui.maximumAttempts]).toEqual([contract.maximumPermissionDays, contract.externalDailyLimit, contract.contextLifetimeMinutes, contract.maximumAttempts]);
+    expect([ui.maximumPermissionDays, ui.externalDailyLimit, ui.contextLifetimeMinutes, ui.maximumAttempts, ui.minimumClaimMinutes]).toEqual([contract.maximumPermissionDays, contract.externalDailyLimit, contract.contextLifetimeMinutes, contract.maximumAttempts, contract.minimumClaimMinutes]);
     expect(ui.aiPurposes).toEqual([...contract.aiPurposes]);
     expect(Object.keys(ui.destinationLabels)).toEqual([...contract.aiDestinations]);
   });
@@ -63,6 +63,11 @@ describe("AI consultation helpers", () => {
     expect(contract.aiContextStates.filter(s => status(s, 1).waiting)).toEqual(["queued", "claimed"]);
     expect(status("queued")).toMatchObject({ label: "待機中" });
     expect(status("queued", 1).label).toBe("待機中（送り直し）");
+    // Too close to the expiry for a claim: it still waits for the expired state, but says it will not be sent (#191).
+    const closed = (attempts: number) => ui.consultStatus({ state: "queued", attempts, failure_reason: null, stop_reason: null, claim_closed: true });
+    expect(closed(0)).toMatchObject({ label: "期限切れ間近", waiting: true, text: expect.stringMatching(/外部には送らずに期限切れになります/) });
+    expect(closed(1).text).toMatch(/外部に送った可能性があります/);
+    expect(ui.consultStatus({ state: "claimed", attempts: 1, failure_reason: null, stop_reason: null, claim_closed: true }).label).toBe("処理中（1回目）");
     expect(status("claimed", 2).label).toBe("処理中（2回目）");
     expect(status("answered").label).toBe("回答あり");
     for (const reason of contract.aiFailureReasons) expect(status("failed", 2, reason)).toMatchObject({ label: "失敗", text: expect.stringMatching(/新しく相談してください。$/) });
