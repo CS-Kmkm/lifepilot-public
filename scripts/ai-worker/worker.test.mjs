@@ -118,6 +118,11 @@ test("every approval or input request is declined, and the turn stops as tool_us
     assert.deepEqual(fake.sent.find(m => m.id === 99 && !m.method), { id: 99, result: answer }, method);
     assert.equal(fake.requests("turn/interrupt").length, 1, method);
   }
+  // A request this worker does not know is answered with an error, and still stops the turn.
+  const unknown = turnServer(f => f.emit({ id: 98, method: "item/network/requestApproval", params: { threadId: "thread-1", turnId: "turn-1" } }));
+  assert.deepEqual(await answerWith(unknown), { kind: "fail", reason: "tool_use" });
+  assert.ok(unknown.sent.find(m => m.id === 98 && !m.method)?.error);
+  assert.equal(unknown.requests("turn/interrupt").length, 1);
 });
 
 test("refuses before any input when instruction files were loaded, and reads a malformed answer as invalid_answer", async () => {
@@ -196,6 +201,12 @@ test("calls the PC API with the token, the bypass header and no redirect, and re
   assert.throws(() => lifepilotApi({ url: "http://lifepilot.example", token: "lpw_abc", fetch }), /https/);
   const down = lifepilotApi({ url: "http://127.0.0.1:3000", token: "lpw_abc", fetch: async () => { throw new TypeError("fetch failed"); } });
   await assert.rejects(down.claim(), NetworkError);
+  // A claim whose instants are missing or out of order is not worked on.
+  const claimed = patch => lifepilotApi({ url: "https://lifepilot.example", token: "lpw_abc", fetch: async () => Response.json(claimOf(patch)) });
+  assert.equal((await claimed({}).claim()).claim_token, "token-1");
+  await assert.rejects(claimed({ lease_expires_at: undefined }).claim(), NetworkError);
+  await assert.rejects(claimed({ server_now: "soon" }).claim(), NetworkError);
+  await assert.rejects(claimed({ lease_expires_at: claimOf().server_now }).claim(), NetworkError);
 });
 
 test("reads the secrets back from a DPAPI file of the current user", { skip: process.platform !== "win32" }, () => {
@@ -307,4 +318,13 @@ test("a stop while a report is on its way sends nothing after it, and a non-JSON
   assert.deepEqual(await html.answer({}), { status: 413, body: null });
   const garbled = lifepilotApi({ url: "https://lifepilot.example", token: "lpw_abc", fetch: async () => new Response("<html>", { status: 200 }) });
   await assert.rejects(garbled.answer({}), NetworkError);
+});
+
+test("a write to an app-server that has gone away (EPIPE) ends that process as a crash, not the worker", async () => {
+  // The child closes its stdin at once and stays a moment: the writes after that fail on the pipe.
+  const transport = spawnTransport({ exe: process.execPath, codexHome: tmpdir(), cwd: tmpdir(), args: ["-e", "require('fs').closeSync(0); setTimeout(() => {}, 2000)"] });
+  const closed = new Promise(resolve => transport.onClose(resolve));
+  for (let i = 0; i < 50; i += 1) { transport.write("x".repeat(65536)); await new Promise(resolve => setTimeout(resolve, 10)); }
+  await closed;
+  await transport.close();
 });

@@ -261,10 +261,12 @@ export class Lp2AiContextService {
         // The cap counts every external send queued in the last 24 hours, whatever its state afterwards (expired, failed,
         // stopped or revoked) and whatever the timezone of each permission: the owner has no single stored timezone, and a
         // calendar day per permission would let two permissions pass the cap. A resend is the same send and is not counted.
-        const since = new Date(now.getTime() - 1440 * minuteMs);
-        const { queued } = (await tx.query<{ queued: number }>("SELECT count(*)::int AS queued FROM lp2.ai_contexts WHERE owner_id=$1 AND requested_at>$2 AND requested_at<=$3", [owner, since.toISOString(), now.toISOString()])).rows[0];
+        // An instance whose clock is behind the one that built the Context still queues it no earlier than its creation
+        // (ai_contexts_queue_order), as claim does with requested_at; the cap is counted at that same instant.
+        const requested = notBefore(now, x.created_at), since = new Date(requested.getTime() - 1440 * minuteMs);
+        const { queued } = (await tx.query<{ queued: number }>("SELECT count(*)::int AS queued FROM lp2.ai_contexts WHERE owner_id=$1 AND requested_at>$2 AND requested_at<=$3", [owner, since.toISOString(), requested.toISOString()])).rows[0];
         if (queued >= externalDailyLimit) fail("ai_daily_limit", `外部のAIへの相談は直近24時間で${externalDailyLimit}回までです。`);
-        await tx.query("UPDATE lp2.ai_contexts SET state='queued',requested_at=$3 WHERE owner_id=$1 AND id=$2", [owner, x.id, now.toISOString()]);
+        await tx.query("UPDATE lp2.ai_contexts SET state='queued',requested_at=$3 WHERE owner_id=$1 AND id=$2", [owner, x.id, requested.toISOString()]);
         await this.bump(tx, owner, x.id, x.revision);
         return { context_id: x.id, refs: [ref("ai_context", x.id, x.revision + 1)], state: "queued" as const, source_item_ids: [], refused_proposals: 0 };
       }
@@ -283,7 +285,7 @@ export class Lp2AiContextService {
    * one is tried. Nothing is written when there is nothing to settle, purge, record or hand out. Not a Command: claims are
    * not in the operation journal, and the material is only in this response.
    */
-  async claim(owner: string): Promise<AiWorkerClaim | null> {
+  async claim(owner: string, recheck?: (tx: SqlConnection) => Promise<void>): Promise<AiWorkerClaim | null> {
     const checked = this.now(), at = checked.toISOString(), earliest = new Date(checked.getTime() + minimumClaimMinutes * minuteMs).toISOString();
     const pending = await this.store.read(owner, async tx => (await tx.query<{ settle: boolean; claimable: boolean; purge: boolean; seen: Date | null }>(`SELECT
       EXISTS(SELECT 1 FROM lp2.ai_contexts WHERE owner_id=$1 AND ((state IN ('queued','claimed') AND expires_at<=$2) OR (state='claimed' AND lease_expires_at<=$2))) AS settle,
@@ -292,6 +294,8 @@ export class Lp2AiContextService {
       (SELECT last_seen_at FROM lp2.ai_worker_status WHERE owner_id=$1) AS seen`, [owner, at, earliest])).rows[0]);
     if (!pending.settle && !pending.claimable && !pending.purge && !workerSeenStale(pending.seen, checked)) return null;
     return this.store.transact(owner, async tx => {
+      // The worker's token is checked again under the owner lock: a revoke committed since the route's check wins.
+      await recheck?.(tx);
       // The clock of this attempt, after its snapshot: a send committed since the check above, or a retried attempt, is
       // measured against a later instant than the check.
       const now = this.now(), at = now.toISOString(), earliest = new Date(now.getTime() + minimumClaimMinutes * minuteMs).toISOString();
@@ -335,9 +339,10 @@ export class Lp2AiContextService {
    * material again, the answer quotes its refs only, and the proposals are restricted as for any responder. The answer text
    * is stored until it is acknowledged or the Context expires; the report keeps counts and refs only.
    */
-  async answer(owner: string, raw: unknown): Promise<AiWorkerOutcome> {
+  async answer(owner: string, raw: unknown, recheck?: (tx: SqlConnection) => Promise<void>): Promise<AiWorkerOutcome> {
     const input = parse(workerAnswerInput, raw);
     return this.store.transact(owner, async tx => {
+      await recheck?.(tx);
       const now = this.now(), prior = await this.report(tx, owner, input.claim_token);
       if (prior) return prior;
       const x = await this.claimed(tx, owner, input.claim_token, now);
@@ -360,9 +365,10 @@ export class Lp2AiContextService {
    * The worker's failure for one claim: back to the queue for the resend while attempts remain, otherwise failed with the
    * reported kind. Idempotent per token like an answer; no Codex output is received.
    */
-  async failClaim(owner: string, raw: unknown): Promise<AiWorkerOutcome> {
+  async failClaim(owner: string, raw: unknown, recheck?: (tx: SqlConnection) => Promise<void>): Promise<AiWorkerOutcome> {
     const input = parse(workerFailInput, raw);
     return this.store.transact(owner, async tx => {
+      await recheck?.(tx);
       const now = this.now(), prior = await this.report(tx, owner, input.claim_token);
       if (prior) return prior;
       const x = await this.claimed(tx, owner, input.claim_token, now);
