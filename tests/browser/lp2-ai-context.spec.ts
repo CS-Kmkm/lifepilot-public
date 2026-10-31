@@ -397,9 +397,23 @@ test("a consultation left waiting is offered again; a lost acknowledgement leave
   page.once("dialog", dialog => void dialog.accept());
   await page.reload();
   await item.getByRole("button", { name: "回答を見る" }).click();
+  // This time the acknowledgement is refused as an expired session would be: nothing is deleted, and after logging in
+  // the page sends the same acknowledgement again from its own button.
+  const acks: string[] = [];
+  page.on("request", request => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/lp2/commands") acks.push(request.postData() ?? ""); });
+  await page.route(url => url.pathname === "/api/lp2/commands", route => route.fulfill({ status: 401, json: { code: "unauthenticated", message: "ログインが必要です。" } }), { times: 1 });
   await queue.getByRole("button", { name: "回答を表示" }).click();
+  await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toBeVisible();
+  await page.getByLabel("パスワード", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await expect(page.getByLabel("パスワード", { exact: true })).toBeHidden();
+  await expect(queue.getByTestId("consult-answer-unacked")).toContainText("回答を消していません");
+  expect((await page.request.get(`/api/lp2/ai-context?answer=${context}`)).status()).toBe(200);
+  await queue.getByTestId("consult-answer-ack-again").click();
   await expect(queue.getByTestId("consult-answer-acked")).toBeVisible();
   expect((await page.request.get(`/api/lp2/ai-context?answer=${context}`)).status()).toBe(404);
+  expect(acks).toHaveLength(2);
+  expect(acks[1]).toBe(acks[0]);
 });
 
 test("a resend after a failure, the failure after the last attempt, and a stop on changed evidence say what happened", async ({ page }) => {
