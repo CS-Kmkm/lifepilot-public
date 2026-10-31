@@ -118,7 +118,7 @@ const currentTables = {
   context_record_links: rowSchemas.context_record_links.array(),
   inventory_states: rowSchemas.inventory_states.array(), stock_observations: rowSchemas.stock_observations.array(),
 };
-export const exportFormatVersion = 26;
+export const exportFormatVersion = 27;
 const currentBundleSchema = z.strictObject({ schema_version: z.literal(exportFormatVersion), source_owner: owner_id, exported_at: timestamp,
   tables: z.strictObject(currentTables) });
 // Fresh schema only: never silently drop specialist facts from an earlier bundle.
@@ -241,7 +241,8 @@ export async function restoreLp2(store: Lp2Store, owner: string, input: unknown,
         if (table === "source_rules") row.enabled = false;
         // #103: a restored AI permission is revoked and its Contexts stopped; using AI again needs a new grant.
         if (table === "records" && row.record_type === "ai_permission") row.status = "cancelled";
-        if (table === "ai_contexts") row.state = "revoked";
+        // #182: and no claim of the worker survives it; the answers, worker status, credentials and reports are never in a bundle.
+        if (table === "ai_contexts") Object.assign(row, { state: "revoked", claim_token: null, claimed_at: null, lease_expires_at: null });
         if (table === "owner_settings") row.config = { ...(row.config as Record<string, unknown>), external_ai_health: false, external_ai_work: false };
         const columns = Object.keys(rowSchemas[table].shape);
         await tx.query(`INSERT INTO lp2.${table} (${columns.join(",")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(",")})`, columns.map(column => ["result", "candidate", "config"].includes(column) ? JSON.stringify(row[column]) : row[column]));

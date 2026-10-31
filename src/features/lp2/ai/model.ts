@@ -13,7 +13,7 @@ export const purposeLabels: Record<AiPurpose, string> = { food_planning: "献立
 export const aiPurposes = Object.keys(purposeLabels) as AiPurpose[];
 /** Only food_planning has a Context builder; the others are shown as not yet available. */
 export const availablePurposes: readonly AiPurpose[] = ["food_planning"];
-export const destinationLabels: Record<AiDestination, string> = { synthetic: "合成の応答（LifePilotの外には何も送りません）", sign_in_with_chatgpt: "Sign in with ChatGPT（まだ使えません）" };
+export const destinationLabels: Record<AiDestination, string> = { synthetic: "合成の応答（LifePilotの外には何も送りません）", codex_pc: "本人のPCのCodex（まだ使えません）" };
 /** What a food_planning Context never carries (ai-context-material.ts). */
 export const withheldText = "メモ、購入金額、店名は送りません。";
 

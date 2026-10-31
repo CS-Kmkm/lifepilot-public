@@ -31,6 +31,7 @@ const handlers = {
   "ai.permission.revoke": (s, owner, payload) => s.aiContext.revoke(owner, payload),
   "ai.context.build": (s, owner, payload) => s.aiContext.build(owner, payload),
   "ai.context.send": (s, owner, payload) => s.aiContext.send(owner, payload),
+  "ai.context.answer.ack": (s, owner, payload) => s.aiContext.ackAnswer(owner, payload),
   "ingestion.connection.save": (s, owner, payload) => s.ingestion.saveConnection(owner, payload),
   "ingestion.receive": (s, owner, payload) => s.ingestion.receive(owner, payload),
   "ingestion.rule.save": (s, owner, payload) => s.ingestion.saveRule(owner, payload),

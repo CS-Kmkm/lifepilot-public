@@ -82,7 +82,7 @@ function GrantForm({ onDone }: { onDone(): void }) {
     <fieldset className="lp2-fieldset">
       <legend>宛先</legend>
       <label htmlFor="ai-destination-synthetic"><input id="ai-destination-synthetic" type="radio" name="ai-destination" checked={destination === "synthetic"} onChange={() => change(() => setDestination("synthetic"))} /> {destinationLabels.synthetic}</label>
-      <label htmlFor="ai-destination-chatgpt"><input id="ai-destination-chatgpt" type="radio" name="ai-destination" checked={destination === "sign_in_with_chatgpt"} aria-describedby="ai-destination-chatgpt-hint" onChange={() => change(() => setDestination("sign_in_with_chatgpt"))} /> {destinationLabels.sign_in_with_chatgpt}</label>
+      <label htmlFor="ai-destination-chatgpt"><input id="ai-destination-chatgpt" type="radio" name="ai-destination" checked={destination === "codex_pc"} aria-describedby="ai-destination-chatgpt-hint" onChange={() => change(() => setDestination("codex_pc"))} /> {destinationLabels.codex_pc}</label>
       <p id="ai-destination-chatgpt-hint" className="lp2-hint">ChatGPTへの送信はまだ始めていません。この宛先で許可しても、相談を送ることはできません。</p>
     </fieldset>
     <div className="lp2-row">
