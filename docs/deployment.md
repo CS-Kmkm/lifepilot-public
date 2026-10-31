@@ -186,6 +186,7 @@ PC用のAPI（`/api/lp2/ai-worker/`）には、WAFのルールを足しません
 
 1. `https://<project>.vercel.app` を開き、Vercelのログインを通過した後、`LIFEPILOT_PASSWORD` でログインします。
 2. iPhoneからは、Safariで同じURLを開いて入力します（取り込みは `/capture`）。アプリを開かずに送る入口と朝の通知は、#2 の判断まで設けません。
+3. このログインでDBが物理版32以降に移行された後、2節の「期限を過ぎた回答の削除（pg_cron）」の手順を行います。手順3で `succeeded` を確かめるまでは、外部の宛先（本人のPCのCodex）への許可を作りません。
 
 ## 8. バックアップ（手動、週1回）
 
@@ -201,7 +202,7 @@ PC用のAPI（`/api/lp2/ai-worker/`）には、WAFのルールを足しません
    Remove-Item Env:PGURL
    ```
 
-   AI相談の回答の文章とPC用のトークンのハッシュをオフラインの媒体に残さないため、4つの表（`ai_context_answers`・`ai_worker_status`・`ai_worker_credentials`・`ai_worker_reports`）は定義だけを残し、中身を除きます（#182）。LP2の出力にも、この4つは含まれません。復元した後は、PC用のトークンを設定画面で発行し直します。
+   AI相談の回答の文章とPC用のトークンのハッシュをオフラインの媒体に残さないため、4つの表（`ai_context_answers`・`ai_worker_status`・`ai_worker_credentials`・`ai_worker_reports`）は定義だけを残し、中身を除きます（#182）。LP2の出力にも、この4つは含まれません。復元した後は、PC用のトークンを設定画面で発行し直します。`pg_cron` の予定は `cron` スキーマにあり、このバックアップに含まれないので、別のSupabaseプロジェクトに復元した時は、2節の `pg_cron` の有効化と予定の登録もやり直します。
 
    Supabase CLIの `supabase db dump` は、上の4つの表の中身を除く指定を引き継がないため、このバックアップには使いません。
 3. 2つのファイルをパスワード付きで暗号化してからオフライン媒体へ移し、平文のファイルを削除します。例：7-Zipで `7z a -t7z -mhe=on -p lifepilot-YYYYMMDD.7z <ファイル>`（パスワードはパスワードマネージャーへ）。クラウド同期フォルダーには置きません。
@@ -258,6 +259,7 @@ GitHub・Vercel・Supabaseのアカウントが侵害された疑いがある場
 
 準備（最初に1回）:
 
+0. 2節の「期限を過ぎた回答の削除（pg_cron）」が済み、予定が `succeeded` で動いていることを確かめます。
 1. アプリの設定画面の「PCの常駐プログラムのトークン」で「トークンを発行する」を押し、表示されたトークンをクリップボードに写します。
 2. 5節の手順で、PC用のVercelの秘密値を作ります。
 3. リポジトリのディレクトリで `pwsh -File scripts/ai-worker/setup.ps1` を実行し、本番のURL（`https://<project>.vercel.app`）、トークン、Vercelの秘密値を入力します。トークンと秘密値は画面に表示されません。値は `%LOCALAPPDATA%\lifepilot-worker\secrets.dat` に暗号化して置かれ、そのPCのそのWindowsユーザーでしか読めません。終わったら設定画面で「設定したので閉じる」を押します。
