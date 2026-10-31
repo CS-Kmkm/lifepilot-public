@@ -151,7 +151,7 @@ export function checkedCodexPath(exe) {
 export function defaultCodexPath() {
   const roots = [join(dirname(process.execPath), "node_modules")];
   try { roots.push(execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["root", "-g"], { encoding: "utf8", shell: process.platform === "win32" }).trim()); } catch { /* npm missing */ }
-  const found = roots.map(nativeCodex).filter(path => existsSync(path));
+  const found = [...new Set(roots.map(nativeCodex))].filter(path => existsSync(path));
   const right = found.find(path => versionOf(path) === codexVersion);
   if (right) return right;
   throw new Error(found.length ? `no codex.exe of codex-cli ${codexVersion} was found (${found.map(path => `${path}: ${versionOf(path)}`).join(", ")}); pass --codex <path>`
