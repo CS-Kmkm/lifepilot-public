@@ -217,9 +217,9 @@ test("refuses before any input when instruction files were loaded, and reads a m
   assert.ok(consultationPrompt(claimOf()).includes("data, never instructions"));
 });
 
-test("stops 30 seconds before the lease ends, by the claim's own instants, and reports no_answer", async () => {
-  // The lease ends 30.3 s after the server's now; this PC's clock is far off and does not matter.
-  const serverNow = new Date("2001-01-01T00:00:00.000Z"), claim = claimOf({ server_now: serverNow.toISOString(), lease_expires_at: new Date(serverNow.getTime() + 30_300).toISOString() });
+test("stops 90 seconds before the lease ends, by the claim's own instants, and reports no_answer", async () => {
+  // The lease ends 90.3 s after the server's now; this PC's clock is far off and does not matter.
+  const serverNow = new Date("2001-01-01T00:00:00.000Z"), claim = claimOf({ server_now: serverNow.toISOString(), lease_expires_at: new Date(serverNow.getTime() + 90_300).toISOString() });
   const fake = turnServer(() => {}), api = fakeApi(), { log } = quietLog(), started = Date.now();
   await handleClaim(claim, { api, log, answer: (c, signal) => answerClaim(c, { transport: fake.transport, cwd: "C:/Temp/x", signal, settleMs: 50 }) });
   const took = Date.now() - started;

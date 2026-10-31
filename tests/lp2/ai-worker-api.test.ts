@@ -187,7 +187,7 @@ describe("LP2 PC worker routes", () => {
     expect((await claimRoute(worker("claim", `${token}${"a".repeat(200)}`))).status).toBe(401);
   });
 
-  it("limits failed credentials to 10 a minute in their own window, while the correct token still passes uncounted", async () => {
+  it("limits failed credentials to 10 a minute in their own window, and checks no token while it is full", async () => {
     // A fresh database, so no earlier failure counts.
     const fresh = new EmbeddedLp2Store(), kept = context.runtime;
     await fresh.initialize();
@@ -199,15 +199,23 @@ describe("LP2 PC worker routes", () => {
       const start = Date.now();
       const now = vi.spyOn(Date, "now").mockReturnValue(start);
       try {
+        // The correct token passes uncounted while the window has room.
+        expect((await claimRoute(worker("claim", token))).status).toBe(204);
+        expect(await attempts()).toBe(0);
         for (let n = 0; n < 10; n++) expect((await claimRoute(worker("claim", n % 2 ? null : "lpw_wrong"))).status).toBe(401);
         expect((await claimRoute(worker("claim", "lpw_wrong"))).status).toBe(429);
         expect(await attempts()).toBe(10);
-        expect((await claimRoute(worker("claim", token))).status).toBe(204);
+        // A full window refuses before the token is checked, so even the correct one waits: guessing cannot go on.
+        const verify = vi.spyOn(credentials, "verify");
+        expect((await claimRoute(worker("claim", token))).status).toBe(429);
+        expect(verify).not.toHaveBeenCalled();
+        verify.mockRestore();
         expect(await attempts()).toBe(10);
         // The login's window is another key: still open.
         expect(await fresh.consumeAttempt("login:lifepilot-owner", start, 10, 60_000)).toBe(true);
         // After the window the failures no longer count.
         now.mockReturnValue(start + 60_001);
+        expect((await claimRoute(worker("claim", token))).status).toBe(204);
         expect((await claimRoute(worker("claim", "lpw_wrong"))).status).toBe(401);
       } finally { now.mockRestore(); }
     } finally { context.runtime = kept; await fresh.close(); }
