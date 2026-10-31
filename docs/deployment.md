@@ -254,7 +254,7 @@ GitHub・Vercel・Supabaseのアカウントが侵害された疑いがある場
 前提:
 
 - Windows 11、PowerShell 7、Node.js 22系。
-- `codex-cli` 0.160.1（`npm install -g @openai/codex@0.160.1`）。常駐プログラムはnpmの全体のフォルダーから `@openai/codex-win32-x64` の `codex.exe` を直接起動します。別の場所にある時は `--codex <codex.exe のパス>` で渡します。版を上げる時は、合成の材料で試行し直してからにします（app-serverはexperimentalで、版の更新で壊れることがあるため）。
+- `codex-cli` 0.160.1（`npm install -g @openai/codex@0.160.1`）。常駐プログラムは、npmの全体のフォルダー（常駐プログラムを動かすNodeのもの、次に `npm root -g` のもの）にある `@openai/codex-win32-x64` の `codex.exe` を直接起動します。起動の前に版が0.160.1であることを確かめ、違えば止まります（nvmなどでnpmの全体のフォルダーが2つあると、古い版が見つかることがあるため）。別の場所にある時は `--codex <codex.exe のパス>` で渡します。版を上げる時は、合成の材料で試行し直してからにします（app-serverはexperimentalで、版の更新で壊れることがあるため）。試行は `node scripts/ai-worker/trial.mjs` で行い（本番にはつなぎません）、結果を#182と同じ項目で確かめます。
 - ChatGPTの「Improve the model for everyone」と、Codexの「Include environments」をオフにしておきます（許可の画面で本人が確認する条件）。
 
 準備（最初に1回）:
@@ -269,12 +269,14 @@ GitHub・Vercel・Supabaseのアカウントが侵害された疑いがある場
    $env:CODEX_HOME = "$env:LOCALAPPDATA\lifepilot-worker\codex-home"; codex login --device-auth -c cli_auth_credentials_store="keyring"
    ```
 
-   ログイン情報は、Windowsの資格情報マネージャーに置く設定（`cli_auth_credentials_store="keyring"`。常駐プログラムもこの設定でCodexを起動します）にしています。実際に資格情報マネージャーに置かれるかは手順6の試行で確かめ、この節に書き足します。置かれない場合は、設定とこの節を見直すまで常駐プログラムを使いません。
+   ログイン情報は、資格情報マネージャーを使う設定（`cli_auth_credentials_store="keyring"`。常駐プログラムもこの設定でCodexを起動します）にしています。codex-cli 0.160.1では、ログイン情報は専用の設定フォルダーの `secrets\codex_auth.age` に暗号化して置かれ、その鍵がWindowsの資格情報マネージャー（`LegacyGeneric:target=secrets|<16桁の英数字>.codex`）に置かれます。平文の `auth.json` は作られません（手順6の試行で確認）。
 
 起動と停止:
 
 - リポジトリのディレクトリで `node scripts/ai-worker/worker.mjs` を実行します。最初は本人が手動で起動します（ログオン時のタスクにするかは、使ってから決めます）。
 - 10秒ごとに相談を1件受け取り、Codex（`gpt-6.1-sol`）で回答して返します。回答を作っている間は10秒ごとに死活を送ります。相談が待っている間、食事の画面に、PCの常駐プログラムが動いているか（直近1分以内に受け取りか死活があったか）が表示されます。
 - ログは1行ごとのJSONで、時刻・相談のID・状態・所要時間・失敗の種類だけを画面に書きます。材料・回答・トークンは書きません。
+- Codexは相談ごとに、一時フォルダー（`%TEMP%\lifepilot-worker-run-*`）の中の空の作業フォルダー、Codexのデータベースのフォルダー、その相談のためのモデルの定義で動きます。終わるとこの一時フォルダーを消します。Codexのログのデータベースには入力の全文が残ることがあるため、専用の設定フォルダーには置きません（手順6の試行で確認）。Windowsがファイルを使っていて消せなかった時は、ログに `cleanup_failed` を書き（中身は書きません）、次の相談の前と次の起動時に消し直します。`cleanup_failed` が続く時は、常駐プログラムを止めてから `%TEMP%\lifepilot-worker-run-*` を手で削除します。
+- モデルの定義は、相談のたびに専用の設定フォルダーの `models_cache.json` から `gpt-6.1-sol` の項目を取り、子エージェントとファイルの書き換えの道具を外して書きます（機能の設定だけでは子エージェントが外れないため）。`models_cache.json` に項目が無い時は、Codexにモデルの一覧を1回求めます。それでも見つからない時、その相談は失敗（`codex_error`）になり、材料は送られません。
 - Ctrl+Cを1回押すと、処理中の相談を止め、何も報告せずに終了します。止めた相談は、受け取りの期限（受け取りから10分。相談の期限が先ならそれまで）の後、1回目の受け取りだったなら待ち行列に戻り、2回目だったなら失敗になります。受け取りの期限が相談の期限と同じだった時（相談の期限で短くなった時）は、どちらでも期限切れになります。1回目で待ち行列に戻った相談も、相談の期限までに受け取られなければ期限切れになります。2回押すとすぐ終了します。
 - 終了コード2で止まった時は、トークンかVercelの秘密値が拒まれています。設定画面でトークンの状態を確かめ、必要なら発行し直して `setup.ps1` で入力し直します。

@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { answerClaim, appServerArgs, approvalPolicy, childEnv, spawnTransport } from "./codex.mjs";
+import { abandonedAfterMs, answerClaim, appServerArgs, approvalPolicy, childEnv, prepareModelCatalog, spawnTransport, sweepWorkFolders, workFolders, workPrefix } from "./codex.mjs";
 import { consultationPrompt, outputSchema, readAnswer } from "./consultation.mjs";
 import { lifepilotApi, NetworkError, Unauthorized } from "./lifepilot.mjs";
 import { readSecrets } from "./secrets.mjs";
-import { handleClaim, jsonLog, runWorker } from "./worker.mjs";
+import { schemaErrors } from "./trial.mjs";
+import { codexAnswer, handleClaim, jsonLog, runWorker } from "./worker.mjs";
 
 // #182 step 4: the PC worker against a fake Codex app-server and a fake LifePilot API. Nothing connects to Codex or
 // LifePilot. Synthetic material only; MARKER must never reach a log line.
@@ -72,12 +73,90 @@ const quietLog = () => { const lines = []; return { lines, log: jsonLog(line => 
 test("starts the app-server with the tools off, its own CODEX_HOME and none of the owner's other variables", () => {
   const args = appServerArgs();
   assert.deepEqual(args.slice(0, 3), ["app-server", "--listen", "stdio://"]);
-  for (const feature of ["shell_tool", "apps", "plugins", "multi_agent", "browser_use", "computer_use", "image_generation", "hooks", "memories", "guardian_approval"]) assert.ok(args.includes(feature), feature);
-  for (const setting of ['web_search="disabled"', "tools.view_image=false", 'sandbox_mode="read-only"', 'history.persistence="none"', "analytics.enabled=false", "project_root_markers=[]", "project_doc_fallback_filenames=[]"])
+  for (const feature of ["shell_tool", "apps", "plugins", "multi_agent", "browser_use", "computer_use", "image_generation", "hooks", "memories", "guardian_approval", "view_image"]) assert.ok(args.includes(feature), feature);
+  for (const setting of ['web_search="disabled"', 'sandbox_mode="read-only"', 'history.persistence="none"', "analytics.enabled=false", "project_root_markers=[]", "project_doc_fallback_filenames=[]"])
     assert.ok(args.includes(setting), setting);
   assert.notEqual(approvalPolicy, "never");
   const env = childEnv("C:/w/codex-home", { PATH: "C:/bin", SystemRoot: "C:/Windows", OPENAI_API_KEY: "secret", CODEX_HOME: "C:/Users/me/.codex", LIFEPILOT_WORKER_TOKEN: "lpw_x" });
   assert.deepEqual(env, { CODEX_HOME: "C:/w/codex-home", PATH: "C:/bin", SystemRoot: "C:/Windows" });
+});
+
+test("the model catalog keeps the model's entry without its sub-agents, patch tool and experimental tools", async () => {
+  const home = mkdtempSync(join(tmpdir(), "lifepilot-worker-test-"));
+  try {
+    const entry = { slug: "gpt-6.1-sol", tool_mode: "code_mode_only", multi_agent_version: "v2", apply_patch_tool_type: "freeform", experimental_supported_tools: ["clock"], context_window: 500000 };
+    writeFileSync(join(home, "models_cache.json"), JSON.stringify({ etag: "e", models: [{ slug: "other" }, entry] }));
+    const path = await prepareModelCatalog({ exe: join(home, "no-codex.exe"), codexHome: home, path: join(home, "catalog.json") });
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")),
+      { models: [{ slug: "gpt-6.1-sol", tool_mode: "code_mode_only", multi_agent_version: "disabled", experimental_supported_tools: [], context_window: 500000 }] });
+    const args = appServerArgs({ catalog: "C:\\w\\catalog.json", sqliteHome: "C:\\Temp\\lifepilot-worker-db-1" });
+    assert.equal(args[args.indexOf('model_catalog_json="C:/w/catalog.json"') - 1], "-c");
+    assert.equal(args[args.indexOf('sqlite_home="C:/Temp/lifepilot-worker-db-1"') - 1], "-c");
+    assert.ok(!appServerArgs().some(arg => arg.startsWith("model_catalog_json") || arg.startsWith("sqlite_home")));
+    // A model missing from the list, even after asking Codex for it (here: no codex.exe to ask), means no consultation.
+    writeFileSync(join(home, "models_cache.json"), JSON.stringify({ models: [{ slug: "other" }] }));
+    await assert.rejects(prepareModelCatalog({ exe: join(home, "no-codex.exe"), codexHome: home, path: join(home, "catalog-2.json") }));
+    assert.ok(!existsSync(join(home, "catalog-2.json")));
+    // A refresh is not started once the consultation was stopped, and a catalog is never written over.
+    const stopped = new AbortController();
+    stopped.abort("stopped");
+    await assert.rejects(prepareModelCatalog({ exe: join(home, "no-codex.exe"), codexHome: home, path: join(home, "catalog-3.json"), signal: stopped.signal }));
+    writeFileSync(join(home, "models_cache.json"), JSON.stringify({ models: [entry] }));
+    await assert.rejects(prepareModelCatalog({ exe: join(home, "no-codex.exe"), codexHome: home, path }));
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("work folders: an empty working folder, a database folder and a catalog path under one folder, swept when left behind", () => {
+  const base = mkdtempSync(join(tmpdir(), "lifepilot-worker-test-"));
+  try {
+    const work = workFolders();
+    assert.ok(work.root.startsWith(join(tmpdir(), `${workPrefix}${process.pid}-`)));
+    assert.deepEqual(readdirSync(work.cwd), []);
+    assert.ok(existsSync(work.sqliteHome));
+    assert.equal(work.catalog, join(work.root, "model-catalog.json"));
+    assert.equal(work.remove(), true);
+    assert.ok(!existsSync(work.root));
+    // Left by this process, by a process that has ended, or unnamed: swept. In use by another running process: kept.
+    const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+    for (const name of [`${process.pid}-own`, `${ended}-ended`, "unnamed", `${process.ppid}-active`]) {
+      mkdirSync(join(base, `${workPrefix}${name}`, "db"), { recursive: true });
+      writeFileSync(join(base, `${workPrefix}${name}`, "db", "logs_2.sqlite"), "x");
+    }
+    mkdirSync(join(base, "lifepilot-worker-child-other"));
+    assert.equal(sweepWorkFolders(base), 0);
+    assert.deepEqual(readdirSync(base).sort(), ["lifepilot-worker-child-other", `${workPrefix}${process.ppid}-active`]);
+    // Past the longest a consultation can last, the id may have been reused by another process: removed anyway.
+    assert.equal(sweepWorkFolders(base, Date.now() + abandonedAfterMs + 1000), 0);
+    assert.deepEqual(readdirSync(base), ["lifepilot-worker-child-other"]);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("codexAnswer: no app-server without a catalog, the stop reason kept, and a folder left behind logged without content", async () => {
+  const run = async ({ prepare, remove = () => true, left = 0, signal = new AbortController().signal }) => {
+    const { lines, log } = quietLog();
+    const answer = codexAnswer({ exe: "C:/no/codex.exe", codexHome: "C:/no/home", log, prepare, sweep: () => left,
+      folders: () => ({ root: "C:/no/run", cwd: "C:/no/run/work", sqliteHome: "C:/no/run/db", catalog: "C:/no/run/model-catalog.json", remove }) });
+    return { result: await answer(claimOf(), signal), lines };
+  };
+  const failing = async () => { throw new Error("no catalog"); };
+  assert.deepEqual((await run({ prepare: failing })).result, { kind: "fail", reason: "codex_error" });
+  const deadline = new AbortController();
+  deadline.abort("no_answer");
+  assert.deepEqual((await run({ prepare: failing, signal: deadline.signal })).result, { kind: "fail", reason: "no_answer" });
+  const { lines } = await run({ prepare: failing, remove: () => false, left: 1 });
+  assert.deepEqual(lines.map(line => JSON.parse(line).state), ["cleanup_failed", "cleanup_failed"]);
+  assert.ok(lines.every(line => !line.includes(MARKER) && !line.includes("C:/no")));
+});
+
+test("the trial checks the raw answer against the whole outputSchema", () => {
+  assert.deepEqual(schemaErrors(outputSchema, goodAnswer), []);
+  const extra = { ...goodAnswer, answer: [{ ...goodAnswer.answer[0], note: "x" }] };
+  assert.deepEqual(schemaErrors(outputSchema, extra), ["$.answer[0]: extra property note"]);
+  // Names every object inherits are still extra properties, also when JSON makes them own ones (__proto__).
+  assert.deepEqual(schemaErrors(outputSchema, { ...goodAnswer, constructor: "x" }), ["$: extra property constructor"]);
+  assert.deepEqual(schemaErrors(outputSchema, JSON.parse('{"answer":[{"text":"x","refs":[],"__proto__":{},"toString":"y"}],"proposals":[]}')),
+    ["$.answer[0]: extra property __proto__", "$.answer[0]: extra property toString"]);
+  assert.deepEqual(schemaErrors(outputSchema, { ...goodAnswer, proposals: [{ kind: "meal", title: "x", occurred_on: "2093-06-02", ingredients: [] }] }), ["$.proposals[0].kind: not in enum"]);
 });
 
 test("claim to answer: one text input with the outputSchema, an ephemeral read-only thread, and the answer and model returned", async () => {
