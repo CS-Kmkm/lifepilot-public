@@ -34,6 +34,10 @@ export function lifepilotApi({ url, token, bypass = null, fetch = globalThis.fet
       const { status, body } = await call("claim");
       if (status === 204) return null;
       if (status !== 200 || !body?.claim_token) throw new NetworkError("claim", status);
+      // The deadline and the resends are bounded by these instants: a claim without them is not worked on (its lease ends
+      // and the server hands it out again or fails it), rather than aborted at once or resent without end.
+      const serverNow = Date.parse(body.server_now), lease = Date.parse(body.lease_expires_at), expires = Date.parse(body.expires_at);
+      if (![serverNow, lease, expires].every(Number.isFinite) || lease <= serverNow) throw new NetworkError("claim", status);
       return body;
     },
     heartbeat: claimToken => call("heartbeat", { claim_token: claimToken }),
