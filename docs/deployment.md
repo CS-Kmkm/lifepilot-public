@@ -2,6 +2,8 @@
 
 本人がLifePilotをVercel Hobby（関数は東京 `hnd1`）とSupabase Free（東京）へ配備・運用するための手順です（Issue #15・#18）。秘密値はこの資料、Git、チャット、スクリーンショットに残さず、パスワードマネージャーだけに保存します。リポジトリから確かめられない画面名・制限・挙動には「初回デプロイ時に確認」と書いています。確認した結果は、秘密値を除いてIssueへ記録します。
 
+例外として、AI相談に答える本人のPCの常駐プログラム（#182、[11節](#11-ai相談のpcの常駐プログラム)）が使う3つの値（本番のURL、PC用のトークン、PC用のVercelの秘密値）は、そのPCに置きます。WindowsのDPAPI（現在のユーザー）で暗号化した1つのファイル（`%LOCALAPPDATA%\lifepilot-worker\secrets.dat`）だけに置き、リポジトリ・環境変数・ログには置きません。トークンは発行時に1回だけ表示され、なくしたら発行し直すので、パスワードマネージャーには保存しません。常駐プログラム用のCodexのログイン情報も、そのPCに置きます（置き場所は11節）。
+
 ## 0. アプリ側で用意済みのこと
 
 - `vercel.json` で関数リージョンを `hnd1` に固定しています。旧版の朝の処理（Vercel Cron の `/api/jobs/morning`）と、iPhoneショートカット用の `/api/capture` は、LP2への切替に合わせて削除しました（#173）。
@@ -9,6 +11,8 @@
 - 本番（`NODE_ENV=production` で `LIFEPILOT_LOCAL_ONLY` なし）では、`DATABASE_URL` のPostgreSQLへ接続します。接続数は1関数インスタンスあたり既定で2本です（`LIFEPILOT_DB_POOL_MAX` で1〜20に変更可）。
 - 外部ホストへの接続では、証明書を検証するTLSを常に使います。URLに `sslmode` や `ssl` などのTLS指定があっても取り除き、検証を無効にする指定は効きません。接続先を変えうる `host`・`hostaddr`・`port` などのクエリーパラメーターを含むURLは、起動時に拒否します。パスワードに記号がある場合はURLエンコードします。
 - ログインの試行回数（全体で60秒あたり10回、正しいパスワードも数える）はDBの `lp2.rate_limits` に保存し、複数の関数インスタンスで共有します。保存するのは時刻だけで、パスワードやIPアドレスは保存しません。
+- 外部の宛先へのAI相談（#182）は本番の待ち行列に入り、本人のPCの常駐プログラムがPC用のAPI（`POST /api/lp2/ai-worker/claim`・`answer`・`fail`・`heartbeat`）で受け取って答えます。このAPIは本人のCookieでは通らず、設定画面で発行するPC用のトークン（`Authorization: Bearer`）だけで通ります。トークンはこの4つの経路にだけ使え、ほかのAPIには使えません。DBにはトークンのSHA-256のハッシュだけを置きます。資格の検査に失敗した要求は、`lp2.rate_limits` の別のキー（`ai-worker-auth`）で60秒あたり10回までです。
+- 相談の回答の文章は、本人が画面で表示して確認するまでDBの `lp2.ai_context_answers` に残ります。相談の期限（作成から30分。許可の期限が先ならそれまで）を過ぎた回答は、`pg_cron` が1分ごとに消します（[2節](#期限を過ぎた回答の削除pg_cron)）。回答はLP2の出力には含まれません。
 - アプリの表はすべて `lp2` スキーマにあり、行単位セキュリティ（RLS）は設定していません。SupabaseのData APIに `lp2` スキーマを公開しないことで守ります（[LP2のデータベース](#lp2のデータベース)）。
 - Supabaseのトランザクションプーラー（ポート6543）向けに、セッション単位の状態を使っていません。名前付きprepared statement、トランザクション外の `SET`、`LISTEN`、セッション単位のadvisory lockを使わず（起動時の移行はトランザクション単位の `pg_advisory_xact_lock`）、複数文の更新は `BEGIN`〜`COMMIT` の中で実行します。
 
@@ -53,6 +57,33 @@ Remove-Item Env:DATABASE_URL, Env:LIFEPILOT_DATABASE_CA -ErrorAction SilentlyCon
 
 `ok` なら接続できます。`SELF_SIGNED_CERT_IN_CHAIN` などの証明書エラーなら、`LIFEPILOT_DATABASE_CA` を使います。
 
+### 期限を過ぎた回答の削除（pg_cron）
+
+期限を過ぎたAI相談の回答を、DBの関数 `lp2.purge_expired_ai_answers()` で1分ごとに消します（#182）。PCやVercelが止まっていても、期限から1分ほどで消えます。関数は物理版32への移行で作られますが、`pg_cron` の有効化と予定の登録は移行に入れていないので、本番で一度だけ行います。物理版32のデプロイの後、最初のログインでDBが移行されてから行います（関数がないと予定は毎分失敗します）。
+
+1. Supabaseの Database → Extensions で `pg_cron` を有効にします（2026-10-29に1.6.4が使えることを確認。画面名は初回に確認）。SQL Editorで `CREATE EXTENSION IF NOT EXISTS pg_cron;` を実行しても同じです。
+2. SQL Editorで予定を登録します。同じ名前で登録し直すと、前の予定が置き換わります。
+
+   ```sql
+   SELECT cron.schedule('lp2-purge-ai-answers', '* * * * *', 'SELECT lp2.purge_expired_ai_answers()');
+   ```
+
+3. 2分ほど待ってから、動いていることを確かめます。`status` が `succeeded` で、`return_message` にエラーがないことを見ます。
+
+   ```sql
+   SELECT start_time, status, return_message FROM cron.job_run_details
+    WHERE jobid = (SELECT jobid FROM cron.job WHERE jobname = 'lp2-purge-ai-answers') ORDER BY start_time DESC LIMIT 5;
+   ```
+
+4. 実行の記録 `cron.job_run_details` は1日に1,440行増えるので、古い記録を週1回消す予定も登録します。
+
+   ```sql
+   SELECT cron.schedule('cron-history-cleanup', '0 3 * * 0', $$DELETE FROM cron.job_run_details WHERE end_time < now() - interval '7 days'$$);
+   ```
+
+- 8節の週1回のバックアップの時に、3のSQLで直近の実行が `succeeded` であることを確かめます。予定が止まっていても、期限を過ぎた回答は画面に表示されず、次の送信・PCの受け取り・回答や失敗の報告・表示の確認でも消えます。ただし、それまでは行が残ります。
+- 予定を外す時は `SELECT cron.unschedule('lp2-purge-ai-answers');` を実行します。
+
 ## 3. 秘密値の生成
 
 PowerShellで次を実行すると、64文字のランダムな値がクリップボードに入ります（画面には表示しません）。値ごとに1回ずつ実行し、すぐパスワードマネージャーへ保存します。
@@ -65,6 +96,8 @@ $bytes = [byte[]]::new(32); [System.Security.Cryptography.RandomNumberGenerator]
 |---|---|
 | `LIFEPILOT_PASSWORD` | ログイン用。パスワードマネージャーで長いパスフレーズを作るか、上の方法で生成 |
 | `LIFEPILOT_SESSION_SECRET` | 上の方法で生成（32文字以上） |
+
+AI相談のPCの常駐プログラム用の値は、この方法では作りません。PC用のトークン（`lpw_` で始まる）は、アプリの設定画面の「PCの常駐プログラムのトークン」で発行します。PC用のVercelの秘密値は、Vercelで作ります（5節）。どちらもVercelの環境変数には登録しません。
 
 ## 4. Vercelプロジェクト
 
@@ -130,14 +163,30 @@ LP2（`/home` 以下の画面と `/api/lp2`、ログイン）は、`DATABASE_URL
 2. 本人のブラウザーでは、Vercelにログインした状態でアプリを開きます。
 3. アプリのログインで「少し待ってからログインしてください」と出た場合は、60秒待ってから再度試します。回数制限は本人1名向けに全体で共有しているためです。続けて出る場合は、保護が外れていないかと、Vercelのログで `/api/auth/login` への見覚えのないアクセスがないかを確認します。
 
+### PCの常駐プログラムの通り方（Protection Bypass for Automation）
+
+PCの常駐プログラムの要求は、そのままでは Vercel Authentication のログイン画面に止められます。Vercelの「Protection Bypass for Automation」（Hobbyでも使える。[公式資料](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation)、2026-10-29確認）の秘密値を、PC用に作ります。常駐プログラムはこれを `x-vercel-protection-bypass` ヘッダーで送ります。
+
+1. Settings → Deployment Protection → Protection Bypass for Automation で、PC専用の秘密値を作ります（画面名は初回に確認）。環境変数 `VERCEL_AUTOMATION_BYPASS_SECRET` に入るものとは別にします。PC用の秘密値を作り直したり取り消したりする時に、再デプロイを要らなくするためです。再デプロイなしで効くかは初回に確かめ、#182へ記録します。
+2. 値をクリップボードに写し、11節の `setup.ps1` に入力します。この資料、チャット、スクリーンショットには残しません。
+
+注意:
+
+- この秘密値には期限がなく、プロジェクトのすべてのデプロイ・すべての経路で Vercel Authentication を通ります。漏れると、上の手順1で防いでいる状態（ログインの回数制限を他人が使い切れる）に戻ります。漏れた疑いがあれば、すぐ作り直します（10節）。
+- 秘密値だけではアプリを操作できません。PC用のAPIはPC用のトークンを、ほかの画面とAPIは本人のログインを別に要求します。
+- 秘密値を使うことは、2026-10-29に本人が決めました（[設計](refactoring/ai-async-consultation-design-20261029.md)の確認事項1）。
+
 ## 6. WAFのレート制限
 
 アプリの制限に加えて、Firewall → Rulesで `/api/auth/login` へのレート制限ルールを1件追加します（Hobbyで使えるルール数は初回デプロイ時に確認）。例：パスが `/api/auth/login` と一致、IPごとに60秒あたり10リクエスト、超過時は429またはDeny。アプリ側の制限は本人アカウント全体で共有されるため、第三者の連続試行で本人も1分間ログインできなくなることがあります。Vercel AuthenticationとWAFで、アプリに届く前に止めます。
+
+PC用のAPI（`/api/lp2/ai-worker/`）には、WAFのルールを足しません。Hobbyで使えるルールはログインに使っているためで、回数の制限はアプリで行います（0節。資格の検査に失敗した要求を60秒あたり10回まで）。正しい資格の要求は数えません。常駐プログラムは10秒ごとに受け取りを要求するので、ログインのルールの対象を広げる時も、このパスを含めないようにします。
 
 ## 7. 初回ログイン
 
 1. `https://<project>.vercel.app` を開き、Vercelのログインを通過した後、`LIFEPILOT_PASSWORD` でログインします。
 2. iPhoneからは、Safariで同じURLを開いて入力します（取り込みは `/capture`）。アプリを開かずに送る入口と朝の通知は、#2 の判断まで設けません。
+3. このログインでDBが物理版32以降に移行された後、2節の「期限を過ぎた回答の削除（pg_cron）」の手順を行います。手順3で `succeeded` を確かめるまでは、外部の宛先（本人のPCのCodex）への許可を作りません。
 
 ## 8. バックアップ（手動、週1回）
 
@@ -146,11 +195,16 @@ LP2（`/home` 以下の画面と `/api/lp2`、ログイン）は、`DATABASE_URL
 
    ```powershell
    $env:PGURL = Read-Host 'Session pooler URL' -MaskInput
-   pg_dump $env:PGURL --schema=lp2 --no-owner --format=custom --file "lifepilot-$(Get-Date -Format yyyyMMdd).dump"
+   pg_dump $env:PGURL --schema=lp2 --no-owner --format=custom `
+     --exclude-table-data=lp2.ai_context_answers --exclude-table-data=lp2.ai_worker_status `
+     --exclude-table-data=lp2.ai_worker_credentials --exclude-table-data=lp2.ai_worker_reports `
+     --file "lifepilot-$(Get-Date -Format yyyyMMdd).dump"
    Remove-Item Env:PGURL
    ```
 
-   Supabase CLIの `supabase db dump --db-url <同じURL>` も使えます（Dockerが必要な場合があります。初回デプロイ時に確認）。
+   AI相談の回答の文章とPC用のトークンのハッシュをオフラインの媒体に残さないため、4つの表（`ai_context_answers`・`ai_worker_status`・`ai_worker_credentials`・`ai_worker_reports`）は定義だけを残し、中身を除きます（#182）。LP2の出力にも、この4つは含まれません。復元した後は、PC用のトークンを設定画面で発行し直します。`pg_cron` の予定は `cron` スキーマにあり、このバックアップに含まれないので、別のSupabaseプロジェクトに復元した時は、2節の `pg_cron` の有効化と予定の登録もやり直します。
+
+   Supabase CLIの `supabase db dump` は、上の4つの表の中身を除く指定を引き継がないため、このバックアップには使いません。
 3. 2つのファイルをパスワード付きで暗号化してからオフライン媒体へ移し、平文のファイルを削除します。例：7-Zipで `7z a -t7z -mhe=on -p lifepilot-YYYYMMDD.7z <ファイル>`（パスワードはパスワードマネージャーへ）。クラウド同期フォルダーには置きません。
 4. 月に1回程度、合成データ用のPostgreSQLで復元できることを確かめます。本番DBへのテスト実行はしません。
 
@@ -168,4 +222,59 @@ Freeプランは一定期間アクセスが少ないとプロジェクトを一�
 | `LIFEPILOT_SESSION_SECRET` | 全セッションがログアウト |
 | DBパスワード | Supabaseでリセットし、`DATABASE_URL` を更新 |
 
-GitHub・Vercel・Supabaseのアカウントが侵害された疑いがある場合は、パスキーとリカバリーコードを再発行してから、上の全項目を更新します。
+AI相談のPCの常駐プログラムの値は、Vercelの環境変数ではないので、次のとおり更新します。漏えいの疑いがある時、PCを手放す・初期化する時、または半年ごとに行います。
+
+| 値 | 更新の仕方 | 更新後の影響 |
+|---|---|---|
+| PC用のトークン | 下の手順1〜5 | 前のトークンは発行し直した時点で使えなくなる |
+| PC用のVercelの秘密値 | 下の手順1〜6（トークンも発行し直す） | 前の秘密値を消すと、それを使う要求は Vercel のログイン画面で止まる（再デプロイが要るかは初回に確認） |
+| 常駐プログラム用のCodexのログイン | 常駐プログラムを止め、下のコマンドでログアウトし、11節の手順4でログインし直してから起動する | ふだんの `~/.codex` のログインには影響しない |
+
+`setup.ps1` は3つの値をすべて求めて上書きし、トークンは発行時の1回しか表示されないので、トークンとVercelの秘密値はまとめて更新します。常駐プログラムは起動時に一度だけ値を読むため、止めてから更新します。
+
+1. 常駐プログラムをCtrl+Cで止めます。
+2. Vercelの秘密値も更新する時は、5節の画面で新しい秘密値を作ります（前の秘密値はまだ消しません）。
+3. 設定画面で「トークンを発行し直す」を押し、新しいトークンを写します。
+4. 11節の `setup.ps1` で、URL・新しいトークン・使うVercelの秘密値（更新しない時は今の値を5節の画面で写す。画面で再び表示できない時は、手順2で作り直す）を入力し、設定画面で「設定したので閉じる」を押します。
+5. 常駐プログラムを起動し、相談を受け取れることを確かめます。
+6. Vercelの秘密値を更新した時は、前の秘密値を5節の画面で消します。
+
+常駐プログラム用のCodexからログアウトするコマンド（終わったら `Remove-Item Env:CODEX_HOME`）：`$env:CODEX_HOME = "$env:LOCALAPPDATA\lifepilot-worker\codex-home"; codex logout -c cli_auth_credentials_store="keyring"`
+
+PCを使わなくなった時は、設定画面でトークンを取り消し、PC用のVercelの秘密値を消し、上のコマンドで常駐プログラム用のCodexからログアウトしてから、`%LOCALAPPDATA%\lifepilot-worker` を削除します。
+
+GitHub・Vercel・Supabaseのアカウントが侵害された疑いがある場合は、パスキーとリカバリーコードを再発行してから、上の全項目を更新します。ChatGPTのアカウントが侵害された疑いがある場合は、ChatGPTの側でパスワードと2要素認証を見直し、すべての端末からログアウトしてから、常駐プログラム用のCodexにログインし直します（画面名は初回に確認）。
+
+## 11. AI相談のPCの常駐プログラム
+
+外部の宛先（本人のPCのCodex）へのAI相談は、本人のPCの常駐プログラム（`scripts/ai-worker/`）が答えます（#182、[設計](refactoring/ai-async-consultation-design-20261029.md)）。常駐プログラムが動いていない間、相談は待ち行列で待ち、相談の期限（作成から30分。許可の期限が先ならそれまで）が来ると期限切れになります。
+
+> 実データ（本人の食事・在庫・栄養の記録）を送るのは、合成の材料での試行（#182の手順6）の後、#2で本人が許可してからです。それまでは本番で「本人のPCのCodex」への許可を作りません。
+
+前提:
+
+- Windows 11、PowerShell 7、Node.js 22系。
+- `codex-cli` 0.160.1（`npm install -g @openai/codex@0.160.1`）。常駐プログラムはnpmの全体のフォルダーから `@openai/codex-win32-x64` の `codex.exe` を直接起動します。別の場所にある時は `--codex <codex.exe のパス>` で渡します。版を上げる時は、合成の材料で試行し直してからにします（app-serverはexperimentalで、版の更新で壊れることがあるため）。
+- ChatGPTの「Improve the model for everyone」と、Codexの「Include environments」をオフにしておきます（許可の画面で本人が確認する条件）。
+
+準備（最初に1回）:
+
+0. 2節の「期限を過ぎた回答の削除（pg_cron）」が済み、予定が `succeeded` で動いていることを確かめます。
+1. アプリの設定画面の「PCの常駐プログラムのトークン」で「トークンを発行する」を押し、表示されたトークンをクリップボードに写します。
+2. 5節の手順で、PC用のVercelの秘密値を作ります。
+3. リポジトリのディレクトリで `pwsh -File scripts/ai-worker/setup.ps1` を実行し、本番のURL（`https://<project>.vercel.app`）、トークン、Vercelの秘密値を入力します。トークンと秘密値は画面に表示されません。値は `%LOCALAPPDATA%\lifepilot-worker\secrets.dat` に暗号化して置かれ、そのPCのそのWindowsユーザーでしか読めません。終わったら設定画面で「設定したので閉じる」を押します。
+4. `setup.ps1` が最後に表示するコマンドで、常駐プログラム用のCodexに一度ログインします。専用の設定フォルダー（`%LOCALAPPDATA%\lifepilot-worker\codex-home`）を使い、本人のふだんの `~/.codex` は使いません。終わったら、そのPowerShellを閉じるか `Remove-Item Env:CODEX_HOME` を実行します。
+
+   ```powershell
+   $env:CODEX_HOME = "$env:LOCALAPPDATA\lifepilot-worker\codex-home"; codex login --device-auth -c cli_auth_credentials_store="keyring"
+   ```
+
+   ログイン情報は、Windowsの資格情報マネージャーに置く設定（`cli_auth_credentials_store="keyring"`。常駐プログラムもこの設定でCodexを起動します）にしています。実際に資格情報マネージャーに置かれるかは手順6の試行で確かめ、この節に書き足します。置かれない場合は、設定とこの節を見直すまで常駐プログラムを使いません。
+
+起動と停止:
+
+- リポジトリのディレクトリで `node scripts/ai-worker/worker.mjs` を実行します。最初は本人が手動で起動します（ログオン時のタスクにするかは、使ってから決めます）。
+- 10秒ごとに相談を1件受け取り、Codex（`gpt-6.1-sol`）で回答して返します。回答を作っている間は10秒ごとに死活を送ります。相談が待っている間、食事の画面に、PCの常駐プログラムが動いているか（直近1分以内に受け取りか死活があったか）が表示されます。
+- ログは1行ごとのJSONで、時刻・相談のID・状態・所要時間・失敗の種類だけを画面に書きます。材料・回答・トークンは書きません。
+- Ctrl+Cを1回押すと、処理中の相談を止め、何も報告せずに終了します。止めた相談は、受け取りの期限（受け取りから10分。相談の期限が先ならそれまで）の後、1回目の受け取りだったなら待ち行列に戻り、2回目だったなら失敗になります。受け取りの期限が相談の期限と同じだった時（相談の期限で短くなった時）は、どちらでも期限切れになります。1回目で待ち行列に戻った相談も、相談の期限までに受け取られなければ期限切れになります。2回押すとすぐ終了します。
+- 終了コード2で止まった時は、トークンかVercelの秘密値が拒まれています。設定画面でトークンの状態を確かめ、必要なら発行し直して `setup.ps1` で入力し直します。
