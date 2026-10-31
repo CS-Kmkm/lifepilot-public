@@ -178,7 +178,7 @@ function filesHolding(root, strings, since = 0) {
 }
 
 /**
- * Where the login is: a plain auth.json in CODEX_HOME, or (codex-cli 0.160.1 with keyring) an encrypted secrets file
+ * Where the login is: a plain auth.json in CODEX_HOME, or (codex-cli 0.160.1 and later with keyring) an encrypted secrets file
  * there whose key is an entry of the Windows Credential Manager (target names only; cmdkey prints its labels in the
  * console's code page, so only the text after the label is read).
  */

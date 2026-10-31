@@ -18,7 +18,7 @@ export const workerVersion = "1";
  * code_mode_host off, a command or a patch asked for by the model fails before any request.
  */
 export const approvalPolicy = "untrusted";
-/** The features of codex-cli 0.160.1 that bring a tool, an agent, a plugin, a hook or a memory. */
+/** The features of codex-cli (listed from 0.160.1, all still known to 0.166.0) that bring a tool, an agent, a plugin, a hook or a memory. */
 export const disabledFeatures = ["apps", "browser_use", "browser_use_external", "browser_use_full_cdp_access", "code_mode_host", "computer_use", "goals",
   "guardian_approval", "hooks", "image_generation", "in_app_browser", "memories", "multi_agent", "multi_agent_v2", "plugin_sharing", "plugins", "realtime_conversation",
   "remote_plugin", "shell_snapshot", "shell_tool", "skill_mcp_dependency_install", "skill_search", "sleep_tool", "tool_call_mcp_elicitation", "tool_suggest", "unified_exec",
@@ -134,8 +134,11 @@ export function childEnv(codexHome, env = process.env) {
   for (const [key, value] of Object.entries(env)) if (inheritedEnv.some(name => name.toLowerCase() === key.toLowerCase()) && value !== undefined) picked[key] = value;
   return picked;
 }
-/** The codex-cli whose app-server protocol the worker was written and tried against (step 6); no other is started. */
-export const codexVersion = "0.160.1";
+/**
+ * The codex-cli the worker starts; no other is started. The trial (step 6) ran on 0.160.1; the owner moved to 0.166.0 on
+ * 2026-10-31 without a new trial, after a start check of every flag and setting below.
+ */
+export const codexVersion = "0.166.0";
 const nativeCodex = root => join(root, "@openai", "codex", "node_modules", "@openai", "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe");
 const versionOf = exe => { try { return execFileSync(exe, ["--version"], { encoding: "utf8", windowsHide: true }).trim().replace(/^codex-cli\s+/, ""); } catch { return null; } };
 /** The path, once its `--version` is codexVersion; otherwise an error naming the version found. */

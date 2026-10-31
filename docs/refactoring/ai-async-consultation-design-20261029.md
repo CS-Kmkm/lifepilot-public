@@ -154,7 +154,7 @@ sequenceDiagram
 
 ### Codex app-server の制限
 
-Codex app-server（codex-cli 0.160.1、`codex app-server --listen stdio://`）は experimental で、公式資料は本番の負荷に使うことを想定していないと書いている（[app-server](https://learn.chatgpt.com/docs/app-server)、2026-10-29確認）。本人の1日5回までの利用に限るので使うが、版の更新で壊れる可能性を受け入れる。
+Codex app-server（設計と試行はcodex-cli 0.160.1、2026-10-31から0.166.0、`codex app-server --listen stdio://`）は experimental で、公式資料は本番の負荷に使うことを想定していないと書いている（[app-server](https://learn.chatgpt.com/docs/app-server)、2026-10-29確認）。本人の1日5回までの利用に限るので使うが、版の更新で壊れる可能性を受け入れる。
 
 - **専用の Codex の設定フォルダー**（`CODEX_HOME`、例：`%LOCALAPPDATA%\lifepilot-worker\codex-home`）を使い、本人のふだんの `~/.codex` は使わない。ふだんの設定は、ブラウザー操作のMCP、プラグイン、子エージェント、全体の `AGENTS.md`、スキル、通知の処理を有効にしているため。専用のフォルダーにはログイン情報と、Codexが置くモデルの一覧（`models_cache.json`）だけが残るようにし、`codex login --device-auth` で本人が一度ログインする。設定はファイルに置かず、起動の引数で渡す。
 - **ログイン情報**は、既定ではこのフォルダーに平文のファイルで残り、本人のChatGPTの契約枠を使える。`cli_auth_credentials_store="keyring"`（Windowsの資格情報マネージャー）を使えるなら使い、使えなければフォルダーのアクセス権を本人だけにして、秘密値として配備手順に記す。どちらになるかは試行で確かめる。試行の結果（codex-cli 0.160.1）：ログイン情報は専用のフォルダーの `secrets\codex_auth.age` に暗号化して置かれ、その鍵が資格情報マネージャーに置かれる。平文の `auth.json` は作られない。
@@ -166,7 +166,7 @@ Codex app-server（codex-cli 0.160.1、`codex app-server --listen stdio://`）�
 - **実行中の見張り**（二重の守り）：コマンドの実行、ファイルの変更、MCPのツール、Web検索、子エージェント、画像の生成のどれかの項目が現れたら、すぐ `turn/interrupt` で止め、失敗（`tool_use`）を報告する。
 - **入力と出力**：材料をテキスト1件だけで渡す（ファイルのパスや画像は渡さない）。`outputSchema` で回答（行と参照）と提案の形を指定し、返ってきた文章をJSONとして読み、PC側でも形を確かめてから本番に返す。本番は今までどおり、回答の参照と提案をもう一度絞る。
 - **モデル**：`gpt-6.1-sol` を `thread/start` で指定し（確認事項5）、応答の `model` を相談の `model_version` に記録する。
-- **起動**：Windowsでは `codex` が `.cmd`/`.ps1` のため、`@openai/codex-win32-x64` の `codex.exe` を直接起動する。版が0.160.1であることを確かめてから起動する（nvmなどでnpmの全体のフォルダーが2つあり、古い版を起動していたことが試行で分かった）。
+- **起動**：Windowsでは `codex` が `.cmd`/`.ps1` のため、`@openai/codex-win32-x64` の `codex.exe` を直接起動する。版が決めた版（`codexVersion`）であることを確かめてから起動する（nvmなどでnpmの全体のフォルダーが2つあり、古い版を起動していたことが試行で分かった）。2026-10-31に本人の判断で、試行し直さずに0.166.0へ移した（起動の引数がすべて受け付けられることは確かめた）。
 
 試行（実データを使わない）で次を確かめてから、実装を本番に出す。試行は合成の材料だけを使い、#2の実データ送信の許可とは別に行う。
 

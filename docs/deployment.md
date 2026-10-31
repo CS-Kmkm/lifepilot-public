@@ -254,7 +254,7 @@ GitHub・Vercel・Supabaseのアカウントが侵害された疑いがある場
 前提:
 
 - Windows 11、PowerShell 7、Node.js 22系。
-- `codex-cli` 0.160.1（`npm install -g @openai/codex@0.160.1`）。常駐プログラムは、npmの全体のフォルダー（常駐プログラムを動かすNodeのもの、次に `npm root -g` のもの）にある `@openai/codex-win32-x64` の `codex.exe` を直接起動します。起動の前に版が0.160.1であることを確かめ、違えば止まります（nvmなどでnpmの全体のフォルダーが2つあると、古い版が見つかることがあるため）。別の場所にある時は `--codex <codex.exe のパス>` で渡します。版を上げる時は、合成の材料で試行し直してからにします（app-serverはexperimentalで、版の更新で壊れることがあるため）。試行は `node scripts/ai-worker/trial.mjs` で行い（本番にはつなぎません）、結果を#182と同じ項目で確かめます。
+- `codex-cli` 0.166.0（`npm install -g @openai/codex@0.166.0`）。常駐プログラムは、npmの全体のフォルダー（常駐プログラムを動かすNodeのもの、次に `npm root -g` のもの）にある `@openai/codex-win32-x64` の `codex.exe` を直接起動します。起動の前に版が0.166.0（`scripts/ai-worker/codex.mjs` の `codexVersion`）であることを確かめ、違えば止まります（nvmなどでnpmの全体のフォルダーが2つあると、古い版が見つかることがあるため）。別の場所にある時は `--codex <codex.exe のパス>` で渡します。版を上げる時は `codexVersion` も合わせて直します。合成の材料での試行は0.160.1で行い、0.166.0へは本人の判断（2026-10-31）で試行し直さずに移しました（起動の引数がすべて受け付けられることだけを確かめました）。app-serverはexperimentalで版の更新で壊れることがあるので、気になる時は試行し直します。試行は `node scripts/ai-worker/trial.mjs` で行い（本番にはつなぎません）、結果を#182と同じ項目で確かめます。
 - ChatGPTの「Improve the model for everyone」と、Codexの「Include environments」をオフにしておきます（許可の画面で本人が確認する条件）。
 
 準備（最初に1回）:
@@ -269,7 +269,7 @@ GitHub・Vercel・Supabaseのアカウントが侵害された疑いがある場
    $env:CODEX_HOME = "$env:LOCALAPPDATA\lifepilot-worker\codex-home"; codex login --device-auth -c cli_auth_credentials_store="keyring"
    ```
 
-   ログイン情報は、資格情報マネージャーを使う設定（`cli_auth_credentials_store="keyring"`。常駐プログラムもこの設定でCodexを起動します）にしています。codex-cli 0.160.1では、ログイン情報は専用の設定フォルダーの `secrets\codex_auth.age` に暗号化して置かれ、その鍵がWindowsの資格情報マネージャー（`LegacyGeneric:target=secrets|<16桁の英数字>.codex`）に置かれます。平文の `auth.json` は作られません（手順6の試行で確認）。
+   ログイン情報は、資格情報マネージャーを使う設定（`cli_auth_credentials_store="keyring"`。常駐プログラムもこの設定でCodexを起動します）にしています。codex-cli 0.160.1の試行では、ログイン情報は専用の設定フォルダーの `secrets\codex_auth.age` に暗号化して置かれ、その鍵がWindowsの資格情報マネージャー（`LegacyGeneric:target=secrets|<16桁の英数字>.codex`）に置かれます。平文の `auth.json` は作られません（手順6の試行で確認）。
 
 起動と停止:
 
