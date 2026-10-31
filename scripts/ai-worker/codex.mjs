@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -61,18 +61,23 @@ function removeFolder(folder) {
   return !existsSync(folder);
 }
 const running = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
+/** No consultation outlives its 10-minute lease (plus a minute's catalog refresh): an older folder is abandoned. */
+export const abandonedAfterMs = 15 * 60_000;
 /**
- * Removes the work folders an earlier consultation could not; returns the number still left. A folder of another
- * process that is still running (a second worker, a trial) is its own and is left alone. This process works on one
- * consultation at a time and sweeps before making its next folder, so its own folders found here are leftovers.
+ * Removes the work folders an earlier consultation could not; returns the number still left. A recent folder of another
+ * process that is still running (a second worker, a trial) is its own and is left alone. Windows reuses process ids, so
+ * a folder older than abandonedAfterMs is removed whatever its id says, and counted when it cannot be. This process
+ * works on one consultation at a time and sweeps before making its next folder, so its own folders found here are leftovers.
  */
-export function sweepWorkFolders(base = tmpdir()) {
+export function sweepWorkFolders(base = tmpdir(), now = Date.now()) {
   let left = 0;
   for (const name of readdirSync(base)) {
     if (!name.startsWith(workPrefix)) continue;
-    const pid = Number(name.slice(workPrefix.length).split("-")[0]);
-    if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && running(pid)) continue;
-    if (!removeFolder(join(base, name))) left += 1;
+    const folder = join(base, name), pid = Number(name.slice(workPrefix.length).split("-")[0]);
+    let made = now;
+    try { const stat = statSync(folder); made = stat.birthtimeMs || stat.mtimeMs; } catch { continue; }
+    if (now - made < abandonedAfterMs && Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && running(pid)) continue;
+    if (!removeFolder(folder)) left += 1;
   }
   return left;
 }

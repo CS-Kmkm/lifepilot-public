@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { answerClaim, appServerArgs, approvalPolicy, childEnv, prepareModelCatalog, spawnTransport, sweepWorkFolders, workFolders, workPrefix } from "./codex.mjs";
+import { abandonedAfterMs, answerClaim, appServerArgs, approvalPolicy, childEnv, prepareModelCatalog, spawnTransport, sweepWorkFolders, workFolders, workPrefix } from "./codex.mjs";
 import { consultationPrompt, outputSchema, readAnswer } from "./consultation.mjs";
 import { lifepilotApi, NetworkError, Unauthorized } from "./lifepilot.mjs";
 import { readSecrets } from "./secrets.mjs";
@@ -125,6 +125,9 @@ test("work folders: an empty working folder, a database folder and a catalog pat
     mkdirSync(join(base, "lifepilot-worker-child-other"));
     assert.equal(sweepWorkFolders(base), 0);
     assert.deepEqual(readdirSync(base).sort(), ["lifepilot-worker-child-other", `${workPrefix}${process.ppid}-active`]);
+    // Past the longest a consultation can last, the id may have been reused by another process: removed anyway.
+    assert.equal(sweepWorkFolders(base, Date.now() + abandonedAfterMs + 1000), 0);
+    assert.deepEqual(readdirSync(base), ["lifepilot-worker-child-other"]);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 

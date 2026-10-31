@@ -131,19 +131,24 @@ async function passiveRun({ exe, codexHome, cwd, args, text, waitMs }) {
     onClose() { done("closed"); },
   });
   const started = performance.now();
-  let status = "not_started", threadId = null, turnId = null;
+  let status = "not_started", threadId = null, turnId = null, timer;
+  // One deadline for the whole scenario, start requests included; a turn/interrupt left unanswered waits 10 s at most.
+  // Closing the process afterwards rejects whatever is still pending.
+  const deadline = new Promise(resolve => { timer = setTimeout(() => resolve("timeout"), waitMs); });
+  const within = (promise, ms) => Promise.race([promise, new Promise(resolve => setTimeout(resolve, ms))]);
   try {
-    await server.request("initialize", { clientInfo: { name: "lifepilot-worker", title: "LifePilot PC worker (trial)", version: workerVersion }, capabilities: { experimentalApi: true, requestAttestation: false } });
-    server.notify("initialized");
-    const thread = await server.request("thread/start", threadStartParams(codexModel, cwd));
-    threadId = thread?.thread?.id;
-    const turn = await server.request("turn/start", { threadId, input: [{ type: "text", text, text_elements: [] }] });
-    turnId = turn?.turn?.id;
-    let timer;
-    status = await Promise.race([completed, new Promise(resolve => { timer = setTimeout(() => resolve("timeout"), waitMs); })]);
+    status = await Promise.race([deadline, (async () => {
+      await server.request("initialize", { clientInfo: { name: "lifepilot-worker", title: "LifePilot PC worker (trial)", version: workerVersion }, capabilities: { experimentalApi: true, requestAttestation: false } });
+      server.notify("initialized");
+      const thread = await server.request("thread/start", threadStartParams(codexModel, cwd));
+      threadId = thread?.thread?.id;
+      const turn = await server.request("turn/start", { threadId, input: [{ type: "text", text, text_elements: [] }] });
+      turnId = turn?.turn?.id;
+      return completed;
+    })()]);
+    if (status === "timeout" && threadId && turnId) await within(server.request("turn/interrupt", { threadId, turnId }).catch(() => {}), 10_000);
+  } catch { status = "error"; } finally {
     clearTimeout(timer);
-    if (status === "timeout") await server.request("turn/interrupt", { threadId, turnId }).catch(() => {});
-  } finally {
     await server.close();
   }
   const finalText = rec.log.filter(m => m.dir === "in" && m.method === "item/completed" && m.params?.item?.type === "agentMessage").map(m => m.params.item.text).join("\n");
