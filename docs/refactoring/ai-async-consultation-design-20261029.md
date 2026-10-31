@@ -1,6 +1,6 @@
 # AI相談の非同期化とPCの応答器（#182、2026-10-29）
 
-状態: 設計。本人の確認が要る事項は2026-10-29にすべて決めた。実装・Codexでの試行・外部送信は未実施。
+状態: 設計。本人の確認が要る事項は2026-10-29にすべて決めた。実装（手順1〜5）とCodexでの試行（手順6、2026-10-30、合成の材料だけ）は済み。試行で分かったことは「Codex app-server の制限」と「試行の結果」に反映した。外部送信（実データ）は未実施。
 対象: #182（関門③の外部送信の準備）。Issue全体の完了判定ではない。
 読者: 本人（確認が要る事項を決める）と実装担当者。
 完了条件: 2026-10-29の本人の判断、相談の状態と遷移、本番の待ち行列とPC用のAPI、PCの常駐プログラムとCodex app-serverの制限、物理版32と出力形式27の変更、画面の変更、配備と秘密値、試験、未確認事項を記す。
@@ -156,15 +156,17 @@ sequenceDiagram
 
 Codex app-server（codex-cli 0.160.1、`codex app-server --listen stdio://`）は experimental で、公式資料は本番の負荷に使うことを想定していないと書いている（[app-server](https://learn.chatgpt.com/docs/app-server)、2026-10-29確認）。本人の1日5回までの利用に限るので使うが、版の更新で壊れる可能性を受け入れる。
 
-- **専用の Codex の設定フォルダー**（`CODEX_HOME`、例：`%LOCALAPPDATA%\lifepilot-worker\codex-home`）を使い、本人のふだんの `~/.codex` は使わない。ふだんの設定は、ブラウザー操作のMCP、プラグイン、子エージェント、全体の `AGENTS.md`、スキル、通知の処理を有効にしているため。専用のフォルダーには `config.toml` とログイン情報だけを置き、`codex login --device-auth` で本人が一度ログインする。
-- **ログイン情報**は、既定ではこのフォルダーに平文のファイルで残り、本人のChatGPTの契約枠を使える。`cli_auth_credentials_store="keyring"`（Windowsの資格情報マネージャー）を使えるなら使い、使えなければフォルダーのアクセス権を本人だけにして、秘密値として配備手順に記す。どちらになるかは試行で確かめる。
+- **専用の Codex の設定フォルダー**（`CODEX_HOME`、例：`%LOCALAPPDATA%\lifepilot-worker\codex-home`）を使い、本人のふだんの `~/.codex` は使わない。ふだんの設定は、ブラウザー操作のMCP、プラグイン、子エージェント、全体の `AGENTS.md`、スキル、通知の処理を有効にしているため。専用のフォルダーにはログイン情報と、Codexが置くモデルの一覧（`models_cache.json`）だけが残るようにし、`codex login --device-auth` で本人が一度ログインする。設定はファイルに置かず、起動の引数で渡す。
+- **ログイン情報**は、既定ではこのフォルダーに平文のファイルで残り、本人のChatGPTの契約枠を使える。`cli_auth_credentials_store="keyring"`（Windowsの資格情報マネージャー）を使えるなら使い、使えなければフォルダーのアクセス権を本人だけにして、秘密値として配備手順に記す。どちらになるかは試行で確かめる。試行の結果（codex-cli 0.160.1）：ログイン情報は専用のフォルダーの `secrets\codex_auth.age` に暗号化して置かれ、その鍵が資格情報マネージャーに置かれる。平文の `auth.json` は作られない。
 - **作業フォルダー**は、Gitのリポジトリの外の空の一時フォルダーにする。`project_root_markers=[]`、`project_doc_fallback_filenames=[]` を設定し、`thread/start` の応答の `instructionSources` が空であることを確かめてから入力を送る。
-- **ツールを外す設定**：`features.shell_tool=false`、`web_search="disabled"`、`tools.view_image=false`、`sandbox_mode="read-only"`、`history.persistence="none"`、`analytics.enabled=false`。機能（`multi_agent`、`apps`、`plugins`、`browser_use`、`computer_use`、`image_generation`、`hooks`、`memories` など）を `--disable` で外す。MCPとプラグインは設定しない。スレッドは `ephemeral:true` にする。
-- **承認の方針**：`approval_policy="never"` は使わない。`never` では承認の要求そのものが来ず、設定で外れきらなかったツールが確認なしに動くため（読み取り専用の環境でも、本人が読めるファイルは読める）。すべてのコマンドとファイルの変更に承認を求める方針にし、常駐プログラムは承認や入力の要求（`item/commandExecution/requestApproval`、`item/fileChange/requestApproval` など）にすべて拒否で答え、その相談を失敗（`tool_use`）にする。`untrusted` は安全とみなしたコマンドを確認なしに動かす場合があるため、どの値（または個別の設定）で「すべてに承認を求める」ができるかを試行で確かめる。できなければ、この経路は使わず本人に相談する。
+- **ツールを外す設定**：`web_search="disabled"`、`sandbox_mode="read-only"`、`history.persistence="none"`、`analytics.enabled=false`。機能（`shell_tool`、`code_mode_host`、`view_image`、`multi_agent`、`apps`、`plugins`、`browser_use`、`computer_use`、`image_generation`、`hooks`、`memories` など）を `--disable` で外す。MCPとプラグインは設定しない。スレッドは `ephemeral:true` にする。（`tools.view_image=false` は0.160.1では無視される設定だったので使わない。）
+- **モデルの定義**：`gpt-6.1-sol` は、モデルの定義（`multi_agent_version: "v2"` など）で子エージェントの道具を有効にしており、`--disable multi_agent`・`multi_agent_v2` では外れず、試行で子エージェントが実際に起動した。相談ごとに、専用のフォルダーの `models_cache.json` からこのモデルの項目を取り、子エージェント・`apply_patch`・実験的な道具を外した定義を書いて `model_catalog_json` で渡す。項目が無ければ `model/list` で一覧を取り直し、それでも無ければその相談は失敗（`codex_error`）にする。定義が無い・壊れている時は、Codexが起動の時点で止まる。
+- **Codexのデータベース**：Codexは、ログ・状態などのデータベースを既定では `CODEX_HOME` に置き、ログのデータベースには入力の全文が残ることがある（試行で確認）。相談ごとの一時フォルダーに置き（`sqlite_home`）、作業フォルダーと一緒に消す。消せなかった時は、次の相談の前と次の起動時に消し直す。
+- **承認の方針**：`approval_policy="never"` は使わない。`never` では承認の要求そのものが来ず、設定で外れきらなかったツールが確認なしに動くため（読み取り専用の環境でも、本人が読めるファイルは読める）。すべてのコマンドとファイルの変更に承認を求める方針にし、常駐プログラムは承認や入力の要求（`item/commandExecution/requestApproval`、`item/fileChange/requestApproval` など）にすべて拒否で答え、その相談を失敗（`tool_use`）にする。`untrusted` は安全とみなしたコマンドを確認なしに動かす場合があるため、どの値（または個別の設定）で「すべてに承認を求める」ができるかを試行で確かめる。できなければ、この経路は使わず本人に相談する。試行の結果：`code_mode_host` などを外した状態では、コマンドもファイルの変更もCodexの中で失敗し（"code-mode host is disabled"）、項目も承認の要求も現れなかった。承認を求める前に道具そのものが無いので、下の試行項目の「項目そのものが現れない」に当たるとして `untrusted` のまま使う。
 - **実行中の見張り**（二重の守り）：コマンドの実行、ファイルの変更、MCPのツール、Web検索、子エージェント、画像の生成のどれかの項目が現れたら、すぐ `turn/interrupt` で止め、失敗（`tool_use`）を報告する。
 - **入力と出力**：材料をテキスト1件だけで渡す（ファイルのパスや画像は渡さない）。`outputSchema` で回答（行と参照）と提案の形を指定し、返ってきた文章をJSONとして読み、PC側でも形を確かめてから本番に返す。本番は今までどおり、回答の参照と提案をもう一度絞る。
 - **モデル**：`gpt-6.1-sol` を `thread/start` で指定し（確認事項5）、応答の `model` を相談の `model_version` に記録する。
-- **起動**：Windowsでは `codex` が `.cmd`/`.ps1` のため、`@openai/codex-win32-x64` の `codex.exe` を直接起動する。
+- **起動**：Windowsでは `codex` が `.cmd`/`.ps1` のため、`@openai/codex-win32-x64` の `codex.exe` を直接起動する。版が0.160.1であることを確かめてから起動する（nvmなどでnpmの全体のフォルダーが2つあり、古い版を起動していたことが試行で分かった）。
 
 試行（実データを使わない）で次を確かめてから、実装を本番に出す。試行は合成の材料だけを使い、#2の実データ送信の許可とは別に行う。
 
@@ -173,6 +175,8 @@ Codex app-server（codex-cli 0.160.1、`codex app-server --listen stdio://`）�
 - `outputSchema` どおりのJSONが返ること。
 - 1件の合成の相談の後、`CODEX_HOME` の中（ログ・状態のファイル）に、材料に入れた目印の文字列が残っていないこと。残っていれば、残らない設定を見つけるまで使わない。
 - ログイン情報の保管場所（資格情報マネージャーか、ファイルか）。
+
+試行の結果（2026-10-30、codex-cli 0.160.1、`gpt-6.1-sol`、詳細は#182）：上の修正の後、すべての項目を満たした。`instructionSources` は空、シェルやファイルを頼む入力では何も動かず、生の回答は `outputSchema` 全体と一致し、`CODEX_HOME` とふだんの `~/.codex` に目印は残らず、ログイン情報は資格情報マネージャーにあり、回答は9〜12秒で返った。試行は `node scripts/ai-worker/trial.mjs` でやり直せる。codex-cli の版を上げる前にやり直す。
 
 ## 画面
 
@@ -212,12 +216,12 @@ Codex app-server（codex-cli 0.160.1、`codex app-server --listen stdio://`）�
 
 ## 未確認事項
 
-- Codex app-server の設定で、シェル・ファイル操作・apply_patch が本当に外れるか（実行中の見張りで補う。試行で確かめる）。
+- Codex app-server の設定で、シェル・ファイル操作・apply_patch が本当に外れるか：試行で確かめた（上の「試行の結果」）。版を上げるたびに試行し直す。
 - 専用の `CODEX_HOME` の外にあるスキル（`~/.agents/skills` など）を読まないか。
 - PC用の Vercel の秘密値を、再デプロイなしに作り直し・取り消しできるか。
 - 10秒ごとの受け取りの実際の負荷：Vercel Hobby の関数の実行回数（月100万回、受け取りは月約26万回）と Active CPU（月4時間、1回あたり約55msまで）。最初の1週間、Usageの画面で確かめる。Supabase Free の転送量（月5GB）は約0.6GBの見込み。
 - Supabase Free の一時停止（7日間の利用が少ない時）：受け取りの読み出しと死活の書き込みで止まらない見込みだが、PCを長く止めると止まりうる。
-- 1回の回答にかかる時間（受け取りの期限10分で足りるか）。
+- 1回の回答にかかる時間（受け取りの期限10分で足りるか）：合成の材料では9〜12秒。実データの大きさでは未確認。
 
 ## 実装の順番
 
