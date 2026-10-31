@@ -4,7 +4,8 @@ import path from "node:path";
 import { DomainError } from "@/contracts/domain";
 
 export const SESSION_COOKIE = "lifepilot_session";
-const OWNER = "lifepilot-owner";
+/** The one owner of this deployment; the session and the PC worker token both resolve to it. */
+export const OWNER = "lifepilot-owner";
 const EIGHT_HOURS = 8 * 60 * 60;
 export interface AuthConfig { password: string; secret: string; localDevelopment: boolean; }
 const runtime = globalThis as typeof globalThis & {lifePilotDevSecret?: string};

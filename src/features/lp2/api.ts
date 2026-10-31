@@ -125,6 +125,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<Outcome<T>> {
 const postText = <T>(path: string, body: string) => call<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body });
 export const getJson = <T>(path: string) => call<T>(path);
 export const postJson = <T>(path: string, body: unknown) => postText<T>(path, JSON.stringify(body));
+export const deleteJson = <T>(path: string) => call<T>(path, { method: "DELETE" });
 /** The exact request body of one Command; a resend of the same operation sends these bytes again. */
 export const commandBody = (kind: string, payload: unknown) => JSON.stringify({ kind, payload });
 export const sendCommandBody = async <T = CommandResult>(body: string) => commandOutcome(await postText<T>("/api/lp2/commands", body));

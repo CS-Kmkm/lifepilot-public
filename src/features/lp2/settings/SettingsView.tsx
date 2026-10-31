@@ -8,12 +8,13 @@ import { domainLabels, type Domain } from "../model";
 import { GuardedLink as Link, useUnsaved } from "../Shell";
 import { useFreshRead } from "../wardrobe/hooks";
 import { AiPermissionsPanel } from "./AiPermissionsPanel";
+import { AiWorkerPanel } from "./AiWorkerPanel";
 import { BackupPanel } from "./BackupPanel";
 
 const settingLabels: Record<keyof SettingsConfig,string> = {domain_order:"領域の表示順",visible_domains:"表示する領域",pinned_domains:"固定した領域",home_health:"健康情報をホームに表示",home_work:"仕事情報をホームに表示",search_health:"健康情報を検索に表示",search_work:"仕事情報を検索に表示",external_ai_health:"健康情報の外部AI利用",external_ai_work:"仕事情報の外部AI利用"};
 export function SettingsView() {
   const load = useLoad<SettingsDto>("/api/lp2/settings");
-  return <div className="lp2-stack"><h1>表示と許可の設定</h1><p>初期設定では全領域と健康・仕事の情報をホームと検索に表示します。外部AIへの許可は初期状態で無効です。</p><LoadState outcome={load.current} noun="設定" onReload={load.reload} back="/settings">{view => <Editor initial={view}/>}</LoadState><AiPermissionsPanel/><BackupPanel/></div>;
+  return <div className="lp2-stack"><h1>表示と許可の設定</h1><p>初期設定では全領域と健康・仕事の情報をホームと検索に表示します。外部AIへの許可は初期状態で無効です。</p><LoadState outcome={load.current} noun="設定" onReload={load.reload} back="/settings">{view => <Editor initial={view}/>}</LoadState><AiPermissionsPanel/><AiWorkerPanel/><BackupPanel/></div>;
 }
 function Editor({ initial }: { initial: SettingsDto }) {
   const [base, setBase] = useState(initial), [draft, setDraft] = useState(initial.config), [latest, setLatest] = useState<SettingsDto | null>(null), [problem, setProblem] = useState(""), [saved, setSaved] = useState(false);
