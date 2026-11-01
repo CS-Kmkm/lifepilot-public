@@ -390,7 +390,7 @@ function suite(name: string, factory: () => Lp2Store) {
       await claimAt(owner, at(3));
       const queued = await queue(owner, await permissionRef(owner, s.granted.permission_id));
       const bundle = await exportLp2(store, owner), destination = key();
-      expect(bundle.schema_version).toBe(27);
+      expect(bundle.schema_version).toBe(28);
       expect(bundle.tables.ai_contexts.find(x => x.id === claimed)).toMatchObject({ state: "claimed", attempts: 1, claim_token: expect.any(String) });
       await restoreLp2(store, destination, bundle, owner);
       for (const id of [answered, claimed, queued]) expect(await ai.getContext(destination, id)).toMatchObject({ state: "revoked", lease_expires_at: null, answer_available: false });

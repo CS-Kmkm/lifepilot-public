@@ -147,7 +147,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const background = await schedules.createSchedule(owner, shift()), protectedTime = await schedules.createSchedule(owner, rest()), reserved = await schedules.createSchedule(owner, meeting());
       const actual = await activities.recordFromSchedule(owner, { operation_key: randomUUID(), schedule: reserved.refs[0] });
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(27);
+      expect(bundle.schema_version).toBe(28);
       expect(bundle.tables.schedules.map(row => [row.id, row.occupancy]).sort()).toEqual([[background.schedule_id, "background"], [protectedTime.schedule_id, "background"], [reserved.schedule_id, "reserved"]].sort());
       const target = randomUUID(); await restoreLp2(store, target, bundle, owner);
       for (const id of [background.schedule_id, protectedTime.schedule_id, reserved.schedule_id]) expect(await schedules.getSchedule(target, id)).toEqual(await schedules.getSchedule(owner, id));
@@ -293,7 +293,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const reserved = await schedules.createSchedule(owner, plan("夜の会議", tokyo("21:00"), tokyo("23:00")));
       await activities.recordFromSchedule(owner, { operation_key: randomUUID(), schedule: reserved.refs[0] });
       const bundle = await exportLp2(store, owner);
-      expect(bundle.schema_version).toBe(27);
+      expect(bundle.schema_version).toBe(28);
       expect(bundle.tables.schedules.find(row => row.id === night.schedule_id)?.occupancy).toBe("protected");
       const target = randomUUID(); await restoreLp2(store, target, bundle, owner);
       for (const id of [night.schedule_id, reserved.schedule_id]) expect(await schedules.getSchedule(target, id)).toEqual(await schedules.getSchedule(owner, id));
