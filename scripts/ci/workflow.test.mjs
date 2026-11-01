@@ -25,3 +25,14 @@ test('PR policy retains main targeting, state transitions and required gate wiri
   }
   assert.ok(gate.includes('VERIFICATION_PLAN: ${{ needs.plan.outputs.plan }}'));
 });
+
+test('the checks run against synthetic LP2 databases, and no job keeps the pre-LP2 environment (#195)', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/quality.yml', import.meta.url), 'utf8');
+  const checks = workflow.split('\n  checks:\n')[1]?.split('\n  quality-gate:\n')[0];
+  for (const name of ['LIFEPILOT_LP2_TEST_DATABASE_URL', 'LIFEPILOT_LP2_RESTORE_DATABASE_URL', 'LIFEPILOT_LP2_DATABASE_URL']) {
+    assert.match(checks, new RegExp(`${name}: postgresql://[^\\s]+@127\\.0\\.0\\.1:5432/lifepilot_lp2_`), name);
+  }
+  for (const legacy of [/^\s+DATABASE_URL:/m, /LIFEPILOT_DATA_DIR/, /LIFEPILOT_TEST_DATABASE_URL/]) {
+    assert.doesNotMatch(workflow, legacy, String(legacy));
+  }
+});

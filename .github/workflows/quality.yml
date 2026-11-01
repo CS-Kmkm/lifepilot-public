@@ -58,21 +58,22 @@ jobs:
         env:
           POSTGRES_USER: synthetic
           POSTGRES_PASSWORD: synthetic-only
-          POSTGRES_DB: lifepilot_ci
+          POSTGRES_DB: lifepilot_lp2_tests
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U synthetic -d lifepilot_ci"
+          --health-cmd "pg_isready -U synthetic -d lifepilot_lp2_tests"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
     env:
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
-      DATABASE_URL: postgresql://synthetic:synthetic-only@127.0.0.1:5432/lifepilot_ci
-      LIFEPILOT_TEST_DATABASE_URL: postgresql://synthetic:synthetic-only@127.0.0.1:5432/lifepilot_ci
       LIFEPILOT_LOCAL_ONLY: '1'
-      LIFEPILOT_DATA_DIR: .data/ci/store
+      # Synthetic LP2 databases of this job only: the tests, a fresh restore target, and the browser server's.
+      LIFEPILOT_LP2_TEST_DATABASE_URL: postgresql://synthetic:synthetic-only@127.0.0.1:5432/lifepilot_lp2_tests
+      LIFEPILOT_LP2_RESTORE_DATABASE_URL: postgresql://synthetic:synthetic-only@127.0.0.1:5432/lifepilot_lp2_restore
+      LIFEPILOT_LP2_DATABASE_URL: postgresql://synthetic:synthetic-only@127.0.0.1:5432/lifepilot_lp2_live
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -87,14 +88,15 @@ jobs:
           cache: ${{ matrix.cache == 'cached' && 'pnpm' || '' }}
       - name: Frozen installation
         run: pnpm install --frozen-lockfile
+      - name: Synthetic LP2 databases
+        run: |
+          psql "$LIFEPILOT_LP2_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE lifepilot_lp2_restore' -c 'CREATE DATABASE lifepilot_lp2_live'
       - name: Typecheck
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
       - name: Unit and SQL tests (including real PostgreSQL)
-        run: |
-          test -n "$LIFEPILOT_TEST_DATABASE_URL"
-          pnpm test
+        run: pnpm test
       - name: Production build
         run: pnpm build
       - name: Install Chromium

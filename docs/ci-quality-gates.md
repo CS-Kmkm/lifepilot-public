@@ -18,11 +18,11 @@ Draft PRでは差分を取得せず（checkoutも浅くする）、変更判定�
 
 GitHubのRe-runは当初のイベントpayloadを使う。Draft/Readyを切り替えた後は過去の実行を再実行せず、最新の状態変更で起動した実行を使う。
 
-各runnerは合成データ専用のPostgreSQL 17 serviceを持つ。`LIFEPILOT_TEST_DATABASE_URL` を指定したSQLテストはPGliteに置き換えず、ownerの分離、rollback、独立接続間の同時更新、Command再送、credentialsを含まない復元を実PostgreSQLで確認する。serviceとデータはjob終了時に破棄される。実ユーザーのDBやsecretは使わない。
+`Checks` の各runnerは合成データ専用のPostgreSQL 17 serviceを持ち、LP2用のDBを3つ作る：試験用（`LIFEPILOT_LP2_TEST_DATABASE_URL`）、独立した復元先（`LIFEPILOT_LP2_RESTORE_DATABASE_URL`）、ブラウザ検証のserver用（`LIFEPILOT_LP2_DATABASE_URL`）。名前はどれも `lifepilot_lp2_` で始まる。実PostgreSQLの試験は埋め込みのPGliteに加えて同じ内容を実PostgreSQLでも確認する。serverは `LIFEPILOT_LOCAL_ONLY=1` の開発用ログインで動く。serviceとデータはjob終了時に破棄される。実ユーザーのDBやsecretは使わない。旧版用の `DATABASE_URL`・`LIFEPILOT_DATA_DIR`・`LIFEPILOT_TEST_DATABASE_URL` は2026-11-01に外した（#195）。
 
 ブラウザはproduction serverを自動起動し、合成データで既存の主要フローを実行する。cookieやリクエストを収めるtrace・videoは保存しない。失敗時のartifactは合成データのJUnit結果だけで、保持期間は3日。SQL state、バックアップ、認証情報、server logはアップロード対象にしない。
 
-ローカルでは `node --test scripts/ci/*.test.mjs` と通常のpnpmチェックを使う。実PostgreSQLテストを実行する場合は、合成データ専用DBのURLを `LIFEPILOT_TEST_DATABASE_URL` に明示する。このテストは自身が生成した `ci-<UUID>` ownerだけを削除する。DB未指定時は実PostgreSQLの5テストをskipするので、ローカル通過を実PostgreSQLの検証済みと扱わない。
+ローカルでは `node --test scripts/ci/*.test.mjs` と通常のpnpmチェックを使う。実PostgreSQLテストを実行する場合は、合成データ専用DBのURLを `LIFEPILOT_LP2_TEST_DATABASE_URL`（独立した復元の試験には `LIFEPILOT_LP2_RESTORE_DATABASE_URL` も）に明示する。DB未指定時は実PostgreSQLの試験をskipするので、ローカル通過を実PostgreSQLの検証済みと扱わない。
 
 2026-10-06にmainの保護ルールを設定し、APIで読み戻した。必須チェックはGitHub Actions（app ID `15368`）が発行する `Quality gate`。`strict: true` で最新mainへの追従を要求し、`enforce_admins: true` で管理者にも適用する。force pushとブランチ削除は許可しない。確認方法は `gh api repos/CS-Kmkm/lifepilot/branches/main/protection`。
 
@@ -34,7 +34,7 @@ gh api -X PATCH repos/CS-Kmkm/lifepilot/branches/main/protection/required_status
 EOF
 ```
 
-CIの停止中にLP2へ切り替えたため、2026-10-29時点の `quality.yml` はLP2に合っていない。ログイン（#176 以降）とLP2のブラウザ検証はLP2専用のDB（`LIFEPILOT_LP2_DATABASE_URL`、ループバックで `lifepilot_lp2_` で始まる名前）を必要とし、実PostgreSQLでのLP2の試験は `LIFEPILOT_LP2_TEST_DATABASE_URL` を必要とするが、どちらもjobの環境にない。旧版用の `DATABASE_URL`・`LIFEPILOT_DATA_DIR` も残っている。Actionsを復旧する時は、必須チェックを戻す前にこの環境を直し、ブラウザ検証が通ることを確かめる。
+CIの停止中にLP2へ切り替えたため、2026-10-29時点の `quality.yml` はLP2に合っていなかった。2026-11-01の実行（#194のPRとmainのpush）では、LP2用のDBがなくログインが503になり、ブラウザ検証が全件失敗した。#195でLP2用のDBをjobに用意し、旧版用の設定を外した。
 
 失敗確認用の[PR #39](https://github.com/CS-Kmkm/lifepilot/pull/39)（head `a82495e`）には、意図的に失敗するunit testを1件だけ追加した。[CI実行37419710955](https://github.com/CS-Kmkm/lifepilot/actions/runs/37419710955)でキャッシュあり／なしのChecksがそれぞれ237件通過・その1件だけ失敗し、`Quality gate` も失敗した。ゲート負例ジョブは成功している。必須チェック設定と `mergeStateStatus: BLOCKED` を読み戻した後、未マージでcloseした。マージ操作や保護の迂回は行っていない。失敗テストはmainへ取り込まない。確認方法は `gh pr view 39 --json state,mergedAt,headRefOid` と、上記CI実行のログ・完了ジョブ。close後のマージ状態ではなく、close前のBLOCKED読み戻しを証拠としている。
 
