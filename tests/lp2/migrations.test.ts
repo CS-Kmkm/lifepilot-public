@@ -181,7 +181,14 @@ describe("LP2 PostgreSQL schema initialization", () => {
     await admin.query(`CREATE DATABASE ${name}`);
     const target = new URL(url!); target.pathname = `/${name}`;
     try { await work(target.toString()); }
-    finally { await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); await admin.end(); }
+    finally {
+      // A closed pool's connections can still be ending: FORCE would terminate them with an error no listener handles.
+      for (let i = 0; i < 100; i++) {
+        if (!Number((await admin.query("SELECT count(*) FROM pg_stat_activity WHERE datname = $1", [name])).rows[0].count)) break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); await admin.end();
+    }
   }
   const pgQuery = (pool: Pool): Query => async <R extends object>(sql: string) => ({ rows: (await pool.query(sql)).rows as R[] });
 
