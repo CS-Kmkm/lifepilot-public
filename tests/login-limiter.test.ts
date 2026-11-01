@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EmbeddedLp2Store, PgLp2Store } from "@/lp2/store";
+import { dropTestDatabase } from "./postgres-database";
 
 const password = "synthetic-limiter-password";
 type Post = (request: Request) => Promise<Response>;
@@ -65,7 +66,7 @@ describe("owner login limiter on PostgreSQL", () => {
       expect(results.filter(Boolean)).toHaveLength(10);
     } finally {
       await Promise.all(stores.map(store => store.close()));
-      await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); await admin.end();
+      await dropTestDatabase(admin, name); await admin.end();
     }
   }, 60_000);
 });

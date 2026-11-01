@@ -1,11 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 const tag = Math.random().toString(36).slice(2, 8);
 interface Ref { type: string; id: string; revision: number }
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
 async function login(page: Page) {
-  const result = await page.request.post("/api/auth/login", { data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" }, headers: { origin: origin() } });
-  expect(result.status()).toBe(200);
+  await apiLogin(page, origin());
 }
 async function command<T>(page: Page, kind: string, payload: object): Promise<T> {
   const result = await page.request.post("/api/lp2/commands", { data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } }, headers: { origin: origin() } });

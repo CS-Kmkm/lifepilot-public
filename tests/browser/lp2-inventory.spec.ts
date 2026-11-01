@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
+import { apiLogin } from "./login";
 
 // LP2 Stock specialist screens against a synthetic server (LIFEPILOT_TEST_ORIGIN) whose LP2 database is a
 // dedicated synthetic test database. Setup and "other" changes go through the same authenticated Command and
@@ -18,8 +19,7 @@ const origin = () => new URL(test.info().project.use.baseURL!).origin;
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 async function useSession(page: Page) {
   if (session) return page.context().addCookies(session);
-  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(response.status(), "login for the shared session").toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 async function signIn(page: Page) {

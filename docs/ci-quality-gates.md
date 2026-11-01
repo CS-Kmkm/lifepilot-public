@@ -1,32 +1,36 @@
 # CIの検証
 
-Issue #18 の検証は `.github/workflows/quality.yml` で実行する。main宛てのPRとmainへのpush、手動実行、週1回（月曜06:00 JST、GitHub側で遅延する場合あり）が対象で、Node 22.18.0、pnpm 10.33.0、lockfileを固定したインストールを使う。
+Issue #18 の検証は `.github/workflows/quality.yml` で実行する。本番に出す時の手動実行（`workflow_dispatch`）と、ラベル `ci` を付けたmain宛てのPRが対象で、Node 22.18.0、pnpm 10.33.0、lockfileを固定したインストールを使う。
 
-通常のコード変更はキャッシュありの1系統で、型チェック、lint、単体・SQLテスト、production build、Chromiumの主要フローを検証する。依存設定（`package.json`、`pnpm-lock.yaml`、`.npmrc`、`pnpm-workspace.yaml`、`.node-version`、`.nvmrc`）と `.github/`・`scripts/ci/` の変更、週次・手動実行では、キャッシュなしの独立runnerも追加する。週次実行は、直近で成功した週次実行と同じmainコミットなら重い検証を省略する。そのため、コードが変わらない週は依存レジストリ・runnerイメージ・PostgreSQLイメージの変化を検出しない。必要なら手動実行で全検証する。
+通常のコード変更はキャッシュありの `Checks` の1系統で、型チェック、lint、単体・SQLテスト、production build、Chromiumの主要フローのスモークを検証する。依存設定（`package.json`、`pnpm-lock.yaml`、`.npmrc`、`pnpm-workspace.yaml`、`.node-version`、`.nvmrc`）と `.github/`・`scripts/ci/` の変更、全検証（`full`）では、キャッシュなしの独立runner（`Fresh install`）も追加する。`Fresh install` はpnpmのキャッシュなしでlockfileから取り込み、型チェックとproduction buildだけを行う（#195、2026-11-01の本人の判断）。キャッシュに隠れた取り込みの問題（レジストリから消えたパッケージ、チェックサムの不一致など）だけがキャッシュありの系統と結果を分けるため、試験は繰り返さない。週1回の定期実行は2026-11-01にやめた（#195）。そのため、コードが変わらない間は依存レジストリ・runnerイメージ・PostgreSQLイメージの変化を検出しない。必要なら `gh workflow run quality.yml --ref main -f full=true` で全検証する。
 
-最初の `Plan verification` ジョブがゲートの負例・変更判定テストを実行し、必要な検証を決める。PRはbaseとheadのmerge-baseからの累積差分、mainへのpushは、GitHub APIから取得した直近の成功したmain pushのQuality実行のコミットからafterまでの差分を使う。途中の失敗・キャンセルされた変更も次の実行で検証する。成功履歴がない、APIが失敗する、基準コミットが祖先でない場合は全検証する。APIには実行時のGitHubトークンと読み取り専用の `actions: read` 権限を使い、独自の秘密値は登録しない。renameは旧・新パスの両方、削除も対象とする。差分が空、取得不能、または想定外のイベントなら全検証を実行する。
+最初の `Plan verification` ジョブがゲートの負例・変更判定テストを実行し、必要な検証を決める。PRはbaseとheadのmerge-baseからの累積差分、手動実行は、GitHub APIから取得した直近の成功したmainの手動実行のコミットから、今回のコミットまでの差分を使う。同じコミットなら重い検証を省く。途中の失敗・キャンセルされた変更も次の実行で検証する。`full` を指定した手動実行は差分を見ずに全検証する。ただし、手動実行のコミットがPRのマージコミットで、ツリーが2番目の親（PRのhead）と同じで、そのheadが直前のmainを含み、そのheadのPR実行が `Checks` を実行して成功していれば、同じツリーを検証済みとして重い検証を省き、`Quality gate` を成功にする（#195）。PR実行はheadをその時のbaseへマージした結果を検証するので、headが直前のmainを含むならその結果はheadのツリーと同じになる。文書だけの変更などで `Checks` を省いたPR実行は使わない。成功履歴がない、APIが失敗する、基準コミットが祖先でない場合は全検証する。APIには実行時のGitHubトークンと読み取り専用の `actions: read` 権限を使い、独自の秘密値は登録しない。renameは旧・新パスの両方、削除も対象とする。差分が空、取得不能、または想定外のイベントなら全検証を実行する。
 
 ルート直下・`docs/`・`.ai/` の `.md` と `docs/` 配下の画像（png/jpg/jpeg/svg/webp）だけの変更では、重い検証を省略する。ただし `.github/`・`scripts/ci/` の変更は文書でも全検証する。未知のパスは検証対象にする。旧版のWindowsバックアップ復元検証（`windows-backup` ジョブ）は、旧版のバックアップの仕組みとともに2026-10-29に削除した（#176）。
 
-`Quality gate` は文書変更でも実行する。判定ジョブの成功と明示的な実行計画が必要で、実行が必要なジョブの失敗・キャンセル・スキップ・結果欠落は拒否する。不要と判定したジョブだけ `skipped` を認める。必須チェック名とmainのpush検証は維持し、ワークフロー全体のpathフィルタは使わない。変更判定とゲートの負例は `node --test scripts/ci/*.test.mjs` で確認できる。旧ゲート `require-success.mjs` は `require-plan.mjs` に置き換えて削除した。
+`Quality gate` は文書変更でも実行する。判定ジョブの成功と明示的な実行計画が必要で、実行が必要なジョブの失敗・キャンセル・スキップ・結果欠落は拒否する。不要と判定したジョブだけ `skipped` を認める。必須チェック名は維持し、ワークフロー全体のpathフィルタは使わない。変更判定とゲートの負例は `node --test scripts/ci/*.test.mjs` で確認できる。旧ゲート `require-success.mjs` は `require-plan.mjs` に置き換えて削除した。
 
-PR・push・週次・手動実行は別のconcurrencyグループにする。同じイベントとref内の連続実行による旧実行のキャンセルは維持するが、キャンセルまでに使ったrunner時間は戻らない。ローカル検証後にpushをまとめると消費を減らせる。
+PRと手動実行は別のconcurrencyグループにする。同じイベントとref内の連続実行による旧実行のキャンセルは維持するが、キャンセルまでに使ったrunner時間は戻らない。
 
-PRの対象はmain宛てだけで、`opened`・`synchronize`・`reopened`・`ready_for_review`・`converted_to_draft` で起動する。タイトル・本文の編集（`edited`）では起動しない。そのため、別のブランチ宛てのPRをmainへ付け替えた場合は、close/reopenするか追加のpushで検証を起動する。mainへのpushと週次・手動検証はDraft状態に関係なく上記の条件で実行する。
+リポジトリはprivateで、Actionsの時間は無料枠（Freeプランで月2,000分）から引かれる。2026-11-01、#194のマージ1回でPRとmainの両方、キャッシュあり・なしの2系統の全検証に約50分を使ったため、本人の判断でPRでは既定で実行しないことにした（#195）。PRの関門はローカルでの検証（型チェック、lint、実PostgreSQLを含む関係する単体試験、ブラウザ試験）と独立監査とする。さらに、mainへのpushごとの実行もやめ、本番に出す時に手動で1回実行する（本人の判断、#195）。いくつかのPRをまとめて出しても、CIは1回で済む。手順は[配備手順の「本番への切替条件」](deployment.md#本番への切替条件deployment-checks)にある。
+
+検証は2段に分ける（#195）。CIは速い段で、型チェック、lint、実PostgreSQLを含む単体試験、production build、ブラウザ試験のスモーク（`playwright.ci.config.ts` の `smokeSpecs`）だけを行い、1回15〜20分を見込む。重い段は手元のPCで、ブラウザ試験の全件（2026-11-01時点で271件、約42分）と測定用の試験（取り込みの見本、操作負担、メニューの到達）を、大きな変更を出す前か週1回流す。Actionsの時間は使わない。スモークの試験は1つのserverと実際のログイン制限（全体で1分に10回）を共有するので、ログインの少ないものを選び、測定用の試験と、画面からのログインが多い `lp2-time` などは入れない。全件を1つのserverで続けて流すと、ログイン制限と、前の試験が作った品目の蓄積で失敗する試験がある（2026-11-01の手元の実行で2件。別のissueで直す）。
+
+PRの対象はmain宛てだけで、ラベル `ci` があるPRだけを `opened`・`synchronize`・`reopened`・`ready_for_review`・`converted_to_draft`、およびラベル `ci` を付けた時（`labeled`）に検証する。ラベルのないPRでは、どのジョブも起動しない（skipped。runner時間を使わない）。ラベルの付いたPRに別のラベルを足しても再実行せず、その実行は別のconcurrencyグループに入るので、実行中の検証をキャンセルしない。タイトル・本文の編集（`edited`）では起動しない。そのため、別のブランチ宛てのPRをmainへ付け替えた場合は、close/reopenするか追加のpushで検証を起動する。手動実行はDraft状態に関係なく上記の条件で実行する。
 
 Draft PRでは差分を取得せず（checkoutも浅くする）、変更判定・ゲートの回帰テストだけを実行する。型・lint・単体/SQL・ビルド・ブラウザの重い検証は保留する。`Quality gate` は保留を示す失敗として終了し、マージ可能な成功を出さない。Draft中のpushのたびに失敗した実行が記録されるが、これは許容している。Readyへの変更で通常の累積差分検証を開始し、その後のpushでも再検証する。Draftへ戻すと旧PR実行をキャンセルし、保留のゲートを新しく出す。
 
 GitHubのRe-runは当初のイベントpayloadを使う。Draft/Readyを切り替えた後は過去の実行を再実行せず、最新の状態変更で起動した実行を使う。
 
-各runnerは合成データ専用のPostgreSQL 17 serviceを持つ。`LIFEPILOT_TEST_DATABASE_URL` を指定したSQLテストはPGliteに置き換えず、ownerの分離、rollback、独立接続間の同時更新、Command再送、credentialsを含まない復元を実PostgreSQLで確認する。serviceとデータはjob終了時に破棄される。実ユーザーのDBやsecretは使わない。
+`Checks` は合成データ専用のPostgreSQL 17 serviceを持ち、LP2用のDBを3つ作る：試験用（`LIFEPILOT_LP2_TEST_DATABASE_URL`）、独立した復元先（`LIFEPILOT_LP2_RESTORE_DATABASE_URL`）、ブラウザ検証のserver用（`LIFEPILOT_LP2_DATABASE_URL`）。名前はどれも `lifepilot_lp2_` で始まる。実PostgreSQLの試験は埋め込みのPGliteに加えて同じ内容を実PostgreSQLでも確認する。serverは `LIFEPILOT_LOCAL_ONLY=1` の開発用ログインで動く。serviceとデータはjob終了時に破棄される。実ユーザーのDBやsecretは使わない。旧版用の `DATABASE_URL`・`LIFEPILOT_DATA_DIR`・`LIFEPILOT_TEST_DATABASE_URL` は2026-11-01に外した（#195）。
 
-ブラウザはproduction serverを自動起動し、合成データで既存の主要フローを実行する。cookieやリクエストを収めるtrace・videoは保存しない。失敗時のartifactは合成データのJUnit結果だけで、保持期間は3日。SQL state、バックアップ、認証情報、server logはアップロード対象にしない。
+ブラウザはproduction serverを自動起動し、合成データで主要フローのスモークを実行する。cookieやリクエストを収めるtrace・videoは保存しない。失敗時のartifactは合成データのJUnit結果だけで、保持期間は3日。SQL state、バックアップ、認証情報、server logはアップロード対象にしない。
 
-ローカルでは `node --test scripts/ci/*.test.mjs` と通常のpnpmチェックを使う。実PostgreSQLテストを実行する場合は、合成データ専用DBのURLを `LIFEPILOT_TEST_DATABASE_URL` に明示する。このテストは自身が生成した `ci-<UUID>` ownerだけを削除する。DB未指定時は実PostgreSQLの5テストをskipするので、ローカル通過を実PostgreSQLの検証済みと扱わない。
+ローカルでは `node --test scripts/ci/*.test.mjs` と通常のpnpmチェックを使う。実PostgreSQLテストを実行する場合は、合成データ専用DBのURLを `LIFEPILOT_LP2_TEST_DATABASE_URL`（独立した復元の試験には `LIFEPILOT_LP2_RESTORE_DATABASE_URL` も）に明示する。DB未指定時は実PostgreSQLの試験をskipするので、ローカル通過を実PostgreSQLの検証済みと扱わない。
 
 2026-10-06にmainの保護ルールを設定し、APIで読み戻した。必須チェックはGitHub Actions（app ID `15368`）が発行する `Quality gate`。`strict: true` で最新mainへの追従を要求し、`enforce_admins: true` で管理者にも適用する。force pushとブランチ削除は許可しない。確認方法は `gh api repos/CS-Kmkm/lifepilot/branches/main/protection`。
 
-2026-10-13、GitHub Actionsがアカウントの支払い制限（「recent account payments have failed or your spending limit needs to be increased」）でジョブを起動しなくなり、`Quality gate` が常に失敗してすべてのPRがマージできなくなった。そのため、ユーザーの判断でmainの必須チェック（`Quality gate` と `strict`）を一時的に外し、APIで `required_status_checks: null` を読み戻した。force pushとブランチ削除の禁止、`enforce_admins: true` は維持している。外している間は、失敗するコードもmainへマージできる。マージ前にローカルで `pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build` を実行する。VercelのDeployment Checksも `Quality gate` を待つ設定のため、本番割り当ては進まない想定だが、実際の保留動作は未確認。Actionsが復旧したら、次の手順で必須チェックを元に戻し、APIで読み戻す。
+2026-10-13、GitHub Actionsがアカウントの支払い制限（「recent account payments have failed or your spending limit needs to be increased」）でジョブを起動しなくなり、`Quality gate` が常に失敗してすべてのPRがマージできなくなった。そのため、ユーザーの判断でmainの必須チェック（`Quality gate` と `strict`）を一時的に外し、APIで `required_status_checks: null` を読み戻した。force pushとブランチ削除の禁止、`enforce_admins: true` は維持している。外している間は、失敗するコードもmainへマージできる。マージ前にローカルで `pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build` を実行する。VercelのDeployment Checksも `Quality gate` を待つ設定のため、本番割り当ては進まない想定だが、実際の保留動作は未確認。Actionsは2026-11-01に月替わりで再び動いた。ただし、PRでは既定でCIを実行しない運用（#195）では、ラベルのないPRの `Quality gate` はjobの条件でskippedになる。GitHubは必須チェックのskippedを成功と同じに扱うため、必須チェックを戻しても、ラベルのないPRは検証なしでマージできる（戻しても関門にならない）。この運用の間は必須チェックを外したままにし（本人の判断、#195）、本番への割り当てはmainのコミットの `Quality gate`（VercelのDeployment Checks）で止める。運用を変えて必須チェックを戻す時は、次の手順で戻し、APIで読み戻す。
 
 ```bash
 gh api -X PATCH repos/CS-Kmkm/lifepilot/branches/main/protection/required_status_checks --input - <<'EOF'
@@ -34,7 +38,7 @@ gh api -X PATCH repos/CS-Kmkm/lifepilot/branches/main/protection/required_status
 EOF
 ```
 
-CIの停止中にLP2へ切り替えたため、2026-10-29時点の `quality.yml` はLP2に合っていない。ログイン（#176 以降）とLP2のブラウザ検証はLP2専用のDB（`LIFEPILOT_LP2_DATABASE_URL`、ループバックで `lifepilot_lp2_` で始まる名前）を必要とし、実PostgreSQLでのLP2の試験は `LIFEPILOT_LP2_TEST_DATABASE_URL` を必要とするが、どちらもjobの環境にない。旧版用の `DATABASE_URL`・`LIFEPILOT_DATA_DIR` も残っている。Actionsを復旧する時は、必須チェックを戻す前にこの環境を直し、ブラウザ検証が通ることを確かめる。
+CIの停止中にLP2へ切り替えたため、2026-10-29時点の `quality.yml` はLP2に合っていなかった。2026-11-01の実行（#194のPRとmainのpush）では、LP2用のDBがなくログインが503になり、ブラウザ検証が全件失敗した。#195でLP2用のDBをjobに用意し、旧版用の設定を外した。
 
 失敗確認用の[PR #39](https://github.com/CS-Kmkm/lifepilot/pull/39)（head `a82495e`）には、意図的に失敗するunit testを1件だけ追加した。[CI実行37419710955](https://github.com/CS-Kmkm/lifepilot/actions/runs/37419710955)でキャッシュあり／なしのChecksがそれぞれ237件通過・その1件だけ失敗し、`Quality gate` も失敗した。ゲート負例ジョブは成功している。必須チェック設定と `mergeStateStatus: BLOCKED` を読み戻した後、未マージでcloseした。マージ操作や保護の迂回は行っていない。失敗テストはmainへ取り込まない。確認方法は `gh pr view 39 --json state,mergedAt,headRefOid` と、上記CI実行のログ・完了ジョブ。close後のマージ状態ではなく、close前のBLOCKED読み戻しを証拠としている。
 
