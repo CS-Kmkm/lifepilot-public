@@ -183,36 +183,38 @@ export class Lp2Service {
   }
   async refund(owner: string, raw: unknown): Promise<Result> {
     const input = parse(refundInputSchema, raw);
-    return this.command(owner, requestLabels["transaction.refund"], input, async tx => {
-      const original = (await tx.query<TransactionFact>("SELECT t.id,t.purchase_id,t.account_id,t.kind,t.amount,t.refund_of,r.status FROM lp2.transactions t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.id=$2 AND t.kind='expense' AND r.status='active'", [owner, input.transaction_id])).rows[0];
-      if (!original) fail("not_found", "元の支払いが見つかりません。", 404);
-      if (!original.purchase_id) fail("unsupported_refund", "購入に関連する支払いのみ返金できます。", 422);
-      const facts = await this.facts(tx, owner, original.purchase_id); this.revisions(facts.refs, input.expected_revisions);
-      const refunded = facts.transactions.filter(t => t.refund_of === original.id).reduce((n, t) => n + t.amount, 0);
-      if (input.amount > Number(original.amount) - refunded) fail("refund_exceeds_original", "返金の合計が元の支払いを超えています。");
-      const id = await this.record(tx, owner, "transaction");
-      await tx.query("INSERT INTO lp2.transactions(owner_id,id,purchase_id,account_id,kind,amount,refund_of) VALUES($1,$2,$3,$4,'refund',$5,$6)", [owner, id, original.purchase_id, original.account_id, input.amount, original.id]);
-      const selected = input.allocations ?? [];
-      // With explicit allocations, any rest of the refund returns money outside the lines (tax, fees left unallocated)
-      // and may not exceed what of it is still unrefunded; without them the whole refund stays unallocated as before.
-      const allocatedTo = (transaction: string) => facts.allocations.filter(a => a.status === "active" && a.transaction_id === transaction).reduce((n, a) => n + Number(a.amount), 0);
-      const outside = Number(original.amount) - allocatedTo(original.id)
-        - facts.transactions.filter(t => t.status === "active" && t.refund_of === original.id).reduce((n, t) => n + Number(t.amount) - allocatedTo(t.id), 0);
-      const rest = input.amount - selected.reduce((n, a) => n + a.amount, 0);
-      if (new Set(selected.map(a => a.allocation_id)).size !== selected.length || (input.allocations && (rest < 0 || rest > Math.max(0, outside)))) fail("invalid_refund_allocation", "返金配分の合計と対象を確認してください。", 422);
-      for (const requested of selected) {
-        const allocation = facts.allocations.find(a => a.id === requested.allocation_id && a.transaction_id === original.id);
-        if (!allocation) throw new DomainError("invalid_refund_allocation", "元の支払い配分が見つかりません。", 422);
-        const used = facts.allocations.filter(a => a.refund_of_allocation_id === allocation.id).reduce((n, a) => n + a.amount, 0);
-        if (requested.amount > allocation.amount - used) fail("refund_allocation_exceeded", "配分への返金が元の金額を超えています。");
-        const aid = await this.record(tx, owner, "allocation");
-        await tx.query("INSERT INTO lp2.allocations(owner_id,id,transaction_id,purchase_line_id,amount,refund_of_allocation_id) VALUES($1,$2,$3,$4,$5,$6)", [owner, aid, id, allocation.purchase_line_id, requested.amount, allocation.id]);
-        await tx.query("INSERT INTO lp2.domain_assignments(owner_id,record_id,domain,basis,confirmed) SELECT owner_id,$3,domain,basis,confirmed FROM lp2.domain_assignments WHERE owner_id=$1 AND record_id=$2", [owner, allocation.id, aid]);
-      }
-      await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, original.id]);
-      // A refund is money only: it never changes stock.
-      return { purchase_id: original.purchase_id, transaction_id: id, refs: (await this.facts(tx, owner, original.purchase_id)).refs, inventory_refs: [] };
-    });
+    return this.command(owner, requestLabels["transaction.refund"], input, tx => this.refundInTransaction(tx, owner, input));
+  }
+  /** Caller owns the outer owner transaction and operation; no nested Command or commit (#180: a refund from a payment log). */
+  async refundInTransaction(tx: SqlConnection, owner: string, input: z.infer<typeof refundInputSchema>): Promise<Result> {
+    const original = (await tx.query<TransactionFact>("SELECT t.id,t.purchase_id,t.account_id,t.kind,t.amount,t.refund_of,r.status FROM lp2.transactions t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.id=$2 AND t.kind='expense' AND r.status='active'", [owner, input.transaction_id])).rows[0];
+    if (!original) fail("not_found", "元の支払いが見つかりません。", 404);
+    if (!original.purchase_id) fail("unsupported_refund", "購入に関連する支払いのみ返金できます。", 422);
+    const facts = await this.facts(tx, owner, original.purchase_id); this.revisions(facts.refs, input.expected_revisions);
+    const refunded = facts.transactions.filter(t => t.refund_of === original.id).reduce((n, t) => n + t.amount, 0);
+    if (input.amount > Number(original.amount) - refunded) fail("refund_exceeds_original", "返金の合計が元の支払いを超えています。");
+    const id = await this.record(tx, owner, "transaction");
+    await tx.query("INSERT INTO lp2.transactions(owner_id,id,purchase_id,account_id,kind,amount,refund_of) VALUES($1,$2,$3,$4,'refund',$5,$6)", [owner, id, original.purchase_id, original.account_id, input.amount, original.id]);
+    const selected = input.allocations ?? [];
+    // With explicit allocations, any rest of the refund returns money outside the lines (tax, fees left unallocated)
+    // and may not exceed what of it is still unrefunded; without them the whole refund stays unallocated as before.
+    const allocatedTo = (transaction: string) => facts.allocations.filter(a => a.status === "active" && a.transaction_id === transaction).reduce((n, a) => n + Number(a.amount), 0);
+    const outside = Number(original.amount) - allocatedTo(original.id)
+      - facts.transactions.filter(t => t.status === "active" && t.refund_of === original.id).reduce((n, t) => n + Number(t.amount) - allocatedTo(t.id), 0);
+    const rest = input.amount - selected.reduce((n, a) => n + a.amount, 0);
+    if (new Set(selected.map(a => a.allocation_id)).size !== selected.length || (input.allocations && (rest < 0 || rest > Math.max(0, outside)))) fail("invalid_refund_allocation", "返金配分の合計と対象を確認してください。", 422);
+    for (const requested of selected) {
+      const allocation = facts.allocations.find(a => a.id === requested.allocation_id && a.transaction_id === original.id);
+      if (!allocation) throw new DomainError("invalid_refund_allocation", "元の支払い配分が見つかりません。", 422);
+      const used = facts.allocations.filter(a => a.refund_of_allocation_id === allocation.id).reduce((n, a) => n + a.amount, 0);
+      if (requested.amount > allocation.amount - used) fail("refund_allocation_exceeded", "配分への返金が元の金額を超えています。");
+      const aid = await this.record(tx, owner, "allocation");
+      await tx.query("INSERT INTO lp2.allocations(owner_id,id,transaction_id,purchase_line_id,amount,refund_of_allocation_id) VALUES($1,$2,$3,$4,$5,$6)", [owner, aid, id, allocation.purchase_line_id, requested.amount, allocation.id]);
+      await tx.query("INSERT INTO lp2.domain_assignments(owner_id,record_id,domain,basis,confirmed) SELECT owner_id,$3,domain,basis,confirmed FROM lp2.domain_assignments WHERE owner_id=$1 AND record_id=$2", [owner, allocation.id, aid]);
+    }
+    await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, original.id]);
+    // A refund is money only: it never changes stock.
+    return { purchase_id: original.purchase_id, transaction_id: id, refs: (await this.facts(tx, owner, original.purchase_id)).refs, inventory_refs: [] };
   }
   async getPurchase(owner: string, id: string) { const normalized = parse(uuid, id); return this.store.read(owner, tx => this.facts(tx, owner, normalized, true)); }
   async operationResult(owner: string, key: string) { return operationResult(this.store, owner, key); }

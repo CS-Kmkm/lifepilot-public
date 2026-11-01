@@ -1,4 +1,5 @@
 import type { IngestionCandidate } from "@/contracts/lp2-ingestion";
+import { isPaypayCsv, paypayFile, type PaypayFile } from "./paypay";
 
 /** Small, explicit local format: no provider or model call and no silent interpretation of missing fields. */
 export function shortTextCandidate(raw: string, date: string | null): IngestionCandidate | null {
@@ -9,7 +10,11 @@ export function shortTextCandidate(raw: string, date: string | null): IngestionC
 }
 /** The most rows one file may hold; a larger file is refused whole, never truncated. */
 export const maximumFileRows = 500;
-export interface FileRow { external_id: string | null; revision: string | null; raw: string; candidate: IngestionCandidate }
+/**
+ * One row to receive. A row with no candidate (#180: a PayPay row that is neither a payment nor a refund) is kept as raw
+ * text waiting for the owner, with the reason; observed_on is the row's own date when the file gives one.
+ */
+export interface FileRow { external_id: string | null; revision: string | null; raw: string; candidate: IngestionCandidate | null; observed_on?: string | null; note?: string | null }
 /**
  * Every row of a local JSON or payment CSV file, each kept with its own raw text and stable identity so it is received,
  * replayed and reviewed as its own source item. Any unreadable row refuses the whole file with its row number.
@@ -23,6 +28,7 @@ export function fileCandidates(raw:string,filename:string): FileRow[] {
     if(values.length>maximumFileRows)throw new Error(`一度に取り込めるのは${maximumFileRows}件までです（${values.length}件）。ファイルを分けてください。`);
     return values.map((value,index)=>{if(!value||typeof value!=='object')throw new Error(`${index+1}件目の候補の形式を確認してください。`);const v=value as Record<string,unknown>;return {external_id:typeof v.external_id==='string'?v.external_id:null,revision:typeof v.revision==='string'?v.revision:null,raw:JSON.stringify(value),candidate:(v.candidate??value) as IngestionCandidate};});
   }
+  if(isPaypayCsv(raw))return paypayFile(raw,filename,maximumFileRows).rows;
   // CSV payment log. Quotes/embedded newlines are refused instead of being misread.
   const lines=raw.trim().split(/\r?\n/);
   if(raw.includes('"'))throw new Error("CSVに引用符は使用できません。");
@@ -36,3 +42,9 @@ export function fileCandidates(raw:string,filename:string): FileRow[] {
   });
 }
 
+/** A local file read for import: its rows, and for an official PayPay CSV what it covers (#180). */
+export function readImportFile(raw:string,filename:string):{rows:FileRow[];paypay:PaypayFile|null} {
+  if(raw.length>200000)throw new Error("ファイルは200KB以内にしてください。");
+  if(!filename.toLowerCase().endsWith('.json')&&isPaypayCsv(raw)){const paypay=paypayFile(raw,filename,maximumFileRows);return {rows:paypay.rows,paypay};}
+  return {rows:fileCandidates(raw,filename),paypay:null};
+}
