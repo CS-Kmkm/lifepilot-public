@@ -158,7 +158,8 @@ async function runSample(page: Page, sample: Sample, context: Context) {
   const connectionName = `PayPay計測-${tag}`;
   const connection = sample.route === "paypay_csv" ? (await command<{ id: string }>(page, "ingestion.connection.save", { expected_revisions: [], name: connectionName, method: "file", authorized: true, auto_apply: false, external_send: false })).id : null;
   const operator = new Operator(page, context, targets, connectionName);
-  if (prior) await operator.file(prior, eventsOf(prior, tag, day), true);
+  // The earlier file is setup: run by its own operator, so its notes and corrections never count for this sample.
+  if (prior) await new Operator(page, context, targets, connectionName).file(prior, eventsOf(prior, tag, day), true);
   const log = recorder(page);
   let segments: Segment[] = [];
   try { segments = sample.route === "paypay_csv" ? await operator.file(sample, events, false) : await operator.manual(sample.input.steps!); } finally { await log.stop(); }
@@ -318,6 +319,7 @@ class Operator {
     // The proposal arrives after the item: wait for the purchase list, then read what the review opened with.
     await expect.poll(async () => await purchaseSelect.locator("option").count()).toBeGreaterThan(1);
     if (answer.kind === "payment") await expect(purchaseSelect).not.toHaveAttribute("data-proposal", "reading");
+    await expect(accountSelect).not.toHaveAttribute("data-account", "reading");
     const proposed = await purchaseSelect.inputValue();
     if (answer.kind === "payment" && !unmeasured) this.proposals.push({ row: answer.row, proposed: proposed || null, answer: target.transaction_id, matched: proposed === target.transaction_id });
     if (proposed !== target.transaction_id) {
