@@ -1,4 +1,5 @@
 import { aiQueueMigrationSql } from "./ai-context-schema";
+import { postingDetailsSql } from "./finance-schema";
 import { physicalSchemaVersion, rateLimitsTableSql, schemaSql } from "./schema";
 
 /** Oldest physical version that is upgraded in place; older layouts stay refused by schemaSql. */
@@ -13,6 +14,8 @@ export const schemaMigrations: Readonly<Record<number, string>> = {
   30: rateLimitsTableSql,
   // 32: the asynchronous AI consultation (#182): queue columns and states, answers, worker status, credentials and reports.
   31: aiQueueMigrationSql,
+  // 33: a payment log's counterparty, description and method on each account posting (#180). Existing postings keep NULL.
+  32: `ALTER TABLE lp2.account_postings ${postingDetailsSql.split(",").map(column => `ADD COLUMN ${column}`).join(",")};`,
 };
 /** Transaction-scoped advisory lock key, so concurrent cold starts upgrade once (works behind a transaction pooler). */
 export const schemaLockKey = 0x4c503253; // "LP2S"

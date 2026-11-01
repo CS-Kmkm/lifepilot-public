@@ -10,9 +10,15 @@ import type { FoodPreview } from "./lp2-food";
 
 const key = { operation_key: operationKey, expected_revisions: expectedRevisions };
 const yen = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+const logDetails = { counterparty: text(500).nullable().optional(), description: text(500).nullable().optional(), method: text(500).nullable().optional() };
 export const ingestionCandidate = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("purchase"), content: purchaseInputSchema.omit({ operation_key: true }) }),
-  z.strictObject({ kind: z.literal("payment"), amount: yen, paid_on: z.iso.date().nullable(), transaction_id: uuid.nullable(), account_id: uuid.nullable() }),
+  // #180: a payment log's counterparty, description and method are optional with no default, so a payment candidate
+  // without them normalizes and hashes exactly as before; when present they are stored on the account posting.
+  z.strictObject({ kind: z.literal("payment"), amount: yen, paid_on: z.iso.date().nullable(), transaction_id: uuid.nullable(), account_id: uuid.nullable(), ...logDetails }),
+  // #180: money returned for a purchase: a refund of its expense (as transaction.refund, unallocated) and one incoming
+  // posting to the account. The original purchase is chosen by the owner; a log's numbers never decide it.
+  z.strictObject({ kind: z.literal("refund"), amount: yen, refunded_on: z.iso.date().nullable(), transaction_id: uuid.nullable(), account_id: uuid.nullable(), ...logDetails }),
   // #161: optional with no default, so an activity candidate without it normalizes and hashes exactly as before.
   z.strictObject({ kind: z.literal("activity"), content: activityInputSchema.omit({ operation_key: true }), exercise: exerciseAttachDetail.optional() }),
   z.strictObject({ kind: z.literal("food"), content: foodContentInput }),

@@ -22,6 +22,10 @@ type Created = { id: string; type: string };
 /** Records a purchase creates; its Products, accounts and inventory states may be reused, so they are never stamped. */
 const purchaseFacts = new Set(["purchase", "purchase_line", "transaction", "allocation", "stock_movement"]);
 const effectSql = "SELECT r.id,r.record_type AS type,r.revision,r.status,e.applied_revision,p.transaction_id FROM lp2.ingestion_effects e JOIN lp2.records r ON r.owner_id=e.owner_id AND r.id=e.record_id LEFT JOIN lp2.account_postings p ON p.owner_id=r.owner_id AND p.id=r.id WHERE e.owner_id=$1 AND e.source_item_id=$2 ORDER BY r.id";
+type LogCandidate = Extract<IngestionCandidate, { kind: "payment" | "refund" }>;
+/** #180: the payment log's own counterparty, description and method, kept on the posting only when the log gave them. */
+const logDetails = (c: LogCandidate) => Object.fromEntries((["counterparty", "description", "method"] as const).flatMap(key => c[key] ? [[key, c[key]]] : [])) as { counterparty?: string; description?: string; method?: string };
+const logDetailText = (c: LogCandidate) => { const d = logDetails(c), parts = [d.counterparty && `取引先 ${d.counterparty}`, d.description && `取引内容 ${d.description}`, d.method && `取引方法 ${d.method}`].filter(Boolean); return parts.length ? [`入出金に記録する原文の項目：${parts.join("・")}`] : []; };
 /** Canonical preview reads compose with this transaction; public writes are never nested. */
 function snapshot(tx: SqlConnection): Lp2Store { return { initialize: async () => {}, close: async () => {}, transact: async () => fail("read_only", "読み取り専用です。"), read: async (_owner, work) => work(tx), query: async (_owner, sql, values) => tx.query(sql, values) }; }
 /** Local adapters only. Every canonical writer runs inside the source owner's command transaction. */
@@ -192,6 +196,16 @@ export class Lp2IngestionService {
     } else if(candidate.kind==="payment") {
       if(!candidate.transaction_id||!candidate.account_id) conflict=true;
       else {const target=(await tx.query<{purchase_id:string|null;kind:string}>("SELECT purchase_id,kind FROM lp2.transactions WHERE owner_id=$1 AND id=$2",[owner,candidate.transaction_id])).rows[0];if(!target||!target.purchase_id||target.kind!=='expense')conflict=true;else refs.push(...await new Lp2FinanceService(this.store).postRefsInTransaction(tx,owner,candidate.transaction_id,[candidate.account_id]));}
+    } else if(candidate.kind==="refund") {
+      // #180: the purchase's expense and the account the money returned to are chosen by the owner, as for a payment.
+      if(!candidate.transaction_id||!candidate.account_id) conflict=true;
+      else {
+        const target=(await tx.query<{purchase_id:string|null;kind:string;amount:string;refunded:string}>("SELECT t.purchase_id,t.kind,t.amount::text,(SELECT COALESCE(sum(f.amount::bigint::numeric),0) FROM lp2.transactions f JOIN lp2.records fr ON fr.owner_id=f.owner_id AND fr.id=f.id WHERE f.owner_id=t.owner_id AND f.refund_of=t.id AND fr.status='active')::text AS refunded FROM lp2.transactions t JOIN lp2.records r ON r.owner_id=t.owner_id AND r.id=t.id WHERE t.owner_id=$1 AND t.id=$2 AND r.status='active'",[owner,candidate.transaction_id])).rows[0];
+        const account=(await tx.query<{id:string;record_type:string;revision:number}>("SELECT id,record_type,revision FROM lp2.records WHERE owner_id=$1 AND id=$2 AND record_type='account' AND status='active'",[owner,candidate.account_id])).rows[0];
+        // More than is still unrefunded is shown as a conflict here rather than refused only when applied.
+        if(!target||!target.purchase_id||target.kind!=='expense'||!account||BigInt(candidate.amount)>BigInt(target.amount)-BigInt(target.refunded)) conflict=true;
+        else refs.push(...await new Lp2Service(this.store).purchaseRefsInTransaction(tx,owner,target.purchase_id),ref(account.id,account.revision,account.record_type));
+      }
     } else if(candidate.kind==="food") refs.push(...await new Lp2FoodService(this.store).refsInTransaction(tx,owner,candidate.content));
     else {
       for(const row of await this.overlapping(tx,owner,candidate)) {similar.push({id:row.id,title:row.title??"活動",amount:"",href:`/records/activity/${row.id}`});refs.push(ref(row.id,row.revision,"activity"));}
@@ -199,10 +213,23 @@ export class Lp2IngestionService {
       if(candidate.exercise) refs.push(...await new Lp2ExerciseService(this.store).attachRefsInTransaction(tx,owner,candidate.exercise));
     }
     const unique=[...new Map(refs.map(r=>[r.id,r])).values()].sort((a,b)=>a.id.localeCompare(b.id));
-    const effects=candidate.kind==='purchase'?[`購入・明細・支出を一緒に追加（日付 ${candidate.content.purchased_on??'不明'}）`,...candidate.content.lines.map(l=>`${l.name}: ${l.amount}円 / ${l.quantity??'数量不明'}${l.unit}`)]:candidate.kind==='payment'?[`既存の支出に${candidate.amount}円の口座出入金を追加（新しい支出は作成しません）`]:candidate.kind==='activity'?[`活動を追加: ${candidate.content.title??'就床'} / ${candidate.content.time.kind==='duration'?`${candidate.content.time.duration_minutes}分`:candidate.content.time.kind==='unknown'?'時間不明':`${candidate.content.time.start}〜${candidate.content.time.end}`}`,...(candidate.exercise?[`運動の実績を一緒に追加（${candidate.exercise.plan?'予定から記録':candidate.exercise.menu_ref?'メニューの種目':`種目${candidate.exercise.items?.length??0}件`}）`]:[])]:[`食事を追加: ${candidate.content.title} / ${candidate.content.occurred_on??'日付不明'}`,"指定した品目・数量だけ在庫に反映"];
+    const effects=candidate.kind==='purchase'?[`購入・明細・支出を一緒に追加（日付 ${candidate.content.purchased_on??'不明'}）`,...candidate.content.lines.map(l=>`${l.name}: ${l.amount}円 / ${l.quantity??'数量不明'}${l.unit}`)]:candidate.kind==='payment'?[`既存の支出に${candidate.amount}円の口座出入金を追加（新しい支出は作成しません）`,...logDetailText(candidate)]:candidate.kind==='refund'?[`購入の支出に${candidate.amount}円の返金を追加し、口座への入金を記録（日付 ${candidate.refunded_on??'不明'}。新しい支出は作成せず、在庫は変わりません）`,...logDetailText(candidate)]:candidate.kind==='activity'?[`活動を追加: ${candidate.content.title??'就床'} / ${candidate.content.time.kind==='duration'?`${candidate.content.time.duration_minutes}分`:candidate.content.time.kind==='unknown'?'時間不明':`${candidate.content.time.start}〜${candidate.content.time.end}`}`,...(candidate.exercise?[`運動の実績を一緒に追加（${candidate.exercise.plan?'予定から記録':candidate.exercise.menu_ref?'メニューの種目':`種目${candidate.exercise.items?.length??0}件`}）`]:[])]:[`食事を追加: ${candidate.content.title} / ${candidate.content.occurred_on??'日付不明'}`,"指定した品目・数量だけ在庫に反映"];
     const linkable=changedVersion&&item.state!=="applied"&&item.state!=="reconciled"&&versions.some(v=>v.effects.some(e=>e.status==="active"));
     if(version_selection_required) effects.push('最後に受け取った未反映の候補を採用し、同じ識別子の他の未反映の候補を中止します。取得版の文字列から新旧は判断しません。原文と解釈は履歴に残します。');
     return {item,candidate,refs:unique,similar,effects,conflict,versions,linkable,version_selection_required,latest_version_id,digest:hash({id,candidate,refs:unique,similar,effects,conflict,linkable,version_selection_required,latest_version_id})};
+  }
+  /**
+   * #180: purchase expenses a payment candidate may be for: the same amount on the same day, with nothing posted to them yet.
+   * A proposal for the review to preselect only when exactly one fits; the owner still confirms it, and a refund gets none.
+   */
+  matches(owner: string, id: string) {
+    parse(uuid,id);
+    return this.store.read(owner,async tx=>{
+      const c=(await this.load(tx,owner,id)).candidate;
+      if(c?.kind!=='payment'||!c.paid_on) return {items:[] as {id:string;title:string;amount:number}[]};
+      const items=(await tx.query<{id:string;title:string;amount:number}>("SELECT t.id,p.title,t.amount FROM lp2.transactions t JOIN lp2.records r ON r.owner_id=t.owner_id AND r.id=t.id JOIN lp2.purchases p ON p.owner_id=t.owner_id AND p.id=t.purchase_id WHERE t.owner_id=$1 AND r.status='active' AND t.kind='expense' AND t.amount=$2 AND p.purchased_on=$3::date AND NOT EXISTS(SELECT 1 FROM lp2.account_postings q JOIN lp2.records qr ON qr.owner_id=q.owner_id AND qr.id=q.id WHERE q.owner_id=t.owner_id AND q.transaction_id=t.id AND qr.status='active') ORDER BY t.id LIMIT 2",[owner,c.amount,c.paid_on])).rows;
+      return {items};
+    });
   }
   preview(owner: string, raw: unknown) {const p=parse(ingestionPreviewInput,raw); return this.store.read(owner,tx=>this.previewInTransaction(tx,owner,p.source_item_id,p.candidate));}
   /** Runs the canonical writer and returns exactly the records it created, from its own result, never by scanning the owner. */
@@ -222,9 +249,13 @@ export class Lp2IngestionService {
       return [...result.refs.map(r=>({id:r.id,type:r.type})),...movements.map(m=>({id:m.movement_id,type:"stock_movement"}))];
     }
     if(!candidate.transaction_id||!candidate.account_id) return fail("source_match_required","購入の支出と口座を選択してください。");
-    const finance=new Lp2FinanceService(this.store);
-    const posted=await finance.postInTransaction(tx,owner,{operation_key:operationKey,transaction_id:candidate.transaction_id,expected_revisions:await finance.postRefsInTransaction(tx,owner,candidate.transaction_id,[candidate.account_id]),postings:[{account_id:candidate.account_id,direction:'out',amount:candidate.amount,paid_on:candidate.paid_on}]});
-    return posted.posting_ids.map(id=>({id,type:"account_posting"}));
+    const finance=new Lp2FinanceService(this.store),account=candidate.account_id;
+    const post=async(transaction:string,direction:'in'|'out',paid_on:string|null)=>(await finance.postInTransaction(tx,owner,{operation_key:operationKey,transaction_id:transaction,expected_revisions:await finance.postRefsInTransaction(tx,owner,transaction,[account]),postings:[{account_id:account,direction,amount:candidate.amount,paid_on,...logDetails(candidate)}]})).posting_ids.map(id=>({id,type:"account_posting"}));
+    if(candidate.kind==='payment') return post(candidate.transaction_id,'out',candidate.paid_on);
+    // #180: the refund of the purchase's expense, then the money coming back into the account, in this one transaction.
+    const purchases=new Lp2Service(this.store),purchase=(await tx.query<{purchase_id:string}>("SELECT purchase_id FROM lp2.transactions WHERE owner_id=$1 AND id=$2",[owner,candidate.transaction_id])).rows[0];
+    const refund=await purchases.refundInTransaction(tx,owner,{operation_key:operationKey,transaction_id:candidate.transaction_id,amount:candidate.amount,expected_revisions:await purchases.purchaseRefsInTransaction(tx,owner,purchase.purchase_id)});
+    return [{id:refund.transaction_id,type:"transaction"},...await post(refund.transaction_id,'in',candidate.refunded_on)];
   }
   private async applyInTransaction(tx: SqlConnection,owner:string,p:Action,rule:(IngestionRuleApplication & { connection_id: string })|null=null):Promise<IngestionResult> {
     const preview=await this.previewInTransaction(tx,owner,p.source_item_id,p.candidate);
@@ -308,6 +339,8 @@ export class Lp2IngestionService {
       if(e.type==='purchase') refs.push(...await new Lp2Service(this.store).purchaseRefsInTransaction(tx,owner,e.id));
       if(e.type==='food_entry') {food=await new Lp2FoodService(snapshot(tx)).preview(owner,{action:'cancel',entry_id:e.id});refs.push(...food.refs);}
       if(e.type==='exercise_entry') refs.push(...await new Lp2ExerciseService(this.store).cancelRefsInTransaction(tx,owner,e.id));
+      // #180: a refund from a payment log; the purchase it returned money for is checked as when it was applied.
+      if(e.type==='transaction'&&!item.effects.some(x=>x.type==='purchase')) {const refund=(await tx.query<{purchase_id:string}>("SELECT purchase_id FROM lp2.transactions WHERE owner_id=$1 AND id=$2 AND kind='refund'",[owner,e.id])).rows[0];if(refund)refs.push(...await new Lp2Service(this.store).purchaseRefsInTransaction(tx,owner,refund.purchase_id));}
       if(e.type==='account_posting') {const posting=(await tx.query<{transaction_id:string;account_id:string}>("SELECT transaction_id,account_id FROM lp2.account_postings WHERE owner_id=$1 AND id=$2",[owner,e.id])).rows[0];refs.push(...await new Lp2FinanceService(this.store).postRefsInTransaction(tx,owner,posting.transaction_id,[posting.account_id]));}
     }
     const unique=[...new Map(refs.map(r=>[r.id,r])).values()].sort((a,b)=>a.id.localeCompare(b.id));
@@ -327,6 +360,14 @@ export class Lp2IngestionService {
       const row=(await tx.query<{transaction_id:string;revision:number}>("SELECT p.transaction_id,r.revision FROM lp2.account_postings p JOIN lp2.records r ON r.owner_id=p.owner_id AND r.id=p.transaction_id WHERE p.owner_id=$1 AND p.id=$2",[owner,posting.id])).rows[0];
       assertRevisable(posting.revision);assertRevisable(row.revision);
       await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2",[owner,posting.id]);await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2",[owner,row.transaction_id]);
+    }
+    // #180: a refund it created is cancelled after its posting, and the expense it was a refund of moves on, as when it was made.
+    if(!purchase) for(const created of effects.filter(e=>e.type==='transaction')) {
+      const refund=(await tx.query<{refund_of:string;revision:number}>("SELECT t.refund_of,r.revision FROM lp2.transactions t JOIN lp2.records r ON r.owner_id=t.owner_id AND r.id=t.refund_of WHERE t.owner_id=$1 AND t.id=$2 AND t.kind='refund'",[owner,created.id])).rows[0];
+      if(!refund) continue;
+      const current=(await tx.query<{revision:number}>("SELECT revision FROM lp2.records WHERE owner_id=$1 AND id=$2",[owner,created.id])).rows[0];
+      assertRevisable(current.revision);assertRevisable(refund.revision);
+      await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2",[owner,created.id]);await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2",[owner,refund.refund_of]);
     }
     await this.touch(tx,owner,preview.item,'rejected','反映した事実を取消（原文保持）');return {id:preview.item.id,state:'rejected',refs:[ref(preview.item.id,preview.item.ref.revision+1)]};
   });}

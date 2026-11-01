@@ -97,6 +97,26 @@ SET session_replication_role=origin;`);
     }
   }, 120_000);
 
+  it("upgrades 32 to 33 keeping a synthetic posting, whose counterparty, description and method stay unknown", async () => {
+    const to32: SchemaPlan = { baseline: baselineSchemaVersion, target: 32, migrations: schemaMigrations, schema: "SELECT 1" };
+    const db = new PGlite();
+    try {
+      await db.exec(frozenBaseline);
+      await db.transaction(tx => migrateSchema(connection(tx), to32));
+      // A row as version 32 stored it; replica mode skips the relation triggers that need the rest of the owner's records.
+      await db.exec(`SET session_replication_role=replica;
+INSERT INTO lp2.owner_scopes VALUES('o');
+INSERT INTO lp2.account_postings(owner_id,id,transaction_id,account_id,direction,amount,paid_on)
+ VALUES('o','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000003','out',600,'2093-06-01');
+SET session_replication_role=origin;`);
+      await migrateIn(db);
+      expect((await db.query("SELECT version FROM lp2.schema_version")).rows).toEqual([{ version: physicalSchemaVersion }]);
+      expect((await db.query("SELECT amount,counterparty,description,method FROM lp2.account_postings")).rows).toEqual([{ amount: 600, counterparty: null, description: null, method: null }]);
+      // A blank or over-long detail is refused like a title; unknown stays NULL, never an empty string.
+      await expect(db.exec("SET session_replication_role=replica; UPDATE lp2.account_postings SET counterparty=' '")).rejects.toThrow(/check/i);
+    } finally { await db.close(); }
+  }, 120_000);
+
   it("applies steps in order and rolls every step back when a later one fails", async () => {
     const schema = `CREATE SCHEMA IF NOT EXISTS lp2;
 CREATE TABLE IF NOT EXISTS lp2.schema_version(singleton boolean PRIMARY KEY DEFAULT true, version integer NOT NULL);

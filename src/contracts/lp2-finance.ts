@@ -5,7 +5,10 @@ import { domains, type RecordRef } from "../lp2/types";
 export const yen = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const date = z.iso.date().nullable();
 const command = { operation_key: operationKey, expected_revisions: expectedRevisions };
-export const financePostingInput = z.strictObject({ account_id: uuid, direction: z.enum(["in", "out"]), amount: yen.refine(v => v > 0), paid_on: date });
+/** A payment log's own words for one movement (#180): who it was with, what the log called it and how it was paid. */
+const postingDetail = text(500).nullable().optional();
+// Optional with no default, so a posting sent without them parses (and hashes) exactly as before.
+export const financePostingInput = z.strictObject({ account_id: uuid, direction: z.enum(["in", "out"]), amount: yen.refine(v => v > 0), paid_on: date, counterparty: postingDetail, description: postingDetail, method: postingDetail });
 export const financeAllocationInput = z.strictObject({ domain: z.enum(domains).nullable(), category: text(100).nullable(), amount: yen.refine(v => v > 0), refund_of_allocation_id: uuid.nullable().default(null) });
 export const financeAccountInput = z.strictObject({ ...command, id: uuid.optional(), name: text(500), initial_amount: z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).nullable(), initial_on: date }).refine(v => (v.initial_amount === null) === (v.initial_on === null));
 export const financeTransactionInput = z.strictObject({ ...command, kind: z.enum(["income", "expense", "transfer", "refund"]), title: text(500), occurred_on: date, amount: yen.refine(v => v > 0), refund_of: uuid.optional(), postings: z.array(financePostingInput).max(200), allocations: z.array(financeAllocationInput).max(200) }).refine(v => (v.kind === "refund") === (v.refund_of !== undefined));

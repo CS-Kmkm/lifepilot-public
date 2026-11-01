@@ -5,11 +5,11 @@ import { yen } from "../contracts/lp2-finance";
 
 export const financeDetailTypes = { account_postings: "account_posting", transaction_domain_allocations: "transaction_domain_allocation", finance_budgets: "finance_budget", finance_contracts: "finance_contract", finance_bills: "finance_bill", bill_matches: "bill_match" } as const;
 export const financeRecoveryTables = ["account_initial_balances", "finance_transaction_details", "account_postings", "transaction_domain_allocations", "finance_budgets", "finance_contracts", "finance_bills", "bill_matches"] as const;
-const base = { owner_id: z.string().min(1), id: z.uuid() }, date = z.iso.date().nullable(), nullableId = z.uuid().nullable(), title = z.string().trim().min(1).max(500), domain = z.enum(domains).nullable();
+const base = { owner_id: z.string().min(1), id: z.uuid() }, detail = z.string().trim().min(1).max(500).nullable(), date = z.iso.date().nullable(), nullableId = z.uuid().nullable(), title = z.string().trim().min(1).max(500), domain = z.enum(domains).nullable();
 export const financeRecoveryRows = {
   account_initial_balances: z.strictObject({ ...base, initial_amount: z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).nullable(), initial_on: date }).refine(v => (v.initial_amount === null) === (v.initial_on === null)),
   finance_transaction_details: z.strictObject({ ...base, title, occurred_on: date }),
-  account_postings: z.strictObject({ ...base, transaction_id: z.uuid(), account_id: z.uuid(), direction: z.enum(["in", "out"]), amount: yen.refine(v => v > 0), paid_on: date }),
+  account_postings: z.strictObject({ ...base, transaction_id: z.uuid(), account_id: z.uuid(), direction: z.enum(["in", "out"]), amount: yen.refine(v => v > 0), paid_on: date, counterparty: detail, description: detail, method: detail }),
   transaction_domain_allocations: z.strictObject({ ...base, transaction_id: z.uuid(), domain, category: z.string().trim().min(1).max(100).nullable(), amount: yen.refine(v => v > 0), refund_of_allocation_id: nullableId }),
   finance_budgets: z.strictObject({ ...base, title, from_on: z.iso.date(), to_on: z.iso.date(), amount: yen, category: z.string().trim().min(1).max(100).nullable(), domain }).refine(v => v.from_on <= v.to_on),
   finance_contracts: z.strictObject({ ...base, title, state: z.enum(["active", "paused", "ended"]) }),
@@ -20,12 +20,14 @@ const fk = (column: string, table: string) => `FOREIGN KEY(owner_id,${column}) R
 const table = (name: string, fields: string, parent = "records") => `CREATE TABLE IF NOT EXISTS lp2.${name}(owner_id text NOT NULL,id uuid NOT NULL,${fields},PRIMARY KEY(owner_id,id),${fk("id", parent)});`;
 const amount = "amount double precision NOT NULL CHECK(amount>0 AND amount<=9007199254740991 AND amount=floor(amount))";
 const nonnegative = "amount double precision NOT NULL CHECK(amount>=0 AND amount<=9007199254740991 AND amount=floor(amount))";
+/** #180: a payment log's counterparty, description and method of one movement; NULL when not known (physical schema 33). */
+export const postingDetailsSql = ["counterparty", "description", "method"].map(column => `${column} text CHECK(length(btrim(${column})) BETWEEN 1 AND 500)`).join(",");
 const titleSql = "title text NOT NULL CHECK(length(btrim(title)) BETWEEN 1 AND 500)";
 const domainSql = "domain text CHECK(domain IN ('food','sleep','exercise','household','wardrobe','work','learning')),category text CHECK(length(btrim(category)) BETWEEN 1 AND 100)";
 export const financeSchemaSql = `
 ${table("account_initial_balances", "initial_amount double precision CHECK(abs(initial_amount)<=9007199254740991 AND initial_amount=floor(initial_amount)),initial_on date,CHECK((initial_amount IS NULL)=(initial_on IS NULL))", "accounts")}
 ${table("finance_transaction_details", `${titleSql},occurred_on date`, "transactions")}
-${table("account_postings", `transaction_id uuid NOT NULL,account_id uuid NOT NULL,direction text NOT NULL CHECK(direction IN ('in','out')),${amount},paid_on date,${fk("transaction_id", "transactions")},${fk("account_id", "accounts")}`)}
+${table("account_postings", `transaction_id uuid NOT NULL,account_id uuid NOT NULL,direction text NOT NULL CHECK(direction IN ('in','out')),${amount},paid_on date,${fk("transaction_id", "transactions")},${fk("account_id", "accounts")},${postingDetailsSql}`)}
 ${table("transaction_domain_allocations", `transaction_id uuid NOT NULL,${domainSql},${amount},refund_of_allocation_id uuid,CHECK(id IS DISTINCT FROM refund_of_allocation_id),${fk("transaction_id", "transactions")},${fk("refund_of_allocation_id", "transaction_domain_allocations")}`)}
 ${table("finance_budgets", `${titleSql},from_on date NOT NULL,to_on date NOT NULL,CHECK(from_on<=to_on),${nonnegative},${domainSql}`)}
 ${table("finance_contracts", `${titleSql},state text NOT NULL CHECK(state IN ('active','paused','ended'))`)}
