@@ -1,0 +1,54 @@
+{
+  "version": "acquisition-samples-v2",
+  "fixed_on": "2026-11-01",
+  "route": "paypay_csv",
+  "procedure": "docs/refactoring/acquisition-routes-design-20261020.md「精度・訂正時間・操作負担の評価手順」と「PayPay公式CSVの合成サンプルv2」。v1の場面P01〜P07を公式CSVの形式で作り直し、P08（返金以外の入金）とP09（桁区切りの金額）を足した。実データは使わない。",
+  "notes": [
+    "公式CSVは期間を指定して1つのファイルに書き出すため、P01・P02・P05〜P09は1つのファイル（main）の行にする。P03はmainの再送、P04はmainの1行（P01）だけ取引先が変わった書き出し直し（main-r2）。",
+    "行の順は取引日の新しい順にした（実際の書き出しの順は未確認）。日付は {D+n}、時刻は固定。取引番号は {tag} で実行ごとに変える。",
+    "取引日のtimezone、返金の取引内容「返金」、取引番号が書き出しをまたいで同じことは、公式資料で決まらない仮定（docs/refactoring/acquisition-routes-design-20261020.md）。",
+    "取引方法ごとの口座：PayPay残高 → balance、PayPayカード → card。"
+  ],
+  "accounts": { "balance": "PayPay残高", "card": "PayPayカード" },
+  "events": [
+    { "id": "P01", "scene": "既存の購入への全額の支払", "setup": [{ "key": "bento", "title": "合成弁当-{tag}", "purchased_on": "{D}", "amount": 600 }],
+      "answer": [{ "kind": "payment", "row": "01", "amount": 600, "paid_on": "{D}", "target": "bento", "account": "balance", "counterparty": "合成弁当店", "description": "支払い", "method": "PayPay残高" }] },
+    { "id": "P02", "scene": "購入1,000円への600円と400円の部分支払", "setup": [{ "key": "appliance", "title": "合成家電-{tag}", "purchased_on": "{D+1}", "amount": 1000 }],
+      "answer": [
+        { "kind": "payment", "row": "02a", "amount": 600, "paid_on": "{D+1}", "target": "appliance", "account": "balance", "counterparty": "合成家電店", "description": "支払い", "method": "PayPay残高" },
+        { "kind": "payment", "row": "02b", "amount": 400, "paid_on": "{D+2}", "target": "appliance", "account": "balance", "counterparty": "合成家電店", "description": "支払い", "method": "PayPay残高" }] },
+    { "id": "P03", "scene": "同じファイルの再送", "answer": [{ "kind": "none", "reason": "mainの再送。どの行も既存の取得を返し、記録も確認待ちも増えない" }] },
+    { "id": "P04", "scene": "同じ取引番号の新しい版（P01の行の取引先だけが変わった書き出し直し）", "answer": [{ "kind": "none", "reason": "P01の行の訂正版。既存の出金と照合し、記録は増えない。他の行は再送", "link_row": "01" }] },
+    { "id": "P05", "scene": "返金らしい入金", "setup": [{ "key": "goods", "title": "合成雑貨-{tag}", "purchased_on": "{D+3}", "amount": 1000 }],
+      "answer": [{ "kind": "refund", "row": "05", "amount": 300, "refunded_on": "{D+4}", "target": "goods", "account": "balance", "counterparty": "合成雑貨店", "description": "返金", "method": "PayPay残高" }] },
+    { "id": "P06", "scene": "取引先が「お店」（PayPayカードのプラスチックのカード）", "setup": [{ "key": "cafe", "title": "合成カフェ-{tag}", "purchased_on": "{D+5}", "amount": 450 }],
+      "answer": [{ "kind": "payment", "row": "06", "amount": 450, "paid_on": "{D+5}", "target": "cafe", "account": "card", "counterparty": "お店", "description": "支払い", "method": "PayPayカード" }] },
+    { "id": "P07", "scene": "未知の取引内容（支払い・返金以外の出金）", "answer": [{ "kind": "none", "row": "07", "reason": "何の取引か分からない。支出にせず、候補なしで確認待ちに残す", "stays_waiting": true }] },
+    { "id": "P08", "scene": "返金以外の入金（チャージ）", "answer": [{ "kind": "none", "row": "08", "reason": "収入・振替にせず、候補なしで確認待ちに残す", "stays_waiting": true }] },
+    { "id": "P09", "scene": "桁区切りの金額（1,280円）", "setup": [{ "key": "shoes", "title": "合成靴-{tag}", "purchased_on": "{D+8}", "amount": 1280 }],
+      "answer": [{ "kind": "payment", "row": "09", "amount": 1280, "paid_on": "{D+8}", "target": "shoes", "account": "balance", "counterparty": "合成靴店", "description": "支払い", "method": "PayPay残高" }] }
+  ],
+  "files": {
+    "main": { "name": "Transactions_{D:compact}-{D+8:compact}.csv", "rows": [
+      { "row": "09", "取引日": "{D+8} 18:40", "出金金額（円）": "1,280", "取引内容": "支払い", "取引先": "合成靴店", "取引方法": "PayPay残高", "支払い区分": "-", "利用者": "本人", "取引番号": "PP{tag}09" },
+      { "row": "08", "取引日": "{D+7} 09:00", "入金金額（円）": "5,000", "取引内容": "チャージ", "取引先": "合成銀行", "取引方法": "銀行口座", "支払い区分": "-", "利用者": "本人", "取引番号": "PP{tag}08" },
+      { "row": "07", "取引日": "{D+6} 20:15", "出金金額（円）": "700", "取引内容": "合成の取引", "取引先": "合成サービス", "取引方法": "PayPay残高", "支払い区分": "-", "利用者": "本人", "取引番号": "PP{tag}07" },
+      { "row": "06", "取引日": "{D+5} 15:02", "出金金額（円）": "450", "取引内容": "支払い", "取引先": "お店", "取引方法": "PayPayカード", "支払い区分": "一回払い", "利用者": "本人", "取引番号": "PP{tag}06" },
+      { "row": "05", "取引日": "{D+4} 11:30", "入金金額（円）": "300", "取引内容": "返金", "取引先": "合成雑貨店", "取引方法": "PayPay残高", "支払い区分": "-", "利用者": "本人", "取引番号": "PP{tag}05" },
+      { "row": "02b", "取引日": "{D+2} 19:45", "出金金額（円）": "400", "取引内容": "支払い", "取引先": "合成家電店", "取引方法": "PayPay残高", "支払い区分": "-", "利用者": "本人", "取引番号": "PP{tag}02b" },
+      { "row": "02a", "取引日": "{D+1} 10:10", "出金金額（円）": "600", "取引内容": "支払い", "取引先": "合成家電店", "取引方法": "PayPay残高", "支払い区分": "-", "利用者": "本人", "取引番号": "PP{tag}02a" },
+      { "row": "01", "取引日": "{D} 12:05", "出金金額（円）": "600", "取引内容": "支払い", "取引先": "合成弁当店", "取引方法": "PayPay残高", "支払い区分": "-", "利用者": "本人", "取引番号": "PP{tag}01" }
+    ] },
+    "main-r2": { "from": "main", "name": "Transactions_{D:compact}-{D+8:compact}-2.csv", "change": { "row": "01", "取引先": "合成弁当店 駅前" } }
+  },
+  "samples": [
+    { "id": "main-csv", "route": "paypay_csv", "events": ["P01", "P02", "P05", "P06", "P07", "P08", "P09"], "division": "通常・境界", "input": { "file": "main" } },
+    { "id": "P03-csv", "route": "paypay_csv", "events": ["P03"], "division": "境界", "prior": "main-csv", "input": { "file": "main" } },
+    { "id": "P04-csv", "route": "paypay_csv", "events": ["P04"], "division": "境界", "prior": "main-csv", "input": { "file": "main-r2" } },
+    { "id": "P01-manual", "route": "finance_manual", "events": ["P01"], "division": "通常", "input": { "steps": [{ "operation": "post", "target": "bento", "amount": "600", "paid_on": "{D}", "account": "balance" }] } },
+    { "id": "P02-manual", "route": "finance_manual", "events": ["P02"], "division": "境界", "input": { "steps": [{ "operation": "post", "target": "appliance", "amount": "600", "paid_on": "{D+1}", "account": "balance" }, { "operation": "post", "target": "appliance", "amount": "400", "paid_on": "{D+2}", "account": "balance" }] } },
+    { "id": "P05-manual", "route": "finance_manual", "events": ["P05"], "division": "境界", "input": { "steps": [{ "operation": "refund", "target": "goods", "amount": "300" }, { "operation": "post_refund", "target": "goods", "amount": "300", "paid_on": "{D+4}", "account": "balance" }] } },
+    { "id": "P06-manual", "route": "finance_manual", "events": ["P06"], "division": "通常", "input": { "steps": [{ "operation": "post", "target": "cafe", "amount": "450", "paid_on": "{D+5}", "account": "card" }] } },
+    { "id": "P09-manual", "route": "finance_manual", "events": ["P09"], "division": "通常", "input": { "steps": [{ "operation": "post", "target": "shoes", "amount": "1280", "paid_on": "{D+8}", "account": "balance" }] } }
+  ]
+}
