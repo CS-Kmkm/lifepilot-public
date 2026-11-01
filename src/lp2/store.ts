@@ -2,7 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import type { Pool, PoolClient } from "pg";
 import type { Lp2Store, SqlConnection } from "./types";
 import { initializeSchema, schemaLockKey, type SchemaPlan } from "./migrations";
-import { consumeAttempt } from "./login-limiter";
+import { attemptsExhausted, consumeAttempt } from "./login-limiter";
 
 function checkOwner(owner: string) {
   if (typeof owner !== "string" || !owner.trim()) throw new Error("LP2 owner is required");
@@ -59,6 +59,9 @@ export class EmbeddedLp2Store implements Lp2Store {
   }
   consumeAttempt(key: string, now: number, limit: number, windowMs: number): Promise<boolean> {
     return this.run(async () => undefined, tx => consumeAttempt(tx, key, now, limit, windowMs));
+  }
+  attemptsExhausted(key: string, now: number, limit: number, windowMs: number): Promise<boolean> {
+    return this.run(async tx => { await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); }, tx => attemptsExhausted(tx, key, now, limit, windowMs));
   }
   close() { return this.serialized(() => this.db.close()); }
 }
@@ -137,6 +140,10 @@ export class PgLp2Store implements Lp2Store {
   /** Login limit outside any owner scope. READ COMMITTED, so a waiter on the row lock reads the committed window. */
   consumeAttempt(key: string, now: number, limit: number, windowMs: number): Promise<boolean> {
     return this.run(null, "BEGIN ISOLATION LEVEL READ COMMITTED", async () => undefined, tx => consumeAttempt(tx, key, now, limit, windowMs));
+  }
+  /** Reads the limit's window without recording an attempt or taking the row lock. */
+  attemptsExhausted(key: string, now: number, limit: number, windowMs: number): Promise<boolean> {
+    return this.run(null, "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY", async () => undefined, tx => attemptsExhausted(tx, key, now, limit, windowMs));
   }
   close() { return this.pool.end(); }
 }

@@ -8,7 +8,9 @@ import { codexHomePath, readSecrets } from "./secrets.mjs";
 // LifePilot for a consultation every 10 seconds, answers one at a time with Codex, and returns the answer or the failure.
 // Start it by hand: node scripts/ai-worker/worker.mjs [--codex <path to codex.exe>]
 
-export const pollMs = 10_000, heartbeatMs = 10_000, deadlineMarginMs = 30_000, retryMs = 5_000;
+// The margin outlasts the server's 60 s window of failed worker credentials: while it is full every request, the correct
+// token's too, is refused with 429 (#191), and the report must still get through before the lease ends.
+export const pollMs = 10_000, heartbeatMs = 10_000, deadlineMarginMs = 90_000, retryMs = 5_000;
 const sleep = (ms, signal) => new Promise(resolve => {
   if (signal?.aborted) return resolve();
   const timer = setTimeout(done, ms);
@@ -24,7 +26,7 @@ export function jsonLog(write = line => process.stdout.write(`${line}\n`)) {
 
 /**
  * Answers one claim and reports it. The deadline is taken from the claim's own instants (lease end minus the server's
- * now), never from this PC's clock: the work stops 30 seconds before the lease ends and is reported as no_answer. A
+ * now), never from this PC's clock: the work stops 90 seconds before the lease ends and is reported as no_answer. A
  * heartbeat refused as stale, even one answered late, stops the work and nothing is reported after it; a refused token
  * ends the worker. A report that does not settle is sent again (the server keeps one outcome per claim token) until the
  * lease ends. When the worker is stopped (signal), the work stops and nothing more is sent.

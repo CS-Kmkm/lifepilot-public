@@ -154,6 +154,12 @@ function suite(name: string, factory: () => Lp2Store) {
       // A Context nobody claims is shown expired from its expiry, and stored so by the next claim.
       clock = at(24);
       const unclaimed = await queue(owner, await permissionRef(owner, s.granted.permission_id));
+      // With less than minimumClaimMinutes left no claim takes it: the screens say so before the expiry (#191).
+      clock = at(52);
+      expect(await ai.getContext(owner, unclaimed)).toMatchObject({ state: "queued", claim_closed: false });
+      clock = at(52, 1);
+      expect(await ai.getContext(owner, unclaimed)).toMatchObject({ state: "queued", claim_closed: true });
+      expect((await ai.listConsultations(owner)).items.find(item => item.id === unclaimed)).toMatchObject({ state: "queued", claim_closed: true });
       clock = at(54); writes = 0;
       expect(await ai.getContext(owner, unclaimed)).toMatchObject({ state: "expired", expired: true, finished_at: iso(at(54)) });
       expect(writes).toBe(0);

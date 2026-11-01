@@ -57,7 +57,7 @@ function OpenConsultations({ onFollow }: { onFollow(id: string): void }) {
   if (!list?.items.length) return null;
   return <div className="lp2-stack lp2-stack-tight" data-testid="consult-open-list">
     <h3>続きのある相談</h3>
-    {!list.worker_alive && list.items.some(item => item.state !== "answered") && <p className="lp2-notice lp2-warn" data-testid="consult-worker-down">PCの常駐プログラムが動いていません。起動するまで、待っている相談は受け取られません。</p>}
+    {!list.worker_alive && list.items.some(item => item.state !== "answered" && !item.claim_closed) && <p className="lp2-notice lp2-warn" data-testid="consult-worker-down">PCの常駐プログラムが動いていません。起動するまで、待っている相談は受け取られません。</p>}
     <ul className="lp2-list">{list.items.map(item => <li key={item.id} className="lp2-stack lp2-stack-tight" data-testid="consult-open" data-context-id={item.id}>
       <p><span className="lp2-badge">{consultStatus({ ...item, failure_reason: null, stop_reason: null }).label}</span> 買い足し {item.shopping.from}〜{item.shopping.to}</p>
       <p className="lp2-hint">{localStamp(item.requested_at, state.tz)}に送信 ／ 期限 {localStamp(item.expires_at, state.tz)}</p>
@@ -284,7 +284,7 @@ function QueueView({ id, labels }: { id: string; labels: Labels }) {
       <p><strong>{current.label}</strong></p>
       <p>{current.text}</p>
     </div>
-    {current.waiting && (manifest.worker_alive ? <p className="lp2-hint" data-testid="consult-worker">PCの常駐プログラムは動いています（直近1分以内に受け取りに来ました）。</p>
+    {current.waiting && !manifest.claim_closed && (manifest.worker_alive ? <p className="lp2-hint" data-testid="consult-worker">PCの常駐プログラムは動いています（直近1分以内に受け取りに来ました）。</p>
       : <div className="lp2-notice lp2-warn" data-testid="consult-worker-down"><p>PCの常駐プログラムが動いていません。起動するまで、この相談は受け取られません。</p><p><Link href={`${settings}#ai-worker`}>設定でPCの常駐プログラムのトークンを確かめる</Link></p></div>)}
     <dl className="lp2-facts">
       <div><dt>この相談の期限</dt><dd data-testid="consult-expiry">{expiry}</dd></div>

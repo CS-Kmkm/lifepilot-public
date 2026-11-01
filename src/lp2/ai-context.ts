@@ -93,6 +93,9 @@ const workerAlive = (lastSeen: Date | null, now: Date) => lastSeen !== null && m
 const workerSeenSql = "SELECT last_seen_at FROM lp2.ai_worker_status WHERE owner_id=$1";
 
 /** #103 purpose-limited AI, and #182 the queue an external send goes through. See ai-async-consultation-design-20261029.md. */
+/** A queued Context the claim no longer hands out (it takes only those with minimumClaimMinutes left), as the screens show it. */
+const claimClosed = (state: AiContextState, expiresAt: Date | string, now: Date) => state === "queued" && ms(expiresAt) < now.getTime() + minimumClaimMinutes * minuteMs;
+
 export class Lp2AiContextService {
   private readonly now: () => Date;
   private readonly responder: AiResponder;
@@ -446,7 +449,7 @@ export class Lp2AiContextService {
         created_at: iso(x.created_at), expires_at: iso(x.expires_at), expired, state: shown.state, sent_at: isoOrNull(x.sent_at), requested_at: isoOrNull(x.requested_at),
         attempts: Number(x.attempts), lease_expires_at: isoOrNull(shown.lease_expires_at), answered_at: isoOrNull(x.answered_at), finished_at: isoOrNull(shown.finished_at),
         stop_reason: x.stop_reason, failure_reason: shown.failure_reason, answer_available: stored && shown.state === "answered" && !expired, worker_last_seen_at: isoOrNull(seen), worker_alive: workerAlive(seen, now),
-        refs: refs.map(r => ref(r.record_type, r.record_id, r.revision)), gaps: gaps.map(g => ({ ...g, count: g.count === null ? null : Number(g.count) })), proposals, ref: ref("ai_context", x.id, x.revision) };
+        claim_closed: claimClosed(shown.state, x.expires_at, now), refs: refs.map(r => ref(r.record_type, r.record_id, r.revision)), gaps: gaps.map(g => ({ ...g, count: g.count === null ? null : Number(g.count) })), proposals, ref: ref("ai_context", x.id, x.revision) };
     });
   }
   /**
@@ -465,7 +468,7 @@ export class Lp2AiContextService {
         const { state } = settledState(x, now);
         if (state !== "queued" && state !== "claimed" && !(state === "answered" && x.stored)) continue;
         items.push({ id: x.id, ref: ref("ai_context", x.id, x.revision), state, attempts: Number(x.attempts), requested_at: iso(x.requested_at!), expires_at: iso(x.expires_at),
-          answer_available: state === "answered", shopping: { from: x.shopping_from, to: x.shopping_to }, nutrition: x.nutrition_from ? { from: x.nutrition_from, to: x.nutrition_to! } : null });
+          answer_available: state === "answered", claim_closed: claimClosed(state, x.expires_at, now), shopping: { from: x.shopping_from, to: x.shopping_to }, nutrition: x.nutrition_from ? { from: x.nutrition_from, to: x.nutrition_to! } : null });
       }
       return { items, worker_alive: workerAlive(seen, now) };
     });
