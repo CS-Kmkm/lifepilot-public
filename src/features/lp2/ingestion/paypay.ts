@@ -19,14 +19,21 @@ export const paypayColumns = ["取引日", "出金金額（円）", "入金金�
 const header = (value: string) => value.normalize("NFKC").trim();
 const expected = paypayColumns.map(header).join(",");
 
-export interface PaypayRow { external_id: string | null; revision: null; raw: string; observed_on: string; candidate: Extract<IngestionCandidate, { kind: "payment" | "refund" }> | null; note: string | null; method: string | null }
+/**
+ * 取引内容 of PayPay points or balance granted by a payment, as a real export prints it (2026-11-01). Points are not money
+ * in an LP2 account, so these rows are left out of an import unless the owner asks for them.
+ */
+export const paypayPointLabels: readonly string[] = ["ポイント、残高の獲得"];
+/** points: a row of granted points, received only when the owner includes them. */
+export interface PaypayRow { external_id: string | null; revision: null; raw: string; observed_on: string; candidate: Extract<IngestionCandidate, { kind: "payment" | "refund" }> | null; note: string | null; method: string | null; points: boolean }
 export interface PaypayFile {
   rows: PaypayRow[];
   /** The first and last 取引日 in the file: what was received, not proof that nothing else happened in between. */
   observed: { from: string; to: string };
   /** The period in a file name like Transactions_20261001-20261031.csv, when it has one. */
   named: { from: string; to: string } | null;
-  counts: { payment: number; refund: number; waiting: number };
+  /** waiting excludes the points rows, counted apart. */
+  counts: { payment: number; refund: number; waiting: number; points: number };
   /** 取引方法 of the rows with a candidate, each mapped to one account before receiving. */
   methods: string[];
 }
@@ -125,11 +132,14 @@ export function paypayFile(raw: string, filename: string, maximumRows: number): 
       if (first) throw new Error(`${at}行目は${first}行目と取引番号・入出金の向きが同じです。見分けられないため、このファイルは取り込みません。`);
       seen.set(external_id, at);
     }
-    const base = { external_id, revision: null, raw: `${head.raw}\n${line}`, observed_on: on, method: details.method };
+    const base = { external_id, revision: null, raw: `${head.raw}\n${line}`, observed_on: on, method: details.method, points: false };
     if (!foreign && kind === "支払い" && out !== null && out > 0 && incoming === null)
       return { ...base, candidate: { kind: "payment", amount: out, paid_on: on, transaction_id: null, account_id: null, ...details }, note: null };
     if (!foreign && kind === "返金" && incoming !== null && incoming > 0 && out === null)
       return { ...base, candidate: { kind: "refund", amount: incoming, refunded_on: on, transaction_id: null, account_id: null, ...details }, note: null };
+    // Only an exact points label with one incoming amount: anything else unfamiliar still waits for the owner.
+    if (!foreign && paypayPointLabels.includes(kind) && incoming !== null && out === null)
+      return { ...base, method: null, candidate: null, note: "ポイントの獲得です。口座の記録には入りません。", points: true };
     const note = foreign ? "海外での利用は、円の記録に変えずに確認待ちにします。"
       : out !== null && incoming !== null ? "出金と入金の両方があるため、確認待ちにします。"
       : out === null && incoming === null ? "金額がないため、確認待ちにします。"
@@ -139,7 +149,7 @@ export function paypayFile(raw: string, filename: string, maximumRows: number): 
   const days = rows.map(r => r.observed_on).sort();
   return {
     rows, observed: { from: days[0], to: days.at(-1)! }, named: named(filename),
-    counts: { payment: rows.filter(r => r.candidate?.kind === "payment").length, refund: rows.filter(r => r.candidate?.kind === "refund").length, waiting: rows.filter(r => !r.candidate).length },
+    counts: { payment: rows.filter(r => r.candidate?.kind === "payment").length, refund: rows.filter(r => r.candidate?.kind === "refund").length, waiting: rows.filter(r => !r.candidate && !r.points).length, points: rows.filter(r => r.points).length },
     methods: [...new Set(rows.flatMap(r => r.candidate && r.method ? [r.method] : []))],
   };
 }

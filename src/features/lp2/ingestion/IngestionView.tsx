@@ -212,8 +212,10 @@ function PaypayImport({paypay,modified,connection:selected,importing,done,cancel
   const accounts=usePaged<IngestionPage<Target>,Target>('/api/lp2/ingestion-targets?kind=accounts&limit=30',pageShape,keyOf);
   // The source the import started with: every row goes there, even if the form's choice could change meanwhile.
   const [started,setStarted]=useState<string|null>(null),connection=started??selected;
+  // #180: granted points are left out unless asked for; they are not money in an LP2 account.
+  const [includePoints,setIncludePoints]=useState(false);
   const [chosen,setChosen]=useState<Record<string,string>>({}),[index,setIndex]=useState(0),[running,setRunning]=useState(false),[received,setReceived]=useState<{id:string;duplicate:boolean}[]>([]),[reviewed,setReviewed]=useState(0);
-  const rows=useMemo(()=>paypay.rows.map(r=>r.candidate&&r.method&&chosen[r.method]?{...r,candidate:{...r.candidate,account_id:chosen[r.method]}}:r),[paypay,chosen]);
+  const rows=useMemo(()=>paypay.rows.filter(r=>includePoints||!r.points).map(r=>r.candidate&&r.method&&chosen[r.method]?{...r,candidate:{...r.candidate,account_id:chosen[r.method]}}:r),[paypay,chosen,includePoints]);
   const finished=index>=rows.length;
   // Payments and refunds received now (a replayed row was already received before), in file order.
   const queue=finished?received.flatMap((r,i)=>!r.duplicate&&rows[i].candidate?[r.id]:[]):[];
@@ -221,15 +223,16 @@ function PaypayImport({paypay,modified,connection:selected,importing,done,cancel
   // The panel alone says whether leaving loses anything: rows not yet received, or a payment or refund not yet reviewed.
   useUnsaved(!finished||!!current);
   const onDone=useCallback((duplicate:boolean,id:string)=>{setReceived(list=>[...list,{id,duplicate}]);setIndex(i=>i+1);},[]);
-  return <section className="lp2-notice lp2-stack" aria-label="PayPayの取引履歴の取り込み" data-testid="paypay-import"><h3>PayPayの取引履歴（{rows.length}件）</h3>
+  return <section className="lp2-notice lp2-stack" aria-label="PayPayの取引履歴の取り込み" data-testid="paypay-import"><h3>PayPayの取引履歴（{paypay.rows.length}件）</h3>
     <dl className="lp2-stack">
       {named&&<div><dt>ファイル名の期間</dt><dd>{named.from}〜{named.to}</dd></div>}
       <div><dt>取引日の範囲</dt><dd data-testid="paypay-observed">{paypay.observed.from}〜{paypay.observed.to}</dd></div>
       <div><dt>ファイルの更新日時</dt><dd>{new Date(modified).toLocaleString('ja-JP')}（この端末に保存された時刻。PayPayが履歴を作った時点はCSVに含まれません）</dd></div>
-      <div><dt>内訳</dt><dd data-testid="paypay-counts">支払い {paypay.counts.payment}件・返金 {paypay.counts.refund}件・確認待ちに残す {paypay.counts.waiting}件</dd></div>
+      <div><dt>内訳</dt><dd data-testid="paypay-counts">支払い {paypay.counts.payment}件・返金 {paypay.counts.refund}件・確認待ちに残す {paypay.counts.waiting}件{paypay.counts.points?`・ポイントの獲得 ${paypay.counts.points}件`:''}</dd></div>
     </dl>
     <p className="lp2-hint">PayPayに書き出しを申請した時点の履歴です。処理中・失敗・期限切れ・取消の取引と、給与受取の自動送金は含まれません。このファイルにない取引を、既存の記録から消すことはありません。支払い・返金以外の取引（チャージ・受け取り・ポイントなど）と海外での利用は、支出や収入にせず確認待ちに残します。</p>
     {paypay.methods.length>0&&<fieldset disabled={running||index>0} className="lp2-stack"><legend>取引方法ごとの口座（選ばなければ確認のときに選びます）</legend>{paypay.methods.map((method,i)=><Field key={method} id={`paypay-account-${i}`} label={`「${method}」の口座`}><select id={`paypay-account-${i}`} value={chosen[method]??''} onChange={e=>setChosen(c=>({...c,[method]:e.target.value}))}><option value="">確認のときに選ぶ</option>{accounts.items.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>)}{accounts.hasMore&&<button type="button" className="lp2-button" disabled={accounts.busy} onClick={()=>void accounts.more()}>口座の続きを表示</button>}</fieldset>}
+    {paypay.counts.points>0&&<div className="lp2-stack"><p className="lp2-hint" data-testid="paypay-points">{includePoints?`ポイントの獲得 ${paypay.counts.points}件も、候補なしで確認待ちに取り込みます。`:`ポイントの獲得 ${paypay.counts.points}件は取り込みません。ポイントは口座の記録に入らないためです。`}</p><label><input type="checkbox" checked={includePoints} disabled={started!==null} onChange={e=>setIncludePoints(e.target.checked)}/> ポイントの獲得の行も確認待ちに取り込む</label></div>}
     {!connection&&<p role="alert">取り込む取得元を選んでください。</p>}
     {running&&!finished&&<RowSender key={index} row={rows[index]} connection={connection} date="" onDone={onDone} onStop={()=>setRunning(false)}/>}
     <p role="status" data-testid="paypay-progress">{finished?`${rows.length}件を取り込みました（うち既に取り込み済み ${received.filter(r=>r.duplicate).length}件）。`:`${index}/${rows.length}件を取り込み済み`}</p>

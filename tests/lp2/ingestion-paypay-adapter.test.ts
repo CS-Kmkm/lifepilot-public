@@ -54,10 +54,17 @@ describe("official PayPay CSV adapter (#180)", () => {
     const points = row({ 取引日: "2026/10/03 11:28:05", "入金金額（円）": "5", 取引内容: "ポイント、残高の獲得", 取引先: "合成ポイント", 取引方法: "PayPayポイント", 取引番号: "N1" });
     const file = paypayFile(csv(pay("N1", "500", "2026/10/03 11:28:05"), points), "p.csv", maximumFileRows);
     // Seconds in 取引日 are read; the date alone is kept.
-    expect(file.rows.map(r => [r.external_id, r.candidate?.kind ?? null, r.observed_on])).toEqual([
-      ['["N1","出金"]', "payment", "2026-10-03"],
-      ['["N1","入金"]', null, "2026-10-03"],
+    expect(file.rows.map(r => [r.external_id, r.candidate?.kind ?? null, r.observed_on, r.points])).toEqual([
+      ['["N1","出金"]', "payment", "2026-10-03", false],
+      ['["N1","入金"]', null, "2026-10-03", true],
     ]);
+    // Granted points are counted apart from the rows that wait, so the panel can leave them out.
+    expect(file.counts).toEqual({ payment: 1, refund: 0, waiting: 0, points: 1 });
+    expect(file.rows[1].note).toBe("ポイントの獲得です。口座の記録には入りません。");
+    // Only the exact label with one incoming amount: an outgoing row of that label, or a charge, still waits.
+    const odd = paypayFile(csv(row({ 取引日: "2026/10/04 10:00", "出金金額（円）": "5", 取引内容: "ポイント、残高の獲得", 取引番号: "O1" }), row({ 取引日: "2026/10/04 11:00", "入金金額（円）": "100", 取引内容: "チャージ", 取引番号: "O2" })), "p.csv", maximumFileRows);
+    expect(odd.rows.map(r => r.points)).toEqual([false, false]);
+    expect(odd.counts).toMatchObject({ waiting: 2, points: 0 });
     // A re-export that changes 取引方法 or 取引内容 keeps the identity, so the row is compared as a changed version.
     expect(paypayFile(csv(pay("N1", "500", "2026/10/03 11:28:05", { 取引方法: "PayPayカード" })), "p.csv", maximumFileRows).rows[0].external_id).toBe('["N1","出金"]');
     // Two rows of one number and direction cannot be told apart: the whole file is refused.
@@ -102,7 +109,7 @@ describe("official PayPay CSV adapter (#180)", () => {
 
   it("is chosen by its header in place of the LP2 payment CSV, and the LP2 format is read as before", () => {
     const official = csv(pay("P1", "600"));
-    expect(readImportFile(official, "paypay.csv").paypay?.counts).toEqual({ payment: 1, refund: 0, waiting: 0 });
+    expect(readImportFile(official, "paypay.csv").paypay?.counts).toEqual({ payment: 1, refund: 0, waiting: 0, points: 0 });
     expect(fileCandidates(official, "paypay.csv")).toHaveLength(1);
     const lp2 = "external_id,revision,amount,paid_on\npay-1,1,600,2026-10-03\n";
     expect(readImportFile(lp2, "payments.csv")).toMatchObject({ paypay: null, rows: [{ external_id: "pay-1", candidate: { kind: "payment", amount: 600 } }] });
