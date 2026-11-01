@@ -1,11 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 import type { ProductLifecyclePreview } from "../../src/contracts/lp2-product-lifecycle";
 
 for (const width of [1440, 390, 360]) test(`source roundtrip, guarded Product history and explicit merge rebase (${width}px)`, async ({ page }) => {
   test.setTimeout(240000);
   await page.setViewportSize({ width, height: 1000 });
   const origin = new URL(test.info().project.use.baseURL!).origin, headers = { origin }, tag = `nav-${width}-${crypto.randomUUID()}`;
-  expect((await page.request.post("/api/auth/login", { headers, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } })).status()).toBe(200);
+  await apiLogin(page, origin);
   const command = async (kind: string, payload: object) => {
     const response = await page.request.post("/api/lp2/commands", { headers, data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } } });
     expect(response.status(), await response.text()).toBe(200);
