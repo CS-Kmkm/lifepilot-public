@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 // Real canonical Commands and reads against the configured synthetic LP2 server; no mocked DTOs.
 // A dedicated run date and wardrobe filter isolate this density case from other browser stories.
@@ -18,8 +19,7 @@ async function command(page: Page, kind: string, payload: Record<string, unknown
 
 test("Home lists a later real plan even when its first 100 mixed records are all activities", async ({ page }) => {
   test.setTimeout(180_000);
-  const login = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(login.status(), "synthetic shared-session login").toBe(200);
+  await apiLogin(page, origin(), password);
   // Two far-future days with no record of any domain or status. The start is at most 2100-01-01 + 29,999 days
   // (2182-02) and 20 retries add at most 40 days, so the period never passes 2199-12-31.
   let start = Date.UTC(2100, 0, 1) + Math.floor(Math.random() * 30_000) * 86_400_000, free = false;
