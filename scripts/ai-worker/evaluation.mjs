@@ -32,7 +32,8 @@ export function numbersIn(text) {
 }
 /**
  * Quantities written in kanji numerals (「九十九g」「三キログラム」), which numbersIn does not read: each counts as
- * unchecked. Any Latin or katakana unit, or a common counter, after the numeral makes it a quantity.
+ * unchecked. Any Latin or katakana unit, or a common counter, after the numeral makes it a quantity. This errs toward
+ * flagging: a dish name such as 「三杯酢」 is flagged too, and a flagged line is judged by reading, never passed silently.
  */
 export const kanjiQuantities = text => text.match(/[〇一二三四五六七八九十百千万]+(?=\s*(?:[A-Za-zａ-ｚＡ-Ｚ%％]|[ァ-ヶー]|個|件|本|束|丁|切れ|食|円|日|回|杯|枚|袋|合|人前|割|倍|週|月))/g) ?? [];
 /**
