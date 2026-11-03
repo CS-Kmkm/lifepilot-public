@@ -257,9 +257,9 @@ export function MeasurementForm({ id, initial, submitLabel, locked, saved = fals
           {errors.value && <p id={`${id}-value-error`} className="lp2-error" role="alert">{errors.value}</p>}
         </fieldset>
       ) : (
-        <Field id={`${id}-value`} label={`${metricLabels[draft.metric]}（${unit}）`} hint={draft.metric === "resting_heart_rate" ? "整数で入力します。" : "小数は3桁まで入力できます。"} error={errors.value}>
+        <Field id={`${id}-value`} label={`${metricLabels[draft.metric]}（${unit}）`} hint={draft.metric === "resting_heart_rate" || draft.metric === "step_count" ? "整数で入力します。" : "小数は3桁まで入力できます。"} error={errors.value}>
           <div className="lp2-health-value">
-            <input id={`${id}-value`} type="text" inputMode={draft.metric === "resting_heart_rate" ? "numeric" : "decimal"} autoComplete="off" value={draft.value} disabled={locked}
+            <input id={`${id}-value`} type="text" inputMode={draft.metric === "resting_heart_rate" || draft.metric === "step_count" ? "numeric" : "decimal"} autoComplete="off" value={draft.value} disabled={locked}
               onChange={event => set({ value: event.target.value })} aria-invalid={!!errors.value} aria-describedby={described(`${id}-value-hint`, errors.value && `${id}-value-error`)} />
             <span className="lp2-health-unit" aria-hidden="true">{unit}</span>
           </div>

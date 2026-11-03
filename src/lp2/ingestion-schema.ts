@@ -4,6 +4,11 @@ import { fail, uuid } from "./kernel";
 import { quantityToScaled } from "./quantities";
 
 export const ingestionDetailTypes = { source_rules: "source_rule" } as const;
+/**
+ * #200: what one import of a file covered, kept on lp2.coverage: the timezone its days were read in, the one source chosen
+ * for a summed type (steps) and how many samples it found. A period with no samples is still a covered period.
+ */
+export const coverageDetailsSql = "timezone text CHECK(length(timezone) BETWEEN 1 AND 64), source_label text CHECK(length(btrim(source_label)) BETWEEN 1 AND 200), sample_count integer CHECK(sample_count>=0)";
 export const ingestionRecoveryTables = ["ingestion_connections", "ingestion_items", "ingestion_interpretations", "ingestion_effects", "source_rules", "source_rule_products", "ingestion_rule_applications", "ingestion_link_decisions", "ingestion_links"] as const;
 const fk = (column: string, table: string) => `FOREIGN KEY(owner_id,${column}) REFERENCES lp2.${table}(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED`;
 export const ingestionSchemaSql = `

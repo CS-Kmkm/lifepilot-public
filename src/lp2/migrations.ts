@@ -1,5 +1,7 @@
 import { aiQueueMigrationSql } from "./ai-context-schema";
 import { postingDetailsSql } from "./finance-schema";
+import { measurementMetricCheck } from "./health-schema";
+import { coverageDetailsSql } from "./ingestion-schema";
 import { physicalSchemaVersion, rateLimitsTableSql, schemaSql } from "./schema";
 
 /** Oldest physical version that is upgraded in place; older layouts stay refused by schemaSql. */
@@ -16,6 +18,9 @@ export const schemaMigrations: Readonly<Record<number, string>> = {
   31: aiQueueMigrationSql,
   // 33: a payment log's counterparty, description and method on each account posting (#180). Existing postings keep NULL.
   32: `ALTER TABLE lp2.account_postings ${postingDetailsSql.split(",").map(column => `ADD COLUMN ${column}`).join(",")};`,
+  // 34: a day's step count as a measurement, and what each Apple Health import covered (#200). Existing rows keep NULL.
+  33: `ALTER TABLE lp2.health_measurements DROP CONSTRAINT health_measurements_check, ADD CONSTRAINT health_measurements_check ${measurementMetricCheck};
+ALTER TABLE lp2.coverage ${coverageDetailsSql.split(", ").map(column => `ADD COLUMN ${column}`).join(",")};`,
 };
 /** Transaction-scoped advisory lock key, so concurrent cold starts upgrade once (works behind a transaction pooler). */
 export const schemaLockKey = 0x4c503253; // "LP2S"

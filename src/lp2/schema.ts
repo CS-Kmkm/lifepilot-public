@@ -3,7 +3,7 @@ import { routineScheduleSchemaSql } from "./routine-schedules";
 import { aiContextDetailTypes, aiContextSchemaSql } from "./ai-context-schema";
 import { productLifecycleSchemaSql } from "./product-lifecycle-schema";
 import { purchaseReconciliationSchemaSql } from "./purchase-reconciliation-schema";
-import { ingestionDetailTypes, ingestionSchemaSql } from "./ingestion-schema";
+import { coverageDetailsSql, ingestionDetailTypes, ingestionSchemaSql } from "./ingestion-schema";
 import { householdConsumptionDetailTypes, householdConsumptionSchemaSql } from "./household-consumption-schema";
 import { foodDetailTypes, foodSchemaSql } from "./food-schema";
 import { financeDetailTypes, financeSchemaSql } from "./finance-schema";
@@ -28,7 +28,7 @@ export const detailTypes = {
  * Physical layout version. Versions from baselineSchemaVersion upgrade in place through schemaMigrations
  * (migrations.ts); older versions are refused, never converted.
  */
-export const physicalSchemaVersion = 33;
+export const physicalSchemaVersion = 34;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
@@ -129,7 +129,7 @@ ${detail("source_items", `connection_id uuid NOT NULL, external_id text, source_
  state text NOT NULL CHECK(state IN ('received','parsed','needs_review','ready','applied','reconciled','rejected','failed')),
  FOREIGN KEY(owner_id,connection_id) REFERENCES lp2.source_connections(owner_id,id) ON DELETE RESTRICT`)}
 ${detail("coverage", `connection_id uuid NOT NULL, data_type text NOT NULL, from_date date NOT NULL, to_date date NOT NULL,
- state text NOT NULL CHECK(state IN ('unconnected','success','partial','failed','stopped')), CHECK(from_date<=to_date),
+ state text NOT NULL CHECK(state IN ('unconnected','success','partial','failed','stopped')), CHECK(from_date<=to_date), ${coverageDetailsSql},
  FOREIGN KEY(owner_id,connection_id) REFERENCES lp2.source_connections(owner_id,id) ON DELETE RESTRICT`)}
 ${detail("activities", `title text CHECK(${titleCheck}),
  activity_kind text NOT NULL CHECK(activity_kind IN (${activityKinds.map(k => `'${k}'`).join(",")})),

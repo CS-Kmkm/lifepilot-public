@@ -1,7 +1,7 @@
 import type { RecordRef } from "../lp2/types";
 
-export type HealthMetric = "body_weight" | "body_temperature" | "resting_heart_rate" | "condition";
-export type HealthUnit = "kg" | "celsius" | "bpm" | "score_1_5";
+export type HealthMetric = "body_weight" | "body_temperature" | "resting_heart_rate" | "condition" | "step_count";
+export type HealthUnit = "kg" | "celsius" | "bpm" | "score_1_5" | "steps";
 export interface HealthMetadata { id: string; revision: number; status: "active" | "cancelled"; certainty: string; source_item_id: string | null }
 export interface BedActivityView {
   activity: HealthMetadata & { activity_kind: string; title: string | null; domains: string[]; time: { kind: "interval"; start: string; end: string; timezone: string; minutes: number } };

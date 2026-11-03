@@ -4,8 +4,9 @@ import { canonicalTimezone, checkLocalDate, localDateAt, maximumInstant, minimum
 
 export const healthDetailTypes = { sleep_observations: "sleep_observation", health_measurements: "health_measurement" } as const;
 export const healthRecoveryTables = ["sleep_observations", "health_measurements"] as const;
-export const healthMetrics = ["body_weight", "body_temperature", "resting_heart_rate", "condition"] as const;
-export const healthUnits = ["kg", "celsius", "bpm", "score_1_5"] as const;
+// #200: step_count is one day's total from one source, in steps.
+export const healthMetrics = ["body_weight", "body_temperature", "resting_heart_rate", "condition", "step_count"] as const;
+export const healthUnits = ["kg", "celsius", "bpm", "score_1_5", "steps"] as const;
 const noNul = (max: number) => z.string().refine(value => [...value].length <= max && !value.includes("\0"));
 export const healthNote = noNul(2000).nullable().default(null);
 const date = z.string().refine(value => { try { checkLocalDate(value); return true; } catch { return false; } });
@@ -25,7 +26,8 @@ export const measurementContent = z.object({
   const valid = row.metric === "body_weight" ? row.unit === "kg" && row.value <= 1000
     : row.metric === "body_temperature" ? row.unit === "celsius" && row.value <= 100
       : row.metric === "resting_heart_rate" ? row.unit === "bpm" && Number.isInteger(row.value) && row.value <= 500
-        : row.unit === "score_1_5" && Number.isInteger(row.value) && row.value <= 5;
+        : row.metric === "step_count" ? row.unit === "steps" && Number.isInteger(row.value) && row.value <= 1000000
+          : row.unit === "score_1_5" && Number.isInteger(row.value) && row.value <= 5;
   if (!valid) context.addIssue({ code: "custom", message: "Metric, value and unit are inconsistent" });
 });
 const base = { owner_id: z.string().min(1), id: z.uuid() };
@@ -39,6 +41,12 @@ const measurementRow = measurementContent.safeExtend({ ...base, measured_at: z.i
 });
 export const healthRecoveryRows = { sleep_observations: sleepRow, health_measurements: measurementRow };
 
+/** The table check on metric, unit and value; named health_measurements_check by PostgreSQL as the table's first check. */
+export const measurementMetricCheck = `CHECK((metric='body_weight' AND unit='kg' AND value>0 AND value<=1000)
+ OR (metric='body_temperature' AND unit='celsius' AND value>0 AND value<=100)
+ OR (metric='resting_heart_rate' AND unit='bpm' AND value>0 AND value<=500 AND value=trunc(value))
+ OR (metric='condition' AND unit='score_1_5' AND value BETWEEN 1 AND 5 AND value=trunc(value))
+ OR (metric='step_count' AND unit='steps' AND value>0 AND value<=1000000 AND value=trunc(value)))`;
 export const healthSchemaSql = `
 CREATE TABLE IF NOT EXISTS lp2.sleep_observations (
  owner_id text NOT NULL,id uuid NOT NULL,sleep_date date NOT NULL CHECK(sleep_date BETWEEN '1980-01-01' AND '2199-12-31'),timezone text NOT NULL,
@@ -52,10 +60,7 @@ CREATE TABLE IF NOT EXISTS lp2.health_measurements (
  metric text NOT NULL,value numeric NOT NULL CHECK(value=round(value,3)),unit text NOT NULL,method text NOT NULL CHECK(method IN ('manual','file','synthetic','device')),
  source_label text CHECK(length(source_label)<=200),note text CHECK(length(note)<=2000),PRIMARY KEY(owner_id,id),
  FOREIGN KEY(owner_id,id) REFERENCES lp2.records(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
- CHECK((metric='body_weight' AND unit='kg' AND value>0 AND value<=1000)
- OR (metric='body_temperature' AND unit='celsius' AND value>0 AND value<=100)
- OR (metric='resting_heart_rate' AND unit='bpm' AND value>0 AND value<=500 AND value=trunc(value))
- OR (metric='condition' AND unit='score_1_5' AND value BETWEEN 1 AND 5 AND value=trunc(value))),
+ ${measurementMetricCheck},
  CHECK(measured_at IS NULL OR (measured_at>=timestamptz '${new Date(minimumInstant * minuteMs).toISOString()}' AND measured_at<=timestamptz '${new Date(maximumInstant * minuteMs).toISOString()}' AND extract(epoch FROM measured_at)%60=0)));
 CREATE INDEX IF NOT EXISTS sleep_observations_date_idx ON lp2.sleep_observations(owner_id,sleep_date,id);
 CREATE INDEX IF NOT EXISTS health_measurements_date_idx ON lp2.health_measurements(owner_id,measured_on,id);
