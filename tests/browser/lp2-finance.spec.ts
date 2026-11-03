@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 import type { FinanceResult, FinanceView } from "../../src/contracts/lp2-finance";
 const tag=Math.random().toString(36).slice(2,8),day="2026-10-20";
 type Fields=Record<string,unknown>;
 const origin=()=>new URL(test.info().project.use.baseURL!).origin;
-async function login(page:Page){const response=await page.request.post("/api/auth/login",{data:{password:process.env.LIFEPILOT_TEST_PASSWORD??"lifepilot-local"},headers:{origin:origin()}});expect(response.status()).toBe(200);}
+async function login(page:Page){await apiLogin(page,origin());}
 async function command<T=FinanceResult>(page:Page,kind:string,payload:Fields):Promise<T>{const response=await page.request.post("/api/lp2/commands",{data:{kind,payload:{operation_key:crypto.randomUUID(),...payload}},headers:{origin:origin()}});expect(response.status(),await response.text()).toBe(200);return response.json();}
 async function query(page:Page,kind:string,id?:string):Promise<FinanceView>{const response=await page.request.get(`/api/lp2/finance?kind=${kind}&status=all${id?`&id=${id}`:""}`);expect(response.status()).toBe(200);return response.json();}
 async function choose(page:Page,selector:string,id:string){const select=page.locator(selector);for(let i=0;i<100;i++){if(await select.locator(`option[value="${id}"]`).count()){await select.selectOption(id);return;}const more=select.locator("xpath=../..").getByRole("button",{name:/の続きを読み込む/});if(await more.count()){const count=await select.locator("option").count();await Promise.all([page.waitForResponse(r=>r.url().includes("/api/lp2/finance?")&&r.url().includes("cursor=")),more.click()]);await expect.poll(()=>select.locator("option").count()).toBeGreaterThan(count);}else break;}throw new Error(`Choice ${id} not found`);}

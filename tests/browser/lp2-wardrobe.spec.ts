@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { apiLogin, formLogin } from "./login";
 import type { CareDto, OutfitDto, OwnedItemDto, WardrobePage, WearDto } from "../../src/contracts/lp2-wardrobe";
 
 // Real production API stories against LIFEPILOT_TEST_ORIGIN. Seeds are real Commands; only deliberately
@@ -17,8 +18,7 @@ let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 /** One password login for the whole file (the login route allows 10 per minute); later tests reuse its cookies. */
 async function login(page: Page) {
   if (session) return page.context().addCookies(session);
-  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(response.status()).toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 async function read<T>(page: Page, path: string): Promise<T> {
@@ -488,8 +488,7 @@ test("a lost answer is resolved by resending the identical bytes, across an expi
   await page.context().clearCookies();
   await retry.click();
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toBeVisible();
-  await page.getByLabel("パスワード", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await formLogin(page, password);
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toHaveCount(0);
   await expect(field).toHaveValue(name);
   await expect(retry).toBeVisible();

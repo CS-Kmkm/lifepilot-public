@@ -1,8 +1,9 @@
 import { test, expect } from "@playwright/test";
+import { apiLogin } from "./login";
 for (const width of [1440, 390, 360]) test(`persisted display settings, keyboard and sensitive Home/Search (${width}px)`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 });
   const origin = new URL(test.info().project.use.baseURL!).origin;
-  expect((await page.request.post('/api/auth/login',{data:{password:process.env.LIFEPILOT_TEST_PASSWORD??'lifepilot-local'},headers:{origin}})).status()).toBe(200);
+  await apiLogin(page,origin);
   const before=await (await page.request.get('/api/lp2/settings')).json();
   const save=async(config:object)=>{const latest=await(await page.request.get('/api/lp2/settings')).json();const response=await page.request.post('/api/lp2/commands',{headers:{origin},data:{kind:'settings.save',payload:{operation_key:crypto.randomUUID(),expected_revision:latest.revision,config}}});expect(response.status(),await response.text()).toBe(200);};
   const tag=`settings-${width}-${crypto.randomUUID()}`;
@@ -37,7 +38,7 @@ for (const width of [1440, 390, 360]) test(`persisted display settings, keyboard
 });
 test("a new-format export shows its period and limits before a restore, which refuses a target with records", async ({ page }) => {
   const origin = new URL(test.info().project.use.baseURL!).origin;
-  expect((await page.request.post('/api/auth/login',{data:{password:process.env.LIFEPILOT_TEST_PASSWORD??'lifepilot-local'},headers:{origin}})).status()).toBe(200);
+  await apiLogin(page,origin);
   await page.goto('/settings');
   const panel = page.getByRole('region', { name: 'バックアップ（新形式）', exact: true });
   const downloaded = page.waitForEvent('download');

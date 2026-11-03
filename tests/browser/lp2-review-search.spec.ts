@@ -1,9 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { apiLogin } from "./login";
 const date = "2187-04-15", password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
 for (const width of [360, 390, 1440]) test(`learning45 → structured search → review → next task (${width}px)`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 });
   const origin = new URL(test.info().project.use.baseURL!).origin;
-  expect((await page.request.post("/api/auth/login", { data: { password }, headers: { origin } })).status()).toBe(200);
+  await apiLogin(page, origin, password);
   const tag = `review-${width}-${crypto.randomUUID().slice(0, 8)}`;
   const command = async (kind: string, payload: object) => {
     const response = await page.request.post("/api/lp2/commands", { data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } }, headers: { origin } });
@@ -45,7 +46,7 @@ for (const width of [360, 390, 1440]) test(`learning45 → structured search →
 test("food and money records are found by Japanese labels, open their source and return; an open bill is a calendar deadline", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const origin = new URL(test.info().project.use.baseURL!).origin;
-  expect((await page.request.post("/api/auth/login", { data: { password }, headers: { origin } })).status()).toBe(200);
+  await apiLogin(page, origin, password);
   const tag = `source-${crypto.randomUUID().slice(0, 8)}`, day = "2187-05-20";
   const command = async (kind: string, payload: object) => {
     const response = await page.request.post("/api/lp2/commands", { data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } }, headers: { origin } });
@@ -84,7 +85,7 @@ test("food and money records are found by Japanese labels, open their source and
 });
 test("the search leaves cancelled records out by default and shows them as history when asked by keyboard", async ({ page }) => {
   const origin = new URL(test.info().project.use.baseURL!).origin;
-  expect((await page.request.post("/api/auth/login", { data: { password }, headers: { origin } })).status()).toBe(200);
+  await apiLogin(page, origin, password);
   const command = async (kind: string, payload: object) => {
     const response = await page.request.post("/api/lp2/commands", { data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } }, headers: { origin } });
     expect(response.status(), await response.text()).toBe(200); return response.json();

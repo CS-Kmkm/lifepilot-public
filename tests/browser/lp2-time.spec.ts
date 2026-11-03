@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
+import { apiLogin, formLogin } from "./login";
 
 // LP2 Activity/plan/time slice against a fresh synthetic server (LIFEPILOT_TEST_ORIGIN) whose
 // LP2 database is a dedicated lifepilot_lp2_ test database. Every test writes to its own
@@ -20,22 +21,14 @@ const view = (day: string, extra = "") => `from=${day}&to=${day}&tz=${encodeURIC
 const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 
 async function signIn(page: Page) {
-  const field = page.getByLabel("パスワード", { exact: true });
-  await expect(field).toBeVisible({ timeout: 30_000 });
-  await field.fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  const limited = page.getByRole("alert").filter({ hasText: "少し待って" });
-  await expect(field.or(limited)).toBeHidden({ timeout: 30_000 }).catch(async () => {
-    throw new Error(await limited.isVisible() ? "login is rate limited: run this spec on a fresh synthetic server" : "login did not complete");
-  });
+  await formLogin(page, password);
 }
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 /** Signs this page's context in with the session shared by the stories that are not about signing in. */
 async function useSession(page: Page) {
   if (session) return page.context().addCookies(session);
-  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(response.status(), "login for the shared session").toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 // Only the fields the assertions read; toMatchObject checks the rest.
@@ -1573,9 +1566,7 @@ test.describe("at 360px with the keyboard", () => {
   test("every screen fits without horizontal overflow and a duration Activity is saved from the keyboard", async ({ page }) => {
     const day = dayAt(5);
     await page.goto(`/home?${view(day)}`);
-    await expect(page.getByLabel("パスワード", { exact: true })).toBeFocused({ timeout: 30_000 });
-    await page.keyboard.type(password);
-    await page.keyboard.press("Enter");
+    await formLogin(page, password, { keyboard: true });
     // The bottom bar holds Home, Records, Plans and the full menu; the grouped menu opens above it.
     const bar = page.getByRole("navigation", { name: "主な移動先" });
     await expect(bar.getByRole("link")).toHaveText(["ホーム", "記録", "予定"]);

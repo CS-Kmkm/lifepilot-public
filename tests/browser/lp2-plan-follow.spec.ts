@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 // #86: after a plan (a Schedule) and a Task deadline are corrected and then cancelled, every view that shows them follows.
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
@@ -39,7 +40,7 @@ async function freshDay(page: Page) {
 }
 
 test("a corrected and then cancelled plan and Task deadline are followed by Home, Calendar, Records, Search, Tasks, Time and Review", async ({ page }) => {
-  expect((await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } })).status()).toBe(200);
+  await apiLogin(page, origin(), password);
   const tag = crypto.randomUUID().slice(0, 8), day = await freshDay(page), next = dayAfter(day, 1);
   const oldPlan = `計画 ${tag}`, newPlan = `計画（訂正） ${tag}`, taskTitle = `期限 ${tag}`;
   const interval = (start: string, end: string) => ({ kind: "interval", start: `${day}T${start}:00+09:00`, end: `${day}T${end}:00+09:00`, timezone: "Asia/Tokyo" });

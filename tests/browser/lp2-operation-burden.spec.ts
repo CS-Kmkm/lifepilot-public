@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
+import { apiLogin } from "./login";
 import { activate, measure } from "./burden";
 
 type Ref = { id: string; type: string; revision: number };
@@ -12,7 +13,7 @@ async function read<T>(page: Page, path: string): Promise<T> { const response = 
 for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as const) test(`known meal and mixed receipt operation burden (${width}px, ${keyboard ? "keyboard" : "pointer"})`, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width, height: 1000 });
-  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } }); expect(login.status()).toBe(200);
+  await apiLogin(page, origin());
   const tag = crypto.randomUUID().slice(0, 8);
   let timestamp = Date.UTC(2180, 0, 1) + Math.floor(Math.random() * 6000) * 86400000;
   let day = "", nextDay = "", free = false;
@@ -226,7 +227,7 @@ for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as c
 for (const [width, keyboard] of [[1440, false], [360, false], [1440, true]] as const) test(`ingested purchase correction reaches its source text and diff within two choices together and returns to the filter (${width}px, ${keyboard ? "keyboard" : "pointer"})`, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width, height: 1000 });
-  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } }); expect(login.status()).toBe(200);
+  await apiLogin(page, origin());
   const tag = crypto.randomUUID().slice(0, 8);
   let timestamp = Date.UTC(2150, 0, 1) + Math.floor(Math.random() * 10000) * 86400000, day = "", free = false;
   for (let attempt = 0; attempt < 20; attempt++, timestamp += 2 * 86400000) {

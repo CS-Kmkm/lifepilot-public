@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
+import { apiLogin } from "./login";
 import { activate, measure, type Counts } from "./burden";
 import sampleFile from "./fixtures/acquisition-samples-v2.json";
 import { paypayColumns } from "../../src/features/lp2/ingestion/paypay";
@@ -104,7 +105,7 @@ for (const [width, keyboard] of conditions) test(`acquisition samples v2: the of
   test.setTimeout(3600_000);
   page.setDefaultTimeout(60_000);
   await page.setViewportSize({ width, height: 1000 });
-  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } }); expect(login.status()).toBe(200);
+  await apiLogin(page, origin());
   const only = (process.env.LP2_ACQUISITION_SAMPLES ?? "").split(",").filter(Boolean);
   const samples = set.samples.filter(s => !only.length || only.includes(s.id));
   const tag = crypto.randomUUID().slice(0, 8);
@@ -275,7 +276,7 @@ class Operator {
     let reviewing = false;
     await this.segment("route", unmeasured, segments, async () => {
       await this.choose(page.getByLabel("取得元", { exact: true }), (await created.first().getAttribute("value"))!);
-      await page.getByLabel("JSON・決済CSVファイル", { exact: true }).setInputFiles({ name: file.name, mimeType: "text/csv", buffer: Buffer.from(file.text, "utf8") });
+      await page.getByLabel("JSON・決済CSV・ヘルスケアの書き出し", { exact: true }).setInputFiles({ name: file.name, mimeType: "text/csv", buffer: Buffer.from(file.text, "utf8") });
       await expect(panel).toBeVisible();
       for (const [i, method] of (await panel.locator("select").evaluateAll(list => list.map(s => (s as HTMLSelectElement).labels?.[0]?.textContent ?? ""))).entries()) {
         const key = Object.keys(set.accounts).find(k => method.includes(`「${set.accounts[k]}」`));

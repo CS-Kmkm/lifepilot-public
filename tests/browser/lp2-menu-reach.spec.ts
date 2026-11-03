@@ -1,6 +1,7 @@
 import { readdirSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 // UX-01: every provided screen is reachable from the menu within two selections, and its URL is one view:
 // direct URL, Reload and Back/Forward show the same target with the same carried filters. The destinations are
@@ -19,7 +20,7 @@ const start = "/home?from=2191-02-01&to=2191-02-07&tz=Asia%2FTokyo";
 
 async function login(page: Page) {
   const origin = new URL(test.info().project.use.baseURL!).origin;
-  expect((await page.request.post("/api/auth/login", { data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" }, headers: { origin } })).status()).toBe(200);
+  await apiLogin(page, origin);
   const save = async (config: object) => {
     const latest = await (await page.request.get("/api/lp2/settings")).json();
     const response = await page.request.post("/api/lp2/commands", { headers: { origin }, data: { kind: "settings.save", payload: { operation_key: crypto.randomUUID(), expected_revision: latest.revision, config } } });

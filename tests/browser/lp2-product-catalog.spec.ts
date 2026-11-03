@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { apiLogin, formLogin } from "./login";
 import type { ProductDto, ProductPage } from "../../src/contracts/lp2-products";
 
 // Real synthetic-server reads and Commands; only the deliberate failed/late reads are intercepted.
@@ -10,8 +11,7 @@ const origin = () => new URL(test.info().project.use.baseURL!).origin;
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 async function login(page: Page) {
   if (session) return page.context().addCookies(session);
-  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(response.status()).toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 async function read<T>(page: Page, path: string): Promise<T> {
@@ -102,8 +102,7 @@ test("all Product pages include reusable durable items; failures and expiry pres
   await page.getByRole("button", { name: "購入を保存", exact: true }).click();
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toBeVisible();
   await expect(choice).toHaveValue(target.id);
-  await page.getByLabel("パスワード", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await formLogin(page, password);
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toHaveCount(0);
   await expect(choice).toHaveValue(target.id);
   await expect(line.getByLabel("金額（円）", { exact: true })).toHaveValue("4200");

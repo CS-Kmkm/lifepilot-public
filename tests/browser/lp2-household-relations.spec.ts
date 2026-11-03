@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { apiLogin, formLogin } from "./login";
 import type { HouseholdChoreDetail, HouseholdChoreResult, HouseholdHistoryItem, HouseholdPage } from "../../src/contracts/lp2-household";
 import type { TaskDetailDto } from "../../src/contracts/lp2-planning";
 import type { HouseholdConsumptionPage } from "../../src/contracts/lp2-household-consumption";
@@ -15,8 +16,7 @@ type Ref = { type: string; id: string; revision: number };
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 async function login(page: Page) {
   if (session) { await page.context().addCookies(session); return; }
-  const response = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password } });
-  expect(response.status()).toBe(200); session = await page.context().cookies();
+  await apiLogin(page, origin(), password); session = await page.context().cookies();
 }
 async function read<T>(page: Page, path: string): Promise<T> {
   const response = await page.request.get(path);
@@ -136,8 +136,7 @@ test("a lost Household record response retries the identical operation through a
   await page.context().clearCookies();
   await retry.click();
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toBeVisible();
-  await page.getByLabel("パスワード", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await formLogin(page, password);
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toHaveCount(0);
   await retry.click();
   await expect(page.getByTestId("record-result")).toBeVisible();

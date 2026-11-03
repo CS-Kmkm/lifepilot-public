@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
+import { apiLogin, formLogin } from "./login";
 
 // Purchase stock decisions in the real new-Purchase/correction UI against a fresh synthetic server whose
 // LP2 database is a dedicated synthetic test database. Setup and the "other" concurrent changes go through
@@ -12,8 +13,7 @@ const origin = () => new URL(test.info().project.use.baseURL!).origin;
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 async function useSession(page: Page) {
   if (session) return page.context().addCookies(session);
-  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(response.status(), "login for the shared session").toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 
@@ -387,8 +387,7 @@ test("an expired session while reading a basis keeps the draft and blocks the de
     route => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "unauthenticated" }) }), { times: 1 });
   await chooseProduct(page, line, oil);
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toBeVisible();
-  await page.getByLabel("パスワード", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await formLogin(page, password);
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toHaveCount(0);
   session = await page.context().cookies();
   // Not "no confirmations": the line says the basis is unknown, and saving is refused on the page.
@@ -489,8 +488,7 @@ test("another login during a delayed comparison abandons it; the comparison can 
   const other = await addLine(page, 2);
   await chooseProduct(page, other, soy);
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toBeVisible();
-  await page.getByLabel("パスワード", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await formLogin(page, password);
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toHaveCount(0);
   session = await page.context().cookies();
 

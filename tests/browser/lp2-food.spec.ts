@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { apiLogin } from "./login";
 
 const tag = Math.random().toString(36).slice(2, 8);
@@ -20,6 +20,19 @@ async function observeZero(page: Page, product_id: string) {
   const impact = await get<{ refs: Ref[]; acknowledgement: string }>(page, `/api/lp2/inventory-impact?action=observation.record_current&product_id=${product_id}&value_kind=exact&quantity=0`);
   await command(page, "inventory.observation.record_current", { product_id, value: { kind: "exact", quantity: 0 }, covers_all_recorded_actuals: true, expected_revisions: impact.refs, impact_acknowledgement: impact.acknowledgement });
 }
+/** Picks a product in a food form select, loading more products until it is offered: earlier specs on the same server
+ * may have filled the first page (#198). */
+async function chooseProduct(page: Page, select: Locator, id: string) {
+  const more = page.getByRole("button", { name: "品目の続きを読み込む", exact: true });
+  const option = select.locator(`option[value="${id}"]`);
+  for (;;) {
+    await expect(option.or(more).first()).toBeAttached();
+    if (await option.count()) { await select.selectOption(id); return; }
+    // Waits for the next page itself, not for more options: a page may hold no product this select offers (the
+    // 出来上がり品 select lists prepared products only).
+    await Promise.all([page.waitForResponse(r => r.url().includes("/api/lp2/products?") && r.url().includes("cursor=")), more.click()]);
+  }
+}
 async function save(page: Page) {
   const panel = page.getByRole("region", { name: "食事を入力" });
   await panel.getByRole("button", { name: "在庫への影響を確認", exact: true }).click();
@@ -36,12 +49,12 @@ test("cooking three then eating one keeps two and ingredient consumption is not 
   await page.getByLabel("食事・料理の名前", { exact: true }).fill(`調理3-${tag}`);
   await page.getByRole("button", { name: "材料を追加", exact: true }).click();
   const ingredient = page.getByRole("group", { name: "材料 1", exact: true });
-  await ingredient.getByLabel("品目", { exact: true }).selectOption(material.product_id);
+  await chooseProduct(page, ingredient.getByLabel("品目", { exact: true }), material.product_id);
   await ingredient.getByLabel("数量（不明なら空欄）").fill("3");
   await ingredient.getByLabel("残量確認との前後関係").selectOption("before_first");
   await page.getByRole("button", { name: "出来上がり品を追加", exact: true }).click();
   const produced = page.getByRole("group", { name: "出来上がり品 1", exact: true });
-  await produced.getByLabel("品目", { exact: true }).selectOption(output.product_id);
+  await chooseProduct(page, produced.getByLabel("品目", { exact: true }), output.product_id);
   await produced.getByLabel("数量（不明なら空欄）").fill("3");
   await produced.getByLabel("残量確認との前後関係").selectOption({ label: "表示された最新の残量確認より後" });
   await save(page);
@@ -52,7 +65,7 @@ test("cooking three then eating one keeps two and ingredient consumption is not 
   await page.getByLabel("食事・料理の名前", { exact: true }).fill(`摂取1-${tag}`);
   await page.getByRole("button", { name: "在庫から食べたものを追加", exact: true }).click();
   const eaten = page.getByRole("group", { name: "摂取 1 · 在庫から", exact: true });
-  await eaten.getByLabel("品目", { exact: true }).selectOption(output.product_id);
+  await chooseProduct(page, eaten.getByLabel("品目", { exact: true }), output.product_id);
   await eaten.getByLabel("数量（不明なら空欄）").fill("1");
   await eaten.getByLabel("残量確認との前後関係").selectOption({ label: "表示された最新の残量確認より後" });
   await eaten.getByLabel("どの調理から食べたか（任意）").selectOption(cookingId);
@@ -94,7 +107,7 @@ test("a weekly plan is carried out by cooking, drives exact shortages and an obs
   await expect(panel.getByLabel("食事・料理の名前", { exact: true })).toHaveValue(`献立-${tag}`);
   await panel.getByRole("button", { name: "出来上がり品を追加", exact: true }).click();
   const produced = panel.getByRole("group", { name: "出来上がり品 1", exact: true });
-  await produced.getByLabel("品目", { exact: true }).selectOption(output.product_id);
+  await chooseProduct(page, produced.getByLabel("品目", { exact: true }), output.product_id);
   await produced.getByLabel("数量（不明なら空欄）").fill("2");
   await produced.getByLabel("残量確認との前後関係").selectOption("before_first");
   await save(page);

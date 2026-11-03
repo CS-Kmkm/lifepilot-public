@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 const today = "2026-10-21";
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
@@ -9,8 +10,7 @@ async function command<T>(page: Page, kind: string, payload: object): Promise<T>
 for (const role of ["ingredients", "outputs", "items"] as const) for (const correction of [false, true]) {
   test(`${role} selection retains its unit when another tab changes Product before ${correction ? "correction" : "creation"} preview`, async ({ page }) => {
     test.setTimeout(120000);
-    const loggedIn = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } });
-    expect(loggedIn.status()).toBe(200);
+    await apiLogin(page, origin());
     const title = `Food-unit-${crypto.randomUUID().slice(0, 8)}`;
     const chosen = await command<{ product_id: string }>(page, "product.create", { name: title, unit: "kg", product_kind: role === "outputs" ? "prepared" : "material", domains: ["food"] });
     let entryId: string | undefined;
