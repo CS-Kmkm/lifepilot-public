@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 // Completed creates remain terminal even while detail navigation is delayed. Real Commands/DB.
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
@@ -8,8 +9,7 @@ const origin = () => new URL(test.info().project.use.baseURL!).origin;
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 async function login(page: Page) {
   if (session) return page.context().addCookies(session);
-  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(response.status()).toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 

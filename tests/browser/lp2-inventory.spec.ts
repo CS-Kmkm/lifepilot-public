@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
-import { apiLogin } from "./login";
+import { apiLogin, formLogin } from "./login";
 
 // LP2 Stock specialist screens against a synthetic server (LIFEPILOT_TEST_ORIGIN) whose LP2 database is a
 // dedicated synthetic test database. Setup and "other" changes go through the same authenticated Command and
@@ -23,11 +23,7 @@ async function useSession(page: Page) {
   session = await page.context().cookies();
 }
 async function signIn(page: Page) {
-  const field = page.getByLabel("パスワード", { exact: true });
-  await expect(field).toBeVisible({ timeout: 30_000 });
-  await field.fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  await expect(field).toBeHidden({ timeout: 30_000 });
+  await formLogin(page, password);
 }
 async function api<T>(page: Page, path: string): Promise<T> {
   const response = await page.request.get(path);

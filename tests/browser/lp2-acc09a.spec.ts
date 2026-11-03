@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 // ACC-09a (#87/#99): a generic learning Activity of 45 minutes, reviewed with its missing days, and the next plan
 // changed from 30 to 45 minutes after comparing the change. No learning-material screen is involved.
@@ -30,7 +31,7 @@ async function freshMonday(page: Page) {
 }
 
 test("ACC-09a: a 45-minute learning Activity is reviewed with its missing days and the next plan changes from 30 to 45 after a comparison", async ({ page }) => {
-  expect((await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } })).status()).toBe(200);
+  await apiLogin(page, origin(), password);
   const tag = crypto.randomUUID().slice(0, 8), monday = await freshMonday(page), day = plus(monday, 2), planDay = plus(monday, 8);
   // A learning Goal measured in minutes: recording or reviewing time never achieves it by itself.
   const goal = await command(page, "goal.create", { goal_kind: "achievement", title: `45分学ぶ ${tag}`, measure_unit: "分", target_quantity: 45 });

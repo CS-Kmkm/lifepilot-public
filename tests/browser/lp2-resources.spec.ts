@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { apiLogin, formLogin } from "./login";
 import type { InventoryDetailDto } from "../../src/contracts/lp2-inventory";
 
 // LP2 purchase/money/inventory slice against a fresh synthetic server (LIFEPILOT_TEST_ORIGIN) whose
@@ -17,22 +18,14 @@ const view = (from: string, to = from, extra = "") => `from=${from}&to=${to}&tz=
 const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 
 async function signIn(page: Page) {
-  const field = page.getByLabel("パスワード", { exact: true });
-  await expect(field).toBeVisible({ timeout: 30_000 });
-  await field.fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  const limited = page.getByRole("alert").filter({ hasText: "少し待って" });
-  await expect(field.or(limited)).toBeHidden({ timeout: 30_000 }).catch(async () => {
-    throw new Error(await limited.isVisible() ? "login is rate limited: run this spec on a fresh synthetic server" : "login did not complete");
-  });
+  await formLogin(page, password);
 }
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 /** Signs this page's context in with the session shared by the stories that are not about signing in. */
 async function useSession(page: Page) {
   if (session) return page.context().addCookies(session);
-  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(response.status(), "login for the shared session").toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 

@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { apiLogin, formLogin } from "./login";
 
 // Goal and Procedure screens on the actual API with synthetic records. Only the unknown-outcome and
 // session-expiry stories control one Command answer; every other fact is read from the server.
@@ -23,8 +24,7 @@ test.afterEach(({ page }) => { expect(pageErrors.get(page) ?? [], "uncaught brow
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 async function useSession(page: Page) {
   if (session) return page.context().addCookies(session);
-  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(response.status(), "login for the shared session").toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 async function send(page: Page, kind: string, payload: Record<string, unknown>) {
@@ -576,9 +576,7 @@ test("an unknown create outcome resends the identical bytes once; an expired ses
   await page.route("**/api/lp2/commands", route => route.fulfill({ status: 401, json: { code: "unauthenticated", message: "ログインが必要です。" } }), { times: 1 });
   await procedure.getByRole("button", { name: "この内容で作成" }).click();
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toBeVisible();
-  await page.getByLabel("パスワード", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  await expect(page.getByLabel("パスワード", { exact: true })).toBeHidden();
+  await formLogin(page, password);
   await expect(procedure.getByTestId("create-summary")).toContainText(name);
   await expect(procedure.getByRole("alert")).toContainText("保存していません");
   await procedure.getByRole("button", { name: "この内容で作成" }).click();

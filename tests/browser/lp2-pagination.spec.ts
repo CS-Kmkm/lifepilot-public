@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { apiLogin, formLogin } from "./login";
 
 // Real timeline/Commands/auth on synthetic data; the late-response story delays an actual401.
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
@@ -12,14 +13,11 @@ const origin = () => new URL(test.info().project.use.baseURL!).origin;
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 async function login(page: Page) {
   if (session) return page.context().addCookies(session);
-  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(response.status()).toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 async function signIn(page: Page) {
-  await page.getByLabel("パスワード", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  await expect(page.getByLabel("パスワード", { exact: true })).toBeHidden();
+  await formLogin(page, password);
 }
 async function command(page: Page, kind: string, payload: Record<string, unknown>) {
   const response = await page.request.post("/api/lp2/commands", {

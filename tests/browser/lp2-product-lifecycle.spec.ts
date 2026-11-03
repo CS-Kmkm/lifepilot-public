@@ -1,6 +1,7 @@
 import {expect,test} from "@playwright/test";
+import { apiLogin } from "./login";
 test("explicit product merge preserves separate ledgers at 360px and response loss reuses the operation",async({page})=>{
- test.setTimeout(180000);await page.setViewportSize({width:360,height:900});const origin=new URL(test.info().project.use.baseURL!).origin,headers={origin};expect((await page.request.post("/api/auth/login",{headers,data:{password:process.env.LIFEPILOT_TEST_PASSWORD??"lifepilot-local"}})).status()).toBe(200);
+ test.setTimeout(180000);await page.setViewportSize({width:360,height:900});const origin=new URL(test.info().project.use.baseURL!).origin,headers={origin};await apiLogin(page,origin);
  const label=crypto.randomUUID().slice(0,8);async function make(name:string){const r=await page.request.post("/api/lp2/commands",{headers,data:{kind:"product.create",payload:{operation_key:crypto.randomUUID(),name,unit:"個",product_kind:"material",domains:[]}}});expect(r.status(),await r.text()).toBe(200);return (await r.json()).product_id as string;}
  const source=await make(`統合元${label}`),target=await make(`統合先${label}`);await page.goto(`/manage/products?id=${source}`);await page.getByLabel("品目の操作",{exact:true}).selectOption("merge");const select=page.getByLabel("残す品目（統合先）",{exact:true});
  for(let i=0;i<100;i++){if(await select.locator(`option[value="${target}"]`).count())break;const more=page.getByRole("button",{name:/統合先の続きを読み込む/});if(await more.count())await more.click();else await expect(select.locator(`option[value="${target}"]`)).toBeAttached();}

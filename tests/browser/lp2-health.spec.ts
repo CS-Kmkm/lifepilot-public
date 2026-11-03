@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { apiLogin, formLogin } from "./login";
 
 // LP2 sleep and health slice (/domains/sleep, /records/sleep/[id], /records/measurement/[id])
 // against a fresh synthetic server (LIFEPILOT_TEST_ORIGIN) with a dedicated lifepilot_lp2_ test
@@ -15,19 +16,14 @@ const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 const jp = (date: string) => { const day = new Date(`${date}T00:00:00Z`); return `${day.getUTCFullYear()}年${day.getUTCMonth() + 1}月${day.getUTCDate()}日`; };
 
 async function signIn(page: Page) {
-  const field = page.getByLabel("パスワード", { exact: true });
-  await expect(field).toBeVisible({ timeout: 30_000 });
-  await field.fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  await expect(field).toBeHidden({ timeout: 30_000 });
+  await formLogin(page, password);
 }
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 /** One shared session for the stories that are not about signing in (the login limiter admits 10 a minute). */
 async function useSession(page: Page) {
   if (session) return page.context().addCookies(session);
-  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(response.status(), "login for the shared session").toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 

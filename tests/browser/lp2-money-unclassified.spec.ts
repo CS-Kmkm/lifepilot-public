@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 // #85 ACC-05/08: narrowing the money screen to a Domain never hides unclassified money. A mixed purchase on its own
 // far-future day: food 800 with unclassified 300, and an unclassified-only purchase of 200. The Domain total excludes
@@ -10,7 +11,7 @@ const view = `from=${day}&to=${day}&tz=${encodeURIComponent("Asia/Tokyo")}`;
 
 async function signIn(page: Page) {
   const origin = new URL(test.info().project.use.baseURL!).origin;
-  expect((await page.request.post("/api/auth/login", { data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" }, headers: { origin } })).status()).toBe(200);
+  await apiLogin(page, origin);
   return origin;
 }
 

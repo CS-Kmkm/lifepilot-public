@@ -1,9 +1,10 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 const uid = () => crypto.randomUUID().slice(0, 6);
 async function api(page: Page) {
   const origin = new URL(test.info().project.use.baseURL!).origin, headers = { origin };
-  expect((await page.request.post("/api/auth/login", { data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" }, headers })).status()).toBe(200);
+  await apiLogin(page, headers.origin);
   const command = async (request: APIRequestContext, kind: string, payload: Record<string, unknown>) => { const r = await request.post("/api/lp2/commands", { headers, data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } } }); expect(r.status(), await r.text()).toBe(200); return r.json(); };
   return { headers, command: (kind: string, payload: Record<string, unknown>) => command(page.request, kind, payload) };
 }

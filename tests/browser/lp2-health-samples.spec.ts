@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
+import { apiLogin } from "./login";
 import { activate, measure, type Counts } from "./burden";
 import sampleFile from "./fixtures/acquisition-samples-v3.json";
 import { parseAppleDate } from "../../src/features/lp2/ingestion/apple-health";
@@ -122,7 +123,7 @@ for (const [width, keyboard] of conditions) test(`acquisition samples v3: the Ap
   test.setTimeout(3600_000);
   page.setDefaultTimeout(60_000);
   await page.setViewportSize({ width, height: 1000 });
-  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } }); expect(login.status()).toBe(200);
+  await apiLogin(page, origin());
   const only = (process.env.LP2_ACQUISITION_SAMPLES ?? "").split(",").filter(Boolean);
   const samples = set.samples.filter(s => !only.length || only.includes(s.id));
   const tag = crypto.randomUUID().slice(0, 8);

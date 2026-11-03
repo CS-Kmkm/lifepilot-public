@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 import type { IngestionItem } from "../../src/contracts/lp2-ingestion";
 
 // #108 Records (PC/360px/keyboard): among several received candidates, only the exception is corrected, with the keyboard
@@ -25,7 +26,7 @@ async function tabTo(page: Page, target: Locator, limit = 300) {
 for (const width of [1440, 360]) test(`the keyboard alone corrects only the ingestion exception and keeps what it did not correct unknown (${width}px)`, async ({ page }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width, height: 900 });
-  expect((await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } })).status()).toBe(200);
+  await apiLogin(page, origin());
   const tag = crypto.randomUUID().slice(0, 8);
   const dayAt = (start: number, offset: number) => new Date(start + offset * 86400000).toISOString().slice(0, 10);
   let start = Date.UTC(2120, 0, 1) + Math.floor(Math.random() * 10000) * 86400000, free = false;

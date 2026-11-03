@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
+import { apiLogin } from "./login";
 import { activate, measure, type Counts } from "./burden";
 import sampleFile from "./fixtures/acquisition-samples-v1.json";
 
@@ -171,7 +172,7 @@ for (const [width, keyboard] of conditions) test(`acquisition samples v1: burden
   test.setTimeout(3 * 3600_000);
   page.setDefaultTimeout(60_000);
   await page.setViewportSize({ width, height: 1000 });
-  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } }); expect(login.status()).toBe(200);
+  await apiLogin(page, origin());
   const only = (process.env.LP2_ACQUISITION_SAMPLES ?? "").split(",").filter(Boolean);
   const samples = set.samples.filter(s => !only.length || only.includes(s.id));
   const events = new Map(set.events.map(e => [e.id, e]));

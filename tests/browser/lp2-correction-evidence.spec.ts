@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 // UX-04 (#108): starting a correction shows the source's raw text as its evidence (CorrectionEvidence.tsx).
 // Real canonical Commands against the synthetic LP2 server; all records sit on a checked-unused far-future day.
@@ -19,7 +20,7 @@ async function read<T>(page: Page, url: string): Promise<T> {
 for (const width of [1440, 360]) test(`correction shows the source text as its evidence, never erased or redacted text, and nothing for a manual record (${width}px)`, async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width, height: 1000 });
-  expect((await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } })).status()).toBe(200);
+  await apiLogin(page, origin());
   const tag = crypto.randomUUID().slice(0, 8);
   // A day with no record of any type or status. The start is at most 2160-01-01 + 9,999 days (2187) and 20 retries add
   // at most 40 days, so the day never passes 2199-12-31.

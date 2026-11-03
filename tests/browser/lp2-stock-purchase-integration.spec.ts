@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 // One authenticated public-API/UI journey across Purchase and Stock on a synthetic local server.
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
@@ -55,8 +56,7 @@ test("one observed Product links a Purchase expense and owned receipt to current
   const productName = `統合小麦 ${tag}`;
   const purchaseTitle = `統合購入 ${tag}`;
 
-  const login = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(login.status(), "authenticated local test session").toBe(200);
+  await apiLogin(page, origin(), password);
   const { product_id: productId } = await command<{ product_id: string }>(page, "product.create", {
     name: productName, unit: "個", product_kind: "material", domains: ["food"], tracking: "tracked",
   });

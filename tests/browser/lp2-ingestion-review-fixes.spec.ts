@@ -1,11 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 import type { IngestionCancelPreview, IngestionItem, IngestionPreview } from "../../src/contracts/lp2-ingestion";
 import type { InventoryImpact } from "../../src/contracts/lp2-inventory";
 
 // Authenticated stories for the central fresh-schema browser run; setup uses canonical HTTP Commands only.
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
 async function login(page: Page) {
-  expect((await page.request.post("/api/auth/login", { data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" }, headers: { origin: origin() } })).status()).toBe(200);
+  await apiLogin(page, origin());
 }
 async function command<T>(page: Page, kind: string, payload: Record<string, unknown>): Promise<T> {
   const r = await page.request.post("/api/lp2/commands", { data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } }, headers: { origin: origin() } });

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 import { measure } from "./burden";
 
 // #97: a background work schedule (勤務の背景) created from the new-record screen reserves no time, and a
@@ -19,8 +20,7 @@ async function command<T>(page: Page, kind: string, payload: object): Promise<T>
 
 test("a background work schedule shows its label, offers no actual and leaves the plan total unchanged", async ({ page }) => {
   test.setTimeout(120_000);
-  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } });
-  expect(login.status()).toBe(200);
+  await apiLogin(page, origin());
   const tag = crypto.randomUUID().slice(0, 8);
   // A far-future day with no plans or records yet, so every figure below is this test's own. The start
   // is at most 2180-01-01 + 2999 days and 20 retries add at most 38 days: always before 2189, never past 2199-12-31.
@@ -89,8 +89,7 @@ test("a background work schedule shows its label, offers no actual and leaves th
 
 test("more background plans than a page never push a reserved plan off Home's or Review's next plans", async ({ page }) => {
   test.setTimeout(180_000);
-  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } });
-  expect(login.status()).toBe(200);
+  await apiLogin(page, origin());
   const tag = crypto.randomUUID().slice(0, 8);
   // A far-future week after the review's anchor week, free of any record. The anchor starts at most at
   // 2180-01-01 + 2999 days and 20 retries add at most 140 days, plus one week: always before 2189.
@@ -141,8 +140,7 @@ test("more background plans than a page never push a reserved plan off Home's or
 
 test("a protected slot marks an overlapping reserved plan in the form, the detail and the lists, and saving still works", async ({ page }) => {
   test.setTimeout(180_000);
-  const login = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password: process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local" } });
-  expect(login.status()).toBe(200);
+  await apiLogin(page, origin());
   const tag = crypto.randomUUID().slice(0, 8);
   // Two free far-future days (the slot runs past midnight); the same bounds as the first test.
   let timestamp = Date.UTC(2180, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000, day = "", next = "", free = false;

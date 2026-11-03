@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { apiLogin, formLogin } from "./login";
 import { measure } from "./burden";
 
 // LP2 Task/Routine slice against a synthetic server (LIFEPILOT_TEST_ORIGIN) with a dedicated LP2 test
@@ -23,16 +24,11 @@ const origin = () => new URL(test.info().project.use.baseURL!).origin;
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 async function useSession(page: Page) {
   if (session) return page.context().addCookies(session);
-  const response = await page.request.post("/api/auth/login", { data: { password }, headers: { origin: origin() } });
-  expect(response.status(), "login for the shared session").toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 async function signIn(page: Page) {
-  const field = page.getByLabel("パスワード", { exact: true });
-  await expect(field).toBeVisible({ timeout: 30_000 });
-  await field.fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  await expect(field).toBeHidden({ timeout: 30_000 });
+  await formLogin(page, password);
 }
 type Fields = Record<string, unknown>;
 interface Ref { type: string; id: string; revision: number }

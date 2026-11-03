@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { apiLogin } from "./login";
+import { apiLogin, formLogin } from "./login";
 import { measure } from "./burden";
 
 // #165 AI consultation screens against a synthetic server (LIFEPILOT_TEST_ORIGIN) whose LP2 database is a dedicated
@@ -404,9 +404,7 @@ test("a consultation left waiting is offered again; a lost acknowledgement leave
   await page.route(url => url.pathname === "/api/lp2/commands", route => route.fulfill({ status: 401, json: { code: "unauthenticated", message: "ログインが必要です。" } }), { times: 1 });
   await queue.getByRole("button", { name: "回答を表示" }).click();
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toBeVisible();
-  await page.getByLabel("パスワード", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
-  await expect(page.getByLabel("パスワード", { exact: true })).toBeHidden();
+  await formLogin(page, password);
   await expect(queue.getByTestId("consult-answer-unacked")).toContainText("回答を消していません");
   expect((await page.request.get(`/api/lp2/ai-context?answer=${context}`)).status()).toBe(200);
   await queue.getByTestId("consult-answer-ack-again").click();

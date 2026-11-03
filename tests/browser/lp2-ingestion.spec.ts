@@ -1,7 +1,8 @@
 import {test,expect} from '@playwright/test';
+import { apiLogin } from "./login";
 test('manual receipt review preserves raw and creates one expense at desktop and narrow widths',async({page})=>{
   const origin=new URL(test.info().project.use.baseURL!).origin;
-  expect((await page.request.post('/api/auth/login',{data:{password:process.env.LIFEPILOT_TEST_PASSWORD??'lifepilot-local'},headers:{origin}})).status()).toBe(200);
+  await apiLogin(page,origin);
   await page.goto('/capture');await expect(page.getByRole('heading',{name:'取り込み',exact:true})).toBeVisible();
   const name=`取り込みテスト-${crypto.randomUUID()}`;
   await page.getByLabel('取得元の名前',{exact:true}).fill(name);await page.getByRole('button',{name:'取得元を作成・取得を許可'}).click();
@@ -34,7 +35,7 @@ test('manual receipt review preserves raw and creates one expense at desktop and
 for(const width of [1440,360])test(`the review queue at /records/review lists waiting items only and keeps every received item as history (${width}px)`,async({page})=>{
   await page.setViewportSize({width,height:900});
   const origin=new URL(test.info().project.use.baseURL!).origin;
-  expect((await page.request.post('/api/auth/login',{data:{password:process.env.LIFEPILOT_TEST_PASSWORD??'lifepilot-local'},headers:{origin}})).status()).toBe(200);
+  await apiLogin(page,origin);
   const command=async<T,>(kind:string,payload:Record<string,unknown>)=>{const r=await page.request.post('/api/lp2/commands',{data:{kind,payload:{operation_key:crypto.randomUUID(),...payload}},headers:{origin}});expect(r.status(),`${kind}: ${await r.text()}`).toBe(200);return r.json() as Promise<T>;};
   const tag=crypto.randomUUID().slice(0,8);
   const c=await command<{id:string}>('ingestion.connection.save',{expected_revisions:[],name:`確認待ち-${tag}`,method:'synthetic',authorized:true,auto_apply:false,external_send:false});
@@ -72,7 +73,7 @@ for(const width of [1440,360])test(`the review queue at /records/review lists wa
 for(const width of [1440,360])test(`source permissions are managed at /settings/connections and a stopped source cannot be chosen for capture (${width}px)`,async({page})=>{
   await page.setViewportSize({width,height:900});
   const origin=new URL(test.info().project.use.baseURL!).origin;
-  expect((await page.request.post('/api/auth/login',{data:{password:process.env.LIFEPILOT_TEST_PASSWORD??'lifepilot-local'},headers:{origin}})).status()).toBe(200);
+  await apiLogin(page,origin);
   const name=`許可テスト-${crypto.randomUUID().slice(0,8)}`;
   const created=await page.request.post('/api/lp2/commands',{data:{kind:'ingestion.connection.save',payload:{operation_key:crypto.randomUUID(),expected_revisions:[],name,method:'manual',authorized:true,auto_apply:false,external_send:false}},headers:{origin}});
   expect(created.status(),await created.text()).toBe(200);

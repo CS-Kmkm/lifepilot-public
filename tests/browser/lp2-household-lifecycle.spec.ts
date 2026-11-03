@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { apiLogin } from "./login";
 
 // Synthetic real-API fixtures for due completion, routine lifecycle, correction drift and late answers.
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
@@ -12,8 +13,7 @@ type Ref = { type: string; id: string; revision: number };
 let session: Awaited<ReturnType<BrowserContext["cookies"]>> | null = null;
 async function login(page: Page) {
   if (session) { await page.context().addCookies(session); return; }
-  const response = await page.request.post("/api/auth/login", { headers: { origin: origin() }, data: { password } });
-  expect(response.status(), "shared lifecycle test login").toBe(200);
+  await apiLogin(page, origin(), password);
   session = await page.context().cookies();
 }
 async function read<T>(page: Page, path: string): Promise<T> {
