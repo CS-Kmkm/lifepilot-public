@@ -2,6 +2,8 @@ import { z } from "zod";
 import { activityInputSchema } from "../lp2/activity";
 import { exerciseAttachDetail } from "../lp2/exercise";
 import { foodContentInput } from "../lp2/food-schema";
+import { sleepContent } from "../lp2/health";
+import { healthMetrics, measurementContent } from "../lp2/health-schema";
 import { purchaseInputSchema } from "../lp2/service";
 import { expectedRevisions, operationKey, text, uuid } from "../lp2/kernel";
 import type { RecordRef } from "../lp2/types";
@@ -22,14 +24,31 @@ export const ingestionCandidate = z.discriminatedUnion("kind", [
   // #161: optional with no default, so an activity candidate without it normalizes and hashes exactly as before.
   z.strictObject({ kind: z.literal("activity"), content: activityInputSchema.omit({ operation_key: true }), exercise: exerciseAttachDetail.optional() }),
   z.strictObject({ kind: z.literal("food"), content: foodContentInput }),
+  // #200: one night's sleep from a health export (sleep_minutes and an optional bed interval), and one measurement.
+  z.strictObject({ kind: z.literal("sleep"), content: sleepContent }),
+  z.strictObject({ kind: z.literal("measurement"), content: measurementContent }),
 ]);
 export type IngestionCandidate = z.infer<typeof ingestionCandidate>;
 export const connectionInput = z.strictObject({ ...key, id: uuid.optional(), name: text(200), method: z.enum(["manual", "file", "synthetic"]), authorized: z.boolean(), auto_apply: z.boolean(), external_send: z.literal(false) });
 export const receiveInput = z.strictObject({ ...key, connection_id: uuid, external_id: text(500).nullable(), source_revision: text(200).nullable(), raw_text: z.string().max(200000).refine(v => !v.includes("\0")), observed_on: z.iso.date().nullable(), candidate: ingestionCandidate.nullable(), distinct_event: z.boolean().default(false) });
 export const sourceRuleInput = z.strictObject({ ...key, id: uuid.optional(), connection_id: uuid, product_ids: uuid.array().min(1).max(100), max_amount: yen, max_quantity: z.number().finite().positive().max(1e9).refine(v=>quantityToScaled(v)!==null), valid_from: z.iso.date(), valid_to: z.iso.date(), enabled: z.boolean() }).refine(v => v.valid_from <= v.valid_to);
 export const sourceActionInput = z.strictObject({ ...key, source_item_id: uuid, candidate: ingestionCandidate.optional(), acknowledge_similar: z.boolean().default(false), acknowledge_versions: z.boolean().default(false), preview_digest: z.string().regex(/^[a-f0-9]{64}$/).optional() });
+/**
+ * #200: what one import covered for one data type: the period read, the timezone its days were read in, the one source
+ * chosen for a summed type, and how many samples were found. Zero samples is a covered period with nothing recorded.
+ */
+export const coverageDataTypes = ["sleep", "activity", ...healthMetrics.filter(m => m !== "condition")] as const;
+export const coverageInput = z.strictObject({ ...key, connection_id: uuid, periods: z.array(z.strictObject({
+  data_type: z.enum(coverageDataTypes), from_date: z.iso.date(), to_date: z.iso.date(), state: z.enum(["success", "partial"]),
+  timezone: z.string().min(1).max(64), source_label: text(200).nullable(), sample_count: z.number().int().min(0).max(2147483647),
+}).refine(v => v.from_date <= v.to_date)).min(1).max(20) });
+/**
+ * #200: candidates applied together after the owner checked them in one list. Each item is previewed as for ingestion.apply;
+ * one with a similar record, a changed version or anything missing refuses the whole batch, so those are reviewed one by one.
+ */
+export const batchApplyInput = z.strictObject({ ...key, items: z.array(z.strictObject({ source_item_id: uuid, preview_digest: z.string().regex(/^[a-f0-9]{64}$/) })).min(1).max(100) });
 export const ingestionPreviewInput = z.strictObject({ source_item_id: uuid, candidate: ingestionCandidate.optional() });
-export const ingestionListInput = z.strictObject({ kind: z.enum(["items", "connections", "rules", "coverage"]).default("items"), id: uuid.optional(), connection_id: uuid.optional(), state: z.enum(["received", "parsed", "needs_review", "ready", "applied", "reconciled", "rejected", "failed", "all"]).default("all"), limit: z.coerce.number().int().min(1).max(100).default(30), cursor: z.string().max(2000).optional() });
+export const ingestionListInput = z.strictObject({ kind: z.enum(["items", "connections", "rules", "coverage", "periods"]).default("items"), id: uuid.optional(), connection_id: uuid.optional(), state: z.enum(["received", "parsed", "needs_review", "ready", "applied", "reconciled", "rejected", "failed", "all"]).default("all"), limit: z.coerce.number().int().min(1).max(100).default(30), cursor: z.string().max(2000).optional() });
 export interface IngestionResult { id: string; source_item_id?: string; duplicate?: boolean; state?: string; refs: RecordRef[] }
 export interface IngestionEffect { id: string; type: string; revision: number; status: string; applied_revision: number; href: string | null }
 export interface IngestionItem { id: string; connection_id: string; connection_name: string; method: string; state: string; external_id: string | null; source_revision: string | null; content_hash: string; raw_text: string; observed_on: string | null; received_at: string; candidate: IngestionCandidate | null; interpretation_revision: number; reason: string; effects: IngestionEffect[]; ref: RecordRef;
