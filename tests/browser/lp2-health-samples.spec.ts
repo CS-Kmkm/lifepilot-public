@@ -3,6 +3,7 @@ import { deflateRawSync } from "node:zlib";
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 import { activate, measure, type Counts } from "./burden";
 import sampleFile from "./fixtures/acquisition-samples-v3.json";
+import { parseAppleDate } from "../../src/features/lp2/ingestion/apple-health";
 
 /*
  * #200: the Apple Health export route measured with the fixed synthetic sample acquisition-samples-v3, by the procedure of
@@ -46,6 +47,11 @@ const dayMs = 86400000;
 function fill<T>(value: T, tag: string, base: number): T {
   return JSON.parse(JSON.stringify(value).replace(/\{tag\}/g, tag).replace(/\{D(?:\+(\d+))?\}/g, (_, n) => dayAt(base + Number(n ?? 0) * dayMs))) as T;
 }
+/**
+ * An answer's identity as the adapter writes it: instants as UTC ISO strings (it stopped using the text the export wrote them
+ * in after the PR #203 audit). The fixture keeps the dates as the export writes them; only this key is converted.
+ */
+const identity = (parts: string[]) => JSON.stringify(parts.map(p => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4}$/.test(p) ? new Date(parseAppleDate(p).ms).toISOString() : p));
 const attr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 /** The export as the adapter assumes it: a zip holding apple_health_export/export.xml. */
 function exportOf(spec: FileSpec, files: Record<string, FileSpec>) {
@@ -182,7 +188,7 @@ async function runSample(page: Page, sample: Sample, context: Context) {
   // Accuracy: each answer against the candidate received for its identity, before any review (first files only).
   const received = new Map(sent.filter(x => x.kind === "ingestion.receive" && x.status === 200).map(x => [String(x.payload.external_id), x.payload.candidate as Candidate]));
   const accuracies = sample.route === "health_export" && !sample.prior ? events.flatMap(e => e.answer.map(a => {
-    const id = a.kind === "none" ? a.stays_waiting ? JSON.stringify(a.stays_waiting) : null : JSON.stringify(a.external_id);
+    const id = a.kind === "none" ? a.stays_waiting ? identity(a.stays_waiting) : null : identity(a.external_id);
     return id === null ? null : accuracy(e.id, a, received.has(id) ? received.get(id)! : null);
   }).filter((a): a is Accuracy => a !== null)) : [];
   const outcome = !verified.ok || verified.invariants.length ? "誤り" : "一致";
@@ -240,7 +246,7 @@ async function verify(page: Page, sample: Sample, events: Event[], context: Cont
     if (activities.length) { fail(`正解にない活動 ${activities.length}件`); invariants.push("重複・誤統合"); }
     for (const id of setups) { const { activity } = await read<{ activity: { status: string } }>(page, `/api/lp2/activities?id=${id}`); if (activity.status !== "active") { fail("手入力の活動が変わった"); invariants.push("時間の重なりだけで活動を一つにした"); } }
     for (const a of events.flatMap(e => e.answer).filter((x): x is NoneAnswer => x.kind === "none")) {
-      if (a.stays_waiting) { const item = now.find(i => i.external_id === JSON.stringify(a.stays_waiting)); if (!item) fail("確認待ちに残す行の取得がない"); else if (item.state !== "needs_review" || item.candidate !== null) fail(`確認待ちに残す行が ${item.state}`); }
+      if (a.stays_waiting) { const item = now.find(i => i.external_id === identity(a.stays_waiting!)); if (!item) fail("確認待ちに残す行の取得がない"); else if (item.state !== "needs_review" || item.candidate !== null) fail(`確認待ちに残す行が ${item.state}`); }
       if (a.coverage) { const periods = (await read<{ items: { data_type: string; sample_count: number | null }[] }>(page, `/api/lp2/ingestion?kind=periods&connection_id=${connection}`)).items; if (periods.find(p => p.data_type === a.coverage)?.sample_count !== 0) fail(`${a.coverage}の取得範囲が0件で残っていない`); }
       if (a.replaces) { const updated = mine.filter(i => i.state === "applied" && i.reason === "書き出し直しの新しい値で自動更新"); if (updated.length !== 1) fail(`自動の更新 ${updated.length}件`); }
     }
@@ -267,7 +273,7 @@ class Operator {
     await expect.poll(async () => await created.count() > 0 || await more.count() > 0).toBe(true);
     while (await created.count() === 0) { await expect(more).toBeEnabled(); const shown = await options.count(); await activate(more, this.keyboard); await expect.poll(async () => await created.count() > 0 || await options.count() > shown).toBe(true); }
     const file = exportOf(fill(set.files[sample.input.file!], this.context.tag, this.context.day), fill(set.files, this.context.tag, this.context.day));
-    const panel = page.getByTestId("health-import"), similarIds = new Set(events.flatMap(e => e.answer).filter((a): a is ActivityAnswer => a.kind === "activity" && !!a.similar).map(a => JSON.stringify(a.external_id)));
+    const panel = page.getByTestId("health-import"), similarIds = new Set(events.flatMap(e => e.answer).filter((a): a is ActivityAnswer => a.kind === "activity" && !!a.similar).map(a => identity(a.external_id)));
     let reviewing = false;
     await this.segment("route", segments, async () => {
       await this.choose(page.getByLabel("取得元", { exact: true }), (await created.first().getAttribute("value"))!);

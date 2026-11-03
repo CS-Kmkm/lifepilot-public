@@ -100,7 +100,7 @@ describe("Apple Health export adapter", () => {
       { title: "ワークアウト（Curling）", activity_kind: "generic", time: { kind: "interval", start: "2026-10-22T09:00:00+07:00", end: "2026-10-22T10:00:00+07:00", timezone: "Asia/Bangkok" }, domains: ["exercise"] },
     ]);
     const workout = rows.find(r => r.data_type === "activity" && r.candidate && "content" in r.candidate && "title" in r.candidate.content && r.candidate.content.title === "ワークアウト（Curling）")!;
-    expect(workout.external_id).toBe(JSON.stringify(["workout", "HKWorkoutActivityTypeCurling", "合成のWatch", "2026-10-22 09:00:00 +0700", "2026-10-22 10:00:00 +0700"]));
+    expect(workout.external_id).toBe(JSON.stringify(["workout", "HKWorkoutActivityTypeCurling", "合成のWatch", "2026-10-22T02:00:00.000Z", "2026-10-22T03:00:00.000Z"]));
     expect(workout.raw).toContain("HKTimeZone");
   });
 
@@ -148,7 +148,35 @@ describe("Apple Health export adapter", () => {
     expect(rows[0]).toMatchObject({ observed_on: "2026-10-21", candidate: { content: { sleep_date: "2026-10-21", timezone: "Europe/Madrid", sleep_minutes: 420 } } });
     // A night mixing zones cannot be dated in one and waits.
     const mixed = healthRows(await read(xml(madrid("2026-10-21 06:30:00 +0900", "2026-10-21 08:00:00 +0900", "AsleepCore"), sleep("合成のiPhone", "2026-10-21 08:00:00 +0900", "2026-10-21 09:00:00 +0900", "AsleepDeep"))), null).rows;
-    expect(mixed.find(r => r.observed_on === "2026-10-21")).toMatchObject({ candidate: null, note: "1つの夜にタイムゾーンの違うサンプルがあります。" });
+    expect(mixed.find(r => r.observed_on === "2026-10-21")).toMatchObject({ candidate: null, note: "1つの夜に、またはその夜と重なるサンプルに、タイムゾーンの違うものがあります。" });
+  });
+
+  it("keeps one identity, raw text and winner whatever offset or order the export writes them in", async () => {
+    const weight = (start: string, value: string, created: string, zone: string) => record("HKQuantityTypeIdentifierBodyMass", "合成の体重計", start, start, value, "kg", tz(zone)).replace(/creationDate="[^"]*"/, `creationDate="${created}"`);
+    const tokyo = weight("2026-10-21 06:00:00 +0900", "60", "2026-10-21 06:00:00 +0900", "Asia/Tokyo"), madrid = weight("2026-10-21 06:00:00 +0900", "61", "2026-10-21 08:00:00 +0900", "Europe/Madrid");
+    // The latest repeat (Madrid, 20 Oct locally) wins even when only 21 Oct is read: the older one is not imported.
+    expect(healthRows(await read(xml(tokyo, madrid), ["body_weight"], "2026-10-21", "2026-10-21"), null).rows).toEqual([]);
+    expect(healthRows(await read(xml(madrid, tokyo), ["body_weight"], "2026-10-20", "2026-10-20"), null).rows[0].candidate).toMatchObject({ content: { value: 61, timezone: "Europe/Madrid" } });
+    // The same instant written with another offset is the same identity.
+    const a = healthRows(await read(xml(record("HKQuantityTypeIdentifierBodyMass", "合成の体重計", "2026-10-21 07:00:00 +0900", "2026-10-21 07:00:00 +0900", "60", "kg", tz("Asia/Tokyo")))), null).rows[0];
+    const b = healthRows(await read(xml(record("HKQuantityTypeIdentifierBodyMass", "合成の体重計", "2026-10-21 00:00:00 +0200", "2026-10-21 00:00:00 +0200", "60", "kg", tz("Asia/Tokyo")))), null).rows[0];
+    expect(a.external_id).toBe(b.external_id);
+    // A day's samples in another order give the same raw text.
+    const s1 = steps("合成のWatch", "2026-10-21 08:00:00 +0900", "2026-10-21 08:10:00 +0900", 100), s2 = steps("合成のWatch", "2026-10-21 09:00:00 +0900", "2026-10-21 09:10:00 +0900", 200);
+    const [x, y] = await Promise.all([[s1, s2], [s2, s1]].map(async list => healthRows(await read(xml(...list), ["step_count"]), "合成のWatch").rows[0].raw));
+    expect(x).toBe(y);
+    // Two sources' overlapping sleep read in different zones lands on different nights; both wait.
+    const night = (source: string, zone: string) => record("HKCategoryTypeIdentifierSleepAnalysis", source, "2026-10-21 12:00:00 +0900", "2026-10-21 19:00:00 +0900", "HKCategoryValueSleepAnalysisAsleepCore", "", tz(zone));
+    const both = healthRows(await read(xml(night("合成のWatch", "Asia/Tokyo"), night("合成のアプリ", "Europe/Madrid"))), null).rows;
+    expect(both.map(r => r.candidate)).toEqual([null, null]);
+    // Read with only the Madrid night in the period, the Tokyo one just outside still makes it wait.
+    const edge = healthRows(await read(xml(night("合成のWatch", "Asia/Tokyo"), night("合成のアプリ", "Europe/Madrid")), ["sleep"], "2026-10-21", "2026-10-21"), null).rows;
+    expect(edge).toHaveLength(1);
+    expect(edge[0].candidate).toBeNull();
+    // Repeats that cannot be told apart, dated outside the period, do not refuse it.
+    const odd = (value: string) => record("HKQuantityTypeIdentifierBodyMass", "合成の体重計", "2026-10-18 07:00:00 +0900", "2026-10-18 07:00:00 +0900", value, "kg");
+    const fine = record("HKQuantityTypeIdentifierBodyMass", "合成の体重計", "2026-10-21 07:00:00 +0900", "2026-10-21 07:00:00 +0900", "60", "kg");
+    expect(healthRows(await read(xml(odd("59"), odd("59.5"), fine), ["body_weight"], "2026-10-20", "2026-10-21"), null).rows).toHaveLength(1);
   });
 
   it("refuses an element left open or anything after the end of the export", async () => {

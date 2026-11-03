@@ -182,9 +182,11 @@ export async function healthExportDate(source: HealthSource): Promise<{ at: stri
 
 // ---------- Choosing and summarizing samples ----------
 
+/** startText/endText: the instants as UTC ISO strings, so the identity does not change with the exporting phone's offset. */
 interface Sample { type: HealthDataType; rawType: string; source: string; startText: string; endText: string; start: number; end: number; startOffset: number; endOffset: number; value: string | null; unit: string | null; zone: string | null; created: number | null; raw: string }
 export interface HealthScanOptions { types: readonly HealthDataType[]; from: string; to: string; timezone: string }
-export interface HealthScan { options: HealthScanOptions; exportDate: string | null; samples: Sample[]; outOfPeriod: number }
+/** nearbySleep: resolved sleep samples dated within 2 days outside the period, read only to find zones that disagree. */
+export interface HealthScan { options: HealthScanOptions; exportDate: string | null; samples: Sample[]; nearbySleep: Sample[]; outOfPeriod: number }
 
 const minuteOf = (ms: number) => Math.floor(ms / minuteMs);
 /**
@@ -209,13 +211,16 @@ export async function scanHealthExport(source: HealthSource, options: HealthScan
     if (!a.startDate || !a.endDate || !a.sourceName) unreadable("開始・終了・作成元のないサンプルがあります。");
     const start = parseAppleDate(a.startDate), end = parseAppleDate(a.endDate);
     if (end.ms < start.ms) unreadable("終了が開始より前のサンプルがあります。");
-    const sample: Sample = { type, rawType: element.name === "Workout" ? a.workoutActivityType ?? "" : a.type!, source: a.sourceName, startText: a.startDate, endText: a.endDate, start: start.ms, end: end.ms,
+    const sample: Sample = { type, rawType: element.name === "Workout" ? a.workoutActivityType ?? "" : a.type!, source: a.sourceName, startText: new Date(start.ms).toISOString(), endText: new Date(end.ms).toISOString(), start: start.ms, end: end.ms,
       startOffset: start.offset, endOffset: end.offset, value: a.value ?? null, unit: a.unit ?? null, zone: element.meta.HKTimeZone ?? null, created: a.creationDate ? parseAppleDate(a.creationDate).ms : null, raw: element.raw };
+    // Repeats of one interval can be dated a day apart in their zones: keep a margin, resolve them, then apply the period.
     const day = dayOf(sample, timezone);
-    if (day < options.from || day > options.to) { outOfPeriod++; return; }
+    if (day < addDays(options.from, -2) || day > addDays(options.to, 2)) { outOfPeriod++; return; }
     samples.push(sample);
   });
-  return { options: { ...options, timezone }, exportDate, samples, outOfPeriod };
+  const inPeriod = (s: Sample) => { const day = dayOf(s, timezone); return day >= options.from && day <= options.to; };
+  const resolved = distinct(samples, inPeriod), kept = resolved.filter(inPeriod);
+  return { options: { ...options, timezone }, exportDate, samples: kept, nearbySleep: resolved.filter(s => s.type === "sleep" && !inPeriod(s)), outOfPeriod: outOfPeriod + samples.length - kept.length };
 }
 
 export interface HealthRow { data_type: HealthDataType; external_id: string; raw: string; observed_on: string; candidate: IngestionCandidate | null; note: string | null }
@@ -240,7 +245,9 @@ function zoneFor(sample: Sample, timezone: string): string | null {
 }
 /** FNV-1a (64-bit) of every sample, so a shortened raw text still differs when any sample, kept or left out, differs. */
 const fingerprint = (texts: string[]) => texts.reduce((h, text) => fnv(h, `${text}\n`), fnvBasis).toString(16).padStart(16, "0");
-const joinRaw = (samples: Sample[]) => {
+const byTime = (a: Sample, b: Sample) => a.start - b.start || a.end - b.end || (a.raw < b.raw ? -1 : a.raw > b.raw ? 1 : 0);
+const joinRaw = (unordered: Sample[]) => {
+  const samples = [...unordered].sort(byTime);
   let raw = "";
   for (const [i, s] of samples.entries()) { if (raw.length + s.raw.length + 1 > maximumRawLength - 200) return `${raw}\n…ほか${samples.length - i}件のサンプルは長さの上限のため省略（全${samples.length}件の指紋 ${fingerprint(samples.map(x => x.raw))}）`; raw += (raw ? "\n" : "") + s.raw; }
   return raw;
@@ -266,15 +273,19 @@ const union = (segments: [number, number][]) => {
  * creationDate) is used and the others are kept in its raw text (owner's decision, 2026-11-03: a real export had step
  * samples written twice for one interval); repeats that differ with no later one cannot be told apart and refuse the file.
  */
-function distinct(samples: Sample[]): Sample[] {
+function distinct(samples: Sample[], matters: (s: Sample) => boolean = () => true): Sample[] {
   const seen = new Map<string, Sample[]>();
   for (const s of samples) { const id = JSON.stringify([s.rawType, s.source, s.startText, s.endText]); seen.set(id, [...seen.get(id) ?? [], s]); }
-  return [...seen.values()].map(group => {
+  return [...seen.values()].flatMap(group => {
     const kinds = [...new Map(group.map(s => [s.raw, s])).values()];
-    if (kinds.length === 1) return kinds[0];
-    const ordered = [...kinds].sort((a, b) => (b.created ?? -Infinity) - (a.created ?? -Infinity)), [latest, next] = ordered;
-    if (latest.created === null || latest.created === next.created) unreadable("種類・作成元・開始・終了が同じで内容の違うサンプルがあり、見分けられません。");
-    return { ...latest, raw: [latest.raw, "<!-- 同じ区間の先に書かれたサンプル（使っていない） -->", ...ordered.slice(1).map(s => s.raw)].join("\n") };
+    if (kinds.length === 1) return [kinds[0]];
+    const ordered = [...kinds].sort((a, b) => (b.created ?? -Infinity) - (a.created ?? -Infinity) || (a.raw < b.raw ? -1 : 1)), [latest, next] = ordered;
+    if (latest.created === null || latest.created === next.created) {
+      // Repeats that cannot be told apart refuse the file only when one of them could be dated in the period read.
+      if (group.some(matters)) unreadable("種類・作成元・開始・終了が同じで内容の違うサンプルがあり、見分けられません。");
+      return [];
+    }
+    return [{ ...latest, raw: [latest.raw, "<!-- 同じ区間の先に書かれたサンプル（使っていない） -->", ...ordered.slice(1).map(s => s.raw)].join("\n") }];
   });
 }
 /** Each step source with its days and total, to choose the one whose daily totals become measurements. */
@@ -295,11 +306,15 @@ export function healthRows(scan: HealthScan, stepSource: string | null): HealthR
   const byType = (type: HealthDataType) => samples.filter(s => s.type === type);
   const group = (samples: Sample[], key: (s: Sample) => string) => { const map = new Map<string, Sample[]>(); for (const s of samples) map.set(key(s), [...map.get(key(s)) ?? [], s]); return [...map.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1); };
 
-  for (const [night, nightly] of group(byType("sleep"), s => dayOf(s, timezone))) {
+  // Overlapping sleep read in different zones can be dated on different nights, one of them just outside the period.
+  const sleeps = byType("sleep").sort(byTime), around = [...sleeps, ...scan.nearbySleep ?? []].sort(byTime), conflicted = new Set<string>();
+  for (const [i, a] of around.entries()) for (let j = i + 1; j < around.length && around[j].start < a.end; j++)
+    if (zoneFor(a, timezone) !== zoneFor(around[j], timezone)) { conflicted.add(dayOf(a, timezone)); conflicted.add(dayOf(around[j], timezone)); }
+  for (const [night, nightly] of group(sleeps, s => dayOf(s, timezone))) {
     const asleep = nightly.filter(s => asleepValues.has(s.value ?? "")), beds = nightly.filter(s => s.value === inBed);
     if (!asleep.length && !beds.length) continue;
     // A night is read in its samples' zone (Europe/Madrid on a trip); one with samples of different or unknown zones waits.
-    const raw = joinRaw(nightly), id = JSON.stringify(["sleep", night]), zones = new Set(nightly.map(s => zoneFor(s, timezone))), zone = zones.size === 1 ? [...zones][0] : null;
+    const raw = joinRaw(nightly), id = JSON.stringify(["sleep", night]), zones = new Set(nightly.map(s => zoneFor(s, timezone))), zone = zones.size === 1 && !conflicted.has(night) ? [...zones][0] : null;
     const minutes = asleep.length ? Math.round(union(asleep.map(s => [s.start, s.end])) / minuteMs) : null;
     let bed: Extract<IngestionCandidate, { kind: "sleep" }>["content"]["bed"] = null, bedNote: string | null = null;
     if (beds.length) {
@@ -309,7 +324,7 @@ export function healthRows(scan: HealthScan, stepSource: string | null): HealthR
       else if (end - start > 1440) bedNote = "就床区間が24時間を超えます。";
       else if (zone) bed = { kind: "interval", start: formatZonedMinute(start, zone), end: formatZonedMinute(end, zone), timezone: zone };
     }
-    const note = zones.has(null) ? "時差が選んだタイムゾーンと合わないサンプルがあります。" : !zone ? "1つの夜にタイムゾーンの違うサンプルがあります。" : bedNote ?? (minutes !== null && minutes > 1440 ? "睡眠時間が24時間を超えます。" : minutes === 0 && !bed ? "睡眠時間が0分です。" : null);
+    const note = zones.has(null) ? "時差が選んだタイムゾーンと合わないサンプルがあります。" : !zone ? "1つの夜に、またはその夜と重なるサンプルに、タイムゾーンの違うものがあります。" : bedNote ?? (minutes !== null && minutes > 1440 ? "睡眠時間が24時間を超えます。" : minutes === 0 && !bed ? "睡眠時間が0分です。" : null);
     push({ data_type: "sleep", external_id: id, raw, observed_on: night, note,
       candidate: note || !zone ? null : { kind: "sleep", content: { sleep_date: night, timezone: zone, sleep_minutes: minutes, quality: null, note: null, bed } } });
   }
