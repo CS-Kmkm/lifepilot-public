@@ -447,7 +447,7 @@ class Operator {
       } else {
         const text = this.sample.route === "json_file" ? JSON.stringify(input.rows) : `${input.lines!.join("\n")}\n`;
         this.rows = this.sample.route === "json_file" ? input.rows!.length : input.lines!.length - 1;
-        await page.getByLabel("JSON・決済CSVファイル", { exact: true }).setInputFiles({ name: input.name!, mimeType: this.sample.route === "json_file" ? "application/json" : "text/csv", buffer: Buffer.from(text, "utf8") });
+        await page.getByLabel("JSON・決済CSV・ヘルスケアの書き出し", { exact: true }).setInputFiles({ name: input.name!, mimeType: this.sample.route === "json_file" ? "application/json" : "text/csv", buffer: Buffer.from(text, "utf8") });
         const problem = page.locator("section").filter({ has: page.getByRole("heading", { name: "原文・記録を取り込む" }) }).getByRole("alert");
         const batch = page.getByTestId("ingestion-batch"), single = page.getByLabel("原文・短文", { exact: true });
         await expect.poll(async () => await problem.count() > 0 || await batch.count() > 0 || (await single.inputValue()).length > 0).toBe(true);

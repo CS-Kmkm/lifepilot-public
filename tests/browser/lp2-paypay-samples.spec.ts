@@ -275,7 +275,7 @@ class Operator {
     let reviewing = false;
     await this.segment("route", unmeasured, segments, async () => {
       await this.choose(page.getByLabel("取得元", { exact: true }), (await created.first().getAttribute("value"))!);
-      await page.getByLabel("JSON・決済CSVファイル", { exact: true }).setInputFiles({ name: file.name, mimeType: "text/csv", buffer: Buffer.from(file.text, "utf8") });
+      await page.getByLabel("JSON・決済CSV・ヘルスケアの書き出し", { exact: true }).setInputFiles({ name: file.name, mimeType: "text/csv", buffer: Buffer.from(file.text, "utf8") });
       await expect(panel).toBeVisible();
       for (const [i, method] of (await panel.locator("select").evaluateAll(list => list.map(s => (s as HTMLSelectElement).labels?.[0]?.textContent ?? ""))).entries()) {
         const key = Object.keys(set.accounts).find(k => method.includes(`「${set.accounts[k]}」`));
