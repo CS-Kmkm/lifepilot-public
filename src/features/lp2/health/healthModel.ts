@@ -85,10 +85,10 @@ export const unrecorded = "未記録";
 export const qualityText = (quality: number | null) => quality === null ? unrecorded : `${quality}（${qualityLabels[quality] ?? "5段階"}）`;
 export const sleepMinutesText = (minutes: number | null) => minutes === null ? unrecorded : formatMinutes(minutes);
 
-export const metrics = ["body_weight", "body_temperature", "resting_heart_rate", "condition"] as const satisfies readonly HealthMetric[];
-export const metricLabels: Record<HealthMetric, string> = { body_weight: "体重", body_temperature: "体温", resting_heart_rate: "安静時心拍数", condition: "体調（5段階）" };
-export const metricUnits: Record<HealthMetric, HealthUnit> = { body_weight: "kg", body_temperature: "celsius", resting_heart_rate: "bpm", condition: "score_1_5" };
-const unitTexts: Record<HealthUnit, string> = { kg: "kg", celsius: "℃", bpm: "拍/分", score_1_5: "5段階" };
+export const metrics = ["body_weight", "body_temperature", "resting_heart_rate", "condition", "step_count"] as const satisfies readonly HealthMetric[];
+export const metricLabels: Record<HealthMetric, string> = { body_weight: "体重", body_temperature: "体温", resting_heart_rate: "安静時心拍数", condition: "体調（5段階）", step_count: "歩数（1日）" };
+export const metricUnits: Record<HealthMetric, HealthUnit> = { body_weight: "kg", body_temperature: "celsius", resting_heart_rate: "bpm", condition: "score_1_5", step_count: "steps" };
+const unitTexts: Record<HealthUnit, string> = { kg: "kg", celsius: "℃", bpm: "拍/分", score_1_5: "5段階", steps: "歩" };
 export const unitText = (unit: HealthUnit) => unitTexts[unit] ?? unit;
 /** A stored value as read (at most 3 decimals, so String is exact) with its unit. */
 export function valueText(value: number, unit: HealthUnit): string {
@@ -304,6 +304,7 @@ export function parseHealthValue(text: string, metric: HealthMetric): { value: n
     case "body_temperature": return value > 0 && value <= 100 ? { value } : { error: "体温は0より大きく100以下の℃で入力してください。" };
     case "resting_heart_rate": return Number.isInteger(value) && value >= 1 && value <= 500 ? { value } : { error: "安静時心拍数は1〜500の整数で入力してください。" };
     case "condition": return Number.isInteger(value) && value >= 1 && value <= 5 ? { value } : { error: "体調を1〜5から選んでください。" };
+    case "step_count": return Number.isInteger(value) && value >= 1 && value <= 1000000 ? { value } : { error: "歩数は1〜1000000の整数で入力してください。" };
   }
 }
 export function buildMeasurement(draft: MeasurementDraft): Built<MeasurementContent, MeasurementErrors> {

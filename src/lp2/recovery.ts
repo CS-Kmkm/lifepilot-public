@@ -69,7 +69,8 @@ const rowSchemas = {
   operations: z.strictObject({ owner_id, operation_key: z.string().min(1), request_hash: z.string(), result: z.json() }),
   source_connections: z.strictObject({ ...base, name: z.string(), authorized: z.boolean(), auto_apply: z.boolean(), external_send: z.boolean() }),
   source_items: z.strictObject({ ...base, connection_id: id, external_id: z.string().nullable(), source_revision: z.string().nullable(), content_hash: z.string(), raw_text: z.string(), state: z.enum(["received", "parsed", "needs_review", "ready", "applied", "reconciled", "rejected", "failed"]) }),
-  coverage: z.strictObject({ ...base, connection_id: id, data_type: z.string(), from_date: date, to_date: date, state: z.enum(["unconnected", "success", "partial", "failed", "stopped"]) }),
+  coverage: z.strictObject({ ...base, connection_id: id, data_type: z.string(), from_date: date, to_date: date, state: z.enum(["unconnected", "success", "partial", "failed", "stopped"]),
+    timezone: z.string().min(1).max(64).nullable(), source_label: z.string().max(200).refine(v => v.trim().length > 0).nullable(), sample_count: z.number().int().min(0).max(2147483647).nullable() }),
   activities: activityRow,
   schedules: scheduleRow,
   schedule_activity_links: z.strictObject({ owner_id, activity_id: id, schedule_id: id }),
@@ -118,7 +119,7 @@ const currentTables = {
   context_record_links: rowSchemas.context_record_links.array(),
   inventory_states: rowSchemas.inventory_states.array(), stock_observations: rowSchemas.stock_observations.array(),
 };
-export const exportFormatVersion = 28;
+export const exportFormatVersion = 29;
 const currentBundleSchema = z.strictObject({ schema_version: z.literal(exportFormatVersion), source_owner: owner_id, exported_at: timestamp,
   tables: z.strictObject(currentTables) });
 // Fresh schema only: never silently drop specialist facts from an earlier bundle.

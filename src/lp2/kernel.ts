@@ -31,6 +31,7 @@ export const requestLabels = {
   "purchase.reconcile": "purchase.reconcile",
   "ingestion.connection.save": "ingestion.connection.save", "ingestion.receive": "ingestion.receive", "ingestion.rule.save": "ingestion.rule.save", "ingestion.apply": "ingestion.apply",
   "ingestion.reject": "ingestion.reject", "ingestion.retry": "ingestion.retry", "ingestion.cancel": "ingestion.cancel", "ingestion.raw.redact": "ingestion.raw.redact", "ingestion.erase": "ingestion.erase", "ingestion.link": "ingestion.link", "ingestion.unlink": "ingestion.unlink",
+  "ingestion.apply_batch": "ingestion.apply_batch", "ingestion.coverage.record": "ingestion.coverage.record",
   "product.lifecycle": "product.lifecycle",
   "settings.save": "settings.save",
   "household.record_with_consumption": "household.record_with_consumption", "household.consumption.cancel": "household.consumption.cancel",

@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { readIngestionLocation } from "../model";
+import { readIngestionLocation, todayIn } from "../model";
 import type { IngestionCandidate, IngestionItem, IngestionPage, IngestionPreview, IngestionCancelPreview } from "@/contracts/lp2-ingestion";
 import type { ProductDto, ProductPage } from "@/contracts/lp2-products";
 import { postJson, type CommandResult } from "../api";
@@ -11,15 +11,18 @@ import { GuardedLink as Link, confirmDiscard, useGuardedNavigate, useUnsaved } f
 import { ReadFailure, useFreshRead, usePaged, type Paged } from "../wardrobe/hooks";
 import { maximumFileRows, readImportFile, shortTextCandidate, type FileRow } from "./adapters";
 import type { PaypayFile } from "./paypay";
+import { HealthExportError, healthDataLabels, healthDataTypes, healthExportDate, healthRows, healthStepSources, maximumHealthRows, openHealthExport, scanHealthExport, type HealthDataType, type HealthScan, type HealthSource } from "./apple-health";
+import { addDays, localDateAt, minuteMs } from "@/lp2/time";
 import { AttachExerciseForm } from "../exercise/AttachExerciseForm";
 import { splitZoned } from "../zoned";
 import "../resources/resources.css";
 type Connection={id:string;name:string;method:'manual'|'file'|'synthetic';authorized:boolean;auto_apply:boolean;revision:number;pending_count:number;last_received_at:string|null;coverage_state:string;received_count:number;observed_from:string|null;observed_to:string|null};
-const summary=(c:IngestionCandidate|null)=>!c?'内容未入力':c.kind==='purchase'?`購入「${c.content.title}」${c.content.purchased_on??'日付不明'} · ${c.content.lines.map(l=>`${l.name} ${l.quantity??'数量不明'}${l.unit} ${l.amount}円`).join('、')}`:c.kind==='payment'?`支払 ${c.amount}円 · ${c.paid_on??'日付不明'}${c.counterparty?` · ${c.counterparty}`:''}`:c.kind==='refund'?`返金 ${c.amount}円 · ${c.refunded_on??'日付不明'}${c.counterparty?` · ${c.counterparty}`:''}`:c.kind==='activity'?`活動「${c.content.title??'就床'}」`:`食事「${c.content.title}」${c.content.occurred_on??'日付不明'}`;
+const healthMetricNames:Record<string,string>={body_weight:"体重",body_temperature:"体温",resting_heart_rate:"安静時心拍数",condition:"体調",step_count:"歩数"};
+const summary=(c:IngestionCandidate|null)=>!c?'内容未入力':c.kind==='purchase'?`購入「${c.content.title}」${c.content.purchased_on??'日付不明'} · ${c.content.lines.map(l=>`${l.name} ${l.quantity??'数量不明'}${l.unit} ${l.amount}円`).join('、')}`:c.kind==='payment'?`支払 ${c.amount}円 · ${c.paid_on??'日付不明'}${c.counterparty?` · ${c.counterparty}`:''}`:c.kind==='refund'?`返金 ${c.amount}円 · ${c.refunded_on??'日付不明'}${c.counterparty?` · ${c.counterparty}`:''}`:c.kind==='activity'?`活動「${c.content.title??'就床'}」`:c.kind==='sleep'?`睡眠 ${c.content.sleep_date} · ${c.content.sleep_minutes??'不明'}分`:c.kind==='measurement'?`計測 ${healthMetricNames[c.content.metric]??c.content.metric} ${c.content.value} · ${c.content.measured_on}`:`食事「${c.content.title}」${c.content.occurred_on??'日付不明'}`;
 const pageShape=<T,>(p:IngestionPage<T>)=>({items:p.items,total:p.total_count,cursor:p.has_more?p.next_cursor:null});
 const keyOf=(p:{id:string})=>p.id;
 const stateNames:Record<string,string>={received:"取得済み",parsed:"解釈済み",needs_review:"確認待ち",ready:"反映可能",applied:"反映済み",reconciled:"既存の記録と照合済み",rejected:"中止・取消済み",failed:"再処理待ち"};
-const effectNames:Record<string,string>={purchase:"購入",purchase_line:"購入明細",transaction:"支出",allocation:"金額の配分",stock_movement:"在庫の動き",activity:"活動",food_entry:"食事",exercise_entry:"運動の実績",schedule:"予定",account_posting:"口座の出入金"};
+const effectNames:Record<string,string>={sleep_observation:"睡眠",health_measurement:"計測",purchase:"購入",purchase_line:"購入明細",transaction:"支出",allocation:"金額の配分",stock_movement:"在庫の動き",activity:"活動",food_entry:"食事",exercise_entry:"運動の実績",schedule:"予定",account_posting:"口座の出入金"};
 /** /capture: receiving raw text, files and candidates, with a source made on the spot. Permissions live at /settings/connections. */
 export function CaptureView(){
   const connections=usePaged<IngestionPage<Connection>,Connection>('/api/lp2/ingestion?kind=coverage&limit=30',pageShape,keyOf);
@@ -79,17 +82,20 @@ function SourceCreateForm({done}:{done():void}) {
   return <form className="lp2-stack" onSubmit={e=>{e.preventDefault();command.send('ingestion.connection.save',operation_key=>({operation_key,expected_revisions:[],name,method:'manual',authorized:true,auto_apply:false,external_send:false}),()=>{setName('');done();});}}><Field id="source-name" label="取得元の名前"><input id="source-name" required maxLength={200} value={name} disabled={command.locked} onChange={e=>setName(e.target.value)}/></Field><button className="lp2-button" disabled={command.locked}>取得元を作成・取得を許可</button><CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown} success="取得元を作成しました。"/></form>;
 }
 function CaptureForm({connections,done}:{connections:Connection[];done():void}) {
-  const [connection,setConnection]=useState(''),[raw,setRaw]=useState(''),[date,setDate]=useState(''),[title,setTitle]=useState(''),[amount,setAmount]=useState(''),[quantity,setQuantity]=useState(''),[kind,setKind]=useState('purchase'),[minutes,setMinutes]=useState(''),[file,setFile]=useState<FileRow|null>(null),[batch,setBatch]=useState<FileRow[]|null>(null),[paypay,setPaypay]=useState<{file:PaypayFile;modified:number}|null>(null),[importing,setImporting]=useState(false),[problem,setProblem]=useState('');
+  const [connection,setConnection]=useState(''),[raw,setRaw]=useState(''),[date,setDate]=useState(''),[title,setTitle]=useState(''),[amount,setAmount]=useState(''),[quantity,setQuantity]=useState(''),[kind,setKind]=useState('purchase'),[minutes,setMinutes]=useState(''),[file,setFile]=useState<FileRow|null>(null),[batch,setBatch]=useState<FileRow[]|null>(null),[paypay,setPaypay]=useState<{file:PaypayFile;modified:number}|null>(null),[health,setHealth]=useState<HealthFile|null>(null),[importing,setImporting]=useState(false),[problem,setProblem]=useState('');
   const command=useCommand(),fresh=useFreshRead();useUnsaved(!!raw||!!title||!!file||!!batch);
   const candidate=():IngestionCandidate|null=>file?.candidate??(kind==='activity'?{kind:'activity',content:{title:title||raw||null,activity_kind:'generic',time:minutes?{kind:'duration',local_date:date,duration_minutes:Number(minutes)}:{kind:'unknown',local_date:date},domains:[]}}:kind==='food'?{kind:'food',content:{kind:'intake',title:title||raw,occurred_on:date||null,note:'',ingredients:[],outputs:[],items:[{kind:'external',description:title||raw,quantity:quantity?Number(quantity):null,unit:'食'}],recipe_id:null,recipe_revision:null,plan_id:null,nutrition:null}}:amount?{kind:'purchase',content:{title:title||'買い物',purchased_on:date||null,lines:[{name:title||'品目未確認',unit:'個',product_kind:'material',amount:Number(amount),quantity:quantity?Number(quantity):null,domains:[],stock_effect:'none'}]}}:shortTextCandidate(raw,date||null));
   return <section className="lp2-card lp2-stack"><h2>原文・記録を取り込む</h2><form className="lp2-stack" onSubmit={e=>{e.preventDefault();setProblem('');command.send('ingestion.receive',operation_key=>({operation_key,expected_revisions:[],connection_id:connection,external_id:file?.external_id??null,source_revision:file?.revision??null,raw_text:raw||title,observed_on:date||null,candidate:candidate()}),()=>{setRaw('');setTitle('');setFile(null);done();});}}><fieldset disabled={command.locked||fresh.busy||importing} className="lp2-stack">
     <Field id="capture-source" label="取得元"><select id="capture-source" required value={connection} onChange={e=>setConnection(e.target.value)}><option value="">選択してください</option>{connections.filter(c=>c.authorized).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
     <Field id="capture-raw" label="原文・短文" hint="例：米 500円 1袋。解釈できない短文も原文として保存できます。"><textarea id="capture-raw" maxLength={200000} value={raw} onChange={e=>{setRaw(e.target.value);setFile(null);}}/></Field>
-    <Field id="capture-file" label="JSON・決済CSVファイル"><input id="capture-file" type="file" accept=".json,.csv" onChange={e=>{const selected=e.target.files?.[0];if(!selected)return;void fresh.run(async()=>{if(selected.size>200000)throw new Error('200KB以内のファイルを選択してください。');const text=await selected.text();return {text,modified:selected.lastModified,...readImportFile(text,selected.name)};}).then(result=>{if(!result)return;if(!result.ok){setProblem(result.message);return;}setProblem('');const {text,rows,paypay:official,modified}=result.value;if(official){setPaypay({file:official,modified});setBatch(null);setFile(null);setRaw('');}else if(rows.length===1){setPaypay(null);setRaw(text);setFile(rows[0]);setBatch(null);}else{setPaypay(null);setBatch(rows);setFile(null);setRaw('');}});}}/></Field><p className="lp2-hint">PayPayの取引履歴CSV（公式の形式のまま）、またはLP2の決済CSV（見出し：external_id,revision,amount,paid_on）。複数行（{maximumFileRows}件まで）は1行ずつ別の原文として取り込み、それぞれ購入の支出と口座を選んで関連付けます。同じ識別子・版の行を再度取り込んでも重複しません。</p>
+    <Field id="capture-file" label="JSON・決済CSV・ヘルスケアの書き出し"><input id="capture-file" type="file" accept=".json,.csv,.zip,.xml" onChange={e=>{const selected=e.target.files?.[0];if(!selected)return;
+      // #200: a health export is read here in the browser only; no 200KB limit applies to the file itself.
+      if(/\.(zip|xml)$/i.test(selected.name)){void fresh.run(async()=>{const source=await openHealthExport(selected,selected.name);return {source,name:selected.name,exported:await healthExportDate(source)};}).then(result=>{if(!result)return;if(!result.ok){setProblem(result.message);return;}setProblem('');setHealth(result.value);setPaypay(null);setBatch(null);setFile(null);setRaw('');});return;}
+      void fresh.run(async()=>{if(selected.size>200000)throw new Error('200KB以内のファイルを選択してください。');const text=await selected.text();return {text,modified:selected.lastModified,...readImportFile(text,selected.name)};}).then(result=>{if(!result)return;if(!result.ok){setProblem(result.message);return;}setProblem('');const {text,rows,paypay:official,modified}=result.value;setHealth(null);if(official){setPaypay({file:official,modified});setBatch(null);setFile(null);setRaw('');}else if(rows.length===1){setPaypay(null);setRaw(text);setFile(rows[0]);setBatch(null);}else{setPaypay(null);setBatch(rows);setFile(null);setRaw('');}});}}/></Field><p className="lp2-hint">PayPayの取引履歴CSV（公式の形式のまま）、またはLP2の決済CSV（見出し：external_id,revision,amount,paid_on）。複数行（{maximumFileRows}件まで）は1行ずつ別の原文として取り込み、それぞれ購入の支出と口座を選んで関連付けます。同じ識別子・版の行を再度取り込んでも重複しません。iPhoneのヘルスケアの書き出し（zip、または中のexport.xml）は、この端末の中だけで読み、選んだデータ種と期間の分だけを取り込みます。</p>
     <Field id="capture-kind" label="記録の種類"><select id="capture-kind" value={kind} onChange={e=>{setKind(e.target.value);setFile(null);}}><option value="purchase">購入</option><option value="activity">活動</option><option value="food">外食・食事</option></select></Field>
     <Field id="capture-title" label="内容・品目"><input id="capture-title" value={title} onChange={e=>setTitle(e.target.value)}/></Field><Field id="capture-date" label="日付（不明なら空欄）"><input id="capture-date" type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field>
     {kind==='purchase'&&<Field id="capture-amount" label="金額（円）"><input id="capture-amount" type="number" min={0} step={1} value={amount} onChange={e=>setAmount(e.target.value)}/></Field>}{kind==='activity'?<Field id="capture-minutes" label="活動時間（分・不明なら空欄）"><input id="capture-minutes" type="number" min={1} value={minutes} onChange={e=>setMinutes(e.target.value)}/></Field>:<Field id="capture-quantity" label="数量（不明なら空欄）"><input id="capture-quantity" type="number" min={0.000001} step="any" value={quantity} onChange={e=>setQuantity(e.target.value)}/></Field>}
-    <button type="button" className="lp2-button" onClick={()=>{setRaw('合成レシート: 米 500円');setTitle('米');setAmount('500');setQuantity('1');setKind('purchase');setFile(null);}}>合成レシートを試す</button><button className="lp2-button lp2-button-primary" disabled={!!batch||!!paypay}>原文と候補を保存</button></fieldset></form>{paypay&&<PaypayImport key={`${paypay.modified}:${paypay.file.rows.length}:${paypay.file.rows[0].raw}`} paypay={paypay.file} modified={paypay.modified} connection={connection} importing={setImporting} done={()=>{setImporting(false);setPaypay(null);done();}} cancel={()=>{setImporting(false);setPaypay(null);}}/>}{batch&&<BatchImport key={`${batch.length}:${batch[0].raw}`} rows={batch} connection={connection} date={date} done={()=>{setBatch(null);done();}} cancel={()=>setBatch(null)}/>}{problem&&<p role="alert">{problem}</p>}<CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown} success="候補を保存しました。「確認待ち」で内容を確認してください。"/></section>;
+    <button type="button" className="lp2-button" onClick={()=>{setRaw('合成レシート: 米 500円');setTitle('米');setAmount('500');setQuantity('1');setKind('purchase');setFile(null);}}>合成レシートを試す</button><button className="lp2-button lp2-button-primary" disabled={!!batch||!!paypay||!!health}>原文と候補を保存</button></fieldset></form>{paypay&&<PaypayImport key={`${paypay.modified}:${paypay.file.rows.length}:${paypay.file.rows[0].raw}`} paypay={paypay.file} modified={paypay.modified} connection={connection} importing={setImporting} done={()=>{setImporting(false);setPaypay(null);done();}} cancel={()=>{setImporting(false);setPaypay(null);}}/>}{health&&<HealthImport key={`${health.name}:${health.exported?.at??''}`} file={health} connection={connection} importing={setImporting} done={()=>{setImporting(false);setHealth(null);done();}} cancel={()=>{setImporting(false);setHealth(null);}}/>}{batch&&<BatchImport key={`${batch.length}:${batch[0].raw}`} rows={batch} connection={connection} date={date} done={()=>{setBatch(null);done();}} cancel={()=>setBatch(null)}/>}{problem&&<p role="alert">{problem}</p>}<CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown} success="候補を保存しました。「確認待ち」で内容を確認してください。"/></section>;
 }
 type Target={id:string;name?:string;title?:string;amount?:number;purchase_id?:string|null;kind?:string};
 function CandidateReview({item,done,close,closeLabel='閉じる',confirmClose=false}:{item:IngestionItem;done():void;close():void;closeLabel?:string;confirmClose?:boolean}) {
@@ -241,15 +247,121 @@ function PaypayImport({paypay,modified,connection:selected,importing,done,cancel
     {finished&&!current&&<><p data-testid="paypay-review-done">{queue.length?`支払い・返金 ${queue.length}件の確認を終えました。`:'新しく確認する支払い・返金はありません。'}{rows.length-queue.length-received.filter(r=>r.duplicate).length>0?`確認待ちに残した ${rows.length-queue.length-received.filter(r=>r.duplicate).length}件は「確認待ち」で扱えます。`:''}</p><button type="button" className="lp2-button" onClick={done}>一覧を更新する</button></>}
   </section>;
 }
+type HealthFile={source:HealthSource;name:string;exported:{at:string;ms:number}|null};
+type CoveredPeriod={id:string;data_type:string;to_date:string;state:string;source_label:string|null};
+/**
+ * #200: an Apple Health export, read in this browser only. The owner picks the data types, the period (by default from the
+ * day after the last import, or the last 31 days the first time) and the timezone, then one source for steps. Only those
+ * rows are received, each with the samples it came from; what was read is recorded as coverage, an empty period included.
+ * Candidates with nothing to compare are applied together after one check; the rest are reviewed here one by one.
+ */
+function HealthImport({file,connection:selected,importing,done,cancel}:{file:HealthFile;connection:string;importing(locked:boolean):void;done():void;cancel():void}) {
+  const {state,now}=useView(),[started,setStarted]=useState<string|null>(null),connection=started??selected;
+  const periods=useLoad<IngestionPage<CoveredPeriod>>(connection?`/api/lp2/ingestion?kind=periods&connection_id=${encodeURIComponent(connection)}`:null);
+  const loaded=periods.current,covered=useMemo(()=>loaded?.kind==='ok'?loaded.data.items:[],[loaded]);
+  const [types,setTypes]=useState<HealthDataType[]>([...healthDataTypes]),[zone,setZone]=useState(state.tz),[range,setRange]=useState<{from:string;to:string}|null>(null);
+  const exportDay=useMemo(()=>{try{return file.exported?localDateAt(Math.floor(file.exported.ms/minuteMs),zone):null;}catch{return null;}},[file.exported,zone]);
+  // Each type continues a day before its last covered day (two when that day was read before it ended): single samples are
+  // dated in their own zone, which can be up to 26 hours from the chosen one. Re-read rows replay without adding records.
+  // A type never imported starts 31 days before the end.
+  const defaults=useMemo(()=>{const to=exportDay??(()=>{try{return todayIn(zone,now);}catch{return todayIn(state.tz,now);}})(),starts=types.map(t=>{const last=covered.find(p=>p.data_type===t);return last?addDays(last.to_date,last.state==='partial'?-2:-1):addDays(to,-30);}).sort();const from=starts[0]??addDays(to,-30);return {from:from>to?to:from,to};},[covered,exportDay,now,state.tz,types,zone]);
+  const period=range??defaults;
+  const [scan,setScan]=useState<HealthScan|null>(null),[reading,setReading]=useState(false),[progress,setProgress]=useState(0),[problem,setProblem]=useState('');
+  const [stepChoice,setStepChoice]=useState<string|null>(null);
+  const remembered=covered.find(p=>p.data_type==='step_count')?.source_label??null,sources=useMemo(()=>{try{return scan?healthStepSources(scan):[];}catch{return [];}},[scan]);
+  const stepSource=stepChoice??(sources.some(s=>s.source===remembered)?remembered:sources.length===1?sources[0].source:null);
+  const result=useMemo(()=>{if(!scan)return null;try{return {ok:true as const,value:healthRows(scan,stepSource)};}catch(e){return {ok:false as const,message:e instanceof HealthExportError?e.message:'書き出しを読めませんでした。'};}},[scan,stepSource]);
+  const rows=useMemo(()=>result?.ok?result.value.rows.map(r=>({external_id:r.external_id,revision:null,raw:r.raw,observed_on:r.observed_on,candidate:r.candidate,note:r.note})):[],[result]);
+  const [index,setIndex]=useState(0),[running,setRunning]=useState(false),[received,setReceived]=useState<{id:string;duplicate:boolean;state?:string}[]>([]),[coverageSaved,setCoverageSaved]=useState(false);
+  const finished=started!==null&&index>=rows.length;
+  const reset=()=>{setScan(null);setStepChoice(null);setProblem('');};
+  const read=async()=>{setReading(true);setProblem('');setProgress(0);try{setScan(await scanHealthExport(file.source,{types,from:period.from,to:period.to,timezone:zone},setProgress));}catch(e){setProblem(e instanceof HealthExportError?e.message:'書き出しを読めませんでした。タイムゾーンと期間を確かめてください。');}finally{setReading(false);}};
+  const onDone=useCallback((duplicate:boolean,id:string,itemState?:string)=>{setReceived(list=>[...list,{id,duplicate,state:itemState}]);setIndex(i=>i+1);},[]);
+  // Candidates received now and waiting: the rest were replays, or a changed version that replaced its untouched facts.
+  const waiting=finished?received.flatMap((r,i)=>!r.duplicate&&r.state==='needs_review'&&rows[i].candidate?[r.id]:[]):[];
+  const replaced=received.filter(r=>!r.duplicate&&r.state==='applied').length;
+  useUnsaved(started!==null&&(!finished||!coverageSaved));
+  const tooMany=rows.length>maximumHealthRows;
+  return <section className="lp2-notice lp2-stack" aria-label="ヘルスケアの書き出しの取り込み" data-testid="health-import"><h3>ヘルスケアの書き出し（{file.name}）</h3>
+    <p className="lp2-hint">ファイルはこの端末の中だけで読み、選んだデータ種と期間の分だけを取り込みます。書き出しにない期間を、記録がなかったとはみなしません。{file.exported?`書き出した日時：${file.exported.at}（その日の歩数・睡眠は途中の値のことがあり、次の書き出しで値が変われば自動で更新します）。`:'書き出した日時がファイルにありません。'}</p>
+    <fieldset disabled={reading||started!==null} className="lp2-stack"><legend>取り込む範囲</legend>
+      <div className="lp2-actions">{healthDataTypes.map(t=><label key={t}><input type="checkbox" checked={types.includes(t)} onChange={e=>{reset();setTypes(list=>e.target.checked?healthDataTypes.filter(x=>x===t||list.includes(x)):list.filter(x=>x!==t));}}/> {healthDataLabels[t]}</label>)}</div>
+      <Field id="health-from" label="開始日" hint={range?undefined:'前回取り込んだ最後の日の前日から（取り込み済みの分は重複しません。初めてのデータ種は終了日の30日前から）'}><input id="health-from" type="date" value={period.from} onChange={e=>{reset();setRange({...period,from:e.target.value});}}/></Field>
+      <Field id="health-to" label="終了日"><input id="health-to" type="date" value={period.to} onChange={e=>{reset();setRange({...period,to:e.target.value});}}/></Field>
+      <Field id="health-zone" label="タイムゾーン" hint="日付の区切りに使います。時差が合わないサンプルは候補にせず確認待ちに残します。"><input id="health-zone" value={zone} onChange={e=>{reset();setZone(e.target.value);}}/></Field>
+      {!scan&&<button type="button" className="lp2-button" disabled={!types.length||period.from>period.to} onClick={()=>void read()}>この範囲を読み込む</button>}
+    </fieldset>
+    {reading&&<p role="status">読み込み中…（{progress}件のサンプルを確認）</p>}
+    {scan&&result?.ok&&<>
+      <dl className="lp2-stack" data-testid="health-counts">{scan.options.types.map(t=>{const c=result.value.counts[t];return <div key={t}><dt>{healthDataLabels[t]}</dt><dd>{t==='step_count'&&!stepSource?`サンプル ${c.samples}件（作成元を選んでください）`:c.samples?`サンプル ${c.samples}件 → 候補 ${c.candidates}件${c.waiting?`・確認待ちに残す ${c.waiting}件`:''}`:'この期間のサンプルはありません（記録なしとして取得範囲に残します）'}</dd></div>;})}</dl>
+      {sources.length>0&&<Field id="health-step-source" label="歩数に使う作成元" hint="iPhoneとApple Watchの歩数は重なるため、作成元をまたいで足しません。選んだ作成元は次回の既定になります。"><select id="health-step-source" disabled={started!==null} value={stepSource??''} onChange={e=>setStepChoice(e.target.value||null)}><option value="">選んでください</option>{sources.map(s=><option key={s.source} value={s.source}>{s.source}（{s.days}日・合計{s.total}歩）</option>)}</select></Field>}
+      {tooMany&&<p role="alert">候補が{rows.length}件あり、1回に取り込める{maximumHealthRows}件を超えます。期間を狭めてください。</p>}
+      {!connection&&<p role="alert">取り込む取得元を選んでください。</p>}
+      {started===null&&<div className="lp2-actions"><button type="button" className="lp2-button lp2-primary" disabled={!connection||tooMany||types.includes('step_count')&&sources.length>0&&!stepSource} onClick={()=>{setStarted(connection);importing(true);setRunning(true);}}>{rows.length}件を取り込む</button><button type="button" className="lp2-button lp2-quiet" onClick={cancel}>取り込みをやめる</button></div>}
+    </>}
+    {result&&!result.ok&&<p role="alert">{result.message}</p>}{problem&&<p role="alert">{problem}</p>}
+    {running&&!finished&&<RowSender key={index} row={rows[index]} connection={connection} date="" onDone={onDone} onStop={()=>setRunning(false)}/>}
+    {started!==null&&<p role="status" data-testid="health-progress">{finished?`${rows.length}件を取り込みました（うち既に取り込み済み ${received.filter(r=>r.duplicate).length}件${replaced?`・書き出し直しの新しい値で更新 ${replaced}件`:''}）。`:`${index}/${rows.length}件を取り込み済み`}</p>}
+    {!running&&started!==null&&!finished&&<button type="button" className="lp2-button lp2-primary" onClick={()=>setRunning(true)}>残り{rows.length-index}件を続けて取り込む</button>}
+    {finished&&!coverageSaved&&result?.ok&&<CoverageSender connection={connection} periods={result.value.coverage} onDone={()=>setCoverageSaved(true)}/>}
+    {finished&&coverageSaved&&<HealthBatchReview ids={waiting} done={done}/>}
+  </section>;
+}
+/** Records what the import covered, once, after every row was received. */
+function CoverageSender({connection,periods,onDone}:{connection:string;periods:ReturnType<typeof healthRows>["coverage"];onDone():void}) {
+  const command=useCommand(),sent=useRef(false);
+  useEffect(()=>{if(sent.current)return;sent.current=true;void command.send('ingestion.coverage.record',operation_key=>({operation_key,expected_revisions:[],connection_id:connection,periods}),onDone);},[command,connection,periods,onDone]);
+  return <div><p>取得範囲を記録しています…</p><CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown}/></div>;
+}
+/**
+ * #200: the received candidates split by their previews. Those with no similar record, no other version and nothing missing
+ * are listed and applied together with one confirmation (in parts of 100); the others are reviewed one by one.
+ */
+function HealthBatchReview({ids,done}:{ids:string[];done():void}) {
+  const [previews,setPreviews]=useState<IngestionPreview[]|null>(null),[failed,setFailed]=useState(false),[part,setPart]=useState(0),[reviewed,setReviewed]=useState(0),[round,setRound]=useState(0),command=useCommand();
+  useEffect(()=>{let live=true;void (async()=>{const list:IngestionPreview[]=[];for(const id of ids){const outcome=await postJson<IngestionPreview>('/api/lp2/ingestion',{source_item_id:id});if(!live)return;if(outcome.kind!=='ok'){setFailed(true);return;}if(outcome.data.item.state==='needs_review')list.push(outcome.data);}setPreviews(list);setPart(0);})();return ()=>{live=false;};},[ids,round]);
+  const ready=useMemo(()=>{const clear=previews?.filter(p=>!p.conflict&&!p.similar.length&&!p.version_selection_required)??[],seen=new Map<string,number>();
+    for(const p of clear) for(const k of similarityKeys(p.candidate)) seen.set(k,(seen.get(k)??0)+1);
+    const spans=clear.flatMap(p=>p.candidate.kind==='activity'&&p.candidate.content.time.kind==='interval'?[{id:p.item.id,start:Date.parse(p.candidate.content.time.start),end:Date.parse(p.candidate.content.time.end)}]:[]);
+    const overlapping=new Set(spans.flatMap(a=>spans.some(b=>b.id!==a.id&&a.start<b.end&&b.start<a.end)?[a.id]:[]));
+    return clear.filter(p=>!overlapping.has(p.item.id)&&similarityKeys(p.candidate).every(k=>seen.get(k)===1));},[previews]);
+  const check=useMemo(()=>previews?.filter(p=>!ready.includes(p)).map(p=>p.item.id)??[],[previews,ready]);
+  const parts=Math.ceil(ready.length/100),applied=part>=parts,current=applied?check[reviewed]??null:null;
+  useUnsaved(!applied||!!current);
+  if(failed) return <p role="alert">候補の差分を読み込めませんでした。「確認待ち」でそれぞれ確認できます。<button type="button" className="lp2-button" onClick={done}>一覧を更新する</button></p>;
+  if(!previews) return <p role="status">候補の差分を確認しています…（{ids.length}件）</p>;
+  const chunk=ready.slice(part*100,part*100+100);
+  return <div className="lp2-stack" data-testid="health-batch">
+    {!applied&&<><h4>まとめて反映する候補（{ready.length}件{parts>1?`、${part+1}/${parts}回目`:''}）</h4><p className="lp2-hint">似た記録・訂正版・不足のない候補です。内容を確かめてから反映してください。</p>
+      <ul>{chunk.map(p=><li key={p.item.id}>{summary(p.candidate)}</li>)}</ul>
+      <button type="button" className="lp2-button lp2-primary" disabled={command.locked} onClick={()=>{command.reset();void command.send('ingestion.apply_batch',operation_key=>({operation_key,expected_revisions:[],items:chunk.map(p=>({source_item_id:p.item.id,preview_digest:p.digest}))}),()=>setPart(n=>n+1));}}>{chunk.length}件をまとめて反映</button>
+      {command.phase.kind==='rejected'&&<button type="button" className="lp2-button" onClick={()=>{command.reset();setPreviews(null);setRound(n=>n+1);}}>差分を確認し直す</button>}
+      <button type="button" className="lp2-button lp2-quiet" disabled={command.locked} onClick={()=>setPart(parts)}>まとめて反映せず、確認待ちに残す</button>
+      <CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown}/></>}
+    {current&&<><p>1件ずつの確認 {reviewed+1}/{check.length}（似た記録・訂正版があります）</p><InlineReview key={current} id={current} next={()=>setReviewed(n=>n+1)}/></>}
+    {applied&&!current&&<><p data-testid="health-review-done">{ready.length?`${ready.length}件の確認を終えました。`:''}{check.length?`1件ずつ確認する ${check.length}件を終えました。`:''}確認待ちに残したものは「確認待ち」で扱えます。</p><button type="button" className="lp2-button" onClick={done}>一覧を更新する</button></>}
+  </div>;
+}
+/**
+ * Keys under which two candidates of one import would be similar records of each other once either is applied (the same
+ * night, or the same metric on the same day); overlapping workouts are found by their intervals. Such candidates are
+ * reviewed one by one.
+ */
+function similarityKeys(c:IngestionCandidate):string[] {
+  if(c.kind==='sleep') return [`sleep:${c.content.sleep_date}`];
+  if(c.kind==='measurement') return [`measurement:${c.content.metric}:${c.content.measured_on}`];
+  if(c.kind==='activity'&&c.content.time.kind!=='interval') return [`activity:${c.content.time.local_date}`];
+  return [];
+}
 /** One received item's review inside the PayPay panel; any settled decision, or setting it aside, moves to the next. */
 function InlineReview({id,next}:{id:string;next():void}) {
   const detail=useLoad<IngestionItem>(`/api/lp2/ingestion?id=${encodeURIComponent(id)}`),item=detail.current?.kind==='ok'?detail.current.data:null;
   if(!item) return <p>{detail.current&&detail.current.kind!=='ok'?'取得した記録を読み込めませんでした。':'読み込み中…'}</p>;
   return <CandidateReview item={item} done={next} close={next} closeLabel="あとで確認する" confirmClose/>;
 }
-function RowSender({row,connection,date,onDone,onStop}:{row:FileRow;connection:string;date:string;onDone(duplicate:boolean,id:string):void;onStop():void}) {
+function RowSender({row,connection,date,onDone,onStop}:{row:FileRow;connection:string;date:string;onDone(duplicate:boolean,id:string,state?:string):void;onStop():void}) {
   const command=useCommand(),sent=useRef(false);
-  useEffect(()=>{if(sent.current)return;sent.current=true;void command.send('ingestion.receive',operation_key=>({operation_key,expected_revisions:[],connection_id:connection,external_id:row.external_id,source_revision:row.revision,raw_text:row.raw,observed_on:row.observed_on!==undefined?row.observed_on:row.candidate?.kind==='payment'?row.candidate.paid_on:date||null,candidate:row.candidate}),result=>{const r=result as CommandResult&{duplicate?:boolean;id:string};onDone(!!r.duplicate,r.id);});},[command,connection,date,onDone,row]);
+  useEffect(()=>{if(sent.current)return;sent.current=true;void command.send('ingestion.receive',operation_key=>({operation_key,expected_revisions:[],connection_id:connection,external_id:row.external_id,source_revision:row.revision,raw_text:row.raw,observed_on:row.observed_on!==undefined?row.observed_on:row.candidate?.kind==='payment'?row.candidate.paid_on:date||null,candidate:row.candidate}),result=>{const r=result as CommandResult&{duplicate?:boolean;id:string;state?:string};onDone(!!r.duplicate,r.id,r.state);});},[command,connection,date,onDone,row]);
   const stopped=command.phase.kind==='rejected'||command.phase.kind==='unknown';
   return <div><p>{summary(row.candidate)} を取り込んでいます…</p><CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown}/>{stopped&&<button type="button" className="lp2-button" disabled={command.locked} onClick={onStop}>ここで一時停止する</button>}</div>;
 }

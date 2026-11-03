@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { connectionInput, receiveInput, sourceRuleInput, sourceActionInput, ingestionPreviewInput, ingestionListInput, type IngestionCandidate, type IngestionEffect, type IngestionItem, type IngestionPreview, type IngestionResult, type IngestionRuleApplication, type IngestionVersion, type IngestionCancelPreview } from "../contracts/lp2-ingestion";
+import { batchApplyInput, connectionInput, coverageInput, receiveInput, sourceRuleInput, sourceActionInput, ingestionPreviewInput, ingestionListInput, type IngestionCandidate, type IngestionEffect, type IngestionItem, type IngestionPreview, type IngestionResult, type IngestionRuleApplication, type IngestionVersion, type IngestionCancelPreview } from "../contracts/lp2-ingestion";
 import { assertRevisions, canonical, fail, parse, registerRecord, runCommand, uuid } from "./kernel";
 import { assertRevisable, normalizeInterval } from "./fields";
 import { Lp2Service } from "./service";
@@ -9,7 +9,8 @@ import { Lp2ExerciseService } from "./exercise";
 import { checkAiProposal } from "./ai-context-gate";
 import { Lp2FoodService } from "./food";
 import { Lp2FinanceService } from "./finance";
-import { checkLocalDate, localDateAt, minuteMs } from "./time";
+import { Lp2HealthService } from "./health";
+import { canonicalTimezone, checkLocalDate, localDateAt, minuteMs } from "./time";
 import type { Lp2Store, RecordRef, SqlConnection } from "./types";
 import { quantityToScaled } from "./quantities";
 import { purchaseAmounts } from "./purchase-amounts";
@@ -36,6 +37,16 @@ function storedInstant(value:string) {
   const [year,month,day,hour,minute,second]=m.slice(1,7).map(Number),[offsetHour,offsetMinute,offsetSecond]=[m[8],m[9]??"0",m[10]??"0"].map(Number);
   return month>=1&&month<=12&&day>=1&&day<=new Date(Date.UTC(year,month,0)).getUTCDate()&&hour<24&&minute<60&&second<60&&offsetHour<=15&&offsetMinute<60&&offsetSecond<60;
 }
+const metricNames: Record<string, string> = { body_weight: "体重", body_temperature: "体温", resting_heart_rate: "安静時心拍数", condition: "体調", step_count: "歩数" };
+const unitNames: Record<string, string> = { kg: "kg", celsius: "℃", bpm: "拍/分", score_1_5: "/5", steps: "歩" };
+function effectLines(candidate: IngestionCandidate): string[] {
+  // #200: a night's sleep and a measurement from a health export.
+  if(candidate.kind==='sleep') {const c=candidate.content;return [`睡眠を追加: ${c.sleep_date} / 睡眠 ${c.sleep_minutes??'不明'}分${c.bed?` / 就床 ${c.bed.start}〜${c.bed.end}`:' / 就床区間なし'}`];}
+  if(candidate.kind==='measurement') {const c=candidate.content;return [`計測を追加: ${metricNames[c.metric]??c.metric} ${c.value}${unitNames[c.unit]??c.unit} / ${c.measured_on}${c.source_label?` / 作成元 ${c.source_label}`:''}`];}
+  return candidate.kind==='purchase'?[`購入・明細・支出を一緒に追加（日付 ${candidate.content.purchased_on??'不明'}）`,...candidate.content.lines.map(l=>`${l.name}: ${l.amount}円 / ${l.quantity??'数量不明'}${l.unit}`)]:candidate.kind==='payment'?[`既存の支出に${candidate.amount}円の口座出入金を追加（新しい支出は作成しません）`,...logDetailText(candidate)]:candidate.kind==='refund'?[`購入の支出に${candidate.amount}円の返金を追加し、口座への入金を記録（日付 ${candidate.refunded_on??'不明'}。新しい支出は作成せず、在庫は変わりません）`,...logDetailText(candidate)]:candidate.kind==='activity'?[`活動を追加: ${candidate.content.title??'就床'} / ${candidate.content.time.kind==='duration'?`${candidate.content.time.duration_minutes}分`:candidate.content.time.kind==='unknown'?'時間不明':`${candidate.content.time.start}〜${candidate.content.time.end}`}`,...(candidate.exercise?[`運動の実績を一緒に追加（${candidate.exercise.plan?'予定から記録':candidate.exercise.menu_ref?'メニューの種目':`種目${candidate.exercise.items?.length??0}件`}）`]:[])]:[`食事を追加: ${candidate.content.title} / ${candidate.content.occurred_on??'日付不明'}`,"指定した品目・数量だけ在庫に反映"];
+}
+/** Pending source-item states: received and not yet applied, reconciled or closed. */
+const pendingStates=['needs_review','ready','failed','parsed','received'];
 export class Lp2IngestionService {
   constructor(private readonly store: Lp2Store) {}
   private async connection(tx: SqlConnection, owner: string, id: string): Promise<Connection> {
@@ -45,7 +56,7 @@ export class Lp2IngestionService {
   /** Canonical detail of a source fact, returning to the source item; a posting opens its parent transaction. */
   private href(id: string) {
     const back=encodeURIComponent(`/records/review?source=${id}`);
-    return (e: { id: string; type: string; transaction_id: string | null }) => e.type==='purchase'?`/records/purchase/${e.id}?return=${back}`:e.type==='activity'?`/records/activity/${e.id}?return=${back}`:e.type==='food_entry'?`/domains/food?entry=${e.id}&return=${back}`:e.type==='exercise_entry'?`/records/exercise/${e.id}?return=${back}`:e.type==='transaction'||e.type==='account_posting'?`/manage/money?f-kind=transactions&f-id=${e.transaction_id??e.id}&return=${back}`:null;
+    return (e: { id: string; type: string; transaction_id: string | null }) => e.type==='purchase'?`/records/purchase/${e.id}?return=${back}`:e.type==='activity'?`/records/activity/${e.id}?return=${back}`:e.type==='food_entry'?`/domains/food?entry=${e.id}&return=${back}`:e.type==='exercise_entry'?`/records/exercise/${e.id}?return=${back}`:e.type==='sleep_observation'?`/records/sleep/${e.id}?return=${back}`:e.type==='health_measurement'?`/records/measurement/${e.id}?return=${back}`:e.type==='transaction'||e.type==='account_posting'?`/manage/money?f-kind=transactions&f-id=${e.transaction_id??e.id}&return=${back}`:null;
   }
   private async load(tx: SqlConnection, owner: string, id: string): Promise<IngestionItem> {
     const row = (await tx.query<IngestionItem & { revision: number }>(`SELECT s.*,c.name AS connection_name,k.method,i.observed_on::text,i.received_at::text,i.interpretation_revision,i.reason,v.candidate,r.revision FROM lp2.source_items s JOIN lp2.ingestion_items i USING(owner_id,id) JOIN lp2.source_connections c ON c.owner_id=s.owner_id AND c.id=s.connection_id JOIN lp2.ingestion_connections k ON k.owner_id=c.owner_id AND k.id=c.id JOIN lp2.ingestion_interpretations v ON v.owner_id=s.owner_id AND v.source_item_id=s.id AND v.revision=i.interpretation_revision JOIN lp2.records r ON r.owner_id=s.owner_id AND r.id=s.id WHERE s.owner_id=$1 AND s.id=$2`,[owner,id])).rows[0];
@@ -107,6 +118,10 @@ export class Lp2IngestionService {
     await tx.query("INSERT INTO lp2.source_items(owner_id,id,connection_id,external_id,source_revision,content_hash,raw_text,state) VALUES($1,$2,$3,$4,$5,$6,$7,'needs_review')",[owner,id,c.id,p.external_id,p.source_revision,contentHash,p.raw_text]);
     await tx.query("INSERT INTO lp2.ingestion_items(owner_id,id,observed_on,interpretation_revision,reason) VALUES($1,$2,$3,1,$4)",[owner,id,p.observed_on,reason]);
     await tx.query("INSERT INTO lp2.ingestion_interpretations(owner_id,source_item_id,revision,candidate) VALUES($1,$2,1,$3::jsonb)",[owner,id,JSON.stringify(p.candidate)]);
+    if(prior&&p.external_id&&c.method!=='ai'&&(p.candidate?.kind==='sleep'||p.candidate?.kind==='measurement')) {
+      const replaced=await this.replaceable(tx,owner,c.id,p.external_id,id,p.candidate);
+      if(replaced) return this.replaceInTransaction(tx,owner,p.operation_key,id,replaced);
+    }
     const rule=p.candidate && !prior && c.auto_apply ? await this.autoRule(tx,owner,c.id,p.candidate) : null;
     if(rule) {
       const preview=await this.previewInTransaction(tx,owner,id,p.candidate!);
@@ -130,6 +145,29 @@ export class Lp2IngestionService {
       if(c.lines.every(l=>rule.product_ids.includes(l.product_id!))&&BigInt(purchaseAmounts(c.lines.map(l=>l.amount),c.paid_total).amount)<=BigInt(rule.max_amount)&&c.lines.reduce((s,l)=>s+quantityToScaled(l.quantity!)!,0n)<=quantityToScaled(Number(rule.max_quantity))!)
         return {rule_id:rule.id,rule_revision:rule.revision,max_amount:Number(rule.max_amount),max_quantity:Number(rule.max_quantity),valid_from:rule.valid_from,valid_to:rule.valid_to,product_ids:rule.product_ids,connection_id:connection};
     } return null;
+  }
+  /**
+   * #200: the applied earlier version a changed health export version may replace without confirmation: the latest applied
+   * version of the same identity, of the same kind, whose facts are all exactly as it applied them (no later edit by the
+   * owner), with no version still waiting and no other record like the new one. Otherwise null, and it waits for review.
+   */
+  private async replaceable(tx: SqlConnection, owner: string, connection: string, externalId: string, id: string, candidate: Extract<IngestionCandidate, { kind: "sleep" | "measurement" }>) {
+    const peers=(await tx.query<{id:string;state:string}>("SELECT s.id,s.state FROM lp2.source_items s JOIN lp2.ingestion_items i USING(owner_id,id) WHERE s.owner_id=$1 AND s.connection_id=$2 AND s.external_id=$3 AND s.id<>$4 ORDER BY i.received_at,s.id",[owner,connection,externalId,id])).rows;
+    if(peers.some(p=>pendingStates.includes(p.state)||p.state==='reconciled')) return null;
+    const applied=peers.filter(p=>p.state==='applied').at(-1);
+    if(!applied) return null;
+    const previous=await this.load(tx,owner,applied.id);
+    if(previous.candidate?.kind!==candidate.kind||!previous.effects.length||previous.effects.some(e=>e.revision!==e.applied_revision||e.status!=='active')) return null;
+    if((await this.healthSimilar(tx,owner,candidate,previous.effects.map(e=>e.id))).length) return null;
+    return previous;
+  }
+  /** Cancels the earlier version's untouched facts and applies the new version in the receiving transaction. */
+  private async replaceInTransaction(tx: SqlConnection, owner: string, operationKey: string, id: string, previous: IngestionItem): Promise<IngestionResult> {
+    const undo=await this.cancellation(tx,owner,previous.id);
+    await this.undo(tx,owner,undo,operationKey,'書き出し直しの新しい値で置き換え（原文保持）');
+    const item=await this.load(tx,owner,id),created=await this.write(tx,owner,item.candidate!,operationKey),revisions=await this.stamp(tx,owner,id,created);
+    await this.touch(tx,owner,item,"applied","書き出し直しの新しい値で自動更新");
+    return {id,source_item_id:id,state:"applied",refs:[ref(id,item.ref.revision+1),ref(previous.id,previous.ref.revision+1),...created.map(r=>ref(r.id,revisions.get(r.id)!,r.type))]};
   }
   saveRule(owner: string, raw: unknown) {
     const p=parse(sourceRuleInput,raw);
@@ -167,6 +205,14 @@ export class Lp2IngestionService {
       OR ($4::date IS NOT NULL AND a.time_kind<>'interval' AND a.local_date=$4::date)
       OR ($4::date IS NOT NULL AND a.time_kind='interval' AND (a.start_at AT TIME ZONE a.timezone)::date<=$4::date AND ((a.end_at-interval '1 minute') AT TIME ZONE a.timezone)::date>=$4::date)) ORDER BY a.id LIMIT 20`,[owner,start,end,day,first,last])).rows;
   }
+  /** #200: active records the same health fact may already be: the same night's sleep, or the same metric on the same day. */
+  private async healthSimilar(tx: SqlConnection, owner: string, candidate: Extract<IngestionCandidate, { kind: "sleep" | "measurement" }>, exclude: string[] = []) {
+    const rows=candidate.kind==='sleep'
+      ?(await tx.query<{id:string;revision:number}>("SELECT s.id,r.revision FROM lp2.sleep_observations s JOIN lp2.records r USING(owner_id,id) WHERE s.owner_id=$1 AND r.status='active' AND s.sleep_date=$2::date AND NOT s.id=ANY($3::uuid[]) ORDER BY s.id LIMIT 20",[owner,candidate.content.sleep_date,exclude])).rows
+      :(await tx.query<{id:string;revision:number}>("SELECT h.id,r.revision FROM lp2.health_measurements h JOIN lp2.records r USING(owner_id,id) WHERE h.owner_id=$1 AND r.status='active' AND h.metric=$2 AND h.measured_on=$3::date AND NOT h.id=ANY($4::uuid[]) ORDER BY h.id LIMIT 20",[owner,candidate.content.metric,candidate.content.measured_on,exclude])).rows;
+    const type=candidate.kind==='sleep'?'sleep_observation':'health_measurement',title=candidate.kind==='sleep'?`睡眠 ${candidate.content.sleep_date}`:`${metricNames[candidate.content.metric]??'計測'} ${candidate.content.measured_on}`;
+    return rows.map(row=>({similar:{id:row.id,title,amount:"",href:`/records/${candidate.kind==='sleep'?'sleep':'measurement'}/${row.id}`},ref:ref(row.id,row.revision,type)}));
+  }
   private async previewInTransaction(tx: SqlConnection, owner: string, id: string, override?: IngestionCandidate): Promise<IngestionPreview> {
     const item=await this.load(tx,owner,id),candidate=override??item.candidate;
     if(!candidate) return fail("source_candidate_required","記録する内容を入力してください。",422);
@@ -178,7 +224,6 @@ export class Lp2IngestionService {
     const similar:IngestionPreview["similar"]=[],versions:IngestionVersion[]=[];
     // Identity peers are complete: a truncated list must never hide an earlier canonical application.
     const peers=(await tx.query<{id:string;state:string}>("SELECT s.id,s.state FROM lp2.source_items s JOIN lp2.ingestion_items i USING(owner_id,id) WHERE s.owner_id=$1 AND s.connection_id=$2 AND (($3::text IS NOT NULL AND s.external_id=$3) OR ($3::text IS NULL AND s.content_hash=$4)) ORDER BY i.received_at,s.id",[owner,item.connection_id,item.external_id,item.content_hash])).rows;
-    const pendingStates=['needs_review','ready','failed','parsed','received'];
     const prior=peers.filter(p=>p.id!==id),latest_version_id=peers.filter(p=>pendingStates.includes(p.state)).at(-1)?.id??id;
     for(const row of prior) {const previous=await this.load(tx,owner,row.id); refs.push(previous.ref,...[...previous.effects,...previous.link_history].map(e=>ref(e.id,e.revision,e.type)));if(!item.external_id)similar.push({id:previous.id,title:previous.reason,amount:"",href:`/records/review?source=${previous.id}`});versions.push({id:previous.id,source_revision:previous.source_revision,candidate:previous.candidate,state:previous.state,effects:previous.effects,links:previous.link_history});}
     // Existing canonical facts always require review/link. With no facts, explicitly choose the latest received candidate.
@@ -207,13 +252,14 @@ export class Lp2IngestionService {
         else refs.push(...await new Lp2Service(this.store).purchaseRefsInTransaction(tx,owner,target.purchase_id),ref(account.id,account.revision,account.record_type));
       }
     } else if(candidate.kind==="food") refs.push(...await new Lp2FoodService(this.store).refsInTransaction(tx,owner,candidate.content));
+    else if(candidate.kind==="sleep"||candidate.kind==="measurement") for(const row of await this.healthSimilar(tx,owner,candidate)) {similar.push(row.similar);refs.push(row.ref);}
     else {
       for(const row of await this.overlapping(tx,owner,candidate)) {similar.push({id:row.id,title:row.title??"活動",amount:"",href:`/records/activity/${row.id}`});refs.push(ref(row.id,row.revision,"activity"));}
       if(candidate.exercise&&candidate.content.activity_kind!=='generic') fail("invalid_input","運動の実績は一般の活動にだけ付けられます。",422);
       if(candidate.exercise) refs.push(...await new Lp2ExerciseService(this.store).attachRefsInTransaction(tx,owner,candidate.exercise));
     }
     const unique=[...new Map(refs.map(r=>[r.id,r])).values()].sort((a,b)=>a.id.localeCompare(b.id));
-    const effects=candidate.kind==='purchase'?[`購入・明細・支出を一緒に追加（日付 ${candidate.content.purchased_on??'不明'}）`,...candidate.content.lines.map(l=>`${l.name}: ${l.amount}円 / ${l.quantity??'数量不明'}${l.unit}`)]:candidate.kind==='payment'?[`既存の支出に${candidate.amount}円の口座出入金を追加（新しい支出は作成しません）`,...logDetailText(candidate)]:candidate.kind==='refund'?[`購入の支出に${candidate.amount}円の返金を追加し、口座への入金を記録（日付 ${candidate.refunded_on??'不明'}。新しい支出は作成せず、在庫は変わりません）`,...logDetailText(candidate)]:candidate.kind==='activity'?[`活動を追加: ${candidate.content.title??'就床'} / ${candidate.content.time.kind==='duration'?`${candidate.content.time.duration_minutes}分`:candidate.content.time.kind==='unknown'?'時間不明':`${candidate.content.time.start}〜${candidate.content.time.end}`}`,...(candidate.exercise?[`運動の実績を一緒に追加（${candidate.exercise.plan?'予定から記録':candidate.exercise.menu_ref?'メニューの種目':`種目${candidate.exercise.items?.length??0}件`}）`]:[])]:[`食事を追加: ${candidate.content.title} / ${candidate.content.occurred_on??'日付不明'}`,"指定した品目・数量だけ在庫に反映"];
+    const effects=effectLines(candidate);
     const linkable=changedVersion&&item.state!=="applied"&&item.state!=="reconciled"&&versions.some(v=>v.effects.some(e=>e.status==="active"));
     if(version_selection_required) effects.push('最後に受け取った未反映の候補を採用し、同じ識別子の他の未反映の候補を中止します。取得版の文字列から新旧は判断しません。原文と解釈は履歴に残します。');
     return {item,candidate,refs:unique,similar,effects,conflict,versions,linkable,version_selection_required,latest_version_id,digest:hash({id,candidate,refs:unique,similar,effects,conflict,linkable,version_selection_required,latest_version_id})};
@@ -248,6 +294,8 @@ export class Lp2IngestionService {
       const movements=(await tx.query<{movement_id:string}>("SELECT movement_id FROM lp2.food_parts WHERE owner_id=$1 AND entry_id=$2 AND entry_revision=1 AND movement_id IS NOT NULL ORDER BY movement_id",[owner,result.entry_id])).rows;
       return [...result.refs.map(r=>({id:r.id,type:r.type})),...movements.map(m=>({id:m.movement_id,type:"stock_movement"}))];
     }
+    if(candidate.kind==='sleep') {const r=await new Lp2HealthService(this.store).createSleepInTransaction(tx,owner,candidate.content);return [{id:r.sleep_id,type:"sleep_observation"},...(r.activity_id?[{id:r.activity_id,type:"activity"}]:[])];}
+    if(candidate.kind==='measurement') return [{id:(await new Lp2HealthService(this.store).createMeasurementInTransaction(tx,owner,candidate.content)).measurement_id,type:"health_measurement"}];
     if(!candidate.transaction_id||!candidate.account_id) return fail("source_match_required","購入の支出と口座を選択してください。");
     const finance=new Lp2FinanceService(this.store),account=candidate.account_id;
     const post=async(transaction:string,direction:'in'|'out',paid_on:string|null)=>(await finance.postInTransaction(tx,owner,{operation_key:operationKey,transaction_id:transaction,expected_revisions:await finance.postRefsInTransaction(tx,owner,transaction,[account]),postings:[{account_id:account,direction,amount:candidate.amount,paid_on,...logDetails(candidate)}]})).posting_ids.map(id=>({id,type:"account_posting"}));
@@ -272,17 +320,48 @@ export class Lp2IngestionService {
     assertRevisable(preview.item.ref.revision);
     const superseded=preview.version_selection_required?preview.versions.filter(v=>['needs_review','ready','failed','parsed','received'].includes(v.state)):[];
     for(const v of superseded) assertRevisable(preview.refs.find(r=>r.id===v.id)!.revision);
-    const created=await this.write(tx,owner,preview.candidate,p.operation_key);
-    // Only records this application created carry its provenance; reused Products, accounts and states never do.
-    const revisions=new Map((await tx.query<{id:string;revision:number}>("SELECT id,revision FROM lp2.records WHERE owner_id=$1 AND id=ANY($2::uuid[])",[owner,created.map(r=>r.id)])).rows.map(r=>[r.id,r.revision]));
-    for(const r of created) {await tx.query("UPDATE lp2.records SET source_item_id=$3 WHERE owner_id=$1 AND id=$2",[owner,r.id,preview.item.id]);await tx.query("INSERT INTO lp2.ingestion_effects(owner_id,source_item_id,record_id,applied_revision) VALUES($1,$2,$3,$4)",[owner,preview.item.id,r.id,revisions.get(r.id)]);}
+    const created=await this.write(tx,owner,preview.candidate,p.operation_key),revisions=await this.stamp(tx,owner,preview.item.id,created);
     if(rule) await tx.query("INSERT INTO lp2.ingestion_rule_applications(owner_id,source_item_id,rule_id,rule_revision,connection_id,max_amount,max_quantity,valid_from,valid_to,product_ids) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",[owner,preview.item.id,rule.rule_id,rule.rule_revision,rule.connection_id,rule.max_amount,rule.max_quantity,rule.valid_from,rule.valid_to,rule.product_ids]);
     if(p.candidate&&canonical(p.candidate)!==canonical(preview.item.candidate)) await this.interpret(tx,owner,preview.item,p.candidate);
     for(const v of superseded) await this.touch(tx,owner,{id:v.id,ref:preview.refs.find(r=>r.id===v.id)!},'rejected',`取得版 ${preview.item.source_revision??preview.item.id} の候補を本人が採用したため、この未反映の候補を中止`);
     await this.touch(tx,owner,preview.item,"applied",rule?"限定規則で自動反映":"本人確認で反映");
     return {id:preview.item.id,source_item_id:preview.item.id,state:"applied",refs:[ref(preview.item.id,preview.item.ref.revision+1),...superseded.map(v=>ref(v.id,preview.refs.find(r=>r.id===v.id)!.revision+1)),...created.map(r=>ref(r.id,revisions.get(r.id)!,r.type))]};
   }
+  /** Only records this application created carry its provenance; reused Products, accounts and states never do. */
+  private async stamp(tx: SqlConnection, owner: string, item: string, created: Created[]) {
+    const revisions=new Map((await tx.query<{id:string;revision:number}>("SELECT id,revision FROM lp2.records WHERE owner_id=$1 AND id=ANY($2::uuid[])",[owner,created.map(r=>r.id)])).rows.map(r=>[r.id,r.revision]));
+    for(const r of created) {await tx.query("UPDATE lp2.records SET source_item_id=$3 WHERE owner_id=$1 AND id=$2",[owner,r.id,item]);await tx.query("INSERT INTO lp2.ingestion_effects(owner_id,source_item_id,record_id,applied_revision) VALUES($1,$2,$3,$4)",[owner,item,r.id,revisions.get(r.id)]);}
+    return revisions;
+  }
   apply(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,"ingestion.apply",p,tx=>this.applyInTransaction(tx,owner,p));}
+  /**
+   * #200: candidates the owner checked together in one list, applied in one transaction. Each must preview exactly as listed,
+   * with no similar record, no changed version and nothing missing; any other refuses the whole batch for one-by-one review.
+   */
+  applyBatch(owner:string,raw:unknown) {const p=parse(batchApplyInput,raw);return runCommand(this.store,owner,"ingestion.apply_batch",p,async tx=>{
+    assertRevisions([],p.expected_revisions);
+    if(new Set(p.items.map(i=>i.source_item_id)).size!==p.items.length) fail("invalid_input","同じ候補が2回含まれています。",422);
+    const results:IngestionResult[]=[];
+    for(const item of p.items) {
+      const preview=await this.previewInTransaction(tx,owner,item.source_item_id);
+      if(preview.conflict||preview.similar.length||preview.version_selection_required) fail("source_batch_review","似た記録・訂正版・不足のある候補は、1件ずつ確認してください。");
+      results.push(await this.applyInTransaction(tx,owner,{operation_key:p.operation_key,source_item_id:item.source_item_id,expected_revisions:preview.refs,preview_digest:item.preview_digest,acknowledge_similar:false,acknowledge_versions:false}));
+    }
+    return {id:results[0].id,refs:results.flatMap(r=>r.refs)};
+  });}
+  /** #200: what one file import covered, one row per data type; a period with no samples is covered with nothing recorded. */
+  recordCoverage(owner:string,raw:unknown) {const p=parse(coverageInput,raw);return runCommand(this.store,owner,"ingestion.coverage.record",p,async tx=>{
+    assertRevisions([],p.expected_revisions);const c=await this.connection(tx,owner,p.connection_id);
+    if(c.method==='ai') fail("source_conflict","AIの相談の取得元には、取得範囲を記録しません。");
+    if(!c.authorized) fail("source_stopped","取得元は停止中です。再認可してから取り込んでください。");
+    const refs:RecordRef[]=[];
+    for(const period of p.periods) {
+      const id=await registerRecord(tx,owner,"coverage");
+      await tx.query("INSERT INTO lp2.coverage(owner_id,id,connection_id,data_type,from_date,to_date,state,timezone,source_label,sample_count) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",[owner,id,c.id,period.data_type,period.from_date,period.to_date,period.state,canonicalTimezone(period.timezone),period.source_label,period.sample_count]);
+      refs.push(ref(id,1,"coverage"));
+    }
+    return {id:refs[0].id,refs};
+  });}
   /**
    * A changed source version reviewed against the facts an earlier version created. Nothing canonical changes: the exact
    * revisions compared are recorded, so a user's own later edit stays as it is. Correcting those facts is done in their detail.
@@ -339,6 +418,7 @@ export class Lp2IngestionService {
       if(e.type==='purchase') refs.push(...await new Lp2Service(this.store).purchaseRefsInTransaction(tx,owner,e.id));
       if(e.type==='food_entry') {food=await new Lp2FoodService(snapshot(tx)).preview(owner,{action:'cancel',entry_id:e.id});refs.push(...food.refs);}
       if(e.type==='exercise_entry') refs.push(...await new Lp2ExerciseService(this.store).cancelRefsInTransaction(tx,owner,e.id));
+      if(e.type==='sleep_observation') refs.push(...await new Lp2HealthService(this.store).sleepRefsInTransaction(tx,owner,e.id));
       // #180: a refund from a payment log; the purchase it returned money for is checked as when it was applied.
       if(e.type==='transaction'&&!item.effects.some(x=>x.type==='purchase')) {const refund=(await tx.query<{purchase_id:string}>("SELECT purchase_id FROM lp2.transactions WHERE owner_id=$1 AND id=$2 AND kind='refund'",[owner,e.id])).rows[0];if(refund)refs.push(...await new Lp2Service(this.store).purchaseRefsInTransaction(tx,owner,refund.purchase_id));}
       if(e.type==='account_posting') {const posting=(await tx.query<{transaction_id:string;account_id:string}>("SELECT transaction_id,account_id FROM lp2.account_postings WHERE owner_id=$1 AND id=$2",[owner,e.id])).rows[0];refs.push(...await new Lp2FinanceService(this.store).postRefsInTransaction(tx,owner,posting.transaction_id,[posting.account_id]));}
@@ -349,12 +429,20 @@ export class Lp2IngestionService {
   cancelPreview(owner:string,id:string) {parse(uuid,id);return this.store.read(owner,tx=>this.cancellation(tx,owner,id));}
   cancel(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,'ingestion.cancel',p,async tx=>{
     const preview=await this.cancellation(tx,owner,p.source_item_id);assertRevisions(preview.refs,p.expected_revisions);if(preview.digest!==p.preview_digest)return fail('source_preview_changed','取消の差分を確認し直してください。');
+    return this.undo(tx,owner,preview,p.operation_key,'反映した事実を取消（原文保持）');
+  });}
+  /** Cancels exactly the facts an applied item created, checked by cancellation(), and closes the item with the reason. */
+  private async undo(tx:SqlConnection,owner:string,preview:Awaited<ReturnType<Lp2IngestionService["cancellation"]>>,operationKey:string,reason:string):Promise<IngestionResult> {
     if(preview.food?.blocking) fail('food_conflict',preview.food.blocking.message);
     const effects=preview.item.effects;
     const purchase=effects.find(e=>e.type==='purchase'),food=effects.find(e=>e.type==='food_entry'),activity=effects.find(e=>e.type==='activity'),exercise=effects.find(e=>e.type==='exercise_entry');
+    const sleep=effects.find(e=>e.type==='sleep_observation'),measurement=effects.find(e=>e.type==='health_measurement'),health=new Lp2HealthService(this.store);
     if(purchase){const service=new Lp2Service(this.store);await service.cancelPurchaseInTransaction(tx,owner,{purchase_id:purchase.id,expected_revisions:await service.purchaseRefsInTransaction(tx,owner,purchase.id)});}
     else if(food){const service=new Lp2FoodService(this.store);await service.cancelInTransaction(tx,owner,{entry_id:food.id,expected_revisions:preview.food!.refs,impact_acknowledgement:preview.food!.acknowledgement});}
     else if(exercise){const service=new Lp2ExerciseService(this.store);await service.cancelInTransaction(tx,owner,{entry_id:exercise.id,expected_revisions:await service.cancelRefsInTransaction(tx,owner,exercise.id)});}
+    // #200: a sleep record cancels its bed interval with it, so it goes before the Activity branch.
+    else if(sleep) await health.cancelSleepInTransaction(tx,owner,{operation_key:operationKey,sleep_id:sleep.id,expected_revisions:await health.sleepRefsInTransaction(tx,owner,sleep.id)});
+    else if(measurement) await health.cancelMeasurementInTransaction(tx,owner,{operation_key:operationKey,measurement_id:measurement.id,expected_revisions:[ref(measurement.id,measurement.revision,'health_measurement')]});
     else if(activity) await new Lp2ActivityService(this.store).cancelInTransaction(tx,owner,{activity_id:activity.id,expected_revisions:[ref(activity.id,activity.revision,'activity')]});
     else for(const posting of effects.filter(e=>e.type==='account_posting')) {
       const row=(await tx.query<{transaction_id:string;revision:number}>("SELECT p.transaction_id,r.revision FROM lp2.account_postings p JOIN lp2.records r ON r.owner_id=p.owner_id AND r.id=p.transaction_id WHERE p.owner_id=$1 AND p.id=$2",[owner,posting.id])).rows[0];
@@ -369,8 +457,8 @@ export class Lp2IngestionService {
       assertRevisable(current.revision);assertRevisable(refund.revision);
       await tx.query("UPDATE lp2.records SET status='cancelled',revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2",[owner,created.id]);await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2",[owner,refund.refund_of]);
     }
-    await this.touch(tx,owner,preview.item,'rejected','反映した事実を取消（原文保持）');return {id:preview.item.id,state:'rejected',refs:[ref(preview.item.id,preview.item.ref.revision+1)]};
-  });}
+    await this.touch(tx,owner,preview.item,'rejected',reason);return {id:preview.item.id,state:'rejected',refs:[ref(preview.item.id,preview.item.ref.revision+1)]};
+  }
   reject(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,"ingestion.reject",p,async tx=>{const item=await this.load(tx,owner,p.source_item_id);assertRevisions([item.ref],p.expected_revisions);if(item.state==='reconciled') fail('source_conflict','先に既存の記録との照合を解除してください。');if(item.state==='applied'||item.effects.length) fail("source_conflict","反映済みの事実は各記録の詳細から取り消してください。原文の削除とは別操作です。");await this.touch(tx,owner,item,'rejected','候補の反映を中止');return {id:item.id,refs:[ref(item.id,item.ref.revision+1)]};});}
   retry(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,"ingestion.retry",p,async tx=>{const item=await this.load(tx,owner,p.source_item_id);assertRevisions([item.ref],p.expected_revisions);if(item.state==='applied'||item.state==='reconciled'||item.effects.length) fail("source_conflict","反映済みの結果を開いてください。");if(!(await this.connection(tx,owner,item.connection_id)).authorized) fail("source_stopped","取得元を再認可してください。");if(!p.candidate&&!item.raw_text&&!item.candidate) fail("source_empty","原文も候補も残っていないため、再処理できません。",409);if(p.candidate) await this.interpret(tx,owner,item,p.candidate);await this.touch(tx,owner,item,'needs_review','再処理の内容を確認してください');return {id:item.id,refs:[ref(item.id,item.ref.revision+1)]};});}
   get(owner:string,id:string) {parse(uuid,id);return this.store.read(owner,tx=>this.load(tx,owner,id));}
@@ -383,6 +471,11 @@ export class Lp2IngestionService {
       const has_more=rows.length>p.limit,items=rows.slice(0,p.limit);
       return {items,total_count:total,has_more,next_cursor:has_more?Buffer.from(JSON.stringify({scope,id:items.at(-1)!.id})).toString('base64url'):null};
     };
+    if(p.kind==='periods') {
+      if(!p.connection_id) fail("invalid_input","取得元を指定してください。",422);
+      const rows=(await tx.query<{id:string;data_type:string;from_date:string;to_date:string;state:string;timezone:string|null;source_label:string|null;sample_count:number|null}>("SELECT DISTINCT ON(x.data_type) x.id,x.data_type,x.from_date::text,x.to_date::text,x.state,x.timezone,x.source_label,x.sample_count FROM lp2.coverage x JOIN lp2.records r USING(owner_id,id) WHERE x.owner_id=$1 AND x.connection_id=$2 AND r.status='active' ORDER BY x.data_type,x.to_date DESC,r.created_at DESC,x.id",[owner,p.connection_id])).rows;
+      return {items:rows,total_count:rows.length,has_more:false,next_cursor:null};
+    }
     if(p.kind==='connections'||p.kind==='coverage') return page("lp2.source_connections x JOIN lp2.ingestion_connections k USING(owner_id,id) JOIN lp2.records r USING(owner_id,id)","x.owner_id=$1 AND ($2::uuid IS NULL OR x.id=$2)",
       "x.id,x.name,x.authorized,x.auto_apply,x.external_send,k.method,r.revision,(SELECT count(*)::int FROM lp2.source_items s WHERE s.owner_id=x.owner_id AND s.connection_id=x.id AND s.state='needs_review') AS pending_count,(SELECT max(i.received_at)::text FROM lp2.ingestion_items i JOIN lp2.source_items s USING(owner_id,id) WHERE s.owner_id=x.owner_id AND s.connection_id=x.id) AS last_received_at,(SELECT min(i.observed_on)::text FROM lp2.ingestion_items i JOIN lp2.source_items s USING(owner_id,id) WHERE s.owner_id=x.owner_id AND s.connection_id=x.id) AS observed_from,(SELECT max(i.observed_on)::text FROM lp2.ingestion_items i JOIN lp2.source_items s USING(owner_id,id) WHERE s.owner_id=x.owner_id AND s.connection_id=x.id) AS observed_to,(SELECT count(*)::int FROM lp2.source_items s WHERE s.owner_id=x.owner_id AND s.connection_id=x.id) AS received_count,CASE WHEN x.authorized THEN 'local_only' ELSE 'stopped' END AS coverage_state",[owner,p.connection_id??null]);
     if(p.kind==='rules') return page("lp2.source_rules x JOIN lp2.records r USING(owner_id,id)","x.owner_id=$1 AND ($2::uuid IS NULL OR x.connection_id=$2)",

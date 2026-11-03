@@ -8,7 +8,8 @@ import { assertRevisions, canonical, compare, expectedRevisions, fail, operation
 import { canonicalTimezone, checkLocalDate, dateToMinute, formatZonedMinute, localDateAt, maximumPeriodDays, parseZonedMinute } from "./time";
 import type { Lp2Store, RecordRef, SqlConnection } from "./types";
 
-const sleepContent = z.object({ sleep_date: z.string().max(10), timezone: z.string().max(64), sleep_minutes: z.number().int().min(0).max(1440).nullable(), quality: z.number().int().min(1).max(5).nullable(), note: healthNote, bed: intervalInput.nullable() }).strict()
+/** #200: also the content of an ingestion sleep candidate. */
+export const sleepContent = z.object({ sleep_date: z.string().max(10), timezone: z.string().max(64), sleep_minutes: z.number().int().min(0).max(1440).nullable(), quality: z.number().int().min(1).max(5).nullable(), note: healthNote, bed: intervalInput.nullable() }).strict()
   .refine(row => row.sleep_minutes !== null || row.quality !== null || row.bed !== null);
 export const createSleepSchema = sleepContent.safeExtend({ operation_key: operationKey });
 const bedCorrection = z.union([intervalInput, z.object({ kind: z.literal("keep") }).strict()]).nullable();
@@ -100,46 +101,54 @@ export class Lp2HealthService {
   }
   async createSleep(owner: string, raw: unknown): Promise<SleepResult> {
     const parsed = parse(createSleepSchema, raw), input = { ...parsed, ...canonicalBed(parsed) };
-    return runCommand(this.store, owner, "sleep.create", input, async tx => {
-      const id = await registerRecord(tx, owner, "sleep_observation");
-      const activity = input.bed === null ? null : await this.activities.createInTransaction(tx, owner, { title: null, activity_kind: "bed_interval", time: input.bed, domains: ["sleep"] });
-      await tx.query("INSERT INTO lp2.sleep_observations(owner_id,id,sleep_date,timezone,sleep_minutes,quality,note,bed_activity_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", [owner, id, input.sleep_date, input.timezone, input.sleep_minutes, input.quality, input.note, activity?.activity_id ?? null]);
-      await replaceConfirmedDomains(tx, owner, id, ["sleep"]);
-      return { sleep_id: id, ...(activity ? { activity_id: activity.activity_id } : {}), refs: (await this.sleepView(tx, owner, id)).refs };
-    });
+    const { operation_key: _key, ...content } = input;
+    return runCommand(this.store, owner, "sleep.create", input, tx => this.createSleepInTransaction(tx, owner, content));
+  }
+  /** Caller owns the transaction and operation (#200: an ingestion candidate is applied inside its own command). */
+  async createSleepInTransaction(tx: SqlConnection, owner: string, raw: z.input<typeof sleepContent>): Promise<SleepResult> {
+    const parsed = parse(sleepContent, raw), input = { ...parsed, ...canonicalBed(parsed) };
+    const id = await registerRecord(tx, owner, "sleep_observation");
+    const activity = input.bed === null ? null : await this.activities.createInTransaction(tx, owner, { title: null, activity_kind: "bed_interval", time: input.bed, domains: ["sleep"] });
+    await tx.query("INSERT INTO lp2.sleep_observations(owner_id,id,sleep_date,timezone,sleep_minutes,quality,note,bed_activity_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", [owner, id, input.sleep_date, input.timezone, input.sleep_minutes, input.quality, input.note, activity?.activity_id ?? null]);
+    await replaceConfirmedDomains(tx, owner, id, ["sleep"]);
+    return { sleep_id: id, ...(activity ? { activity_id: activity.activity_id } : {}), refs: (await this.sleepView(tx, owner, id)).refs };
   }
   async correctSleep(owner: string, raw: unknown): Promise<SleepResult> {
     const parsed = parse(correctSleepSchema, raw), input = { ...parsed, ...canonicalBed(parsed) };
-    return runCommand(this.store, owner, "sleep.correct", input, async tx => {
-      const old = await this.sleepView(tx, owner, input.sleep_id); this.editable(old, old.sleep, input.expected_revisions);
-      let activityId = old.sleep.bed_activity_id;
-      if (input.bed === null) {
-        if (old.bed?.activity.status === "active") await this.activities.cancelInTransaction(tx, owner, { activity_id: activityId!, expected_revisions: old.bed.refs });
-        activityId = null;
-      } else if (input.bed.kind === "keep") {
-        if (input.sleep_date !== old.sleep.sleep_date || input.timezone !== old.sleep.timezone) fail("invalid_sleep_date", "就床区間を保持するときは睡眠日とタイムゾーンを変更できません。", 422);
-      } else {
-        const unchanged = old.bed !== null && Date.parse(old.bed.activity.time.start) === Date.parse(input.bed.start) && Date.parse(old.bed.activity.time.end) === Date.parse(input.bed.end) && old.bed.activity.time.timezone === input.bed.timezone;
-        if (!unchanged) {
-          const title = old.bed?.activity.title ?? null, domains = old.bed?.activity.domains ?? ["sleep"];
-          if (old.bed?.activity.status === "active") await this.activities.correctInTransaction(tx, owner, { activity_id: activityId!, expected_revisions: old.bed.refs, title, activity_kind: "bed_interval", time: input.bed, domains });
-          else activityId = (await this.activities.createInTransaction(tx, owner, { title, activity_kind: "bed_interval", time: input.bed, domains })).activity_id;
-        }
+    return runCommand(this.store, owner, "sleep.correct", input, tx => this.correctSleepInTransaction(tx, owner, input));
+  }
+  /** Caller owns the transaction and operation. */
+  async correctSleepInTransaction(tx: SqlConnection, owner: string, raw: z.input<typeof correctSleepSchema>): Promise<SleepResult> {
+    const parsed = parse(correctSleepSchema, raw), input = { ...parsed, ...canonicalBed(parsed) };
+    const old = await this.sleepView(tx, owner, input.sleep_id); this.editable(old, old.sleep, input.expected_revisions);
+    let activityId = old.sleep.bed_activity_id;
+    if (input.bed === null) {
+      if (old.bed?.activity.status === "active") await this.activities.cancelInTransaction(tx, owner, { activity_id: activityId!, expected_revisions: old.bed.refs });
+      activityId = null;
+    } else if (input.bed.kind === "keep") {
+      if (input.sleep_date !== old.sleep.sleep_date || input.timezone !== old.sleep.timezone) fail("invalid_sleep_date", "就床区間を保持するときは睡眠日とタイムゾーンを変更できません。", 422);
+    } else {
+      const unchanged = old.bed !== null && Date.parse(old.bed.activity.time.start) === Date.parse(input.bed.start) && Date.parse(old.bed.activity.time.end) === Date.parse(input.bed.end) && old.bed.activity.time.timezone === input.bed.timezone;
+      if (!unchanged) {
+        const title = old.bed?.activity.title ?? null, domains = old.bed?.activity.domains ?? ["sleep"];
+        if (old.bed?.activity.status === "active") await this.activities.correctInTransaction(tx, owner, { activity_id: activityId!, expected_revisions: old.bed.refs, title, activity_kind: "bed_interval", time: input.bed, domains });
+        else activityId = (await this.activities.createInTransaction(tx, owner, { title, activity_kind: "bed_interval", time: input.bed, domains })).activity_id;
       }
-      if (input.sleep_minutes === null && input.quality === null && activityId === null) fail("invalid_input", "睡眠量・質・就床区間のうち一つ以上を記録してください。", 422);
-      await tx.query("UPDATE lp2.sleep_observations SET sleep_date=$3,timezone=$4,sleep_minutes=$5,quality=$6,note=$7,bed_activity_id=$8 WHERE owner_id=$1 AND id=$2", [owner, input.sleep_id, input.sleep_date, input.timezone, input.sleep_minutes, input.quality, input.note, activityId]);
-      await this.touch(tx, owner, input.sleep_id);
-      return { sleep_id: input.sleep_id, ...(activityId ? { activity_id: activityId } : {}), refs: (await this.sleepView(tx, owner, input.sleep_id)).refs };
-    });
+    }
+    if (input.sleep_minutes === null && input.quality === null && activityId === null) fail("invalid_input", "睡眠量・質・就床区間のうち一つ以上を記録してください。", 422);
+    await tx.query("UPDATE lp2.sleep_observations SET sleep_date=$3,timezone=$4,sleep_minutes=$5,quality=$6,note=$7,bed_activity_id=$8 WHERE owner_id=$1 AND id=$2", [owner, input.sleep_id, input.sleep_date, input.timezone, input.sleep_minutes, input.quality, input.note, activityId]);
+    await this.touch(tx, owner, input.sleep_id);
+    return { sleep_id: input.sleep_id, ...(activityId ? { activity_id: activityId } : {}), refs: (await this.sleepView(tx, owner, input.sleep_id)).refs };
   }
   async cancelSleep(owner: string, raw: unknown): Promise<SleepResult> {
     const input = parse(cancelSleepSchema, raw);
-    return runCommand(this.store, owner, "sleep.cancel", input, async tx => {
-      const old = await this.sleepView(tx, owner, input.sleep_id); this.editable(old, old.sleep, input.expected_revisions);
-      if (old.bed?.activity.status === "active") await this.activities.cancelInTransaction(tx, owner, { activity_id: old.bed.activity.id, expected_revisions: old.bed.refs });
-      await this.touch(tx, owner, input.sleep_id, true);
-      return { sleep_id: input.sleep_id, ...(old.sleep.bed_activity_id ? { activity_id: old.sleep.bed_activity_id } : {}), refs: (await this.sleepView(tx, owner, input.sleep_id)).refs };
-    });
+    return runCommand(this.store, owner, "sleep.cancel", input, tx => this.cancelSleepInTransaction(tx, owner, input));
+  }
+  async cancelSleepInTransaction(tx: SqlConnection, owner: string, input: z.infer<typeof cancelSleepSchema>): Promise<SleepResult> {
+    const old = await this.sleepView(tx, owner, input.sleep_id); this.editable(old, old.sleep, input.expected_revisions);
+    if (old.bed?.activity.status === "active") await this.activities.cancelInTransaction(tx, owner, { activity_id: old.bed.activity.id, expected_revisions: old.bed.refs });
+    await this.touch(tx, owner, input.sleep_id, true);
+    return { sleep_id: input.sleep_id, ...(old.sleep.bed_activity_id ? { activity_id: old.sleep.bed_activity_id } : {}), refs: (await this.sleepView(tx, owner, input.sleep_id)).refs };
   }
   private async writeMeasurement(tx: SqlConnection, owner: string, id: string, input: z.infer<typeof measurementContent>, existing: boolean) {
     const values = [owner, id, input.measured_on, input.measured_at, input.timezone, input.metric, input.value, input.unit, input.method, input.source_label, input.note];
@@ -148,27 +157,38 @@ export class Lp2HealthService {
   }
   async createMeasurement(owner: string, raw: unknown): Promise<MeasurementResult> {
     const input = normalizeMeasurement(parse(createMeasurementSchema, raw));
-    return runCommand(this.store, owner, "health.measurement.create", input, async tx => {
-      const id = await registerRecord(tx, owner, "health_measurement"); await this.writeMeasurement(tx, owner, id, input, false);
-      return { measurement_id: id, refs: (await this.measurementView(tx, owner, id)).refs };
-    });
+    const { operation_key: _key, ...content } = input;
+    return runCommand(this.store, owner, "health.measurement.create", input, tx => this.createMeasurementInTransaction(tx, owner, content));
+  }
+  /** Caller owns the transaction and operation (#200). */
+  async createMeasurementInTransaction(tx: SqlConnection, owner: string, raw: z.input<typeof measurementContent>): Promise<MeasurementResult> {
+    const input = normalizeMeasurement(parse(measurementContent, raw));
+    const id = await registerRecord(tx, owner, "health_measurement"); await this.writeMeasurement(tx, owner, id, input, false);
+    return { measurement_id: id, refs: (await this.measurementView(tx, owner, id)).refs };
   }
   async correctMeasurement(owner: string, raw: unknown): Promise<MeasurementResult> {
     const input = normalizeMeasurement(parse(correctMeasurementSchema, raw));
-    return runCommand(this.store, owner, "health.measurement.correct", input, async tx => {
-      const old = await this.measurementView(tx, owner, input.measurement_id); this.editable(old, old.measurement, input.expected_revisions);
-      await this.writeMeasurement(tx, owner, input.measurement_id, input, true); await this.touch(tx, owner, input.measurement_id);
-      return { measurement_id: input.measurement_id, refs: (await this.measurementView(tx, owner, input.measurement_id)).refs };
-    });
+    return runCommand(this.store, owner, "health.measurement.correct", input, tx => this.correctMeasurementInTransaction(tx, owner, input));
+  }
+  async correctMeasurementInTransaction(tx: SqlConnection, owner: string, raw: z.input<typeof correctMeasurementSchema>): Promise<MeasurementResult> {
+    const input = normalizeMeasurement(parse(correctMeasurementSchema, raw));
+    const old = await this.measurementView(tx, owner, input.measurement_id); this.editable(old, old.measurement, input.expected_revisions);
+    await this.writeMeasurement(tx, owner, input.measurement_id, input, true); await this.touch(tx, owner, input.measurement_id);
+    return { measurement_id: input.measurement_id, refs: (await this.measurementView(tx, owner, input.measurement_id)).refs };
   }
   async cancelMeasurement(owner: string, raw: unknown): Promise<MeasurementResult> {
     const input = parse(cancelMeasurementSchema, raw);
-    return runCommand(this.store, owner, "health.measurement.cancel", input, async tx => {
-      const old = await this.measurementView(tx, owner, input.measurement_id); this.editable(old, old.measurement, input.expected_revisions);
-      await this.touch(tx, owner, input.measurement_id, true);
-      return { measurement_id: input.measurement_id, refs: (await this.measurementView(tx, owner, input.measurement_id)).refs };
-    });
+    return runCommand(this.store, owner, "health.measurement.cancel", input, tx => this.cancelMeasurementInTransaction(tx, owner, input));
   }
+  async cancelMeasurementInTransaction(tx: SqlConnection, owner: string, input: z.infer<typeof cancelMeasurementSchema>): Promise<MeasurementResult> {
+    const old = await this.measurementView(tx, owner, input.measurement_id); this.editable(old, old.measurement, input.expected_revisions);
+    await this.touch(tx, owner, input.measurement_id, true);
+    return { measurement_id: input.measurement_id, refs: (await this.measurementView(tx, owner, input.measurement_id)).refs };
+  }
+  /** The current record and refs, for a caller that corrects or cancels it in its own transaction (#200). */
+  measurementInTransaction(tx: SqlConnection, owner: string, id: string): Promise<MeasurementView> { return this.measurementView(tx, owner, id); }
+  sleepInTransaction(tx: SqlConnection, owner: string, id: string): Promise<SleepView> { return this.sleepView(tx, owner, id); }
+  async sleepRefsInTransaction(tx: SqlConnection, owner: string, id: string): Promise<RecordRef[]> { return (await this.sleepView(tx, owner, id)).refs; }
   getSleep(owner: string, id: string): Promise<SleepView> { const normalized = parse(uuid, id); return this.store.read(owner, tx => this.sleepView(tx, owner, normalized)); }
   getMeasurement(owner: string, id: string): Promise<MeasurementView> { const normalized = parse(uuid, id); return this.store.read(owner, tx => this.measurementView(tx, owner, normalized)); }
   private listSetup(kind: "sleep" | "measurement", query: ListInput, owner: string) {

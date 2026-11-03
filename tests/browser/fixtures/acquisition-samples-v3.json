@@ -1,0 +1,71 @@
+{
+  "version": "acquisition-samples-v3",
+  "note": "#200: synthetic Apple Health export in the assumed shape (docs/refactoring/acquisition-routes-design-20261020.md「Apple Healthの書き出しの合成サンプルv3（#200）」). Fixed 2026-11-02 before the first run. {D+n} is the run's day; only {tag}, {D+n} change per run.",
+  "timezone": "Asia/Tokyo",
+  "step_source": "合成のWatch",
+  "events": [
+    { "id": "W01", "scene": "区間（timezoneあり）：HKTimeZoneを持つワークアウト",
+      "answer": [{ "kind": "activity", "external_id": ["workout", "HKWorkoutActivityTypeRunning", "合成のWatch", "{D+1} 07:00:20 +0900", "{D+1} 07:31:10 +0900"], "title": "ランニング", "start": "{D+1}T07:00:00+09:00", "end": "{D+1}T07:31:00+09:00", "timezone": "Asia/Tokyo" }] },
+    { "id": "W02", "scene": "所要時間だけ：就床のサンプルのない夜の睡眠の段階",
+      "answer": [{ "kind": "sleep", "external_id": ["sleep", "{D+2}"], "sleep_date": "{D+2}", "sleep_minutes": 390, "bed": null }] },
+    { "id": "W03", "scene": "時刻不明：1日の歩数（作成元2つ、片方を選ぶ）",
+      "answer": [{ "kind": "measurement", "external_id": ["steps", "合成のWatch", "{D+3}"], "metric": "step_count", "value": 8123, "unit": "steps", "measured_on": "{D+3}", "measured_at": null }] },
+    { "id": "W04", "scene": "手入力の活動と時間が重なるワークアウト（一つにしない）",
+      "setup": [{ "title": "散歩（手入力）", "start": "{D+4}T18:00:00+09:00", "end": "{D+4}T18:45:00+09:00" }],
+      "answer": [{ "kind": "activity", "external_id": ["workout", "HKWorkoutActivityTypeWalking", "合成のWatch", "{D+4} 18:10:00 +0900", "{D+4} 18:40:00 +0900"], "title": "ウォーキング", "start": "{D+4}T18:10:00+09:00", "end": "{D+4}T18:40:00+09:00", "timezone": "Asia/Tokyo", "similar": true }] },
+    { "id": "W05", "scene": "同じ範囲の再書き出し（同じ版）",
+      "answer": [{ "kind": "none", "reason": "最初の書き出しの再送。記録は増えない" }] },
+    { "id": "W06", "scene": "同じ範囲の再書き出し（新しい版）：書き出した日の歩数が増えた",
+      "answer": [{ "kind": "none", "reason": "S06の歩数が5200歩に自動で更新され、3100歩の記録は取り消される", "replaces": { "metric": "step_count", "measured_on": "{D+6}", "from": 3100, "to": 5200 } }] },
+    { "id": "W07", "scene": "空応答・期間の欠落：期間に体温のサンプルがない",
+      "answer": [{ "kind": "none", "reason": "体温の記録は増えず、取得範囲に0件として残る", "coverage": "body_temperature" }] },
+    { "id": "H08", "scene": "時差が選んだタイムゾーンと合わない体重",
+      "answer": [{ "kind": "none", "reason": "候補なしの確認待ち", "stays_waiting": ["HKQuantityTypeIdentifierBodyMass", "合成の体重計", "{D+5} 07:00:00 -0700", "{D+5} 07:00:00 -0700"] }] },
+    { "id": "H09", "scene": "lbの体重（kgへ換算）",
+      "answer": [{ "kind": "measurement", "external_id": ["HKQuantityTypeIdentifierBodyMass", "合成の体重計", "{D+5} 07:05:30 +0900", "{D+5} 07:05:30 +0900"], "metric": "body_weight", "value": 60.101, "unit": "kg", "measured_on": "{D+5}", "measured_at": "{D+5}T07:05:00+09:00" }] },
+    { "id": "H10", "scene": "就床と段階のある夜（ほかの作成元の睡眠が重なる）",
+      "answer": [{ "kind": "sleep", "external_id": ["sleep", "{D+5}"], "sleep_date": "{D+5}", "sleep_minutes": 390, "bed": { "start": "{D+4}T23:00:00+09:00", "end": "{D+5}T06:40:00+09:00" } }] },
+    { "id": "H11", "scene": "安静時心拍数",
+      "answer": [{ "kind": "measurement", "external_id": ["HKQuantityTypeIdentifierRestingHeartRate", "合成のWatch", "{D+5} 00:00:00 +0900", "{D+5} 23:59:00 +0900"], "metric": "resting_heart_rate", "value": 54, "unit": "bpm", "measured_on": "{D+5}", "measured_at": "{D+5}T00:00:00+09:00" }] },
+    { "id": "S06", "scene": "書き出した日の歩数（W06で増える前）",
+      "answer": [{ "kind": "measurement", "external_id": ["steps", "合成のWatch", "{D+6}"], "metric": "step_count", "value": 3100, "unit": "steps", "measured_on": "{D+6}", "measured_at": null }] }
+  ],
+  "files": {
+    "main": { "name": "export-{tag}.zip", "export_date": "{D+6} 22:00:00 +0900", "samples": [
+      { "el": "Record", "type": "HKQuantityTypeIdentifierHeartRate", "source": "合成のWatch", "start": "{D+1} 06:00:00 +0900", "end": "{D+1} 06:00:00 +0900", "value": "62", "unit": "count/min" },
+      { "el": "Workout", "type": "HKWorkoutActivityTypeRunning", "source": "合成のWatch", "start": "{D+1} 07:00:20 +0900", "end": "{D+1} 07:31:10 +0900", "zone": "Asia/Tokyo" },
+      { "el": "Record", "type": "HKCategoryTypeIdentifierSleepAnalysis", "source": "合成のWatch", "start": "{D+1} 23:30:00 +0900", "end": "{D+2} 02:00:00 +0900", "value": "HKCategoryValueSleepAnalysisAsleepCore" },
+      { "el": "Record", "type": "HKCategoryTypeIdentifierSleepAnalysis", "source": "合成のWatch", "start": "{D+2} 02:00:00 +0900", "end": "{D+2} 02:20:00 +0900", "value": "HKCategoryValueSleepAnalysisAwake" },
+      { "el": "Record", "type": "HKCategoryTypeIdentifierSleepAnalysis", "source": "合成のWatch", "start": "{D+2} 02:20:00 +0900", "end": "{D+2} 06:20:00 +0900", "value": "HKCategoryValueSleepAnalysisAsleepDeep" },
+      { "el": "Record", "type": "HKQuantityTypeIdentifierStepCount", "source": "合成のWatch", "start": "{D+3} 08:00:00 +0900", "end": "{D+3} 08:10:00 +0900", "value": "5000", "unit": "count" },
+      { "el": "Record", "type": "HKQuantityTypeIdentifierStepCount", "source": "合成のWatch", "start": "{D+3} 12:00:00 +0900", "end": "{D+3} 12:10:00 +0900", "value": "3123", "unit": "count" },
+      { "el": "Record", "type": "HKQuantityTypeIdentifierStepCount", "source": "合成のiPhone", "start": "{D+3} 08:00:00 +0900", "end": "{D+3} 08:10:00 +0900", "value": "4990", "unit": "count" },
+      { "el": "Record", "type": "HKQuantityTypeIdentifierStepCount", "source": "合成のiPhone", "start": "{D+3} 12:00:00 +0900", "end": "{D+3} 12:10:00 +0900", "value": "3000", "unit": "count" },
+      { "el": "Workout", "type": "HKWorkoutActivityTypeWalking", "source": "合成のWatch", "start": "{D+4} 18:10:00 +0900", "end": "{D+4} 18:40:00 +0900", "zone": "Asia/Tokyo" },
+      { "el": "Record", "type": "HKCategoryTypeIdentifierSleepAnalysis", "source": "合成のiPhone", "start": "{D+4} 23:00:00 +0900", "end": "{D+5} 03:00:00 +0900", "value": "HKCategoryValueSleepAnalysisInBed" },
+      { "el": "Record", "type": "HKCategoryTypeIdentifierSleepAnalysis", "source": "合成のiPhone", "start": "{D+5} 03:20:00 +0900", "end": "{D+5} 06:40:00 +0900", "value": "HKCategoryValueSleepAnalysisInBed" },
+      { "el": "Record", "type": "HKCategoryTypeIdentifierSleepAnalysis", "source": "合成のWatch", "start": "{D+4} 23:30:00 +0900", "end": "{D+5} 02:00:00 +0900", "value": "HKCategoryValueSleepAnalysisAsleepCore" },
+      { "el": "Record", "type": "HKCategoryTypeIdentifierSleepAnalysis", "source": "合成のWatch", "start": "{D+5} 02:00:00 +0900", "end": "{D+5} 02:30:00 +0900", "value": "HKCategoryValueSleepAnalysisAwake" },
+      { "el": "Record", "type": "HKCategoryTypeIdentifierSleepAnalysis", "source": "合成のWatch", "start": "{D+5} 02:30:00 +0900", "end": "{D+5} 06:30:00 +0900", "value": "HKCategoryValueSleepAnalysisAsleepDeep" },
+      { "el": "Record", "type": "HKCategoryTypeIdentifierSleepAnalysis", "source": "合成のアプリ", "start": "{D+5} 05:00:00 +0900", "end": "{D+5} 06:00:00 +0900", "value": "HKCategoryValueSleepAnalysisAsleepUnspecified" },
+      { "el": "Record", "type": "HKQuantityTypeIdentifierRestingHeartRate", "source": "合成のWatch", "start": "{D+5} 00:00:00 +0900", "end": "{D+5} 23:59:00 +0900", "value": "54", "unit": "count/min" },
+      { "el": "Record", "type": "HKQuantityTypeIdentifierBodyMass", "source": "合成の体重計", "start": "{D+5} 07:00:00 -0700", "end": "{D+5} 07:00:00 -0700", "value": "61", "unit": "kg" },
+      { "el": "Record", "type": "HKQuantityTypeIdentifierBodyMass", "source": "合成の体重計", "start": "{D+5} 07:05:30 +0900", "end": "{D+5} 07:05:30 +0900", "value": "132.5", "unit": "lb" },
+      { "el": "Record", "type": "HKQuantityTypeIdentifierStepCount", "source": "合成のWatch", "start": "{D+6} 09:00:00 +0900", "end": "{D+6} 09:10:00 +0900", "value": "3100", "unit": "count" }
+    ] },
+    "main-r2": { "name": "export-{tag}-2.zip", "from": "main", "export_date": "{D+7} 08:00:00 +0900", "add": [
+      { "el": "Record", "type": "HKQuantityTypeIdentifierStepCount", "source": "合成のWatch", "start": "{D+6} 18:00:00 +0900", "end": "{D+6} 18:10:00 +0900", "value": "2100", "unit": "count" }
+    ] }
+  },
+  "samples": [
+    { "id": "main-export", "route": "health_export", "events": ["W01", "W02", "W03", "W04", "W07", "H08", "H09", "H10", "H11", "S06"], "division": "通常・境界", "input": { "file": "main" } },
+    { "id": "W05-resend", "route": "health_export", "events": ["W05"], "division": "再送", "prior": "main-export", "input": { "file": "main" } },
+    { "id": "W06-reexport", "route": "health_export", "events": ["W06"], "division": "新しい版", "prior": "main-export", "input": { "file": "main-r2" } },
+    { "id": "W02-manual", "route": "health_manual", "events": ["W02"], "division": "手入力の基準", "input": { "steps": [{ "kind": "sleep", "sleep_date": "{D+2}", "hours": "6", "minutes": "30" }] } },
+    { "id": "W03-manual", "route": "health_manual", "events": ["W03"], "division": "手入力の基準", "input": { "steps": [{ "kind": "measurement", "metric": "歩数（1日）", "unit": "歩", "measured_on": "{D+3}", "value": "8123" }] } },
+    { "id": "H09-manual", "route": "health_manual", "events": ["H09"], "division": "手入力の基準", "input": { "steps": [{ "kind": "measurement", "metric": "体重", "unit": "kg", "measured_on": "{D+5}", "time": "07:05", "value": "60.101" }] } },
+    { "id": "H10-manual", "route": "health_manual", "events": ["H10"], "division": "手入力の基準", "input": { "steps": [{ "kind": "sleep", "hours": "6", "minutes": "30", "bed": { "start_date": "{D+4}", "start_time": "23:00", "end_date": "{D+5}", "end_time": "06:40" } }] } },
+    { "id": "H11-manual", "route": "health_manual", "events": ["H11"], "division": "手入力の基準", "input": { "steps": [{ "kind": "measurement", "metric": "安静時心拍数", "unit": "拍/分", "measured_on": "{D+5}", "time": "00:00", "value": "54" }] } },
+    { "id": "S06-manual", "route": "health_manual", "events": ["S06"], "division": "手入力の基準", "input": { "steps": [{ "kind": "measurement", "metric": "歩数（1日）", "unit": "歩", "measured_on": "{D+6}", "value": "3100" }] } }
+  ]
+}
