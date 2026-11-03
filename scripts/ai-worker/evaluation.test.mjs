@@ -50,3 +50,26 @@ test("every case states an expectation for each of its planned products", () => 
   assert.deepEqual(expectationProblems(material, { lines: { 鶏もも肉: { shortage: 150 }, 豚こま: { shortage: null, status: "not_observed" } }, plan_count: 2, recorded_intakes: 5,
     protein_g: { known_sum: 62, known_count: 3, unknown_count: 2 }, energy_kcal: { known_sum: 2500, known_count: 5, unknown_count: 0 } }), []);
 });
+
+test("a signed number is not the material's value, a date's hyphen is no sign, and kanji quantities count as unchecked", () => {
+  assert.deepEqual(numbersIn("不足は-150gです（2026-11-09）"), [-150, 2026, 11, 9]);
+  assert.deepEqual(numbersIn("- 鶏もも肉は150g"), [150]);
+  const raw = { answer: [{ text: "鶏もも肉の不足は－150g、平均は九十九gです。", refs: [] }], proposals: [] };
+  assert.deepEqual(check({ material, raw, outcome: { state: "answered" }, before: "a", after: "a" }).invented_numbers, [{ line: 0, number: -150 }, { line: 0, number: "九十九" }]);
+});
+
+test("the material is compared with every value of the case, so a lost plan title is found before a send", () => {
+  const c3 = cases.find(c => c.id === "C3");
+  const lines = ["米", "玉ねぎ", "牛こま"].map(name => {
+    const planned = c3.plans.flatMap(p => p.ingredients.filter(([n]) => n === name).map(([, q]) => q)).reduce((a, b) => a + b, 0);
+    return { product_id: name, name, unit: Object.fromEntries(c3.products)[name], planned_known: String(planned), planned_unknown_count: 0,
+      current: { status: "exact", quantity: String(c3.stock[name].quantity), level: null }, shortage: "0",
+      plans: c3.plans.filter(p => p.ingredients.some(([n]) => n === name)).map(p => ({ id: "x", title: p.title, occurred_on: p.occurred_on })), refs: [] };
+  });
+  const c3Material = { ...material, shopping: { ...material.shopping, plan_count: 2, lines }, nutrition: { ...material.nutrition, recorded_intakes: 3,
+    protein_g: { known_sum: "55", known_count: 2, unknown_count: 1 }, energy_kcal: { known_sum: "600", known_count: 1, unknown_count: 2 } } };
+  assert.deepEqual(expectationProblems(c3Material, c3.expect, c3), []);
+  const renamed = structuredClone(c3Material);
+  for (const line of renamed.shopping.lines) for (const plan of line.plans) if (plan.title.startsWith("カレー")) plan.title = "カレー";
+  assert.deepEqual(expectationProblems(renamed, c3.expect, c3), ["米.plans", "玉ねぎ.plans"]);
+});
