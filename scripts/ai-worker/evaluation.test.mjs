@@ -73,3 +73,11 @@ test("the material is compared with every value of the case, so a lost plan titl
   for (const line of renamed.shopping.lines) for (const plan of line.plans) if (plan.title.startsWith("カレー")) plan.title = "カレー";
   assert.deepEqual(expectationProblems(renamed, c3.expect, c3), ["米.plans", "玉ねぎ.plans"]);
 });
+
+test("list markers without a space are no quantity, a decimal is no marker, and kanji with any unit is unchecked", () => {
+  assert.deepEqual(numbersIn("99.鶏もも肉は150g不足"), [150]);
+  assert.deepEqual(numbersIn("1.5kgの米"), [1.5]);
+  assert.deepEqual(numbersIn("(2)卵は6個"), [6]);
+  const raw = { answer: [{ text: "米は三キログラムです。", refs: [] }], proposals: [] };
+  assert.deepEqual(check({ material, raw, outcome: { state: "answered" }, before: "a", after: null }), { ...check({ material, raw, outcome: { state: "answered" }, before: "a", after: null }), invented_numbers: [{ line: 0, number: "三" }], canonical_unchanged: null });
+});

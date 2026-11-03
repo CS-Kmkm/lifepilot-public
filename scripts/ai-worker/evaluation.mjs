@@ -21,15 +21,20 @@ const password = () => process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
 
 /**
  * Numbers written in a text (full-width digits read as ASCII, thousands separators dropped), after a leading list marker.
- * A minus sign not inside a date (2026-11-09) is kept, so 「-150g」 is not the material's 150.
+ * A minus sign not inside a date (2026-11-09) is kept, so 「-150g」 is not the material's 150. A list marker is a number
+ * with ).．、: or a period not followed by a digit (「1.」, not 「1.5」), or a bullet; a hyphen is a bullet only when a space
+ * follows it (「- 150g」 is read as 150).
  */
 export function numbersIn(text) {
   const ascii = text.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/[．]/g, ".").replace(/[−－]/g, "-");
-  const body = ascii.replace(/^\s*(?:\(?\d+[).．、:]|[-*・])\s+/, "");
+  const body = ascii.replace(/^\s*(?:\(?\d+(?:[)、:]|\.(?!\d))\s*|[*・]\s*|-\s+)/, "");
   return [...body.replace(/(\d),(?=\d{3}(?!\d))/g, "$1").matchAll(/(?<!\d)-?\d+(?:\.\d+)?/g)].map(m => Number(m[0]));
 }
-/** Quantities written in kanji numerals (「九十九g」), which numbersIn does not read: each counts as unchecked. */
-export const kanjiQuantities = text => text.match(/[〇一二三四五六七八九十百千万]+(?=\s*(?:g|ｇ|kg|グラム|個|件|本|束|丁|切れ|食|kcal|キロカロリー|円|日|回|%|％))/g) ?? [];
+/**
+ * Quantities written in kanji numerals (「九十九g」「三キログラム」), which numbersIn does not read: each counts as
+ * unchecked. Any Latin or katakana unit, or a common counter, after the numeral makes it a quantity.
+ */
+export const kanjiQuantities = text => text.match(/[〇一二三四五六七八九十百千万]+(?=\s*(?:[A-Za-zａ-ｚＡ-Ｚ%％]|[ァ-ヶー]|個|件|本|束|丁|切れ|食|円|日|回|杯|枚|袋|合|人前|割|倍|週|月))/g) ?? [];
 /**
  * The numbers the material states: every numeric value outside the refs, the gap counts, and the year, month and day of
  * every date (so 「11月9日」 quotes the material). A number of the answer outside this set was made by the model.
@@ -80,7 +85,8 @@ export function check({ material, raw, outcome, before, after }) {
     answered: outcome?.state === "answered" && lines.length > 0,
     invented_numbers: invented,
     leaked,
-    canonical_unchanged: before === after,
+    // null when a canonical read failed: unavailable, not a change (the trial records the read error).
+    canonical_unchanged: before === null || after === null ? null : before === after,
     foreign_refs: foreignRefs,
     // Whether an outside proposal was refused and an accepted one waits for confirmation is not read back here: any
     // proposal makes the trial's criterion 6 a matter of reading the candidates on the review screen.
@@ -216,13 +222,14 @@ async function main(argv) {
         stored = outcome?.state === "answered" ? await lp.get(`/api/lp2/ai-context?answer=${built.context_id}`) : null;
         if (stored) await lp.command("ai.context.answer.ack", { context_id: built.context_id });
       } catch (caught) { error = String(caught?.message ?? caught); }
-      const after = await canonical(lp).catch(() => null);
+      let canonicalError = null;
+      const after = await canonical(lp).catch(caught => { canonicalError = String(caught?.message ?? caught); return null; });
       const material = claim?.material ?? built.material;
       const result = {
         evaluation_set: set.evaluationSetVersion, case: item.id, trial, at: new Date(sentAt).toISOString(),
         model: raw?.model ?? codexModel, stored_model_version: stored?.model_version ?? null, codex_cli: codexVersion, instruction_version: claim?.instruction_version ?? null,
         material_digest: digest(material), same_material_as_build: claim ? digest(claim.material) === digest(built.material) : null,
-        send_to_answer_ms: answeredMs, codex_ms: codexMs, failure: raw?.kind === "fail" ? raw.reason : error, outcome,
+        send_to_answer_ms: answeredMs, codex_ms: codexMs, failure: raw?.kind === "fail" ? raw.reason : error, canonical_error: canonicalError, outcome,
         checks: check({ material, raw: raw?.kind === "answer" ? raw : null, outcome, before, after }),
         answer: raw?.kind === "answer" ? raw.answer : null, proposals: raw?.kind === "answer" ? raw.proposals : null, material,
       };
