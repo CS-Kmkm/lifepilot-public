@@ -164,6 +164,8 @@ async function main(argv) {
     const file = join(out, `${item.id}-${trial}.json`);
     if (existsSync(file)) throw new Error(`never overwrite a trial: ${file}`);
     const built = await lp.command("ai.context.build", { permission: granted.refs[0], shopping: set.shopping, nutrition: set.nutrition });
+    // The Command result does not carry the material over HTTP: it is read again from the canonical Queries.
+    built.material = await lp.get(`/api/lp2/ai-context?material=${built.context_id}`);
     const problems = expectationProblems(built.material, item.expect);
     if (problems.length) throw new Error(`the seeded case does not give the expected material (not a model result): ${problems.join("; ")}`);
     if (argv.includes("--seed-only")) { process.stdout.write(`${JSON.stringify({ case: item.id, seeded: true, material_digest: digest(built.material), numbers: [...materialNumbers(built.material)].sort((a, b) => a - b) })}\n`); break; }
