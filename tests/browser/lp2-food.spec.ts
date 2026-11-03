@@ -28,9 +28,9 @@ async function chooseProduct(page: Page, select: Locator, id: string) {
   for (;;) {
     await expect(option.or(more).first()).toBeAttached();
     if (await option.count()) { await select.selectOption(id); return; }
-    const count = await select.locator("option").count();
-    await more.click();
-    await expect.poll(() => select.locator("option").count()).toBeGreaterThan(count);
+    // Waits for the next page itself, not for more options: a page may hold no product this select offers (the
+    // 出来上がり品 select lists prepared products only).
+    await Promise.all([page.waitForResponse(r => r.url().includes("/api/lp2/products?") && r.url().includes("cursor=")), more.click()]);
   }
 }
 async function save(page: Page) {
