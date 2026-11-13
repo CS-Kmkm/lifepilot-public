@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import type { CommandResult, LinkedActual, ScheduleView } from "./api";
 import { BackLink, Exclusions, LoadState, Missing, MovedOn, RefreshProblem, sameRefs, StatusBadge, UnconfirmedBadge } from "./detail";
-import { describeTime, diffRows, draftFromTime, parseMinutes, protectedOverlapUrl, protectedOverlapUrlOf, recordFromPlanPayload, scheduleCancelPayload, scheduleCorrectPayload, type Content, type RecordDraft } from "./drafts";
+import { describeTime, diffRows, entryDraftFromTime, entryProtectedOverlapUrl, parseMinutes, protectedOverlapUrlOf, recordFromPlanPayload, scheduleCancelPayload, scheduleCorrectPayload, type Content, type RecordEntryDraft } from "./drafts";
 import { CommandStatus, DiffTable, Field, Notices } from "./fields";
 import { useCommand, useLoad, useView } from "./hooks";
 import { ProtectedOverlapList, ProtectedOverlapNotice } from "./ProtectedOverlap";
@@ -90,7 +90,7 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
   const rebase = () => { command.reset(); setBase(view); };
   const status = <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} onReload={reload} />;
   const movedOn = drifted && <MovedOn noun="予定" phase={command.phase} onRebase={rebase} />;
-  const initial: RecordDraft = { title: target.title, time: draftFromTime(target.time, state.tz), domains: target.domains };
+  const initial: RecordEntryDraft = { title: target.title, time: entryDraftFromTime(target.time, state.tz), domains: target.domains };
   const active = plan.status === "active";
   // A work background or protected slot reserves no time and is never the source of an actual (#97).
   const background = plan.occupancy !== "reserved";
@@ -175,8 +175,8 @@ function ScheduleBody({ view, reload, state, back }: { view: ScheduleView; reloa
           <p className="lp2-muted">この予定を書き換えます。記録済みの実績は変わりません。{inclusionOf(target) === "not_user_confirmed" ? `記録の確かさ（${certaintyName(target.certainty)}）も変わらず、予定の集計には含めないままです。` : ""}</p>
           {movedOn}
           <div hidden={step === "confirm"}>
-            <RecordForm id="plan-correct" initial={initial} modes={["date", "interval"]} titleLabel="予定の内容" submitLabel="変更内容を確認" locked={command.locked} noEstimate={background}
-              timeNotice={reserved ? time => <ProtectedOverlapNotice url={protectedOverlapUrl(time, target.id)} testId="plan-correct-protected-overlap" /> : undefined}
+            <RecordForm id="plan-correct" initial={initial} variant="plan" titleLabel="予定の内容" submitLabel="変更内容を確認" locked={command.locked} noEstimate={background}
+              timeNotice={reserved ? time => <ProtectedOverlapNotice url={entryProtectedOverlapUrl(time, { variant: "plan" }, target.id)} testId="plan-correct-protected-overlap" /> : undefined}
               onSubmit={content => { command.reset(); setProposed(content); setStep("confirm"); }} cancelLabel="訂正をやめる" onCancel={close} />
           </div>
           {step === "confirm" && proposed && (

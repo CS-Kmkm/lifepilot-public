@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { ActivityView } from "./api";
 import { BackLink, LoadState, Missing, MovedOn, RefreshProblem, sameRefs, StatusBadge, UnconfirmedBadge } from "./detail";
-import { activityCancelPayload, activityCorrectPayload, describeTime, diffRows, draftFromTime, type Content, type RecordDraft } from "./drafts";
+import { activityCancelPayload, activityCorrectPayload, describeTime, diffRows, entryDraftFromTime, type Content, type RecordEntryDraft } from "./drafts";
 import { CommandStatus, DiffTable, Notices } from "./fields";
 import { CorrectionEvidence } from "./CorrectionEvidence";
 import { AttachExerciseForm } from "./exercise/AttachExerciseForm";
@@ -54,7 +54,7 @@ function ActivityBody({ view, reload, stateTz, planHref, foodHref, exerciseHref 
   const bed = activity.activity_kind === "bed_interval";
   const unconfirmed = inclusionOf(activity) === "not_user_confirmed";
   const titleOf = (record: ActivityView["activity"]) => record.title ?? (bed ? "就床区間" : "（内容なし）");
-  const initial: RecordDraft = { title: target.title ?? "", time: draftFromTime(target.time, stateTz), domains: target.domains };
+  const initial: RecordEntryDraft = { title: target.title ?? "", time: entryDraftFromTime(target.time, stateTz), domains: target.domains };
   const open = (next: Step) => { command.reset(); setMessage(""); setBase(view); setStep(next); };
   const close = () => { setStep("view"); setBase(null); setProposed(null); };
   const rows = proposed ? diffRows(target, proposed) : [];
@@ -134,7 +134,7 @@ function ActivityBody({ view, reload, stateTz, planHref, foodHref, exerciseHref 
           <CorrectionEvidence recordId={activity.id} />
           {movedOn}
           <div hidden={step === "confirm"}>
-            <RecordForm id="correct" initial={initial} modes={bed ? ["interval"] : ["duration", "interval", "unknown"]} titleLabel="内容" titleRequired={!bed} submitLabel="変更内容を確認" locked={command.locked}
+            <RecordForm id="correct" initial={initial} variant={bed ? "interval" : "activity"} titleLabel="内容" titleRequired={!bed} submitLabel="変更内容を確認" locked={command.locked}
               onSubmit={content => { command.reset(); setProposed(content); setStep("confirm"); }} cancelLabel="訂正をやめる" onCancel={close} />
           </div>
           {step === "confirm" && proposed && (

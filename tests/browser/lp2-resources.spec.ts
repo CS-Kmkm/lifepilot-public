@@ -2,6 +2,14 @@ import { expect, test, type BrowserContext, type Locator, type Page } from "@pla
 import { apiLogin, formLogin } from "./login";
 import type { InventoryDetailDto } from "../../src/contracts/lp2-inventory";
 
+/** #211: the shell's notice after a save links the saved record; a form opened without a return screen stays. */
+const savedLink = (page: Page) => page.getByTestId("lp2-saved").getByRole("link");
+async function openSaved(page: Page, target: RegExp) {
+  await expect(savedLink(page)).toHaveAttribute("href", target);
+  await savedLink(page).click();
+  await expect(page).toHaveURL(target);
+}
+
 // LP2 purchase/money/inventory slice against a fresh synthetic server (LIFEPILOT_TEST_ORIGIN) whose
 // LP2 database is a dedicated synthetic test database. Every story writes to its own far-future
 // purchase date with a run tag and asserts values read back from the canonical APIs, so period
@@ -166,7 +174,12 @@ for (const width of [1440, 390, 360]) {
     expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await press(page, save, "Enter");
 
-    await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+    // #211: saving returns to the money view the form was opened from, which says it was saved and links the purchase.
+    await expectView(page, "/manage/money", day, "food");
+    await expect(savedLink(page)).toHaveAttribute("href", /\/records\/purchase\/[0-9a-f-]{36}\?/);
+    await expect(page.getByTestId("money-dated-entries").getByRole("link", { name: title })).toBeVisible();
+    await press(page, savedLink(page), "Enter");
+    await expect(page).toHaveURL(new RegExp("/records/purchase/[0-9a-f-]{36}\\?"));
     const id = idFrom(page);
     await expect(page.getByTestId("purchase-expense")).toHaveText("1,000円");
     await expect(page.getByTestId("purchase-line-row")).toHaveCount(2);
@@ -318,7 +331,7 @@ test("a lost answer locks the input and the same-key resend stores the purchase 
   await expect(page.getByLabel("購入の名前（店名など）")).toBeDisabled();
   await expect(page.getByLabel("購入の名前（店名など）")).toHaveValue(title);
   await retry.click();
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
   expect(bodies).toHaveLength(2);
   expect(bodies[1]).toBe(bodies[0]);
   const read = await resources(page, day);
@@ -345,7 +358,7 @@ test("an unknown date and an unknown quantity stay unknown: separate lists, no z
   await expect(quantityField(first)).toBeDisabled();
   await first.getByLabel("金額（円）").fill("300");
   await page.getByRole("button", { name: "購入を保存" }).click();
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
   const id = idFrom(page);
   await expect(page.getByTestId("purchase-date")).toHaveText("購入日不明");
   await expect(page.getByTestId("purchase-line-row")).toContainText("数量不明");

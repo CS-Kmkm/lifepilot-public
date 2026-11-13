@@ -1,6 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import { apiLogin } from "./login";
 
+/** #211: the shell's notice after a save links the saved record; a form opened without a return screen stays. */
+const savedLink = (page: Page) => page.getByTestId("lp2-saved").getByRole("link");
+async function openSaved(page: Page, target: RegExp) {
+  await expect(savedLink(page)).toHaveAttribute("href", target);
+  await savedLink(page).click();
+  await expect(page).toHaveURL(target);
+}
+
 // ACC-09a (#87/#99): a generic learning Activity of 45 minutes, reviewed with its missing days, and the next plan
 // changed from 30 to 45 minutes after comparing the change. No learning-material screen is involved.
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
@@ -41,10 +49,10 @@ test("ACC-09a: a 45-minute learning Activity is reviewed with its missing days a
   await page.goto(`/records/new?from=${day}&to=${day}&tz=${tz}`);
   await page.getByLabel("内容", { exact: true }).fill(`学習 ${tag}`);
   await page.getByLabel("日付", { exact: true }).fill(day);
-  await page.getByLabel("かかった時間（分）", { exact: true }).fill("45");
+  await page.getByLabel("長さ（分）", { exact: true }).fill("45");
   await page.getByRole("checkbox", { name: "学習", exact: true }).check();
   await page.getByRole("button", { name: "記録を保存", exact: true }).click();
-  await expect(page).toHaveURL(/\/records\/activity\/[0-9a-f-]+/);
+  await openSaved(page, /\/records\/activity\/[0-9a-f-]+/);
   const activityId = new URL(page.url()).pathname.split("/").at(-1)!;
   const activity = await read<{ activity: { revision: number; time: unknown; domains: string[] }; schedules: unknown[] }>(page, `/api/lp2/activities?id=${activityId}`);
   expect(activity.activity).toMatchObject({ time: { kind: "duration", local_date: day, duration_minutes: 45 }, domains: ["learning"] });

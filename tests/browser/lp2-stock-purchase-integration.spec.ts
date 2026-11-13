@@ -1,6 +1,14 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { apiLogin } from "./login";
 
+/** #211: the shell's notice after a save links the saved record; a form opened without a return screen stays. */
+const savedLink = (page: Page) => page.getByTestId("lp2-saved").getByRole("link");
+async function openSaved(page: Page, target: RegExp) {
+  await expect(savedLink(page)).toHaveAttribute("href", target);
+  await savedLink(page).click();
+  await expect(page).toHaveURL(target);
+}
+
 // One authenticated public-API/UI journey across Purchase and Stock on a synthetic local server.
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
@@ -82,7 +90,7 @@ test("one observed Product links a Purchase expense and owned receipt to current
   await expectNoOverflow(page);
 
   await page.getByRole("button", { name: "購入を保存" }).click();
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
   const purchaseId = /\/records\/purchase\/([0-9a-f-]{36})/.exec(page.url())![1];
   await expect(page.getByTestId("purchase-expense")).toContainText("450");
   await expectNoOverflow(page);

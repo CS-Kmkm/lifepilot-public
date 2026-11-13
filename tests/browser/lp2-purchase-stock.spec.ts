@@ -1,6 +1,14 @@
 import { expect, test, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
 import { apiLogin, formLogin } from "./login";
 
+/** #211: the shell's notice after a save links the saved record; a form opened without a return screen stays. */
+const savedLink = (page: Page) => page.getByTestId("lp2-saved").getByRole("link");
+async function openSaved(page: Page, target: RegExp) {
+  await expect(savedLink(page)).toHaveAttribute("href", target);
+  await savedLink(page).click();
+  await expect(page).toHaveURL(target);
+}
+
 // Purchase stock decisions in the real new-Purchase/correction UI against a fresh synthetic server whose
 // LP2 database is a dedicated synthetic test database. Setup and the "other" concurrent changes go through
 // the same authenticated Command/Query endpoints the UI uses; every assertion reads canonical facts back.
@@ -165,7 +173,7 @@ test("receive and none are chosen per line independently of quantity; durable an
   const payload = JSON.parse(body).payload;
   expect(payload).not.toHaveProperty("inventory_states");
   expect(payload.lines.map((line: Fields) => [line.stock_effect, "stock_position" in line, line.quantity])).toEqual([["receive", false, null], ["none", false, 4], ["none", false, 1], ["none", false, 2]]);
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
   const id = idFrom(page);
   const row = (name: string) => page.getByTestId("purchase-line-row").filter({ hasText: name }).getByTestId("purchase-line-stock");
   await expect(row(`牛乳 ${tag}`)).toContainText("在庫に数量不明の入庫を1件記録");
@@ -225,7 +233,7 @@ test("an observed Product needs an explicit placement from its complete history;
   const payload = JSON.parse((await sent).postData()!).payload;
   expect(payload.inventory_states).toEqual([before.state.ref]);
   expect(payload.lines.map((line: Fields) => line.stock_position)).toEqual([{ kind: "after_observation", observation_id: cancelled }, { kind: "before_first" }]);
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
   const stored = await facts(page, idFrom(page));
   expect(active(stored.stock_movements).map(item => item.quantity).sort()).toEqual([3, 4]);
   const after = await detail(page, flour);
@@ -292,7 +300,7 @@ test("a stock change after the decision is refused; typed lines and the placemen
   // Stock changes again while the outcome is unknown; the same key still answers with the stored purchase.
   await observe(page, sugar, 3);
   await retry.click();
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
   expect(bodies).toHaveLength(2);
   expect(bodies[1]).toBe(bodies[0]);
   expect(JSON.parse(bodies[0]).payload.inventory_states).toEqual([latest.state.ref]);
@@ -321,7 +329,7 @@ test("more than 100 confirmations stay reachable and the oldest is a chosen anch
   await expect(line.getByRole("button", { name: /以前の確認を読み込む/ })).toHaveCount(0);
   await position.selectOption(`after:${oldest}`);
   await page.getByRole("button", { name: "購入を保存" }).click();
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
   const receipt = active((await facts(page, idFrom(page))).stock_movements)[0];
   const movement = await get<{ movement: { position: { kind: string; observation_id: string | null } } }>(page, `/api/lp2/inventory-movements?id=${receipt.id}`);
   expect(movement.movement.position).toMatchObject({ kind: "after_observation", observation_id: oldest });
@@ -402,7 +410,7 @@ test("an expired session while reading a basis keeps the draft and blocks the de
   const sent = page.waitForRequest(isCommand);
   await page.getByRole("button", { name: "購入を保存" }).click();
   expect(JSON.parse((await sent).postData()!).payload.inventory_states).toEqual([read.state.ref]);
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
 });
 
 test("a comparison still being read when the line stops receiving never lands; receiving again reads afresh with usable controls and an explicit comparison is adopted and saved", async ({ page }) => {
@@ -456,7 +464,7 @@ test("a comparison still being read when the line stops receiving never lands; r
   const payload = JSON.parse((await sent).postData()!).payload;
   expect(payload.inventory_states).toEqual([latest.state.ref]);
   expect(payload.lines).toEqual([expect.objectContaining({ product_id: vinegar, quantity: 3, amount: 330, stock_effect: "receive", stock_position: { kind: "after_observation", observation_id: second } })]);
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
   const stored = await facts(page, idFrom(page));
   expect(active(stored.transactions)).toEqual([expect.objectContaining({ kind: "expense", amount: 330 })]);
   expect(active(stored.stock_movements)).toEqual([expect.objectContaining({ product_id: vinegar, quantity: 3 })]);
@@ -532,7 +540,7 @@ test("another login during a delayed comparison abandons it; the comparison can 
     expect.objectContaining({ product_id: miso, quantity: 2, amount: 420, stock_effect: "receive", stock_position: { kind: "after_observation", observation_id: confirmed } }),
     expect.objectContaining({ product_id: soy, quantity: 1, amount: 280, stock_effect: "receive", stock_position: { kind: "before_first" } }),
   ]);
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
   const stored = await facts(page, idFrom(page));
   expect(active(stored.transactions)).toEqual([expect.objectContaining({ kind: "expense", amount: 700 })]);
   expect(active(stored.stock_movements).map(item => [item.product_id, item.quantity])).toEqual(expect.arrayContaining([[miso, 2], [soy, 1]]));

@@ -2,6 +2,14 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { apiLogin, formLogin } from "./login";
 import type { ProductDto, ProductPage } from "../../src/contracts/lp2-products";
 
+/** #211: the shell's notice after a save links the saved record; a form opened without a return screen stays. */
+const savedLink = (page: Page) => page.getByTestId("lp2-saved").getByRole("link");
+async function openSaved(page: Page, target: RegExp) {
+  await expect(savedLink(page)).toHaveAttribute("href", target);
+  await savedLink(page).click();
+  await expect(page).toHaveURL(target);
+}
+
 // Real synthetic-server reads and Commands; only the deliberate failed/late reads are intercepted.
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
 const tag = Math.random().toString(36).slice(2, 8);
@@ -108,7 +116,7 @@ test("all Product pages include reusable durable items; failures and expiry pres
   await expect(line.getByLabel("金額（円）", { exact: true })).toHaveValue("4200");
   await expect(line.getByRole("textbox", { name: /^数量/ })).toHaveValue("2");
   await page.getByRole("button", { name: "購入を保存", exact: true }).click();
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
   await expect(page.getByTestId("purchase-line-row")).toContainText("衣服・耐久品の購入です。消耗品在庫には加えていません");
   await screenshots(page, "durable-detail");
   expect(bodies).toHaveLength(2);

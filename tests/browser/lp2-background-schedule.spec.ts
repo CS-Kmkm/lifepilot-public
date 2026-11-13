@@ -17,6 +17,13 @@ async function command<T>(page: Page, kind: string, payload: object): Promise<T>
   const response = await page.request.post("/api/lp2/commands", { headers: { origin: origin() }, data: { kind, payload: { operation_key: crypto.randomUUID(), ...payload } } });
   expect(response.status(), await response.text()).toBe(200); return response.json();
 }
+/** #211: the shell's notice after a save links the saved record; a form opened without a return screen stays. */
+const savedLink = (page: Page) => page.getByTestId("lp2-saved").getByRole("link");
+async function openSaved(page: Page, target: RegExp) {
+  await expect(savedLink(page)).toHaveAttribute("href", target);
+  await savedLink(page).click();
+  await expect(page).toHaveURL(target);
+}
 
 test("a background work schedule shows its label, offers no actual and leaves the plan total unchanged", async ({ page }) => {
   test.setTimeout(120_000);
@@ -44,17 +51,16 @@ test("a background work schedule shows its label, offers no actual and leaves th
   await page.getByLabel("勤務の背景", { exact: true }).check();
   // No estimate for a background plan.
   await expect(page.getByLabel("見積（分・任意）")).toHaveCount(0);
-  await expect(page.getByTestId("new-record-after")).not.toContainText("予定どおり");
-  // A background interval is not called a reservation.
+  // Nothing on the form offers recording an actual from it.
+  await expect(page.getByRole("region", { name: "予定の入力" })).not.toContainText("予定どおり");
+  // A background interval is not called a reservation; its start and end make the interval (#211: no mode choice).
   await expect(page.getByLabel("時間帯を予約")).toHaveCount(0);
-  await page.getByLabel("時間帯（予約しない）").check();
-  await page.getByLabel("開始日").fill(day);
-  await page.getByLabel("開始時刻").fill("09:00");
-  await page.getByLabel("終了日").fill(day);
-  await page.getByLabel("終了時刻").fill("18:00");
+  await page.getByLabel("日付", { exact: true }).fill(day);
+  await page.getByLabel("開始時刻（任意）").fill("09:00");
+  await page.getByLabel("終了時刻（任意）").fill("18:00");
   await page.getByLabel("仕事", { exact: true }).check();
   await page.getByRole("button", { name: "予定を保存" }).click();
-  await expect(page).toHaveURL(/\/records\/schedule\/[0-9a-f-]{36}/);
+  await openSaved(page, /\/records\/schedule\/[0-9a-f-]{36}/);
   const planId = new URL(page.url()).pathname.split("/").pop()!;
 
   // Detail: the label, no planned minutes and no way to record an actual from it.
@@ -163,19 +169,23 @@ test("a protected slot marks an overlapping reserved plan in the form, the detai
     await expect(page.getByLabel("保護枠", { exact: true })).toBeChecked();
     await expect(page.locator("#plan-occupancy-hint")).toContainText(protectedLabel);
     await expect(page.getByLabel("見積（分・任意）")).toHaveCount(0);
-    await page.getByLabel("時間帯（予約しない）").check();
-    await page.getByLabel("開始日").fill(day);
-    await page.getByLabel("開始時刻").fill("22:00");
-    await page.getByLabel("終了日").fill(next);
-    await page.getByLabel("終了時刻").fill("07:00");
+    // An end before the start is on the next day (#211): no end date to type.
+    await page.getByLabel("日付", { exact: true }).fill(day);
+    await page.getByLabel("開始時刻（任意）").fill("22:00");
+    await page.getByLabel("終了時刻（任意）").fill("07:00");
+    await expect(page.getByTestId("plan-time-derived")).toContainText("翌日");
     // A slot itself is never checked against slots.
     await expect(page.getByTestId("plan-protected-overlap")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     await page.getByRole("button", { name: "予定を保存" }).click();
-    await expect(page).toHaveURL(/\/records\/schedule\/[0-9a-f-]{36}/);
+    // Opened without a return screen, the form stays and the shell links the saved plan.
+    await expect(savedLink(page)).toHaveAttribute("href", /\/records\/schedule\/[0-9a-f-]{36}/);
   });
-  expect(slot).toMatchObject({ input_fields: 5, confirmations: 1, page_transitions: 1 });
+  // #211: title, date, start and end (the end date and the mode choice are gone); saving stays on the form.
+  expect(slot).toMatchObject({ input_fields: 4, confirmations: 1, page_transitions: 0 });
+  await openSaved(page, /\/records\/schedule\/[0-9a-f-]{36}/);
   const slotId = new URL(page.url()).pathname.split("/").pop()!;
+  expect((await read<{ schedule: { time: { start: string; end: string } } }>(page, `/api/lp2/schedules?id=${slotId}`)).schedule.time).toMatchObject({ start: `${day}T22:00:00+09:00`, end: `${next}T07:00:00+09:00` });
   await expect(page.getByTestId("plan-background")).toContainText(protectedLabel);
   await expect(page.getByTestId("plan-minutes")).toHaveText(protectedLabel);
   await expect(page.getByRole("button", { name: "予定どおり記録" })).toHaveCount(0);
@@ -185,21 +195,20 @@ test("a protected slot marks an overlapping reserved plan in the form, the detai
   await page.goto(`/records/new?mode=plan&${view(day)}`);
   const plan = await measure(page, "97-reserved-over-protected", ["schedule.create"], async () => {
     await page.getByLabel("予定の内容").fill(meeting);
-    await page.getByLabel("時間帯を予約").check();
-    await page.getByLabel("開始日").fill(day);
-    await page.getByLabel("開始時刻").fill("21:00");
-    await page.getByLabel("終了日").fill(day);
-    await page.getByLabel("終了時刻").fill("23:00");
+    await page.getByLabel("日付", { exact: true }).fill(day);
+    await page.getByLabel("開始時刻（任意）").fill("21:00");
+    await page.getByLabel("終了時刻（任意）").fill("23:00");
     const notice = page.getByTestId("plan-protected-overlap");
     await expect(notice).toContainText("保護枠と重なります");
     await expect(notice).toContainText(rest);
     await expect(notice).toContainText("このまま保存できます");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     await page.getByRole("button", { name: "予定を保存" }).click();
-    await expect(page).toHaveURL(/\/records\/schedule\/[0-9a-f-]{36}/);
+    await expect(savedLink(page)).toHaveAttribute("href", /\/records\/schedule\/[0-9a-f-]{36}/);
   });
-  // The notice adds no field, choice, confirmation or transition to creating a timed plan.
-  expect(plan).toMatchObject({ input_fields: 5, choice_fields: 1, confirmations: 1, page_transitions: 1 });
+  // The notice adds no field, choice, confirmation or transition to creating a timed plan (#211: title, date, start, end).
+  expect(plan).toMatchObject({ input_fields: 4, choice_fields: 0, confirmations: 1, page_transitions: 0 });
+  await openSaved(page, /\/records\/schedule\/[0-9a-f-]{36}/);
   const planId = new URL(page.url()).pathname.split("/").pop()!;
 
   // 3. Detail: the slot it overlaps, linked; the plan stays valid and can still be recorded from.

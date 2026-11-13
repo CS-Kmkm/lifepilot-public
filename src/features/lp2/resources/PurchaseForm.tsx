@@ -118,10 +118,12 @@ function paidNote(paidTotal: string, lines: number): string {
   if (paid === null || paid === lines) return "";
   return paid > lines ? `／支払った合計 ${formatYen(paid)}（${formatYen(paid - lines)}は明細に配分しません）` : `／支払った合計 ${formatYen(paid)}（値引き ${formatYen(lines - paid)}を明細の金額の比で配分）`;
 }
-export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains, submitLabel, locked, saved = false, mode = "create", refusal = null, onSubmit, cancelLabel, onCancel, children }: {
+export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains, submitLabel, continueLabel, locked, saved = false, mode = "create", refusal = null, onSubmit, cancelLabel, onCancel, children }: {
   id: string; initial: PurchaseDraft; catalog: readonly ProductChoice[]; catalogNote?: ReactNode; newLineDomains: readonly Domain[];
   submitLabel: string; locked: boolean; saved?: boolean; mode?: "create" | "correct"; refusal?: string | null;
-  onSubmit(content: PurchaseContent): void; cancelLabel?: string; onCancel?: () => void; children?: ReactNode;
+  /** A second button that saves and stays on the form for the next purchase (#211); onSubmit then gets next = true. */
+  continueLabel?: string;
+  onSubmit(content: PurchaseContent, next: boolean): void; cancelLabel?: string; onCancel?: () => void; children?: ReactNode;
 }) {
   const [draft, setDraft] = useState(initial);
   const [errors, setErrors] = useState<PurchaseErrors>({});
@@ -151,8 +153,7 @@ export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains
     const target = rest[Math.min(index, rest.length - 1)];
     requestAnimationFrame(() => (target ? document.getElementById(`${id}-${target.uid}-product`) : document.getElementById(`${id}-add`))?.focus());
   };
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  const submit = (stay: boolean) => {
     if (locked) return;
     const built = buildPurchase(draft, catalogById, stock.bases, mode);
     if (!built.ok) {
@@ -161,10 +162,10 @@ export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains
       return;
     }
     setErrors({});
-    onSubmit(built.value);
+    onSubmit(built.value, stay);
   };
   return (
-    <form ref={form} className="lp2-stack lp2-form" onSubmit={submit} noValidate>
+    <form ref={form} className="lp2-stack lp2-form" onSubmit={(event: FormEvent) => { event.preventDefault(); submit(false); }} noValidate>
       <Field id={`${id}-title`} label="購入の名前（店名など）" error={errors.title}>
         <input id={`${id}-title`} type="text" maxLength={500} autoComplete="off" value={draft.title} disabled={locked} onChange={event => setDraft({ ...draft, title: event.target.value })}
           aria-invalid={!!errors.title} aria-describedby={errors.title ? `${id}-title-error` : undefined} />
@@ -212,6 +213,7 @@ export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains
         {children}
         <div className="lp2-actions">
           <button type="submit" className="lp2-button lp2-primary" disabled={locked || stockLoading}>{submitLabel}</button>
+          {continueLabel && <button type="button" className="lp2-button" disabled={locked || stockLoading} onClick={() => submit(true)}>{continueLabel}</button>}
           {onCancel && <button type="button" className="lp2-button lp2-quiet" disabled={locked} onClick={() => { if (confirmDiscard(dirty)) onCancel(); }}>{cancelLabel}</button>}
         </div>
       </div>
