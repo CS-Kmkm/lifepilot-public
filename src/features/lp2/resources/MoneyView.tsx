@@ -21,7 +21,7 @@ export function MoneyView() {
   return (
     <div className="lp2-stack">
       <header className="lp2-stack lp2-stack-tight">
-        <h1>支出</h1>
+        <h1>お金</h1>
         <p className="lp2-muted">購入日で数えた支出です（返金を差し引いた額）。</p>
         <details className="lp2-disclosure">
           <summary>集計の基準</summary>

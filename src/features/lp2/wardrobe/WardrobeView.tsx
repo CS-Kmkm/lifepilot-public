@@ -73,7 +73,7 @@ export function WardrobeView() {
       <header className="lp2-page-head">
         <div className="lp2-page-title">
           <p className="lp2-eyebrow">衣服の領域</p>
-          <h1 className="lp2-display">衣服と持ち物</h1>
+          <h1 className="lp2-display">衣服・所有物</h1>
           <p className="lp2-lede">手元の服や道具を1点ずつ記録し、組合せ・着用・手入れを残します。名前だけで登録でき、日付や購入は分かる時だけで構いません。</p>
         </div>
         <div className="lp2-actions lp2-head-actions" data-testid="wardrobe-actions">

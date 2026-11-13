@@ -12,7 +12,7 @@ for (const width of [1440, 390, 360]) test(`persisted display settings, keyboard
     await save({...before.config,domain_order:domainOrder,pinned_domains:[],visible_domains:domainOrder.filter(d=>d!=='sleep'),home_work:true,home_health:true,search_work:true,search_health:true,external_ai_work:false});
     const create=await page.request.post('/api/lp2/commands',{headers:{origin},data:{kind:'activity.create',payload:{operation_key:crypto.randomUUID(),title:tag,domains:['work'],time:{kind:'duration',local_date:'2191-01-15',duration_minutes:45}}}});
     expect(create.status(),await create.text()).toBe(200);
-    await page.goto('/settings');await expect(page.getByRole('heading',{name:'表示と許可の設定'})).toBeVisible();
+    await page.goto('/settings');await expect(page.getByRole('heading',{name:'表示と許可',exact:true,level:1})).toBeVisible();
     await page.getByLabel('仕事を固定',{exact:true}).check();await page.getByLabel('学習を固定',{exact:true}).check();
     await expect(page.getByLabel('運動を固定',{exact:true})).toBeDisabled();
     await page.getByLabel('仕事情報をホームに表示',{exact:true}).uncheck();await page.getByLabel('仕事情報を検索に表示',{exact:true}).uncheck();

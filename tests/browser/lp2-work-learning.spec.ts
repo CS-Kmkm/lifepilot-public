@@ -553,7 +553,7 @@ test("an expired session keeps the edited correction, which saves after one logi
   page.once("dialog", dialog => void dialog.accept());
   await page.getByRole("link", { name: "プロジェクトを作る・見る" }).click();
   await expect(page).toHaveURL(/\/manage\/contexts/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("文脈・プロジェクト");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("プロジェクト・文脈");
   release();
   await page.waitForTimeout(1_000);
   await expect(page).toHaveURL(/\/manage\/contexts/);

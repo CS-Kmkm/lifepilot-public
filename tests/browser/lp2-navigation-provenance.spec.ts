@@ -23,7 +23,7 @@ for (const width of [1440, 390, 360]) test(`source roundtrip, guarded Product hi
   await menu("確認待ち"); await expect(page.getByRole("heading", { name: "確認待ち", level: 1, exact: true })).toBeVisible();
   await menu("取得元と許可"); await expect(page.getByRole("heading", { name: "取得元と許可", level: 1, exact: true })).toBeVisible();
   await menu("品目の整理"); await expect(page.getByRole("heading", { name: "品目の整理", exact: true })).toBeVisible();
-  await menu("表示と許可"); await expect(page.getByRole("heading", { name: "表示と許可の設定", exact: true })).toBeVisible();
+  await menu("表示と許可"); await expect(page.getByRole("heading", { name: "表示と許可", level: 1, exact: true })).toBeVisible();
 
   // Query-only history is a different editor, and dismissing the leave keeps its draft intact.
   await page.goto(`/manage/products?id=${target}`);

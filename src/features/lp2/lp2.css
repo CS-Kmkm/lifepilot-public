@@ -65,6 +65,8 @@
 .lp2-topbar-brand { font-size: 1.15rem; }
 .lp2-crumb { display: none; }
 .lp2-logout { margin-left: auto; }
+.lp2-topbar-search { margin-left: auto; }
+.lp2-topbar-search + .lp2-logout { margin-left: 0; }
 .lp2-main { width: 100%; max-width: 1310px; margin: 0 auto; padding: 22px 16px calc(var(--lp2-tabbar) + 36px + env(safe-area-inset-bottom)); flex: 1; min-width: 0; }
 .lp2:not(.lp2-signed) .lp2-main { max-width: 560px; padding-bottom: 48px; }
 .lp2-main:focus { outline: none; }

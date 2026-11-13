@@ -94,7 +94,7 @@ test("an already owned garment is registered by name alone, with unknown acquisi
   await login(page);
   const errors = watchErrors(page);
   await page.goto(`/domains/wardrobe?${zone}`);
-  await expect(page.getByRole("heading", { level: 1, name: "衣服と持ち物" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "衣服・所有物", exact: true })).toBeVisible();
   await expect(page.getByTestId("total-items")).toHaveText(/^\d+点$/);
   await noDuplicateIds(page);
   const trigger = page.getByTestId("wardrobe-actions").getByRole("button", { name: "持ち物を登録", exact: true });

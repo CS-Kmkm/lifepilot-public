@@ -19,11 +19,12 @@ test("legacy food spending links and Finance tab detours preserve period and Dom
     await page.setViewportSize({width,height:1000});
     await page.goto(`/domains/food?from=${day}&to=${day}&tz=Asia%2FTokyo`);
     await page.getByRole("navigation",{name:"食事の関連画面"}).getByRole("link",{name:"食費",exact:true}).click();
-    await expect(page.getByRole("heading",{name:"支出",exact:true})).toBeVisible();
+    await expect(page.getByRole("heading",{name:"お金",exact:true,level:1})).toBeVisible();
     await expect(page.getByTestId("money-dated-total")).toHaveText(`${(baseline+777).toLocaleString("ja-JP")}円`);
-    const tabs=page.getByRole("navigation",{name:"お金の管理",exact:true});
+    const tabs=page.getByRole("navigation",{name:"お金",exact:true});
     await tabs.getByRole("link",{name:"口座と残高",exact:true}).click();
-    await expect(page.getByRole("heading",{name:"お金の管理",exact:true})).toBeVisible();
+    await expect(page.getByRole("heading",{name:"お金",exact:true,level:1})).toBeVisible();
+    await expect(tabs.getByRole("link",{name:"口座と残高",exact:true})).toHaveAttribute("aria-current","page");
     await tabs.getByRole("link",{name:"購入日で見る支出",exact:true}).click();
     await expect(page.getByTestId("money-dated-total")).toHaveText(`${(baseline+777).toLocaleString("ja-JP")}円`);
     const current=new URL(page.url());for(const [key,value] of new URLSearchParams(view))expect(current.searchParams.get(key),key).toBe(value);
@@ -41,7 +42,7 @@ for(const width of [1440,360])test(`finance account and existing purchase partia
   await page.getByLabel("今回関連付ける額（円）",{exact:true}).fill("600");await page.getByLabel("支払日（不明なら空欄）",{exact:true}).fill("2026-10-21");await choose(page,"#finance-account",accountId);await page.getByTestId("finance-editor").getByRole("button",{name:"口座と支払を関連付ける",exact:true}).click();await expect(page.getByTestId("finance-saved")).toBeVisible();
   const after=await query(page,"transactions",purchase.transaction_id);expect(after.totals.spending).toBe(before);expect(after.items[0].posted_amount).toBe("600");expect((await query(page,"accounts",accountId)).items[0].balance).toBe("9400");
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
-  await page.getByRole("link",{name:"購入日で見る支出",exact:true}).click();await expect(page.getByRole("heading",{name:"支出",exact:true})).toBeVisible();
+  await page.getByRole("link",{name:"購入日で見る支出",exact:true}).click();await expect(page.getByRole("heading",{name:"お金",exact:true,level:1})).toBeVisible();await expect(page.getByTestId("money-dated-total")).toBeVisible();
 });
 test("finance bill partial matching and contract ending remain independent",async({page})=>{
   test.setTimeout(180000);await login(page);const contract=await command(page,"finance.contract.save",{expected_revisions:[],title:`契約 ${tag}`,state:"active"});

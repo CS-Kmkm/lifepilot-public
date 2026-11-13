@@ -213,7 +213,7 @@ for (const width of [1440, 390, 360]) {
     await expect(inventoryItem(page, supplyProduct)).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
     await page.goto(`/domains/household?${view(day)}`);
-    await expect(page.getByRole("heading", { name: "日用品と買い物", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "日用品", exact: true, level: 1 })).toBeVisible();
     await expect(page.getByTestId("workspace-spend")).toHaveText("200円");
     await expect(page.getByTestId("workspace-purchases").getByRole("link", { name: title, exact: true })).toBeVisible();
     await press(page, page.getByRole("link", { name: "在庫の一覧で見る", exact: true }), "Enter");

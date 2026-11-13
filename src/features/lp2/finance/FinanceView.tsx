@@ -15,9 +15,9 @@ import "./finance.css";
 export function FinanceView(){
   const {params,state}=useView(),raw=params.get("f-kind"),tab:FinanceTab=raw&&Object.hasOwn(financeLabels,raw)?raw as FinanceTab:"purchases",id=params.get("f-id"),status=["active","cancelled","all"].includes(params.get("f-status")??"")?params.get("f-status")!:"active";
   const source=sourceReturn(params.get("return"));
-  const tabs=<nav aria-label="お金の管理" className="lp2-actions">{(Object.keys(financeLabels) as FinanceTab[]).map(kind=><Link key={kind} className={`lp2-button${kind===tab?" lp2-primary":""}`} aria-current={kind===tab?"page":undefined} href={hrefWith("/manage/money",state,{"f-kind":kind,"f-status":"active"})}>{financeLabels[kind]}</Link>)}</nav>;
+  const tabs=<nav aria-label="お金" className="lp2-actions">{(Object.keys(financeLabels) as FinanceTab[]).map(kind=><Link key={kind} className={`lp2-button${kind===tab?" lp2-primary":""}`} aria-current={kind===tab?"page":undefined} href={hrefWith("/manage/money",state,{"f-kind":kind,"f-status":"active"})}>{financeLabels[kind]}</Link>)}</nav>;
   if(tab==="purchases")return <div className="lp2-stack">{tabs}<MoneyView/></div>;
-  return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">全体管理</p><h1>お金の管理</h1><p className="lp2-lede">口座、毎日の収支、予算と請求をまとめて確認します。</p></header>{tabs}<Workspace key={`${tab}/${id??"list"}`} kind={tab} id={id} status={status} source={source}/></div>;
+  return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">見る</p><h1>お金</h1><p className="lp2-lede">口座、毎日の収支、予算と請求をまとめて確認します。</p></header>{tabs}<Workspace key={`${tab}/${id??"list"}`} kind={tab} id={id} status={status} source={source}/></div>;
 }
 const sourceLabels:Record<string,string>={"/search":"検索結果に戻る","/review":"振り返りに戻る","/manage/calendar":"予定に戻る"};
 /** Only the validated search, review or calendar view that opened this record. */

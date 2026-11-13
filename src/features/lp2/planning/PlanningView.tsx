@@ -42,7 +42,7 @@ export function PlanningView() {
     <div className="lp2-stack lp2-stack-loose">
       <header className="lp2-page-head lp2-page-head-compact">
         <div className="lp2-page-title">
-          <p className="lp2-eyebrow">全体管理</p>
+          <p className="lp2-eyebrow">計画</p>
           <h1 className="lp2-display">タスク・習慣</h1>
           <p className="lp2-lede">やることと、繰り返す習慣を残します。日付や期限は必要なときだけ決められます。</p>
         </div>

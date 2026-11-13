@@ -44,7 +44,7 @@ for (const [width, keyboard] of [[1440, false], [1440, true], [360, false], [360
     expect(destinations.length).toBeGreaterThanOrEqual(25);
     await page.setViewportSize({ width, height: 900 });
     const { before, save } = await login(page);
-    const report: { destination: string; selections: number; url: string; heading: string; controls: number }[] = [];
+    const report: { destination: string; label: string; selections: number; url: string; heading: string; title: string; controls: number }[] = [];
     const narrow = width < 768;
     const menu = page.getByRole("navigation", { name: "メニュー", exact: true });
     const menuButton = page.getByRole("navigation", { name: "主な移動先" }).getByRole("button", { name: "メニュー", exact: true });
@@ -81,6 +81,7 @@ for (const [width, keyboard] of [[1440, false], [1440, true], [360, false], [360
         if (narrow) { await select(menuButton); selections++; }
         const link = entry(destination);
         await expect(link, `${destination} is in the menu`).toBeVisible();
+        const label = (await link.innerText()).trim();
         await select(link); selections++;
         // Home is also the start page: wait for the move itself, not just a matching path.
         const samePath = new URL(previous).pathname === destination;
@@ -93,7 +94,7 @@ for (const [width, keyboard] of [[1440, false], [1440, true], [360, false], [360
         await page.goBack(); expect(page.url()).toBe(previous);
         await page.goForward(); expect(page.url()).toBe(arrived); await current(destination); expect(await shown()).toEqual(view);
         await page.goto(arrived); expect(page.url()).toBe(arrived); await current(destination); expect(await shown()).toEqual(view);
-        report.push({ destination, selections, url: arrived.slice(new URL(arrived).origin.length), heading: view.heading, controls: view.controls.length });
+        report.push({ destination, label, selections, url: arrived.slice(new URL(arrived).origin.length), heading: view.heading, title: await page.title(), controls: view.controls.length });
       }
     } finally { await save(before); }
     // The counted record is kept in the run's output directory as well as attached to the report.
@@ -102,11 +103,51 @@ for (const [width, keyboard] of [[1440, false], [1440, true], [360, false], [360
     await test.info().attach("menu-reach.json", { path: counted, contentType: "application/json" });
     expect(report.map(r => r.destination)).toEqual(destinations);
     expect(Math.max(...report.map(r => r.selections))).toBeLessThanOrEqual(2);
+    // Every screen has a browser tab title of its own, and a menu screen is titled and headed with its menu name (#214).
+    // Outside the seven names the owner aligned, these keep their own: the titles of 記録の履歴 and the record entry (記録),
+    // and the headings of Home (its date), 記録の履歴, 買った物と金額を記録, 記録を検索 and 振り返りと次の計画.
+    expect(report.filter(r => !r.title.endsWith(" — LifePilot")).map(r => r.destination)).toEqual([]);
+    const ownTitles = ["/records", "/records/new"], ownHeadings = ["/home", "/records", "/records/purchase/new", "/search", "/review"];
+    expect(report.filter(r => !ownTitles.includes(r.destination) && r.title !== `${r.label} — LifePilot`).map(r => `${r.destination}: ${r.label} / ${r.title}`)).toEqual([]);
+    expect(report.filter(r => !ownHeadings.includes(r.destination) && r.heading !== r.label).map(r => `${r.destination}: ${r.label} / ${r.heading}`)).toEqual([]);
     // The screens with condition controls must show them, so an empty snapshot cannot stand in for a compared one.
     expect(report.filter(r => r.controls > 0).map(r => r.destination)).toEqual(["/domains/food", "/domains/household", "/domains/sleep", "/manage/calendar", "/manage/money", "/manage/time", "/records", "/review", "/search"]);
     // Every screen that carries a period keeps the one chosen at Home.
     const carried = report.filter(r => r.url.includes("from="));
     expect(carried.length).toBeGreaterThan(0);
     expect(carried.filter(r => !(r.url.includes("from=2191-02-01") && r.url.includes("to=2191-02-07")))).toEqual([]);
+  });
+}
+
+// #214: the menu groups whole-life screens by purpose, every entry has an icon of its own, and search is also in the top bar.
+for (const width of [1440, 360] as const) {
+  test(`menu groups, distinct icons and the top-bar search (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const { before, save } = await login(page);
+    try {
+      await save({ ...before, domain_order: allAreas, visible_domains: allAreas, pinned_domains: [] });
+      await page.goto(start);
+      if (width < 960) await page.getByRole("navigation", { name: "主な移動先" }).getByRole("button", { name: "メニュー", exact: true }).click();
+      const menu = page.getByRole("navigation", { name: "メニュー", exact: true });
+      const group = (heading: string) => menu.locator(".lp2-nav-group").filter({ has: page.getByText(heading, { exact: true }) }).getByRole("link");
+      await expect(menu.locator(".lp2-nav-heading")).toHaveText(["生活領域", "見る", "計画", "取り込みと設定"]);
+      await expect(menu.locator(".lp2-nav-group").first().getByRole("link")).toHaveText(["ホーム", "記録", "確認待ち"]);
+      await expect(group("生活領域")).toHaveText(["食事", "睡眠・体調", "運動", "日用品", "家事", "衣服・所有物", "仕事", "学習"]);
+      await expect(group("見る")).toHaveText(["予定", "時間", "お金", "在庫", "振り返り", "検索"]);
+      await expect(group("計画")).toHaveText(["タスク・習慣", "目標", "手続き", "プロジェクト・文脈"]);
+      await expect(group("取り込みと設定")).toHaveText(["取り込み", "取得元と許可", "品目の整理", "表示と許可"]);
+      const icons = await menu.getByRole("link").evaluateAll(links => links.map(link => link.querySelector("svg path")?.getAttribute("d") ?? ""));
+      expect(icons.length).toBe(27);
+      expect(icons.filter(d => !d)).toEqual([]);
+      expect(new Set(icons).size).toBe(icons.length);
+      if (width < 960) await page.keyboard.press("Escape");
+      const search = page.locator(".lp2-topbar").getByRole("link", { name: "検索", exact: true });
+      await expect(search).toBeVisible();
+      await search.click();
+      await expect(page).toHaveURL(url => new URL(url).pathname === "/search");
+      await expect(page.locator("#lp2-main h1").first()).toHaveText("記録を検索");
+      await expect(page).toHaveTitle("検索 — LifePilot");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    } finally { await save(before); }
   });
 }
