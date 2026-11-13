@@ -24,12 +24,20 @@ async function report(name: string, value: object) {
   await test.info().attach(name, { body, contentType: "application/json" });
 }
 
-/** A far-future day with no record of any kind on it, so this run's fixture is alone in its period. The server reads dates
- * only up to 2199-12-31: from base-01-01 the day is at most 2,999 days plus 20 retries of 2 days later (under 8.4 years). */
-async function freeDay(page: Page, base: number): Promise<string> {
-  let timestamp = Date.UTC(base, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000;
-  for (let attempt = 0; attempt < 20; attempt++, timestamp += 2 * 86_400_000) {
-    const day = new Date(timestamp).toISOString().slice(0, 10);
+/** How many digits the month and the day of a fixture day have. Dates are shown unpadded (2153年9月4日), so the length of
+ * a screen's text depends on them: a density fixture day keeps the digit lengths of the recorded baseline run. */
+type Digits = { month: 1 | 2; day: 1 | 2 };
+/**
+ * A far-future day with no record of any kind on it, so this run's fixture is alone in its period. The server reads dates
+ * only up to 2199-12-31: the year is base to base+7 (every base is at most 2180). Months and days are drawn at random,
+ * within the given digit lengths when given; days stop at 28 so every month has them.
+ */
+async function freeDay(page: Page, base: number, digits?: Digits): Promise<string> {
+  const draw = (low: number, high: number) => low + Math.floor(Math.random() * (high - low + 1));
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const month = digits ? (digits.month === 1 ? draw(1, 9) : draw(10, 12)) : draw(1, 12);
+    const date = digits ? (digits.day === 1 ? draw(1, 9) : draw(10, 28)) : draw(1, 28);
+    const day = `${draw(base, base + 7)}-${String(month).padStart(2, "0")}-${String(date).padStart(2, "0")}`;
     const timeline = await read<{ items: unknown[] }>(page, `/api/lp2/timeline?from=${day}&to=${day}&tz=Asia%2FTokyo&status=all&limit=1`);
     const purchases = await read<{ items: unknown[] }>(page, `/api/lp2/search?type=purchase&from=${day}&to=${day}&undated=false&limit=1`);
     if (!timeline.items.length && !purchases.items.length) return day;
@@ -39,11 +47,12 @@ async function freeDay(page: Page, base: number): Promise<string> {
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const at = (day: string, time: string) => `${day}T${time}:00+09:00`;
 
-/** Waits until the screen's own data is shown: the given elements are visible and nothing in main is still loading or failed. */
+/** Waits until the screen's own data is shown: the given elements are visible and nothing in main is still loading, computing or failed. */
 async function settled(page: Page, ready: Locator[]) {
   for (const locator of ready) await expect(locator).toBeVisible();
   const main = page.locator("main");
-  await expect(main.getByText(/読み込んでいます|読み込み中|読込中/)).toHaveCount(0);
+  // Every progress text of these screens ends in "…" after います or 中 (読み込んでいます…, 計算しています…, 読み込み中…, 読込中…).
+  await expect(main.getByText(/(います|中)…/)).toHaveCount(0);
   await expect(main.locator("[role=alert]")).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
@@ -66,7 +75,7 @@ test("density of the five screens at 1440px and 360px", async ({ page }) => {
   await measureScreen(page, "activity-new", "/records/new", p => [p.getByLabel("内容", { exact: true }), p.getByRole("button", { name: "記録を保存", exact: true })]);
   await measureScreen(page, "purchase-new", "/records/purchase/new", p => [p.getByTestId("catalog-note"), p.getByRole("button", { name: "購入を保存", exact: true })]);
   // Home: one day with two reserved plans with times and one recorded activity with its minutes, all user-confirmed.
-  const homeDay = await freeDay(page, 2150);
+  const homeDay = await freeDay(page, 2150, { month: 1, day: 1 });
   await command(page, "schedule.create", { title: `朝の打合せ-${tag}`, time: { kind: "interval", start: at(homeDay, "09:00"), end: at(homeDay, "10:00"), timezone: zone }, domains: ["work"] });
   await command(page, "schedule.create", { title: `夕方の散歩-${tag}`, time: { kind: "interval", start: at(homeDay, "17:00"), end: at(homeDay, "17:30"), timezone: zone }, domains: ["exercise"] });
   await command(page, "activity.create", { title: `読書-${tag}`, time: { kind: "duration", local_date: homeDay, duration_minutes: 30 }, domains: ["learning"] });
@@ -77,14 +86,16 @@ test("density of the five screens at 1440px and 360px", async ({ page }) => {
     p.getByTestId("home-attention-none"), p.getByTestId("home-money-total"),
   ]);
   // 食事: one day with one meal plan of known products and quantities (the known-meal fixture of lp2-operation-burden).
-  const foodDay = await freeDay(page, 2160);
+  const foodDay = await freeDay(page, 2160, { month: 1, day: 2 });
   const product = async (name: string, kind: "material" | "prepared") => (await command<{ product_id: string }>(page, "product.create", { name: `${name}-${tag}`, unit: "個", product_kind: kind, domains: ["food"] })).product_id;
   const rice = await product("米", "material"), meal = await product("食事", "prepared");
   const position = { kind: "before_first" };
   const plan = { kind: "plan", title: `予定どおり-${tag}`, occurred_on: foodDay, ingredients: [{ product_id: rice, quantity: 2, position }], outputs: [{ product_id: meal, quantity: 3, position }] };
   const preview = await page.request.post("/api/lp2/food-preview", { headers: { origin: origin() }, data: plan }); expect(preview.status()).toBe(200);
   await command(page, "food.record", { ...plan, expected_revisions: (await preview.json()).refs });
-  await measureScreen(page, "food", `/domains/food?from=${foodDay}&to=${foodDay}&tz=Asia%2FTokyo`, p => [p.getByRole("button", { name: `「予定どおり-${tag}」の調理を記録`, exact: true })]);
+  await measureScreen(page, "food", `/domains/food?from=${foodDay}&to=${foodDay}&tz=Asia%2FTokyo`, p => [p.getByRole("button", { name: `「予定どおり-${tag}」の調理を記録`, exact: true }),
+    // The shopping proposal is computed by its own read; its line for the plan's ingredient shows it has finished.
+    p.getByRole("region", { name: "買い足しの候補" }).getByText(`米-${tag}`, { exact: true })]);
   // 確認待ち: two received short-text purchase memos waiting for review, each with a known date, quantity and amount.
   const connection = await command<{ id: string }>(page, "ingestion.connection.save", { expected_revisions: [], name: `メモ-${tag}`, method: "manual", authorized: true, auto_apply: false, external_send: false });
   for (const [name, amount] of [["牛乳", 200], ["卵", 300]] as const) {
@@ -149,8 +160,9 @@ for (const size of widths) {
       await expect.poll(() => ids.length).toBe(1);
       const time = (await read<ActivityBody>(page, `/api/lp2/activities?id=${ids[0]}`)).activity.time;
       expect(time.kind).toBe("interval");
-      expect(time.start!.slice(0, 10)).toBe(today());
-      expect(Date.parse(time.end!) - Date.parse(time.start!)).toBe(3_600_000);
+      const local = (value: string) => new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value));
+      expect(local(time.start!)).toBe(`${today()} 09:00`);
+      expect(local(time.end!)).toBe(`${today()} 10:00`);
     });
 
     test(`S3 three activities with the same content in a row (${width}px)`, async ({ page }) => {
@@ -208,8 +220,15 @@ for (const size of widths) {
         await panel.getByRole("button", { name: "確認した内容で保存", exact: true }).click();
         await expect(panel.getByText("食事を保存しました。", { exact: false })).toBeVisible();
       });
-      const cooked = await read<{ items: { title: string }[] }>(page, `/api/lp2/food?kind=cooking&status=active&from=${day}&to=${day}&limit=30`);
-      expect(cooked.items.filter(item => item.title === `S5-${tag}`)).toHaveLength(1);
+      type Entry = { id: string; title: string; plan_id: string | null; occurred_on: string | null; ingredients: { product_id: string | null; quantity: number | string | null }[]; outputs: { product_id: string | null; quantity: number | string | null }[] };
+      const plans = await read<{ items: Entry[] }>(page, `/api/lp2/food?kind=plan&status=active&from=${day}&to=${day}&limit=30`);
+      const planId = plans.items.find(item => item.title === `S5-${tag}`)!.id;
+      const cooked = (await read<{ items: Entry[] }>(page, `/api/lp2/food?kind=cooking&status=active&from=${day}&to=${day}&limit=30`)).items.filter(item => item.plan_id === planId);
+      expect(cooked).toHaveLength(1);
+      expect(cooked[0].occurred_on).toBe(day);
+      const rows = (list: Entry["ingredients"]) => list.map(row => ({ product_id: row.product_id, quantity: Number(row.quantity) }));
+      expect(rows(cooked[0].ingredients)).toEqual([{ product_id: rice, quantity: 2 }]);
+      expect(rows(cooked[0].outputs)).toEqual([{ product_id: meal, quantity: 3 }]);
     });
 
     test(`S6 a purchase of two existing products (${width}px)`, async ({ page }) => {
