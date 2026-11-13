@@ -5,6 +5,7 @@ import { Pool } from "pg";
 import { describe, expect, it } from "vitest";
 import { baselineSchemaVersion, initializeSchema, migrateSchema, schemaLockKey, schemaMigrations, type SchemaConnection, type SchemaPlan } from "../../src/lp2/migrations";
 import { physicalSchemaVersion } from "../../src/lp2/schema";
+import { settingsConfigSchema } from "../../src/contracts/lp2-settings";
 import { PgLp2Store } from "../../src/lp2/store";
 import { dropTestDatabase } from "../postgres-database";
 
@@ -114,6 +115,43 @@ SET session_replication_role=origin;`);
       expect((await db.query("SELECT amount,counterparty,description,method FROM lp2.account_postings")).rows).toEqual([{ amount: 600, counterparty: null, description: null, method: null }]);
       // A blank or over-long detail is refused like a title; unknown stays NULL, never an empty string.
       await expect(db.exec("SET session_replication_role=replica; UPDATE lp2.account_postings SET counterparty=' '")).rejects.toThrow(/check/i);
+    } finally { await db.close(); }
+  }, 120_000);
+
+  it("upgrades 34 to 35 giving stored settings chores right after household, visible only where household was", async () => {
+    const to34: SchemaPlan = { baseline: baselineSchemaVersion, target: 34, migrations: schemaMigrations, schema: "SELECT 1" };
+    const flags = { home_health: true, home_work: false, search_health: true, search_work: true, external_ai_health: false, external_ai_work: false };
+    const stored = {
+      visible: { domain_order: ["learning", "household", "food", "sleep", "exercise", "wardrobe", "work"], visible_domains: ["work", "household", "food"], pinned_domains: ["food"] },
+      hidden: { domain_order: ["food", "sleep", "exercise", "wardrobe", "work", "learning", "household"], visible_domains: ["food", "sleep"], pinned_domains: [] },
+      pinned: { domain_order: ["household", "food", "sleep", "exercise", "wardrobe", "work", "learning"], visible_domains: ["household"], pinned_domains: ["household"] },
+    };
+    const db = new PGlite();
+    try {
+      await db.exec(frozenBaseline);
+      await db.transaction(tx => migrateSchema(connection(tx), to34));
+      // A version-34 check refuses an eighth area, so chores cannot already be stored.
+      await expect(db.query("SELECT lp2.valid_settings_config($1::jsonb) AS valid", [JSON.stringify({ ...flags, ...stored.hidden, domain_order: [...stored.hidden.domain_order, "chores"] })])).resolves.toMatchObject({ rows: [{ valid: false }] });
+      // Rows as version 34 stored them; replica mode skips the relation triggers that need the rest of the owner's records.
+      const ids = Object.keys(stored).map((_, index) => `00000000-0000-4000-8000-00000000000${index + 1}`);
+      await db.exec("SET session_replication_role=replica");
+      for (const [index, config] of Object.values(stored).entries()) {
+        await db.query("INSERT INTO lp2.owner_scopes VALUES($1)", [`o${index}`]);
+        await db.query("INSERT INTO lp2.records(owner_id,id,record_type) VALUES($1,$2,'owner_settings')", [`o${index}`, ids[index]]);
+        await db.query("INSERT INTO lp2.owner_settings(owner_id,id,config) VALUES($1,$2,$3::jsonb)", [`o${index}`, ids[index], JSON.stringify({ ...config, ...flags })]);
+      }
+      await db.exec("SET session_replication_role=origin");
+      await migrateIn(db);
+      expect((await db.query("SELECT version FROM lp2.schema_version")).rows).toEqual([{ version: physicalSchemaVersion }]);
+      const rows = (await db.query<{ owner_id: string; config: Record<string, unknown> }>("SELECT owner_id,config FROM lp2.owner_settings ORDER BY owner_id")).rows;
+      expect(rows.map(row => row.config)).toEqual([
+        { ...flags, domain_order: ["learning", "household", "chores", "food", "sleep", "exercise", "wardrobe", "work"], visible_domains: ["work", "household", "chores", "food"], pinned_domains: ["food"] },
+        { ...flags, domain_order: ["food", "sleep", "exercise", "wardrobe", "work", "learning", "household", "chores"], visible_domains: ["food", "sleep"], pinned_domains: [] },
+        { ...flags, domain_order: ["household", "chores", "food", "sleep", "exercise", "wardrobe", "work", "learning"], visible_domains: ["household", "chores"], pinned_domains: ["household"] },
+      ]);
+      // Every migrated configuration is one the app reads, and chores can now be pinned on its own.
+      for (const row of rows) expect(settingsConfigSchema.safeParse(row.config).success).toBe(true);
+      await expect(db.query("UPDATE lp2.owner_settings SET config=jsonb_set(config,'{pinned_domains}','[\"chores\"]') WHERE owner_id='o2'")).resolves.toBeDefined();
     } finally { await db.close(); }
   }, 120_000);
 

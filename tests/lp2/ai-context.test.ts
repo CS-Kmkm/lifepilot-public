@@ -249,7 +249,7 @@ function suite(name: string, factory: () => Lp2Store) {
       const owner = key(), s = await scenario(owner), service = ai(start, { synthetic: scripted(() => [breastPlan(s)]) }), granted = await grant(service, owner);
       const sent = await send(service, owner, (await build(service, owner, granted.refs[0])).refs[0]);
       const bundle = await exportLp2(store, owner), destination = key();
-      expect(bundle.schema_version).toBe(29);
+      expect(bundle.schema_version).toBe(30);
       await restoreLp2(store, destination, bundle, owner);
       const restored = ai(start);
       expect((await restored.getPermission(destination, granted.permission_id)).status).toBe("cancelled");

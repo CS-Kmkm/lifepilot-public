@@ -189,9 +189,10 @@ function NavEntry({ item, pathname, state, onPick, className }: { item: NavItem;
 
 function MenuList({ pathname, state, onPick }: { pathname: string; state: ViewState | null; onPick?: () => void }) {
   const settings = useDisplaySettings();
-  const domainOf = (item: NavItem) => item.path === "/domains/chores" ? "household" : item.path.split("/")[2];
-  const displayGroups = groups.map(group => group.label !== "生活領域" ? group : ({ ...group, items: group.items.filter(item => settings.visible_domains.some(d => d === domainOf(item))).sort((a,b) => settings.domain_order.findIndex(d=>d===domainOf(a))-settings.domain_order.findIndex(d=>d===domainOf(b))) }));
-  const pinned = settings.pinned_domains.flatMap(domain => groups.flatMap(g=>g.items).filter(item=>item.path===`/domains/${domain}`));
+  // Each 生活領域 entry is one area (its /domains/<area> path): chores is shown, ordered and pinned on its own.
+  const areaOf = (item: NavItem) => item.path.split("/")[2];
+  const displayGroups = groups.map(group => group.label !== "生活領域" ? group : ({ ...group, items: group.items.filter(item => settings.visible_domains.some(area => area === areaOf(item))).sort((a,b) => settings.domain_order.findIndex(area=>area===areaOf(a))-settings.domain_order.findIndex(area=>area===areaOf(b))) }));
+  const pinned = settings.pinned_domains.flatMap(area => groups.flatMap(g=>g.items).filter(item=>item.path===`/domains/${area}`));
   return (
     <>
       <ul className="lp2-quick">

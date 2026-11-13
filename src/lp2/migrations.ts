@@ -3,6 +3,7 @@ import { postingDetailsSql } from "./finance-schema";
 import { measurementMetricCheck } from "./health-schema";
 import { coverageDetailsSql } from "./ingestion-schema";
 import { physicalSchemaVersion, rateLimitsTableSql, schemaSql } from "./schema";
+import { settingsAreasMigrationSql } from "./settings-schema";
 
 /** Oldest physical version that is upgraded in place; older layouts stay refused by schemaSql. */
 export const baselineSchemaVersion = 30;
@@ -21,6 +22,8 @@ export const schemaMigrations: Readonly<Record<number, string>> = {
   // 34: a day's step count as a measurement, and what each Apple Health import covered (#200). Existing rows keep NULL.
   33: `ALTER TABLE lp2.health_measurements DROP CONSTRAINT health_measurements_check, ADD CONSTRAINT health_measurements_check ${measurementMetricCheck};
 ALTER TABLE lp2.coverage ${coverageDetailsSql.split(", ").map(column => `ADD COLUMN ${column}`).join(",")};`,
+  // 35: chores becomes its own navigation area in the display settings (#214); stored settings get it after household.
+  34: settingsAreasMigrationSql,
 };
 /** Transaction-scoped advisory lock key, so concurrent cold starts upgrade once (works behind a transaction pooler). */
 export const schemaLockKey = 0x4c503253; // "LP2S"

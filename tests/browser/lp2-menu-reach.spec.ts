@@ -14,7 +14,7 @@ function pages(dir: string): string[] {
   });
 }
 const destinations = pages(appRoot).sort();
-const allDomains = ["food", "sleep", "exercise", "household", "wardrobe", "work", "learning"];
+const allAreas = ["food", "sleep", "exercise", "household", "chores", "wardrobe", "work", "learning"];
 // A far-future period carried from Home, so the filters the menu carries are visible in every URL.
 const start = "/home?from=2191-02-01&to=2191-02-07&tz=Asia%2FTokyo";
 
@@ -71,8 +71,8 @@ for (const [width, keyboard] of [[1440, false], [1440, true], [360, false], [360
       });
     };
     try {
-      // Hidden Domains are the owner's choice; show all of them so every Domain screen is a menu destination.
-      await save({ ...before, visible_domains: allDomains, pinned_domains: [] });
+      // Hidden areas are the owner's choice; show all of them so every Domain screen is a menu destination.
+      await save({ ...before, visible_domains: allAreas, pinned_domains: [] });
       for (const destination of destinations) {
         // Each move starts from Home with the chosen period: what the menu carries depends on the page it leaves.
         await page.goto(start);
