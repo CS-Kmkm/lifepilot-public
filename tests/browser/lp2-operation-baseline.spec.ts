@@ -24,9 +24,10 @@ async function report(name: string, value: object) {
   await test.info().attach(name, { body, contentType: "application/json" });
 }
 
-/** A far-future day with no record of any kind on it and the next day, so this run's fixture is alone in its period. */
+/** A far-future day with no record of any kind on it, so this run's fixture is alone in its period. The server reads dates
+ * only up to 2199-12-31: from base-01-01 the day is at most 2,999 days plus 20 retries of 2 days later (under 8.4 years). */
 async function freeDay(page: Page, base: number): Promise<string> {
-  let timestamp = Date.UTC(base, 0, 1) + Math.floor(Math.random() * 6000) * 86_400_000;
+  let timestamp = Date.UTC(base, 0, 1) + Math.floor(Math.random() * 3000) * 86_400_000;
   for (let attempt = 0; attempt < 20; attempt++, timestamp += 2 * 86_400_000) {
     const day = new Date(timestamp).toISOString().slice(0, 10);
     const timeline = await read<{ items: unknown[] }>(page, `/api/lp2/timeline?from=${day}&to=${day}&tz=Asia%2FTokyo&status=all&limit=1`);
@@ -65,7 +66,7 @@ test("density of the five screens at 1440px and 360px", async ({ page }) => {
   await measureScreen(page, "activity-new", "/records/new", p => [p.getByLabel("内容", { exact: true }), p.getByRole("button", { name: "記録を保存", exact: true })]);
   await measureScreen(page, "purchase-new", "/records/purchase/new", p => [p.getByTestId("catalog-note"), p.getByRole("button", { name: "購入を保存", exact: true })]);
   // Home: one day with two reserved plans with times and one recorded activity with its minutes, all user-confirmed.
-  const homeDay = await freeDay(page, 2190);
+  const homeDay = await freeDay(page, 2150);
   await command(page, "schedule.create", { title: `朝の打合せ-${tag}`, time: { kind: "interval", start: at(homeDay, "09:00"), end: at(homeDay, "10:00"), timezone: zone }, domains: ["work"] });
   await command(page, "schedule.create", { title: `夕方の散歩-${tag}`, time: { kind: "interval", start: at(homeDay, "17:00"), end: at(homeDay, "17:30"), timezone: zone }, domains: ["exercise"] });
   await command(page, "activity.create", { title: `読書-${tag}`, time: { kind: "duration", local_date: homeDay, duration_minutes: 30 }, domains: ["learning"] });
@@ -76,7 +77,7 @@ test("density of the five screens at 1440px and 360px", async ({ page }) => {
     p.getByTestId("home-attention-none"), p.getByTestId("home-money-total"),
   ]);
   // 食事: one day with one meal plan of known products and quantities (the known-meal fixture of lp2-operation-burden).
-  const foodDay = await freeDay(page, 2191);
+  const foodDay = await freeDay(page, 2160);
   const product = async (name: string, kind: "material" | "prepared") => (await command<{ product_id: string }>(page, "product.create", { name: `${name}-${tag}`, unit: "個", product_kind: kind, domains: ["food"] })).product_id;
   const rice = await product("米", "material"), meal = await product("食事", "prepared");
   const position = { kind: "before_first" };
@@ -173,7 +174,7 @@ for (const size of widths) {
     });
 
     test(`S4 an actual as planned, from Home (${width}px)`, async ({ page }) => {
-      const tag = crypto.randomUUID().slice(0, 8), day = await freeDay(page, 2192), title = `S4-${tag}`;
+      const tag = crypto.randomUUID().slice(0, 8), day = await freeDay(page, 2170), title = `S4-${tag}`;
       const plan = await command<{ schedule_id: string }>(page, "schedule.create", { title, time: { kind: "date", local_date: day, estimated_minutes: 30 }, domains: ["household"] });
       await page.goto(`/home?from=${day}&to=${day}&tz=Asia%2FTokyo`);
       const start = page.locator(".lp2-hero-plans").getByRole("link", { name: title, exact: true });
@@ -190,7 +191,7 @@ for (const size of widths) {
     });
 
     test(`S5 a meal as its plan (${width}px)`, async ({ page }) => {
-      const tag = crypto.randomUUID().slice(0, 8), day = await freeDay(page, 2193);
+      const tag = crypto.randomUUID().slice(0, 8), day = await freeDay(page, 2180);
       const product = async (name: string, kind: "material" | "prepared") => (await command<{ product_id: string }>(page, "product.create", { name: `${name}-${tag}`, unit: "個", product_kind: kind, domains: ["food"] })).product_id;
       const rice = await product("米", "material"), meal = await product("食事", "prepared");
       const position = { kind: "before_first" };
