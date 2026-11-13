@@ -104,10 +104,9 @@ for (const [width, keyboard] of [[1440, false], [1440, true], [360, false], [360
     expect(report.map(r => r.destination)).toEqual(destinations);
     expect(Math.max(...report.map(r => r.selections))).toBeLessThanOrEqual(2);
     // Every screen has a browser tab title of its own, and a menu screen is titled and headed with its menu name (#214).
-    // Outside the seven names the owner aligned, these keep their own: the titles of 記録の履歴 and the record entry (記録),
-    // and the headings of Home (its date), 記録の履歴, 買った物と金額を記録, 記録を検索 and 振り返りと次の計画.
+    // Only Home (its heading is the period) and the two quick-entry screens (their menu entries go in #212) keep names of their own.
     expect(report.filter(r => !r.title.endsWith(" — LifePilot")).map(r => r.destination)).toEqual([]);
-    const ownTitles = ["/records", "/records/new"], ownHeadings = ["/home", "/records", "/records/purchase/new", "/search", "/review"];
+    const ownTitles = ["/home", "/records/new", "/records/purchase/new"], ownHeadings = ownTitles;
     expect(report.filter(r => !ownTitles.includes(r.destination) && r.title !== `${r.label} — LifePilot`).map(r => `${r.destination}: ${r.label} / ${r.title}`)).toEqual([]);
     expect(report.filter(r => !ownHeadings.includes(r.destination) && r.heading !== r.label).map(r => `${r.destination}: ${r.label} / ${r.heading}`)).toEqual([]);
     // The screens with condition controls must show them, so an empty snapshot cannot stand in for a compared one.
@@ -145,7 +144,7 @@ for (const width of [1440, 360] as const) {
       await expect(search).toBeVisible();
       await search.click();
       await expect(page).toHaveURL(url => new URL(url).pathname === "/search");
-      await expect(page.locator("#lp2-main h1").first()).toHaveText("記録を検索");
+      await expect(page.locator("#lp2-main h1").first()).toHaveText("検索");
       await expect(page).toHaveTitle("検索 — LifePilot");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     } finally { await save(before); }

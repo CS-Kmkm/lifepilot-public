@@ -56,7 +56,7 @@ function NewPurchaseAction({ state, now, returnTo }: { state: ViewState; now: Da
       locked={command.locked || command.phase.kind === "done"} saved={command.phase.kind === "done"} refusal={command.phase.kind === "rejected" ? command.phase.code : null} onSubmit={submit}>
       <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()}
         success={savedWithoutId
-          ? <p>保存しました。<Link href={hrefWith("/records", state)}>記録の履歴</Link>から開けます。</p>
+          ? <p>保存しました。<Link href={hrefWith("/records", state)}>記録</Link>から開けます。</p>
           : <p>保存しました。詳細を開いています…</p>} />
     </PurchaseForm>
   );
