@@ -24,7 +24,7 @@ export const purchaseHref = (id: string, state: ViewState, returnTo: string) => 
 /** The two resource workspaces that exist; other Domains have no destination yet and get no link. */
 export const workspaceDomains = ["food", "household"] as const satisfies readonly Domain[];
 export type WorkspaceDomain = typeof workspaceDomains[number];
-export const workspaceTitles: Record<WorkspaceDomain, string> = { food: "食材と食費", household: "日用品と買い物" };
+export const workspaceTitles: Record<WorkspaceDomain, string> = { food: "食材と食費", household: "日用品" };
 export const isWorkspaceDomain = (domain: Domain): domain is WorkspaceDomain => (workspaceDomains as readonly Domain[]).includes(domain);
 export const workspaceHref = (domain: WorkspaceDomain, state: ViewState) => hrefWith(`/domains/${domain}`, { ...state, domains: [], status: "active" });
 

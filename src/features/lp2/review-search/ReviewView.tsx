@@ -22,7 +22,7 @@ export function ReviewView() {
   const anchor = params.get("anchor") ?? params.get("from") ?? todayIn(state.tz, now), period = params.get("period") ?? "week";
   const query = new URLSearchParams({ anchor, period, tz: state.tz }), here = `/review?${query}`;
   const load = useLoad<Review>(`/api/lp2/review?${query}`);
-  return <div className="lp2-stack"><h1>振り返りと次の計画</h1><form action="/review" className="lp2-card lp2-row">
+  return <div className="lp2-stack"><h1>振り返り</h1><form action="/review" className="lp2-card lp2-row">
     <Field id="review-anchor" label="対象の日"><input id="review-anchor" type="date" name="anchor" defaultValue={anchor} required /></Field><Field id="review-period" label="期間"><select id="review-period" name="period" defaultValue={period}><option value="week">週（月曜から）</option><option value="month">月</option></select></Field><input type="hidden" name="tz" value={state.tz} /><button className="lp2-button">表示する</button>
   </form><LoadState outcome={load.outcome} noun="振り返り" back="/review" onReload={load.reload}>{review => <>
     <section className="lp2-card lp2-stack"><h2>{review.period.from} 〜 {review.period.to}</h2><p>{review.completeness}</p><ActualNumbers totals={review.time.totals} /><Exclusions noun="活動" excluded={review.time.excluded} testId="review-excluded" /><p className="lp2-hint">領域別の関与時間は重なるため加算しません。就床時間は睡眠量と別です。</p><Link href={hrefWith("/manage/time", { ...state, from: review.period.from, to: review.period.to })}>領域・欠測・取得範囲と時間の根拠を見る</Link><PlanNumbers totals={review.time.plan.totals} /><Exclusions noun="予定" excluded={review.time.plan.excluded} testId="review-plan-excluded" /><RecordedDays review={review} state={state} here={here} /></section>

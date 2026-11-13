@@ -1,6 +1,7 @@
 import { foodFilterQuery } from "./food/filter";
 import { sanitizeReturn as reviewSearchReturn } from "./review-search/filters";
 import type { ResourceMoneyTotals, ResourceView } from "@/contracts/lp2-resources";
+import type { Area } from "@/contracts/lp2-settings";
 import type { Outcome } from "./api";
 import { domains, type Domain } from "@/lp2/types";
 import { isValidTimezone, localDateOf } from "./zoned";
@@ -10,6 +11,8 @@ import { inventoryFilterQuery, readInventoryFilter } from "./inventory/filter";
 // URL state and display helpers shared by every LP2 screen. Pure: no fetch, no DOM.
 export { domains, type Domain };
 export const domainLabels: Record<Domain, string> = { food: "食事", sleep: "睡眠", exercise: "運動", household: "家事", wardrobe: "衣服", work: "仕事", learning: "学習" };
+/** Names of the navigation areas (display settings), the same as their menu entries; each opens /domains/<area>. */
+export const areaLabels: Record<Area, string> = { food: "食事", sleep: "睡眠・体調", exercise: "運動", household: "日用品", chores: "家事", wardrobe: "衣服・所有物", work: "仕事", learning: "学習" };
 export const statuses = ["active", "cancelled", "all"] as const;
 export type Status = typeof statuses[number];
 export const statusLabels: Record<Status, string> = { active: "有効のみ", cancelled: "取消済みのみ", all: "すべて" };

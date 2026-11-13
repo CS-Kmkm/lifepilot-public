@@ -105,7 +105,8 @@ test("a direct detail URL asks for the password, stays on that URL and shows a m
   // Domain order is owner-configurable; every implemented destination must remain reachable.
   await expect.poll(async () => (await page.getByRole("navigation", { name: "メニュー" }).getByRole("link").allTextContents()).sort()).toEqual([...menuLabels].sort());
   await expect(page.getByRole("navigation", { name: "メニュー" }).getByText("生活領域", { exact: true })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "メニュー" }).getByText("全体管理", { exact: true })).toBeVisible();
+  for (const heading of ["見る", "計画", "取り込みと設定"]) await expect(page.getByRole("navigation", { name: "メニュー" }).getByText(heading, { exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "メニュー" }).getByText("全体管理", { exact: true })).toHaveCount(0);
   await page.goto("/");
   await expect(page).toHaveURL(/\/home$/);
   await expect(page.getByRole("heading", { name: "今日" })).toBeVisible();

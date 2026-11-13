@@ -25,7 +25,7 @@ export function CalendarView() {
   useRoutineExtend(todayIn(state.tz), reload);
   return (
     <div className="lp2-stack">
-      <h1>予定と記録</h1>
+      <h1>予定</h1>
       <Notices notices={[...notices, ...(params.has("deadlines_cursor") && !cursor ? ["期限一覧の続き位置を確認できないため、最初から表示しています。"] : [])]} />
       <FilterBar key={query} path="/manage/calendar" state={state} showStatus />
       <div className="lp2-actions">

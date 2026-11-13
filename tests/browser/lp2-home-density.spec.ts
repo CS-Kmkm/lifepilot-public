@@ -62,7 +62,7 @@ test("Home lists a later real plan even when its first 100 mixed records are all
   await page.screenshot({ path: test.info().outputPath("home-dense-plans-390.png"), fullPage: true });
   // The full list holds the same plan after the activities.
   await page.goto(`/manage/calendar?${params}`);
-  await expect(page.getByRole("heading", { name: "予定と記録", exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "予定", exact: true, level: 1 })).toBeVisible();
   // Calendar pages hold 50 rows, so two continuations expose the schedule its first page omits.
   for (let index = 0; index < 2; index++) {
     const more = page.getByRole("button", { name: "さらに表示", exact: true });

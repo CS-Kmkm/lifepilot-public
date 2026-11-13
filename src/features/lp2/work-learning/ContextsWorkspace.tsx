@@ -36,7 +36,7 @@ export function ContextsWorkspace() {
       <header className="lp2-page-head lp2-page-head-compact">
         <div className="lp2-page-title">
           <p className="lp2-eyebrow">管理</p>
-          <h1 className="lp2-display">文脈・プロジェクト</h1>
+          <h1 className="lp2-display">プロジェクト・文脈</h1>
           <p className="lp2-lede">仕事のプロジェクト、学習のテーマや試験など、記録をまとめる単位です。仕事や学習の記録は、それぞれの記録でプロジェクト・文脈を選べます。</p>
         </div>
         <div className="lp2-head-actions">

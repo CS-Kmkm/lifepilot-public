@@ -9,7 +9,7 @@ import { Exclusions, LoadState, UnconfirmedBadge } from "./detail";
 import { Notices } from "./fields";
 import { useLoad, useRoutineExtend, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
-import { detailHref, domainLabels, occupiesNoTime, planOccupancyLabel, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, planQuery, reservedThenBackground, resourceChecks, todayIn, unresolvedText, type ViewState } from "./model";
+import { areaLabels, detailHref, occupiesNoTime, planOccupancyLabel, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, planQuery, reservedThenBackground, resourceChecks, todayIn, unresolvedText, type ViewState } from "./model";
 import { currentStockText, recordedChangeText, resourcesUrl } from "./resources/resourceApi";
 import { ProtectedOverlapMark } from "./ProtectedOverlap";
 import { GuardedLink as Link } from "./Shell";
@@ -128,7 +128,7 @@ function HomeBody({config}: {config: SettingsConfig}) {
       <section className="lp2-domains" aria-labelledby="lp2-home-domains">
         <h2 id="lp2-home-domains">生活領域から始める</h2>
         <p className="lp2-hint">設定した表示順で、それぞれの専門画面を開きます。</p>
-        <ul className="lp2-domain-grid">{config.domain_order.filter(domain=>config.visible_domains.includes(domain)).map(domain=><li key={domain}><Link className="lp2-domain" href={hrefWith(`/domains/${domain}`, {...filters,domains:[]})}><span className="lp2-domain-name">{domainLabels[domain]}</span><span className="lp2-domain-note">専門画面を開く</span></Link></li>)}</ul>
+        <ul className="lp2-domain-grid">{config.domain_order.filter(area=>config.visible_domains.includes(area)).map(area=><li key={area}><Link className="lp2-domain" href={hrefWith(`/domains/${area}`, {...filters,domains:[]})}><span className="lp2-domain-name">{areaLabels[area]}</span><span className="lp2-domain-note">専門画面を開く</span></Link></li>)}</ul>
       </section>
     </div>
   );

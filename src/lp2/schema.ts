@@ -28,7 +28,7 @@ export const detailTypes = {
  * Physical layout version. Versions from baselineSchemaVersion upgrade in place through schemaMigrations
  * (migrations.ts); older versions are refused, never converted.
  */
-export const physicalSchemaVersion = 34;
+export const physicalSchemaVersion = 35;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";

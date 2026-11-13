@@ -24,7 +24,7 @@ export function RecordsView() {
   return (
     <div className="lp2-stack">
       <header className="lp2-stack">
-        <h1>記録の履歴</h1>
+        <h1>記録</h1>
         <p className="lp2-muted">手で記録した購入と、活動・予定の記録です。それぞれ元の記録を開いて確認・訂正できます。</p>
       </header>
       <Notices notices={notices} />

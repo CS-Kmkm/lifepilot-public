@@ -50,7 +50,7 @@ export function ExerciseWorkspaceView() {
       <header className="lp2-page-head">
         <div className="lp2-page-title">
           <p className="lp2-eyebrow">運動の領域</p>
-          <h1 className="lp2-display">運動の予定と実績</h1>
+          <h1 className="lp2-display">運動</h1>
           <p className="lp2-lede">運動の予定、実施した記録、繰り返し使うメニューをまとめて扱います。時刻や所要時間は「予定」「時間」の画面と同じ記録です。</p>
         </div>
       </header>

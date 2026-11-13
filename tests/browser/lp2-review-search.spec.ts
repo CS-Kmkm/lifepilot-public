@@ -16,7 +16,7 @@ for (const width of [360, 390, 1440]) test(`learning45 → structured search →
   const baseline = await reviewBefore.json();
   expect(baseline.time.records.filter((r: { id: string }) => r.id === entry.activity_id)).toHaveLength(1);
   await page.goto(`/search?q=${tag}&type=learning_session&domain=learning`);
-  await expect(page.getByRole("heading", { name: "記録を検索" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "検索", exact: true, level: 1 })).toBeVisible();
   await expect(page.getByText(`教材：教材 ${tag}`)).toBeVisible();
   await page.getByRole("link", { name: `内容 ${tag}`, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/records/learning/${entry.learning_id}`));
@@ -24,7 +24,7 @@ for (const width of [360, 390, 1440]) test(`learning45 → structured search →
   await expect(page).toHaveURL(/\/search\?/);
   await expect(page.getByLabel("内容・教材・メモ")).toHaveValue(tag);
   await page.goto(`/review?anchor=${date}&period=week`);
-  await expect(page.getByRole("heading", { name: "振り返りと次の計画" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "振り返り", exact: true, level: 1 })).toBeVisible();
   await expect(page.getByText(`教材：教材 ${tag}`)).toBeVisible();
   await page.locator("#review-next-task-title").fill(`次へ ${tag}`);
   await page.getByRole("button", { name: "次のタスクを保存" }).click();

@@ -691,7 +691,7 @@ test("at 1440, 390 and 360px each exercise page fits, opens steps on their headi
   for (const width of [1440, 390, 360]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`/domains/exercise?${view(day)}`);
-    await expect(page.getByRole("heading", { name: "運動の予定と実績", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "運動", exact: true, level: 1 })).toBeVisible();
     const open = page.getByRole("button", { name: "予定を作る", exact: true });
     await press(page, open, "Enter");
     await expect(page.getByRole("heading", { name: "運動の予定を作る" })).toBeFocused();

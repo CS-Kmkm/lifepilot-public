@@ -115,7 +115,7 @@ test("one observed Product links a Purchase expense and owned receipt to current
   await expect(page).toHaveURL(new RegExp(`[/]manage[/]inventory[/]${productId}[?]`));
   const stockDetailUrl = page.url();
   await expect(page.getByTestId("stock-current")).toHaveText("13個");
-  await expect(page.locator(".lp2-crumb")).toContainText("全体管理");
+  await expect(page.locator(".lp2-crumb")).toContainText("見る");
   await expect(page.locator(".lp2-nav a[aria-current='page']")).toHaveText("在庫");
   const receipt = page.locator(`[data-testid="movement-row"][data-movement-id="${receiptId}"]`);
   await expect(receipt.getByTestId("movement-owned")).toBeVisible();

@@ -7,12 +7,12 @@ for (const width of [1440, 390, 360]) test(`persisted display settings, keyboard
   const before=await (await page.request.get('/api/lp2/settings')).json();
   const save=async(config:object)=>{const latest=await(await page.request.get('/api/lp2/settings')).json();const response=await page.request.post('/api/lp2/commands',{headers:{origin},data:{kind:'settings.save',payload:{operation_key:crypto.randomUUID(),expected_revision:latest.revision,config}}});expect(response.status(),await response.text()).toBe(200);};
   const tag=`settings-${width}-${crypto.randomUUID()}`;
-  const domainOrder=['learning','work','wardrobe','household','exercise','sleep','food'];
+  const domainOrder=['learning','work','wardrobe','household','chores','exercise','sleep','food'];
   try {
     await save({...before.config,domain_order:domainOrder,pinned_domains:[],visible_domains:domainOrder.filter(d=>d!=='sleep'),home_work:true,home_health:true,search_work:true,search_health:true,external_ai_work:false});
     const create=await page.request.post('/api/lp2/commands',{headers:{origin},data:{kind:'activity.create',payload:{operation_key:crypto.randomUUID(),title:tag,domains:['work'],time:{kind:'duration',local_date:'2191-01-15',duration_minutes:45}}}});
     expect(create.status(),await create.text()).toBe(200);
-    await page.goto('/settings');await expect(page.getByRole('heading',{name:'表示と許可の設定'})).toBeVisible();
+    await page.goto('/settings');await expect(page.getByRole('heading',{name:'表示と許可',exact:true,level:1})).toBeVisible();
     await page.getByLabel('仕事を固定',{exact:true}).check();await page.getByLabel('学習を固定',{exact:true}).check();
     await expect(page.getByLabel('運動を固定',{exact:true})).toBeDisabled();
     await page.getByLabel('仕事情報をホームに表示',{exact:true}).uncheck();await page.getByLabel('仕事情報を検索に表示',{exact:true}).uncheck();
@@ -34,6 +34,22 @@ for (const width of [1440, 390, 360]) test(`persisted display settings, keyboard
     await expect(page.getByText('合算すると非表示の情報を含むため、ホームの時間・金銭・在庫の集計と確認件数は表示していません。未記録や0を意味しません。',{exact:true})).toBeVisible();
     await expect(page.getByText(tag,{exact:true})).toHaveCount(0);
     expect((await(await page.request.get('/api/lp2/settings')).json()).config).toMatchObject({pinned_domains:['work','learning'],home_work:false,search_work:false,external_ai_work:true});
+    // Chores (家事) is its own area: pinned and shown while household (日用品) is hidden, and Home opens the chores screen.
+    await page.goto('/settings');
+    await page.getByLabel('仕事を固定',{exact:true}).uncheck();await page.getByLabel('日用品をメニューに表示',{exact:true}).uncheck();await page.getByLabel('家事を固定',{exact:true}).check();
+    // Home lists the areas only while it shows work information.
+    await page.getByLabel('仕事情報をホームに表示',{exact:true}).check();
+    await page.getByRole('button',{name:'設定を保存',exact:true}).click();await expect(page.getByText('設定を保存しました。',{exact:true})).toBeVisible();
+    expect((await(await page.request.get('/api/lp2/settings')).json()).config).toMatchObject({pinned_domains:['learning','chores'],home_work:true,visible_domains:domainOrder.filter(d=>d!=='sleep'&&d!=='household')});
+    await page.goto('/home?from=2191-01-15&to=2191-01-15&tz=Asia%2FTokyo');
+    if(width<768)await page.getByRole('navigation',{name:'主な移動先'}).getByRole('button',{name:'メニュー',exact:true}).click();
+    await expect(pinned.getByRole('link')).toHaveText(['学習','家事']);
+    await expect(pinned.getByRole('link',{name:'家事',exact:true})).toHaveAttribute('href',/^\/domains\/chores(\?|$)/);
+    await expect(domains.getByRole('link')).toHaveText(['学習','仕事','衣服・所有物','家事','運動','食事']);
+    if(width<768)await page.keyboard.press('Escape');
+    const homeAreas=page.locator('.lp2-domain-grid');
+    await expect(homeAreas.locator('.lp2-domain-name')).toHaveText(['学習','仕事','衣服・所有物','家事','運動','食事']);
+    await expect(homeAreas.getByRole('link',{name:/^家事/})).toHaveAttribute('href',/^\/domains\/chores(\?|$)/);
   } finally { await save(before.config); }
 });
 test("a new-format export shows its period and limits before a restore, which refuses a target with records", async ({ page }) => {

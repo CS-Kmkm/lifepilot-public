@@ -5,9 +5,10 @@ import { RecordProvenance } from "./RecordProvenance";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import type { Area } from "@/contracts/lp2-settings";
 import { getJson, postJson } from "./api";
 import { Icon, type IconName } from "./Icon";
-import { clockFor, destinationLabel, hrefWith, opensOnMonth, readPageState, viewIdentity, zoneQuery, type ShownClock, type ViewState } from "./model";
+import { areaLabels, clockFor, destinationLabel, hrefWith, opensOnMonth, readPageState, viewIdentity, zoneQuery, type ShownClock, type ViewState } from "./model";
 
 type Auth = "checking" | "in" | "out" | "expired" | "unavailable";
 interface ShellApi {
@@ -116,40 +117,47 @@ interface NavItem { path: string; label: string; icon: IconName; carry: Carry; m
 const home: NavItem = { path: "/home", label: "ホーム", icon: "home", carry: "zone", match: p => p === "/home" };
 const records: NavItem = { path: "/records", label: "記録", icon: "records", carry: "filters",
   match: p => p === "/records" || p.startsWith("/records/activity/") || (p.startsWith("/records/purchase/") && p !== "/records/purchase/new") };
-const reviewQueue: NavItem = { path: "/records/review", label: "確認待ち", icon: "records", carry: "none", match: p => p === "/records/review" };
+const reviewQueue: NavItem = { path: "/records/review", label: "確認待ち", icon: "inbox", carry: "none", match: p => p === "/records/review" };
 const calendar: NavItem = { path: "/manage/calendar", label: "予定", icon: "calendar", carry: "view", match: p => p === "/manage/calendar" || p.startsWith("/records/schedule/") };
 const quickItems: NavItem[] = [
   { path: "/records/new", label: "活動を記録", icon: "plus", carry: "view", match: p => p === "/records/new" },
   { path: "/records/purchase/new", label: "購入を記録", icon: "bag", carry: "filters", match: p => p === "/records/purchase/new" },
 ];
-// Plans are a whole-life view beside time, money and stock; the mobile bar keeps them as a shortcut.
+/** A 生活領域 entry: one navigation area of the display settings, named as in areaLabels. */
+const area = (key: Area, icon: IconName, match: (pathname: string) => boolean): NavItem => ({ path: `/domains/${key}`, label: areaLabels[key], icon, carry: "period", match });
+// Whole-life screens are split by what they are for: looking back and across (見る), planning (計画), and bringing
+// records in and setting up the app (取り込みと設定). The mobile bar keeps the calendar as a shortcut.
 const groups: { label: string | null; items: NavItem[] }[] = [
   { label: null, items: [home, records, reviewQueue] },
   { label: "生活領域", items: [
-    { path: "/domains/food", label: "食事", icon: "food", carry: "period", match: p => p === "/domains/food" },
-    { path: "/domains/sleep", label: "睡眠・体調", icon: "sleep", carry: "period", match: p => p === "/domains/sleep" || p.startsWith("/records/sleep/") || p.startsWith("/records/measurement/") },
-    { path: "/domains/exercise", label: "運動", icon: "exercise", carry: "period", match: p => p === "/domains/exercise" || p.startsWith("/records/exercise/") || p.startsWith("/records/exercise-menu/") },
-    { path: "/domains/work", label: "仕事", icon: "records", carry: "period", match: p => p === "/domains/work" || p.startsWith("/records/work/") },
-    { path: "/domains/learning", label: "学習", icon: "leaf", carry: "period", match: p => p === "/domains/learning" || p.startsWith("/records/learning/") || p.startsWith("/records/learning-material/") },
-    { path: "/domains/household", label: "日用品", icon: "household", carry: "period", match: p => p === "/domains/household" },
-    { path: "/domains/chores", label: "家事", icon: "home", carry: "period", match: p => p === "/domains/chores" || p.startsWith("/records/household-chore/") },
-    { path: "/domains/wardrobe", label: "衣服・所有物", icon: "bag", carry: "period", match: p => p === "/domains/wardrobe" || p.startsWith("/records/owned-item/") || p.startsWith("/records/outfit/") || p.startsWith("/records/wear/") || p.startsWith("/records/care/") },
+    area("food", "food", p => p === "/domains/food"),
+    area("sleep", "sleep", p => p === "/domains/sleep" || p.startsWith("/records/sleep/") || p.startsWith("/records/measurement/")),
+    area("exercise", "exercise", p => p === "/domains/exercise" || p.startsWith("/records/exercise/") || p.startsWith("/records/exercise-menu/")),
+    area("work", "briefcase", p => p === "/domains/work" || p.startsWith("/records/work/")),
+    area("learning", "book", p => p === "/domains/learning" || p.startsWith("/records/learning/") || p.startsWith("/records/learning-material/")),
+    area("household", "household", p => p === "/domains/household"),
+    area("chores", "broom", p => p === "/domains/chores" || p.startsWith("/records/household-chore/")),
+    area("wardrobe", "shirt", p => p === "/domains/wardrobe" || p.startsWith("/records/owned-item/") || p.startsWith("/records/outfit/") || p.startsWith("/records/wear/") || p.startsWith("/records/care/")),
   ] },
-  { label: "全体管理", items: [
-    { path: "/capture", label: "取り込み", icon: "plus", carry: "none", match: p => p === "/capture" },
-    { path: "/manage/products", label: "品目の整理", icon: "inventory", carry: "none", match: p => p === "/manage/products" },
-    { path: "/settings", label: "表示と許可", icon: "records", carry: "none", match: p => p === "/settings" },
-    { path: "/settings/connections", label: "取得元と許可", icon: "records", carry: "none", match: p => p === "/settings/connections" },
-    { path: "/search", label: "検索", icon: "records", carry: "view", match: p => p === "/search" },
-    { path: "/review", label: "振り返り", icon: "leaf", carry: "view", match: p => p === "/review" },
+  { label: "見る", items: [
     calendar,
-    { path: "/manage/goals", label: "目標", icon: "leaf", carry: "zone", match: p => p === "/manage/goals" || p.startsWith("/records/goal/") },
-    { path: "/manage/procedures", label: "手続き", icon: "records", carry: "zone", match: p => p === "/manage/procedures" || p.startsWith("/records/procedure/") },
-    { path: "/manage/contexts", label: "プロジェクト・文脈", icon: "records", carry: "zone", match: p => p === "/manage/contexts" || p.startsWith("/records/context/") },
-    { path: "/manage/tasks", label: "タスク・習慣", icon: "records", carry: "zone", match: p => p === "/manage/tasks" || p.startsWith("/records/task/") || p.startsWith("/records/routine/") },
     { path: "/manage/time", label: "時間", icon: "time", carry: "view", match: p => p === "/manage/time" },
     { path: "/manage/money", label: "お金", icon: "money", carry: "filters", match: p => p === "/manage/money" },
     { path: "/manage/inventory", label: "在庫", icon: "inventory", carry: "filters", match: p => p === "/manage/inventory" || p.startsWith("/manage/inventory/") },
+    { path: "/review", label: "振り返り", icon: "chart", carry: "view", match: p => p === "/review" },
+    { path: "/search", label: "検索", icon: "search", carry: "view", match: p => p === "/search" },
+  ] },
+  { label: "計画", items: [
+    { path: "/manage/tasks", label: "タスク・習慣", icon: "task", carry: "zone", match: p => p === "/manage/tasks" || p.startsWith("/records/task/") || p.startsWith("/records/routine/") },
+    { path: "/manage/goals", label: "目標", icon: "target", carry: "zone", match: p => p === "/manage/goals" || p.startsWith("/records/goal/") },
+    { path: "/manage/procedures", label: "手続き", icon: "steps", carry: "zone", match: p => p === "/manage/procedures" || p.startsWith("/records/procedure/") },
+    { path: "/manage/contexts", label: "プロジェクト・文脈", icon: "folder", carry: "zone", match: p => p === "/manage/contexts" || p.startsWith("/records/context/") },
+  ] },
+  { label: "取り込みと設定", items: [
+    { path: "/capture", label: "取り込み", icon: "capture", carry: "none", match: p => p === "/capture" },
+    { path: "/settings/connections", label: "取得元と許可", icon: "link", carry: "none", match: p => p === "/settings/connections" },
+    { path: "/manage/products", label: "品目の整理", icon: "tag", carry: "none", match: p => p === "/manage/products" },
+    { path: "/settings", label: "表示と許可", icon: "sliders", carry: "none", match: p => p === "/settings" },
   ] },
 ];
 const tabItems = [home, records, calendar];
@@ -189,9 +197,10 @@ function NavEntry({ item, pathname, state, onPick, className }: { item: NavItem;
 
 function MenuList({ pathname, state, onPick }: { pathname: string; state: ViewState | null; onPick?: () => void }) {
   const settings = useDisplaySettings();
-  const domainOf = (item: NavItem) => item.path === "/domains/chores" ? "household" : item.path.split("/")[2];
-  const displayGroups = groups.map(group => group.label !== "生活領域" ? group : ({ ...group, items: group.items.filter(item => settings.visible_domains.some(d => d === domainOf(item))).sort((a,b) => settings.domain_order.findIndex(d=>d===domainOf(a))-settings.domain_order.findIndex(d=>d===domainOf(b))) }));
-  const pinned = settings.pinned_domains.flatMap(domain => groups.flatMap(g=>g.items).filter(item=>item.path===`/domains/${domain}`));
+  // Each 生活領域 entry is one area (its /domains/<area> path): chores is shown, ordered and pinned on its own.
+  const areaOf = (item: NavItem) => item.path.split("/")[2];
+  const displayGroups = groups.map(group => group.label !== "生活領域" ? group : ({ ...group, items: group.items.filter(item => settings.visible_domains.some(area => area === areaOf(item))).sort((a,b) => settings.domain_order.findIndex(area=>area===areaOf(a))-settings.domain_order.findIndex(area=>area===areaOf(b))) }));
+  const pinned = settings.pinned_domains.flatMap(area => groups.flatMap(g=>g.items).filter(item=>item.path===`/domains/${area}`));
   return (
     <>
       <ul className="lp2-quick">
@@ -497,6 +506,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
             <header className="lp2-topbar">
               <span className="lp2-brand lp2-topbar-brand"><Icon name="leaf" size={20} />LifePilot</span>
               {signed && <Crumb />}
+              {signed && <GuardedLink href="/search" className="lp2-button lp2-quiet lp2-topbar-search"><Icon name="search" /><span>検索</span></GuardedLink>}
               {signed && <button type="button" className="lp2-button lp2-quiet lp2-logout" onClick={logout} disabled={logoutState === "busy"}>{logoutState === "busy" ? "ログアウトしています…" : "ログアウト"}</button>}
             </header>
             <main id="lp2-main" className="lp2-main" tabIndex={-1}>

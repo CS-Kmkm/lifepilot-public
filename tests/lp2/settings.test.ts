@@ -29,6 +29,17 @@ it("rejects duplicates, >2 pins, invisible pins and invalid domain order without
   }
   expect((await settings.get(owner)).revision).toBe(0);
 });
+it("treats chores as its own area: after household by default, pinnable and visible while household is hidden", async () => {
+  const owner = key();
+  expect(defaultSettings().domain_order).toEqual(["food", "sleep", "exercise", "household", "chores", "wardrobe", "work", "learning"]);
+  expect(defaultSettings().visible_domains).toEqual(defaultSettings().domain_order);
+  const config = { ...defaultSettings(), visible_domains: defaultSettings().visible_domains.filter(area => area !== "household"), pinned_domains: ["chores" as const] };
+  await settings.save(owner, { operation_key: key(), expected_revision: 0, config });
+  expect((await settings.get(owner)).config).toEqual(config);
+  for (const invalid of [{ ...defaultSettings(), domain_order: defaultSettings().domain_order.filter(area => area !== "chores") }, { ...config, pinned_domains: ["household"] }]) {
+    await expect(settings.save(owner, { operation_key: key(), expected_revision: 1, config: invalid })).rejects.toMatchObject({ code: "invalid_input" });
+  }
+});
 it("filters mixed sensitive records before search/Home pagination; AI/display flags and facts stay independent", async () => {
   const owner = key(), activity = new Lp2ActivityService(store), search = new Lp2ReviewSearchService(store), timeline = new Lp2TimelineService(store), date = '2026-10-20';
   for (const domains of [['work'],['sleep'],['work','learning'],['learning'],[]]) await activity.createActivity(owner,{operation_key:key(),title:'display settings',domains,time:{kind:'duration',local_date:date,duration_minutes:15}});

@@ -35,7 +35,7 @@ export function SearchView() {
   const filter = new URLSearchParams();
   for (const key of ["q", "type", "status", "certainty", "domain", "context", "from", "to", "tz", "undated", "cursor"]) if (params.has(key)) filter.set(key, params.get(key)!);
   const here = `/search?${filter}`, load = useLoad<SearchPage>(`/api/lp2/search?${filter}`);
-  return <div className="lp2-stack"><h1>記録を検索</h1><p>確定・不明・未分類の記録から、元の記録を探せます。取り消した記録は「状態」で選ぶと表示します。</p>
+  return <div className="lp2-stack"><h1>検索</h1><p>確定・不明・未分類の記録から、元の記録を探せます。取り消した記録は「状態」で選ぶと表示します。</p>
     <form action="/search" className="lp2-card lp2-stack" key={filter.toString()}>
       <Field id="search-q" label="内容・教材・メモ"><input id="search-q" name="q" maxLength={200} defaultValue={params.get("q") ?? ""} /></Field>
       <div className="lp2-row"><Field id="search-type" label="記録の種類"><select id="search-type" name="type" defaultValue={params.get("type") ?? ""}><option value="">すべて</option>{searchTypes.map(t => <option key={t} value={t}>{recordTypeLabels[t]}</option>)}</select></Field>
