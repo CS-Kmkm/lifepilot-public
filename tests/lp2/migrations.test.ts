@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { Pool } from "pg";
@@ -117,6 +117,13 @@ SET session_replication_role=origin;`);
       await expect(db.exec("SET session_replication_role=replica; UPDATE lp2.account_postings SET counterparty=' '")).rejects.toThrow(/check/i);
     } finally { await db.close(); }
   }, 120_000);
+
+  it("keeps the shipped 34 to 35 step frozen, independent of the current settings constants", () => {
+    // A later change to the settings check needs a new step; editing this one would break upgrades from 34.
+    const step = schemaMigrations[34].replace(/\r\n/g, "\n");
+    expect(step).toContain("ARRAY['food','sleep','exercise','household','chores','wardrobe','work','learning']::text[]");
+    expect(createHash("sha256").update(step).digest("hex")).toBe("a2c3232f151e99ae3e9b7215b8a73f58f64dbdd262b35400021be9ff445b2375");
+  });
 
   it("upgrades 34 to 35 giving stored settings chores right after household, visible only where household was", async () => {
     const to34: SchemaPlan = { baseline: baselineSchemaVersion, target: 34, migrations: schemaMigrations, schema: "SELECT 1" };

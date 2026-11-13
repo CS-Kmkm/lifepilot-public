@@ -3,10 +3,31 @@ import { postingDetailsSql } from "./finance-schema";
 import { measurementMetricCheck } from "./health-schema";
 import { coverageDetailsSql } from "./ingestion-schema";
 import { physicalSchemaVersion, rateLimitsTableSql, schemaSql } from "./schema";
-import { settingsAreasMigrationSql } from "./settings-schema";
 
 /** Oldest physical version that is upgraded in place; older layouts stay refused by schemaSql. */
 export const baselineSchemaVersion = 30;
+/**
+ * 34 -> 35 (#214), frozen as it shipped: the settings check accepts the eight navigation areas (chores right after
+ * household) and the nine keys of that version, and each stored configuration gets chores after household in the
+ * order, and among the visible areas exactly when household is visible. Pins are unchanged. Never derive this text
+ * from current constants: a later change to the settings check is a new step.
+ */
+const settingsAreasMigrationV35 = `CREATE OR REPLACE FUNCTION lp2.valid_settings_config(config jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE ordered text[]; visible text[]; pinned text[]; BEGIN
+ IF jsonb_typeof(config) IS DISTINCT FROM 'object' THEN RETURN false; END IF;
+ IF ARRAY(SELECT k FROM jsonb_object_keys(config) k ORDER BY k COLLATE "C") IS DISTINCT FROM ARRAY['domain_order','external_ai_health','external_ai_work','home_health','home_work','pinned_domains','search_health','search_work','visible_domains']::text[] THEN RETURN false; END IF;
+ IF EXISTS(SELECT 1 FROM unnest(ARRAY['home_health','home_work','search_health','search_work','external_ai_health','external_ai_work']::text[]) k WHERE jsonb_typeof(config->k)<>'boolean') THEN RETURN false; END IF;
+ ordered := lp2.settings_domains(config->'domain_order'); visible := lp2.settings_domains(config->'visible_domains'); pinned := lp2.settings_domains(config->'pinned_domains');
+ IF ordered IS NULL OR visible IS NULL OR pinned IS NULL THEN RETURN false; END IF;
+ IF cardinality(ordered)<>8 OR NOT ordered <@ ARRAY['food','sleep','exercise','household','chores','wardrobe','work','learning']::text[] OR NOT ARRAY['food','sleep','exercise','household','chores','wardrobe','work','learning']::text[] <@ ordered THEN RETURN false; END IF;
+ IF NOT visible <@ ARRAY['food','sleep','exercise','household','chores','wardrobe','work','learning']::text[] OR cardinality(visible)<>(SELECT count(DISTINCT v) FROM unnest(visible) v) THEN RETURN false; END IF;
+ IF cardinality(pinned)>2 OR NOT pinned <@ visible OR cardinality(pinned)<>(SELECT count(DISTINCT v) FROM unnest(pinned) v) THEN RETURN false; END IF;
+ RETURN true;
+END $$;
+UPDATE lp2.owner_settings SET config=config||jsonb_build_object('domain_order',(SELECT jsonb_agg(e ORDER BY n,k) FROM (SELECT e,n,0 AS k FROM jsonb_array_elements(config->'domain_order') WITH ORDINALITY AS t(e,n)
+ UNION ALL SELECT '"chores"'::jsonb,n,1 FROM jsonb_array_elements(config->'domain_order') WITH ORDINALITY AS t(e,n) WHERE e='"household"'::jsonb) s))
+ ||CASE WHEN config->'visible_domains' ? 'household' THEN jsonb_build_object('visible_domains',(SELECT jsonb_agg(e ORDER BY n,k) FROM (SELECT e,n,0 AS k FROM jsonb_array_elements(config->'visible_domains') WITH ORDINALITY AS t(e,n)
+ UNION ALL SELECT '"chores"'::jsonb,n,1 FROM jsonb_array_elements(config->'visible_domains') WITH ORDINALITY AS t(e,n) WHERE e='"household"'::jsonb) s)) ELSE '{}'::jsonb END;`;
 /**
  * schemaMigrations[v] upgrades a database at physical version v to v + 1 inside the initialization
  * transaction. Raising physicalSchemaVersion requires the step from the previous version: the tests
@@ -23,7 +44,7 @@ export const schemaMigrations: Readonly<Record<number, string>> = {
   33: `ALTER TABLE lp2.health_measurements DROP CONSTRAINT health_measurements_check, ADD CONSTRAINT health_measurements_check ${measurementMetricCheck};
 ALTER TABLE lp2.coverage ${coverageDetailsSql.split(", ").map(column => `ADD COLUMN ${column}`).join(",")};`,
   // 35: chores becomes its own navigation area in the display settings (#214); stored settings get it after household.
-  34: settingsAreasMigrationSql,
+  34: settingsAreasMigrationV35,
 };
 /** Transaction-scoped advisory lock key, so concurrent cold starts upgrade once (works behind a transaction pooler). */
 export const schemaLockKey = 0x4c503253; // "LP2S"
