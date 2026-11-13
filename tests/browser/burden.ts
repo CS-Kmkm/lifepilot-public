@@ -88,3 +88,47 @@ export async function measure(page: Page, name: string, kinds: string[], action:
 }
 
 export async function activate(target: Locator, keyboard: boolean) { if (keyboard) { await target.focus(); await target.press("Enter"); } else await target.click(); }
+
+export type Density = { visible_hints: number; visible_chars: number; first_view_controls: number; first_view_controls_all: number };
+
+/**
+ * Information volume of the page as shown now (#210; rules fixed in docs/refactoring/operation-baseline-20261113.md).
+ * Call it after the page has finished loading its data. It scrolls to the top first.
+ * - visible_hints: `.lp2-hint` elements anywhere on the page (not only in the viewport) that are shown.
+ * - visible_chars: the length of the one `main` element's innerText with every whitespace character removed.
+ * - first_view_controls: shown interactive elements inside `main` whose box intersects the viewport at scroll 0.
+ * - first_view_controls_all: the same over the whole document, including the menu and the shell.
+ * "Shown" follows Playwright visibility: a non-empty bounding box and computed visibility "visible" (opacity and
+ * clipping are not considered), and not inside a closed `<details>` other than in its own summary.
+ * Interactive elements: a[href], button, input other than type=hidden, select, textarea, summary, [role=button],
+ * [role=tab], [role=link]. Disabled controls count; each element counts once.
+ */
+export async function density(page: Page): Promise<Density> {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  return page.evaluate(() => {
+    const shown = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      if (!(box.width > 0 && box.height > 0) || getComputedStyle(element).visibility !== "visible") return false;
+      for (let closed = element.parentElement?.closest("details:not([open])"); closed; closed = closed.parentElement?.closest("details:not([open])")) {
+        const summary = closed.querySelector(":scope > summary");
+        if (!summary || !summary.contains(element)) return false;
+      }
+      return true;
+    };
+    const mains = document.querySelectorAll("main");
+    if (mains.length !== 1) throw new Error(`expected one main element, found ${mains.length}`);
+    const main = mains[0];
+    const firstView = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return box.bottom > 0 && box.right > 0 && box.top < window.innerHeight && box.left < window.innerWidth;
+    };
+    const controls = [...document.querySelectorAll('a[href], button, input:not([type="hidden" i]), select, textarea, summary, [role="button"], [role="tab"], [role="link"]')]
+      .filter(element => shown(element) && firstView(element));
+    return {
+      visible_hints: [...document.querySelectorAll(".lp2-hint")].filter(shown).length,
+      visible_chars: main.innerText.replace(/\s/g, "").length,
+      first_view_controls: controls.filter(element => main.contains(element)).length,
+      first_view_controls_all: controls.length,
+    };
+  });
+}
