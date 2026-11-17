@@ -111,9 +111,14 @@ test("density of the five screens at 1440px and 360px", async ({ page }) => {
 });
 
 /** Runs one scene from its start screen, reports measure()'s counts with the scene and width, and returns them. */
+/**
+ * LP2_BASELINE_RULE=literal (opt-in, #211): S1, S2, S3 and S6 count the old on-screen confirmation too, following the
+ * saved notice's link to the record's heading (h1) inside the counted scene. The default counts up to the notice.
+ */
+const literal = process.env.LP2_BASELINE_RULE === "literal";
 async function scene(page: Page, id: string, width: number, kinds: string[], action: () => Promise<void>): Promise<Counts> {
   const counts = await measure(page, `${id}-${width}-counts.json`, kinds, action);
-  await report(`scene-${id}-${width}`, { scene: id, width, input_fields: counts.input_fields, choice_fields: counts.choice_fields, confirmations: counts.confirmations, page_transitions: counts.page_transitions, activations: counts.activations.length, activation_texts: counts.activations, elapsed_ms: counts.elapsed_ms });
+  await report(`scene-${id}-${width}`, { scene: id, width, ...(literal ? { rule: "literal" } : {}), input_fields: counts.input_fields, choice_fields: counts.choice_fields, confirmations: counts.confirmations, page_transitions: counts.page_transitions, activations: counts.activations.length, activation_texts: counts.activations, elapsed_ms: counts.elapsed_ms });
   return counts;
 }
 
@@ -150,8 +155,9 @@ for (const size of widths) {
         await page.getByRole("button", { name: "記録を保存", exact: true }).click();
         await expect(savedNotice(page, title)).toBeVisible();
         await expect(page.getByTestId("records-timeline").getByRole("link", { name: title, exact: true })).toBeVisible();
+        if (literal) await openSaved(page, title);
       });
-      await openSaved(page, title);
+      if (!literal) await openSaved(page, title);
       await expect.poll(() => ids.length).toBe(1);
       expect((await read<ActivityBody>(page, `/api/lp2/activities?id=${ids[0]}`)).activity).toMatchObject({ title, status: "active", time: { kind: "duration", local_date: today(), duration_minutes: 30 } });
     });
@@ -168,8 +174,9 @@ for (const size of widths) {
         await page.getByRole("button", { name: "記録を保存", exact: true }).click();
         await expect(savedNotice(page, title)).toBeVisible();
         await expect(page.getByTestId("records-timeline").getByRole("link", { name: title, exact: true })).toBeVisible();
+        if (literal) await openSaved(page, title);
       });
-      await openSaved(page, title);
+      if (!literal) await openSaved(page, title);
       await expect.poll(() => ids.length).toBe(1);
       const time = (await read<ActivityBody>(page, `/api/lp2/activities?id=${ids[0]}`)).activity.time;
       expect(time.kind).toBe("interval");
@@ -194,8 +201,9 @@ for (const size of widths) {
           await expect.poll(() => ids.length).toBe(index + 1);
           await expect(savedNotice(page, title).and(page.locator(`[href^="/records/activity/${ids[index]}?"]`))).toBeVisible();
         }
+        if (literal) await openSaved(page, title);
       });
-      await openSaved(page, title);
+      if (!literal) await openSaved(page, title);
       expect(new Set(ids).size).toBe(3);
       for (const id of ids) expect((await read<ActivityBody>(page, `/api/lp2/activities?id=${id}`)).activity).toMatchObject({ title, status: "active", domains: ["exercise"], time: { kind: "duration", local_date: today(), duration_minutes: 20 } });
     });
@@ -267,8 +275,9 @@ for (const size of widths) {
         await page.getByRole("button", { name: "購入を保存", exact: true }).click();
         await expect(savedNotice(page, title)).toBeVisible();
         await expect(page.getByTestId("records-purchases").getByRole("link", { name: title, exact: true })).toBeVisible();
+        if (literal) await openSaved(page, title);
       });
-      await openSaved(page, title);
+      if (!literal) await openSaved(page, title);
       await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
       const id = /\/records\/purchase\/([0-9a-f-]{36})/.exec(page.url())![1];
       const stored = await read<{ purchase: { title: string; purchased_on: string | null }; lines: { status: string; product_id: string; quantity: number | string; amount: number | string }[]; refs: Ref[] }>(page, `/api/lp2/purchases?id=${id}`);
