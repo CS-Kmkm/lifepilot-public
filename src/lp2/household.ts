@@ -273,6 +273,11 @@ export class Lp2HouseholdService {
       return { chore_id: chore.id, task_id: taskId, activity_id: activityId, routine_id: routineId, task, routine, refs: uniquePlanningRefs([choreRef, ...task.refs, ...activityRefs]) };
   }
 
+  /** The latest completed performance day of each chore, by the chore list's rule, in one set query. */
+  async lastPerformedOnInTransaction(tx: SqlConnection, owner: string, choreIds: string[]): Promise<Map<string, string>> {
+    if (!choreIds.length) return new Map();
+    return new Map((await tx.query<{ chore_id: string; completed_on: string }>(`WITH m AS (${members}) SELECT m.chore_id,to_char(max(t.completed_on),'YYYY-MM-DD') AS completed_on FROM ${performances} GROUP BY m.chore_id`, [owner, choreIds])).rows.map(row => [row.chore_id, row.completed_on]));
+  }
   private async lastPerformance(tx: SqlConnection, owner: string, choreId: string, membership: HouseholdMembership | null): Promise<HouseholdPerformanceDto | null> {
     return (await tx.query<HouseholdPerformanceDto>(`WITH m AS (${members}) SELECT t.id AS task_id,t.title,to_char(t.completed_on,'YYYY-MM-DD') AS completed_on,m.membership,t.routine_id FROM ${performances}
       AND ($3::text IS NULL OR m.membership=$3::text) ORDER BY t.completed_on DESC,t.id DESC LIMIT 1`, [owner, [choreId], membership])).rows[0] ?? null;
@@ -331,7 +336,7 @@ export class Lp2HouseholdService {
       const page = rows.slice(0, input.limit), ids = page.map(chore => chore.id);
       const views = await this.routineViews(tx, owner, page.flatMap(chore => chore.current_routine_id ? [chore.current_routine_id] : []), input.as_of);
       const productCounts = new Map((await tx.query<{ chore_id: string; n: string | number }>("SELECT chore_id,count(*) AS n FROM lp2.household_product_links WHERE owner_id=$1 AND chore_id=ANY($2::uuid[]) GROUP BY chore_id", [owner, ids])).rows.map(row => [row.chore_id, Number(row.n)]));
-      const lastPerformed = new Map((await tx.query<{ chore_id: string; completed_on: string }>(`WITH m AS (${members}) SELECT m.chore_id,to_char(max(t.completed_on),'YYYY-MM-DD') AS completed_on FROM ${performances} GROUP BY m.chore_id`, [owner, ids])).rows.map(row => [row.chore_id, row.completed_on]));
+      const lastPerformed = await this.lastPerformedOnInTransaction(tx, owner, ids);
       const items: HouseholdChoreListItem[] = page.map(chore => {
         const view = chore.current_routine_id ? views.get(chore.current_routine_id)! : null;
         return {
