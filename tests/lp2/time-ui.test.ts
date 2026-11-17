@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { classify, commandBody, commandOutcome, getJson, isDomainRefusal, sendCommand, settles, type Outcome, type TimelineItem } from "../../src/features/lp2/api";
-import { activityCorrectPayload, activityCreatePayload, buildContent, buildTime, describeTime, diffRows, draftFromTime, emptyTimeDraft, parseMinutes, newPlanNotes, protectedOverlapUrl, protectedOverlapUrlOf, recordFromPlanPayload, scheduleCreatePayload, unsavedInput, type Content, type TimeDraft } from "../../src/features/lp2/drafts";
+import { activityCorrectPayload, activityCreatePayload, buildContent, buildTime, describeTime, diffRows, draftFromTime, emptyTimeDraft, parseMinutes, protectedOverlapUrl, protectedOverlapUrlOf, recordFromPlanPayload, scheduleCreatePayload, unsavedInput, type Content, type TimeDraft } from "../../src/features/lp2/drafts";
 import { planOccupancyLabel, planQuery, reservedThenBackground } from "../../src/features/lp2/model";
 import { certaintyLabel, clockFor, coverageLines, destinationLabel, detailHref, exclusionNotes, formatMinutes, formatQuantity, formatYen, hasUnresolved, inclusionOf, inclusionText, readPageState, readViewState, resourceChecks, safeReturn, unconfirmedBadge, viewIdentity, viewQuery, type ShownClock } from "../../src/features/lp2/model";
 import type { ResourceInventory, ResourceMoneyTotals, ResourceView } from "../../src/contracts/lp2-resources";
@@ -137,17 +137,12 @@ describe("Command payloads", () => {
     expect(slot).toMatchObject({ occupancy: "protected", time: { kind: "date", estimated_minutes: null } });
     expect(scheduleInputSchema.safeParse(slot).success).toBe(true);
     expect(scheduleCreatePayload(key, walk.value, "protected")).toMatchObject({ occupancy: "protected", time: walk.value.time });
-    // The occupancy choice alone makes the form unsaved, and its notes never offer recording as planned.
+    // The occupancy choice alone makes the form unsaved.
     const start = { title: "", time: emptyTimeDraft("date", "2026-10-14", "Asia/Tokyo"), domains: [] };
     expect(unsavedInput(start, start, false)).toBe(false);
     expect(unsavedInput(start, start, false, true)).toBe(true);
     expect(unsavedInput({ ...start, title: "勤務" }, start, false)).toBe(true);
     expect(unsavedInput({ ...start, title: "勤務" }, start, true, true)).toBe(false);
-    expect(newPlanNotes("reserved").after).toContain("予定どおり記録");
-    for (const kind of ["background", "protected"] as const) {
-      expect(Object.values(newPlanNotes(kind)).join("")).not.toContain("予定どおり");
-      expect(newPlanNotes(kind).after).toContain("実績は記録しません");
-    }
     // Each kind that occupies no time has its own label; reserved time and an Activity have none.
     expect([planOccupancyLabel("background"), planOccupancyLabel("protected"), planOccupancyLabel("reserved"), planOccupancyLabel(null)])
       .toEqual(["勤務の背景（予定の時間に数えません）", "保護枠（予定の時間に数えません）", null, null]);

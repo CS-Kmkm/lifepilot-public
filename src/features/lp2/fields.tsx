@@ -2,8 +2,8 @@
 
 import type { ReactNode } from "react";
 import { domainLabels, domains, type Domain } from "./model";
-import { resolveLocalTime, splitZoned } from "./zoned";
-import type { DiffRow, FieldErrors, TimeDraft, TimeMode } from "./drafts";
+import { isValidTimezone, localPartsIn, resolveLocalTime, splitZoned } from "./zoned";
+import { entryEndDate, entryPreview, hasLengthField, type DiffRow, type EntryOptions, type EntryTimeDraft, type FieldErrors, type TimeDraft, type TimeMode } from "./drafts";
 import type { Phase } from "./hooks";
 
 const modeLabels: Record<TimeMode, string> = { duration: "時間だけ（分）", interval: "開始と終了の時刻", unknown: "時間は不明", date: "日付だけ（見積は任意）" };
@@ -112,6 +112,112 @@ export function TimeFields({ id, draft, onChange, modes, errors, disabled, noEst
             <datalist id={`${id}-zones`}>{commonZones.map(zone => <option key={zone} value={zone} />)}</datalist>
           </Field>
         </>
+      )}
+    </div>
+  );
+}
+
+/** The zone the times are read in, folded away until the person wants another (the sleep form's pattern). */
+function ZoneFold({ id, value, error, disabled, onChange }: { id: string; value: string; error?: string; disabled?: boolean; onChange(next: string): void }) {
+  return (
+    <details className="lp2-fold" open={!!error || undefined}>
+      <summary>タイムゾーン: <span className="lp2-fold-value">{value || "未入力"}</span></summary>
+      <Field id={`${id}-timezone`} label="タイムゾーン" hint="開始・終了の時刻をこの地域の時刻として記録します。" error={error}>
+        <input id={`${id}-timezone`} type="text" list={`${id}-zones`} required autoComplete="off" spellCheck={false} value={value} disabled={disabled}
+          onChange={event => onChange(event.target.value.trim())} aria-describedby={described(`${id}-timezone`, "hint", error)} aria-invalid={!!error} />
+        <datalist id={`${id}-zones`}>{commonZones.map(zone => <option key={zone} value={zone} />)}</datalist>
+      </Field>
+    </details>
+  );
+}
+
+/**
+ * Time entry of the Activity and plan forms (#211): no mode choice. The date, the length (a plan's optional
+ * estimate) and optional start and end times; the kind of time follows what is filled (drafts.ts entryShape).
+ * Start and end make the length; one time and the length make the other time. The end date is typed only under
+ * 日をまたぐ, and an end before the start is otherwise on the next day. The zone is folded away.
+ */
+export function EntryTimeFields({ id, draft, onChange, options, errors, disabled }: { id: string; draft: EntryTimeDraft; onChange(next: EntryTimeDraft): void; options: EntryOptions; errors: FieldErrors; disabled?: boolean }) {
+  const set = (patch: Partial<EntryTimeDraft>) => onChange({ ...draft, ...patch });
+  const unknown = options.variant === "activity" && draft.unknown;
+  const timesOff = disabled || unknown;
+  const length = hasLengthField(options);
+  const both = !!draft.startTime && !!draft.endTime;
+  const preview = entryPreview(draft, options);
+  const lengthLabel = options.variant === "plan" ? "見積（分・任意）" : "長さ（分）";
+  const optional = options.variant === "interval" ? "" : "（任意）";
+  /** The wall clock now in the form's zone, or null while the zone is not valid. */
+  const now = () => isValidTimezone(draft.timezone) ? localPartsIn(Date.now(), draft.timezone) : null;
+  const startNow = () => {
+    const at = now();
+    if (at) set({ date: at.date, startTime: at.time, startChoice: "", ...(draft.crossDay ? {} : { endDate: at.date }) });
+  };
+  const endNow = () => {
+    const at = now();
+    if (!at) return;
+    if (!draft.startTime) { set({ date: at.date, endTime: at.time, endChoice: "", crossDay: false, endDate: at.date }); return; }
+    const closed = { ...draft, endTime: at.time, endChoice: "" as const, crossDay: false };
+    set(entryEndDate(closed) === at.date ? closed : { ...closed, crossDay: true, endDate: at.date });
+  };
+  const describedNote = preview.note ? `${id}-derived` : undefined;
+  return (
+    <div className="lp2-stack">
+      <div className="lp2-row">
+        <Field id={`${id}-date`} label="日付" error={errors.date}>
+          <input id={`${id}-date`} type="date" required value={draft.date} disabled={disabled}
+            onChange={event => set({ date: event.target.value, startChoice: "", endChoice: "", ...(draft.crossDay ? {} : { endDate: event.target.value }) })}
+            aria-describedby={described(`${id}-date`, undefined, errors.date)} aria-invalid={!!errors.date} />
+        </Field>
+        {length && (
+          <Field id={`${id}-minutes`} label={lengthLabel} hint={both && !unknown && preview.minutes !== null ? "開始と終了の時刻から計算しています。" : undefined} error={errors.minutes}>
+            <input id={`${id}-minutes`} type="number" inputMode="numeric" min={1} max={1440} step={1} disabled={timesOff}
+              readOnly={both} value={both ? preview.minutes === null ? "" : String(preview.minutes) : draft.minutes}
+              onChange={event => { if (!both) set({ minutes: event.target.value }); }}
+              aria-describedby={described(`${id}-minutes`, both && !unknown && preview.minutes !== null ? "hint" : undefined, errors.minutes)} aria-invalid={!!errors.minutes} />
+          </Field>
+        )}
+      </div>
+      <div className="lp2-row">
+        <Field id={`${id}-start-time`} label={`開始時刻${optional}`} error={errors.start}>
+          <div className="lp2-inline">
+            <input id={`${id}-start-time`} type="time" required={!optional} value={draft.startTime} disabled={timesOff} onChange={event => set({ startTime: event.target.value, startChoice: "" })}
+              aria-invalid={!!errors.start} aria-describedby={[errors.start && `${id}-start-time-error`, describedNote].filter(Boolean).join(" ") || undefined} />
+            <button type="button" className="lp2-button lp2-quiet" disabled={timesOff} onClick={startNow}>今から</button>
+          </div>
+        </Field>
+        <Field id={`${id}-end-time`} label={`終了時刻${optional}`} error={errors.end}>
+          <div className="lp2-inline">
+            <input id={`${id}-end-time`} type="time" required={!optional} value={draft.endTime} disabled={timesOff} onChange={event => set({ endTime: event.target.value, endChoice: "" })}
+              aria-invalid={!!errors.end} aria-describedby={[errors.end && `${id}-end-time-error`, describedNote].filter(Boolean).join(" ") || undefined} />
+            <button type="button" className="lp2-button lp2-quiet" disabled={timesOff} onClick={endNow}>今まで</button>
+          </div>
+        </Field>
+      </div>
+      {preview.note && !unknown && <p id={`${id}-derived`} className="lp2-hint" data-testid={`${id}-derived`}>{preview.note}</p>}
+      {!unknown && <ChoiceFor id={`${id}-start-choice`} label="開始" date={draft.date} time={draft.startTime} timezone={draft.timezone} value={draft.startChoice} onChange={startChoice => set({ startChoice })} />}
+      {!unknown && draft.endTime && <ChoiceFor id={`${id}-end-choice`} label="終了" date={entryEndDate(draft)} time={draft.endTime} timezone={draft.timezone} value={draft.endChoice} onChange={endChoice => set({ endChoice })} />}
+      {!unknown && (
+        <details className="lp2-fold" open={draft.crossDay} onToggle={event => {
+          const open = event.currentTarget.open;
+          if (open !== draft.crossDay) set(open ? { crossDay: true, endDate: entryEndDate(draft), endChoice: "" } : { crossDay: false, endChoice: "" });
+        }}>
+          <summary>日をまたぐ</summary>
+          <Field id={`${id}-end-date`} label="終了日">
+            <input id={`${id}-end-date`} type="date" value={draft.endDate} disabled={timesOff || !draft.crossDay} onChange={event => set({ endDate: event.target.value, endChoice: "" })} />
+          </Field>
+        </details>
+      )}
+      {!unknown && <ZoneFold id={id} value={draft.timezone} error={errors.timezone} disabled={disabled} onChange={timezone => set({ timezone, startChoice: "", endChoice: "" })} />}
+      {options.variant === "activity" && (
+        <div className="lp2-stack lp2-stack-tight">
+          <div className="lp2-chips">
+            <label className="lp2-chip" htmlFor={`${id}-unknown`}>
+              <input id={`${id}-unknown`} type="checkbox" checked={draft.unknown} disabled={disabled} onChange={event => set({ unknown: event.target.checked })} />
+              <span>時間は分からない</span>
+            </label>
+          </div>
+          {unknown && <p className="lp2-hint">時刻も長さも分からない記録として残します。時間の合計には入れず、件数で数えます。</p>}
+        </div>
       )}
     </div>
   );

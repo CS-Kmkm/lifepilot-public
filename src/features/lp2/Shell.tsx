@@ -44,9 +44,17 @@ interface ShellApi {
    * Meanwhile the old page is inert and says it is moving; leaving again asks nothing.
    */
   moving: boolean;
+  /**
+   * Shows that a record was saved, with a link to it, once in the shell (#211). "here": on the shown page (a form
+   * that stays for the next record). "next": on the next page the router shows (the screen the form returns to).
+   * The notice is held in memory only, so no query parameter is added; the next move to another view removes it.
+   */
+  announceSaved(notice: SavedNotice, where: "here" | "next"): void;
 }
+/** The shell's notice after a save: what was saved and where to open it. */
+export interface SavedNotice { label: string; href: string }
 const ShellContext = createContext<ShellApi>({
-  expire() {}, authVersion: 0, setUnsaved() {}, confirmLeave: () => true, leaves: () => 0, onLeave: () => () => {}, shownAt: () => new Date(), moving: false,
+  expire() {}, authVersion: 0, setUnsaved() {}, confirmLeave: () => true, leaves: () => 0, onLeave: () => () => {}, shownAt: () => new Date(), moving: false, announceSaved() {},
 });
 export const useShell = () => useContext(ShellContext);
 
@@ -330,14 +338,25 @@ interface Move { href: string; label: string; traversal: boolean; from: string |
  * page over the chosen destination. This is decided in render from the rendered URL, so the
  * arriving page is never inert, even before the shell clears the finished move.
  */
-function PageArea({ move, blocked, onStay, children }: { move: Move | null; blocked: boolean; onStay(): void; children: ReactNode }) {
+function PageArea({ move, blocked, onStay, saved, children }: { move: Move | null; blocked: boolean; onStay(): void; saved: { notice: SavedNotice; on: string | null } | null; children: ReactNode }) {
   const pathname = usePathname(), params = useSearchParams();
   const { shownAt } = useShell();
   const query = params.toString();
   const href = query ? `${pathname}?${query}` : pathname;
-  const leaving = move !== null && (move.from === null || viewIdentity(toUrl(href), shownAt(href)) === move.from);
+  const identity = viewIdentity(toUrl(href), shownAt(href));
+  const leaving = move !== null && (move.from === null || identity === move.from);
+  // Shown only on the view it belongs to, so it never appears on the form before the router shows the screen it returns to.
+  const notice = saved && saved.on === identity ? saved.notice : null;
   return (
     <>
+      {/* One live region for the saved notice, present before its text so screen readers announce it. */}
+      <div role="status" className="lp2-saved-region" data-testid="lp2-saved-region">
+        {notice && (
+          <div className="lp2-notice lp2-success" data-testid="lp2-saved">
+            <p>保存しました。<GuardedLink href={notice.href}>{notice.label}</GuardedLink></p>
+          </div>
+        )}
+      </div>
       {leaving && move && (
         <div role="status" className="lp2-notice lp2-moving" data-testid="lp2-moving">
           <p className="lp2-moving-title"><span className="lp2-spinner" aria-hidden="true" />「{move.label}」へ移動しています…</p>
@@ -410,13 +429,23 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
     return clock.now;
   }, []);
   const [menuOpen, setMenuOpen] = useState(false);
+  // The saved notice and the view it belongs to (null: the next view the router shows). A ref beside the state, so
+  // the location watch reads the current one synchronously.
+  const [saved, setSavedState] = useState<{ notice: SavedNotice; on: string | null } | null>(null);
+  const savedRef = useRef<{ notice: SavedNotice; on: string | null } | null>(null);
+  const setSaved = useCallback((next: { notice: SavedNotice; on: string | null } | null) => { savedRef.current = next; setSavedState(next); }, []);
+  const announceSaved = useCallback((notice: SavedNotice, where: "here" | "next") => setSaved({ notice, on: where === "here" ? shown.current?.identity ?? null : null }), [setSaved]);
   const onShown = useCallback((href: string) => {
     const clock = clockFor(shown.current, candidate.current, toUrl(href), () => new Date());
     shown.current = clock; candidate.current = null; shownHref.current = href;
+    // A notice waiting for the next view belongs to this one; one shown on another view is gone with that view.
+    const notice = savedRef.current;
+    if (notice && notice.on === null) setSaved({ ...notice, on: clock.identity });
+    else if (notice && notice.on !== clock.identity) setSaved(null);
     // The router shows another view: the accepted move is over, whichever way it ended there.
     if (move.current && move.current.from !== clock.identity) setMove(null);
     setMenuOpen(false);
-  }, [setMove]);
+  }, [setMove, setSaved]);
   const navigation = useMemo<Navigation>(() => ({
     sameView: href => {
       const clock = shown.current;
@@ -448,8 +477,8 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
     left();
     return true;
   }, [leaveText, left]);
-  const api = useMemo(() => ({ expire, authVersion, setUnsaved, confirmLeave, leaves, onLeave, shownAt, moving: moving !== null }),
-    [expire, authVersion, setUnsaved, confirmLeave, leaves, onLeave, shownAt, moving]);
+  const api = useMemo(() => ({ expire, authVersion, setUnsaved, confirmLeave, leaves, onLeave, shownAt, moving: moving !== null, announceSaved }),
+    [expire, authVersion, setUnsaved, confirmLeave, leaves, onLeave, shownAt, moving, announceSaved]);
   const signedIn = () => { setAuth("in"); setAuthVersion(value => value + 1); };
   const [logoutState, setLogoutState] = useState<"idle" | "busy" | "refused" | "unknown">("idle");
   /**
@@ -466,7 +495,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
     setLogoutState("busy");
     const outcome = await postJson("/api/auth/logout", {});
     const status = outcome.kind === "ok" ? null : await getJson<{ authenticated: boolean }>("/api/auth/status");
-    if (outcome.kind === "ok" || (status?.kind === "ok" && !status.data.authenticated)) { setLogoutState("idle"); setAuth("out"); return; }
+    if (outcome.kind === "ok" || (status?.kind === "ok" && !status.data.authenticated)) { setLogoutState("idle"); setAuth("out"); setSaved(null); return; }
     setLogoutState(status?.kind === "ok" ? "refused" : "unknown");
   };
   const logoutProblem = logoutState === "refused" ? "ログアウトできませんでした。まだログインしたままです。入力中の内容は残っています。"
@@ -524,7 +553,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
                 </div>
               )}
               {(auth === "out" || auth === "expired") && <LoginPanel expired={auth === "expired"} onSuccess={signedIn} />}
-              {signed && <Suspense fallback={null}><PageArea move={moving} blocked={auth === "expired"} onStay={stay}><RecordProvenance />{children}</PageArea></Suspense>}
+              {signed && <Suspense fallback={null}><PageArea move={moving} blocked={auth === "expired"} onStay={stay} saved={saved}><RecordProvenance />{children}</PageArea></Suspense>}
             </main>
           </div>
           {signed && (

@@ -2,6 +2,14 @@ import { expect, test, type BrowserContext, type Locator, type Page, type Reques
 import { apiLogin, formLogin } from "./login";
 import type { InventoryDetailDto } from "../../src/contracts/lp2-inventory";
 
+/** #211: the shell's notice after a save links the saved record; a form opened without a return screen stays. */
+const savedLink = (page: Page) => page.getByTestId("lp2-saved").getByRole("link");
+async function openSaved(page: Page, target: RegExp) {
+  await expect(savedLink(page)).toHaveAttribute("href", target);
+  await savedLink(page).click();
+  await expect(page).toHaveURL(target);
+}
+
 // LP2 purchase actions (refund, correction against a purchase that moved on, an expired session
 // while entering) against a fresh synthetic server (LIFEPILOT_TEST_ORIGIN) whose LP2 database is a
 // dedicated synthetic test database. Every story writes to its own far-future purchase date with a
@@ -346,7 +354,7 @@ test("at 360px a line keeps its required fields open and optional choices behind
   await expect(page.getByText("ログインの有効期限が切れたため、保存していません。")).toBeVisible();
   await kept();
   await save.click();
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}\?/);
   const id = idFrom(page);
   await expect(page.getByTestId("purchase-line-row")).toContainText("数量不明");
 
@@ -425,7 +433,7 @@ test("a paid total below the lines is a discount shared by the lines, kept by an
   await paid.fill("950");
   await expect(page.getByTestId("purchase-total-preview")).toContainText("値引き 50円を明細の金額の比で配分");
   await page.getByRole("button", { name: "購入を保存" }).click();
-  await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}/);
+  await openSaved(page, /\/records\/purchase\/[0-9a-f-]{36}/);
   await expect(page.getByTestId("purchase-expense")).toHaveText("950円");
   await expect(page.getByTestId("purchase-line-total")).toContainText("1,000円");
   const id = /\/records\/purchase\/([0-9a-f-]{36})/.exec(page.url())![1];

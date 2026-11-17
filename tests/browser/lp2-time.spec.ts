@@ -67,6 +67,19 @@ function prompts(page: Page) {
 }
 const summary = (page: Page, day: string) => api<SummaryBody>(page, `/api/lp2/time-summary?${view(day)}`);
 const idFrom = (page: Page) => uuid.exec(new URL(page.url()).pathname)![0];
+/** #211: the shell's notice after a save, with its link to the saved record. */
+const savedLink = (page: Page) => page.getByTestId("lp2-saved").getByRole("link");
+/** The saved record the notice links to (href matching target), opened through that link; the story continues on its detail. */
+async function openSaved(page: Page, target: RegExp) {
+  await expect(savedLink(page)).toHaveAttribute("href", target);
+  await savedLink(page).click();
+  await expect(page).toHaveURL(target);
+}
+/** The id of the saved record the notice links to, without leaving the page. */
+async function savedId(page: Page, target: RegExp) {
+  await expect(savedLink(page)).toHaveAttribute("href", target);
+  return uuid.exec((await savedLink(page).getAttribute("href"))!)![0];
+}
 async function expectNoHorizontalOverflow(page: Page) {
   const size = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, width: document.documentElement.clientWidth }));
   expect(size.scroll, "horizontal overflow").toBeLessThanOrEqual(size.width);
@@ -121,7 +134,7 @@ test("a 30-minute plan becomes a 20-minute actual with one field and one confirm
   await page.getByLabel("見積（分・任意）").fill("30");
   await page.getByLabel("運動", { exact: true }).check();
   await page.getByRole("button", { name: "予定を保存" }).click();
-  await expect(page).toHaveURL(/\/records\/schedule\//);
+  await openSaved(page, /\/records\/schedule\//);
   const planId = idFrom(page);
   await expect(page.getByTestId("plan-minutes")).toHaveText("30分");
 
@@ -174,16 +187,15 @@ test("a Task-less walk+learning interval counts 30 overall and 30 per Domain, a 
   await useSession(page);
   await page.goto(`/records/new?${view(day)}`);
   await page.getByLabel("内容", { exact: true }).fill(`散歩しながら学習 ${tag}`);
-  await page.getByLabel("開始と終了の時刻").check();
-  await page.getByLabel("開始日").fill(day);
-  await page.getByLabel("開始時刻").fill("20:00");
-  await page.getByLabel("終了日").fill(day);
-  await page.getByLabel("終了時刻").fill("20:30");
+  await page.getByLabel("日付", { exact: true }).fill(day);
+  await page.getByLabel("開始時刻（任意）").fill("20:00");
+  await page.getByLabel("終了時刻（任意）").fill("20:30");
+  await expect(page.getByLabel("長さ（分）")).toHaveValue("30");
   await expect(page.getByLabel("タイムゾーン")).toHaveValue(zone);
   await page.getByLabel("運動", { exact: true }).check();
   await page.getByLabel("学習", { exact: true }).check();
   await page.getByRole("button", { name: "記録を保存" }).click();
-  await expect(page).toHaveURL(/\/records\/activity\//);
+  await openSaved(page, /\/records\/activity\//);
   const walkId = idFrom(page);
   await expect(page.getByTestId("activity-time")).toContainText("20:00〜20:30（Asia/Tokyo、30分）");
   await expect(page.getByTestId("activity-domains")).toHaveText("運動・学習");
@@ -193,10 +205,10 @@ test("a Task-less walk+learning interval counts 30 overall and 30 per Domain, a 
   const quick = measured();
   await quick.fill(page.getByLabel("内容", { exact: true }), `時刻不明の運動 ${tag}`);
   await quick.fill(page.getByLabel("日付", { exact: true }), day);
-  await quick.fill(page.getByLabel("かかった時間（分）"), "20");
+  await quick.fill(page.getByLabel("長さ（分）"), "20");
   await page.getByLabel("運動", { exact: true }).check();
   await page.getByRole("button", { name: "記録を保存" }).click();
-  await expect(page).toHaveURL(/\/records\/activity\//);
+  await openSaved(page, /\/records\/activity\//);
   const runId = idFrom(page);
   expect(quick.counts.fields).toBeLessThanOrEqual(3);
   record("new-duration-activity-required-fields", quick.counts);
@@ -218,7 +230,7 @@ test("a Task-less walk+learning interval counts 30 overall and 30 per Domain, a 
   // Correct the same record: before/after is shown before saving.
   await page.goto(`/records/activity/${runId}?${view(day)}`);
   await page.getByRole("button", { name: "訂正する" }).click();
-  await page.getByLabel("かかった時間（分）").fill("25");
+  await page.getByLabel("長さ（分）").fill("25");
   await page.getByRole("button", { name: "変更内容を確認" }).click();
   const diff = page.getByRole("table", { name: "訂正前と訂正後" });
   await expect(diff.getByRole("row", { name: /時間/ })).toContainText("20分");
@@ -301,17 +313,17 @@ test("session expiry keeps the typed Activity and saves it once after signing in
   const title = `期限切れ後に保存 ${tag}`;
   await page.getByLabel("内容", { exact: true }).fill(title);
   await page.getByLabel("日付", { exact: true }).fill(day);
-  await page.getByLabel("かかった時間（分）").fill("15");
+  await page.getByLabel("長さ（分）").fill("15");
   await context.clearCookies();
   await page.getByRole("button", { name: "記録を保存" }).click();
   await expect(page.getByRole("heading", { name: "ログインの有効期限が切れました" })).toBeVisible();
   await expect(page.getByLabel("内容", { exact: true })).toHaveValue(title);
-  await expect(page.getByLabel("かかった時間（分）")).toHaveValue("15");
+  await expect(page.getByLabel("長さ（分）")).toHaveValue("15");
   await signIn(page);
   await expect(page.getByText("ログインの有効期限が切れたため、保存していません。")).toBeVisible();
   await expect(page.getByLabel("内容", { exact: true })).toHaveValue(title);
   await page.getByRole("button", { name: "記録を保存" }).click();
-  await expect(page).toHaveURL(/\/records\/activity\//);
+  await openSaved(page, /\/records\/activity\//);
   const timeline = await api<TimelineBody>(page, `/api/lp2/timeline?${view(day)}`);
   expect(timeline.items.filter(item => item.title === title)).toHaveLength(1);
   expect(timeline.items[0]).toMatchObject({ type: "activity", time: { kind: "duration", local_date: day, duration_minutes: 15 } });
@@ -325,7 +337,7 @@ test("an unknown save stays locked with its key through an early missing lookup 
   const field = page.getByLabel("内容", { exact: true });
   await field.fill(title);
   await page.getByLabel("日付", { exact: true }).fill(day);
-  await page.getByLabel("かかった時間（分）").fill("15");
+  await page.getByLabel("長さ（分）").fill("15");
   // The browser transport keeps the first send and reports a lost connection; it reaches the server only later.
   const held: { body?: string } = {};
   await page.route("**/api/lp2/commands", async route => { held.body = route.request().postData() ?? undefined; await route.abort("connectionreset"); }, { times: 1 });
@@ -362,7 +374,7 @@ test("an unknown save stays locked with its key through an early missing lookup 
   const resent = page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/lp2/commands");
   await retry.click();
   expect((await resent).postData()).toBe(held.body);
-  await expect(page).toHaveURL(new RegExp(`/records/activity/${stored.activity_id}\\?`));
+  await openSaved(page, new RegExp(`/records/activity/${stored.activity_id}\\?`));
   const saved = await timelineTitled(page, day, title);
   expect(saved).toHaveLength(1);
   expect(saved[0]).toMatchObject({ id: stored.activity_id, revision: 1, time: { kind: "duration", local_date: day, duration_minutes: 15 } });
@@ -376,7 +388,7 @@ test("a committed save whose successful answer cannot be read is unknown, and th
   const field = page.getByLabel("内容", { exact: true });
   await field.fill(title);
   await page.getByLabel("日付", { exact: true }).fill(day);
-  await page.getByLabel("かかった時間（分）").fill("35");
+  await page.getByLabel("長さ（分）").fill("35");
   // The Command really commits; only the body of its 200 answer arrives corrupted.
   const first: { body?: string; status?: number; result?: Created } = {};
   await page.route("**/api/lp2/commands", async route => {
@@ -398,7 +410,7 @@ test("a committed save whose successful answer cannot be read is unknown, and th
   const resent = page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/lp2/commands");
   await page.getByRole("button", { name: "同じ操作で再試行" }).click();
   expect((await resent).postData()).toBe(first.body);
-  await expect(page).toHaveURL(new RegExp(`/records/activity/${first.result!.activity_id}\\?`));
+  await openSaved(page, new RegExp(`/records/activity/${first.result!.activity_id}\\?`));
   const saved = await timelineTitled(page, day, title);
   expect(saved).toHaveLength(1);
   expect(saved[0]).toMatchObject({ id: first.result!.activity_id, revision: 1, time: { kind: "duration", duration_minutes: 35 } });
@@ -416,7 +428,7 @@ test("leaving for Time while a save is sent keeps Time: the late successful answ
   const field = page.getByLabel("内容", { exact: true });
   await field.fill(title);
   await page.getByLabel("日付", { exact: true }).fill(day);
-  await page.getByLabel("かかった時間（分）").fill("25");
+  await page.getByLabel("長さ（分）").fill("25");
   // The Command really reaches the server and commits; only its answer is held until released.
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
@@ -460,6 +472,7 @@ test("leaving for Time while a save is sent keeps Time: the late successful answ
   await expect(page).toHaveURL(timeUrl);
   await expect(page.getByTestId("actual-duration")).toHaveText("25分");
   await expect(page.getByLabel("パスワード", { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("lp2-saved")).toHaveCount(0);
   expect(strays).toEqual([]);
   expect(asked.messages).toHaveLength(1);
   const saved = await timelineTitled(page, day, title);
@@ -476,7 +489,7 @@ test("switching to a plan while a save is sent starts a new form: a late 401 to 
   const field = page.getByLabel("内容", { exact: true });
   await field.fill(title);
   await page.getByLabel("日付", { exact: true }).fill(day);
-  await page.getByLabel("かかった時間（分）").fill("10");
+  await page.getByLabel("長さ（分）").fill("10");
   // The old request is held, then refused with 401 as if its session had ended before it arrived. It never reaches the server.
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
@@ -522,7 +535,7 @@ test("switching to a plan while a save is sent starts a new form: a late 401 to 
 async function typeActivity(page: Page, title: string, day: string, minutes: string) {
   await page.getByLabel("内容", { exact: true }).fill(title);
   await page.getByLabel("日付", { exact: true }).fill(day);
-  await page.getByLabel("かかった時間（分）").fill(minutes);
+  await page.getByLabel("長さ（分）").fill(minutes);
 }
 /** Lets the first Command really commit and holds only its successful answer until release; later Commands reach the server untouched. */
 async function holdSuccess(page: Page) {
@@ -602,8 +615,9 @@ test("accepting a menu link abandons the sent save at once: its success arriving
   await expect(page).toHaveURL(/\/manage\/time\?/);
   await expect(page.getByTestId("actual-duration")).toHaveText("25分");
   await expect(field).toHaveCount(0);
-  // The move is over: nothing stays inert or says it is moving.
+  // The move is over: nothing stays inert or says it is moving, and the abandoned save announces nothing.
   await expect(movingNotice(page)).toHaveCount(0);
+  await expect(page.getByTestId("lp2-saved")).toHaveCount(0);
   await expect(pageArea(page)).not.toHaveAttribute("inert");
   await expect(page.getByLabel("パスワード", { exact: true })).toHaveCount(0);
   expect(strays).toEqual([]);
@@ -697,7 +711,7 @@ test("staying after an accepted move that has not arrived ends the move: the pag
   const resent = page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/lp2/commands");
   await retry.click();
   expect((await resent).postData()).toBe(sent[0]);
-  await expect(page).toHaveURL(new RegExp(`/records/activity/${created.activity_id}\\?`));
+  await openSaved(page, new RegExp(`/records/activity/${created.activity_id}\\?`));
   expect(asked.messages).toEqual([expect.stringContaining("取り消されません")]);
   const saved = await timelineTitled(page, day, title);
   expect(saved.map(item => item.id)).toEqual([created.activity_id]);
@@ -762,7 +776,8 @@ test("staying keeps the sent save: after a refused menu link and Back, its answe
   const field = page.getByLabel("内容", { exact: true });
   await typeActivity(page, title, day, "15");
   const sent: string[] = [];
-  page.on("request", request => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/lp2/commands") sent.push(request.postData() ?? ""); });
+  // Only this form's save: Home, which the save returns to, sends its own routine extension.
+  page.on("request", request => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/lp2/commands" && request.postDataJSON()?.kind === "activity.create") sent.push(request.postData() ?? ""); });
   const save = await holdSuccess(page);
   await page.getByRole("button", { name: "記録を保存" }).click();
   const created = await save.stored;
@@ -777,9 +792,11 @@ test("staying keeps the sent save: after a refused menu link and Back, its answe
   await expect(page).toHaveURL(form);
   await expect(field).toHaveValue(title);
 
-  // The same operation finishes on the page that stayed, and its own move to the record is not blocked.
+  // The same operation finishes on the page that stayed, and its own move back to Home (where the form was opened)
+  // is not blocked; Home says it was saved and links the record.
   save.release();
-  await expect(page).toHaveURL(new RegExp(`/records/activity/${created.activity_id}\\?`));
+  await expect(page).toHaveURL(/\/home\?/);
+  await openSaved(page, new RegExp(`/records/activity/${created.activity_id}\\?`));
   expect(sent).toHaveLength(1);
   const key = (JSON.parse(sent[0]) as { payload: { operation_key: string } }).payload.operation_key;
   expect(await api<Created>(page, `/api/lp2/operations?key=${key}`)).toMatchObject({ activity_id: created.activity_id });
@@ -896,7 +913,7 @@ test("a detail correction survives session expiry, then a concurrent change is c
   const id = created.activity_id;
   await page.goto(`/records/activity/${id}?${view(day)}`);
   await page.getByRole("button", { name: "訂正する" }).click();
-  const minutes = page.getByLabel("かかった時間（分）");
+  const minutes = page.getByLabel("長さ（分）");
   await minutes.fill("25");
   await page.getByRole("button", { name: "変更内容を確認" }).click();
   const timeRow = page.getByRole("table", { name: "訂正前と訂正後" }).getByRole("row", { name: /時間/ });
@@ -1177,7 +1194,7 @@ test("a failed logout accepted while a save is sent leaves it unknown, not savin
   const resent = page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/lp2/commands");
   await retry.click();
   expect((await resent).postData()).toBe(sent[0]);
-  await expect(page).toHaveURL(new RegExp(`/records/activity/${created.activity_id}\\?`));
+  await openSaved(page, new RegExp(`/records/activity/${created.activity_id}\\?`));
   expect(sent).toHaveLength(2);
   expect(asked.messages).toEqual([expect.stringContaining("取り消されません")]);
   const saved = await timelineTitled(page, day, title);
@@ -1258,7 +1275,7 @@ test("a failed logout accepted while a lookup is checking ends the checking: its
   const again = page.waitForRequest(request => new URL(request.url()).pathname === "/api/lp2/operations");
   await lookup.click();
   expect(new URL((await again).url()).searchParams.get("key")).toBe(key);
-  await expect(page).toHaveURL(new RegExp(`/records/activity/${first.result!.activity_id}\\?`));
+  await openSaved(page, new RegExp(`/records/activity/${first.result!.activity_id}\\?`));
   expect(asked.messages).toEqual([expect.stringContaining("取り消されません")]);
   const saved = await timelineTitled(page, day, title);
   expect(saved).toHaveLength(1);
@@ -1272,7 +1289,7 @@ test("a correction whose answer was lost is settled by its own key after expiry 
   const id = (await command(page, "activity.create", { title, time: { kind: "duration", local_date: day, duration_minutes: 20 }, domains: [] })).activity_id;
   await page.goto(`/records/activity/${id}?${view(day)}`);
   await page.getByRole("button", { name: "訂正する" }).click();
-  await page.getByLabel("かかった時間（分）").fill("25");
+  await page.getByLabel("長さ（分）").fill("25");
   await page.getByRole("button", { name: "変更内容を確認" }).click();
   // The correction really commits; only its answer is lost.
   const first: { body?: string; status?: number } = {};
@@ -1323,7 +1340,7 @@ test("resends refused before the Command (a missing-route page, a rate limit, an
   const field = page.getByLabel("内容", { exact: true });
   await field.fill(title);
   await page.getByLabel("日付", { exact: true }).fill(day);
-  await page.getByLabel("かかった時間（分）").fill("30");
+  await page.getByLabel("長さ（分）").fill("30");
   const held: { body?: string } = {};
   await page.route("**/api/lp2/commands", async route => { held.body = route.request().postData() ?? undefined; await route.abort("connectionreset"); }, { times: 1 });
   await page.getByRole("button", { name: "記録を保存" }).click();
@@ -1358,7 +1375,7 @@ test("resends refused before the Command (a missing-route page, a rate limit, an
   const last = page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/lp2/commands");
   await retry.click();
   expect((await last).postData()).toBe(held.body);
-  await expect(page).toHaveURL(new RegExp(`/records/activity/${stored.activity_id}\\?`));
+  await openSaved(page, new RegExp(`/records/activity/${stored.activity_id}\\?`));
   const saved = await timelineTitled(page, day, title);
   expect(saved).toHaveLength(1);
   expect(saved[0]).toMatchObject({ id: stored.activity_id, revision: 1, time: { kind: "duration", local_date: day, duration_minutes: 30 } });
@@ -1619,13 +1636,17 @@ test.describe("at 360px with the keyboard", () => {
     await title.focus();
     await page.keyboard.type(`キーボード ${tag}`);
     // Tab through the defaulted date to the minutes field; the date keeps today's default.
-    for (let step = 0; step < 12 && !(await page.getByLabel("かかった時間（分）").evaluate(element => element === document.activeElement)); step++) await page.keyboard.press("Tab");
-    await expect(page.getByLabel("かかった時間（分）")).toBeFocused();
+    for (let step = 0; step < 12 && !(await page.getByLabel("長さ（分）").evaluate(element => element === document.activeElement)); step++) await page.keyboard.press("Tab");
+    await expect(page.getByLabel("長さ（分）")).toBeFocused();
     await page.keyboard.type("10");
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/\/records\/activity\//);
+    // Opened without a return screen, the form stays, emptied, with the focus back on its first field for the next record.
+    const savedActivity = await savedId(page, /\/records\/activity\//);
+    await expect(page).toHaveURL(/\/records\/new\?/);
+    await expect(title).toHaveValue("");
+    await expect(title).toBeFocused();
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-    const saved = await api<ActivityBody>(page,`/api/lp2/activities?id=${idFrom(page)}`);
+    const saved = await api<ActivityBody>(page,`/api/lp2/activities?id=${savedActivity}`);
     expect(saved.activity).toMatchObject({ title: `キーボード ${tag}`, time: { kind: "duration", local_date: today, duration_minutes: 10 }, domains: [] });
     await expectNoHorizontalOverflow(page);
 

@@ -86,3 +86,10 @@ export function localPartsIn(epochMs: number, timezone: string): { date: string;
 export function splitZoned(text: string): { date: string; time: string; offset: string } {
   return { date: text.slice(0, 10), time: text.slice(11, 16), offset: text.length > 19 ? text.slice(19) : "Z" };
 }
+/** Offset-qualified text of an instant in a zone, in the form resolveLocalTime writes (2026-10-14T20:00:00+09:00); null for a second offset. */
+export function zonedAt(epochMs: number, timezone: string): string | null {
+  const offset = offsetAt(Math.floor(epochMs / minuteMs), timezone);
+  if (offset === null || epochMs % minuteMs !== 0) return null;
+  const { date, time } = localPartsIn(epochMs, timezone);
+  return `${date}T${time}:00${formatOffset(offset)}`;
+}

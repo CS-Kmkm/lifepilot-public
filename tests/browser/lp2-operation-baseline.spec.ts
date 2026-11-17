@@ -111,9 +111,14 @@ test("density of the five screens at 1440px and 360px", async ({ page }) => {
 });
 
 /** Runs one scene from its start screen, reports measure()'s counts with the scene and width, and returns them. */
+/**
+ * LP2_BASELINE_RULE=literal (opt-in, #211): S1, S2, S3 and S6 count the old on-screen confirmation too, following the
+ * saved notice's link to the record's heading (h1) inside the counted scene. The default counts up to the notice.
+ */
+const literal = process.env.LP2_BASELINE_RULE === "literal";
 async function scene(page: Page, id: string, width: number, kinds: string[], action: () => Promise<void>): Promise<Counts> {
   const counts = await measure(page, `${id}-${width}-counts.json`, kinds, action);
-  await report(`scene-${id}-${width}`, { scene: id, width, input_fields: counts.input_fields, choice_fields: counts.choice_fields, confirmations: counts.confirmations, page_transitions: counts.page_transitions, activations: counts.activations.length, activation_texts: counts.activations, elapsed_ms: counts.elapsed_ms });
+  await report(`scene-${id}-${width}`, { scene: id, width, ...(literal ? { rule: "literal" } : {}), input_fields: counts.input_fields, choice_fields: counts.choice_fields, confirmations: counts.confirmations, page_transitions: counts.page_transitions, activations: counts.activations.length, activation_texts: counts.activations, elapsed_ms: counts.elapsed_ms });
   return counts;
 }
 
@@ -127,19 +132,32 @@ for (const size of widths) {
       page.on("response", response => { if (response.request().method() === "POST" && new URL(response.url()).pathname === "/api/lp2/commands" && response.request().postDataJSON()?.kind === "activity.create" && response.status() === 200) void response.json().then((body: { activity_id: string }) => ids.push(body.activity_id)); });
       return ids;
     };
+    /**
+     * #211: a save returns to the screen the form was opened from (or stays on the form) and the shell says it was saved,
+     * with a link to the record. The scene ends when that notice names the record; the record's own heading (h1) is then
+     * checked outside the counted scene by following the link (see 「#211 の後の値」 in the baseline document).
+     */
+    const savedNotice = (page: Page, title: string) => page.getByTestId("lp2-saved").getByRole("link", { name: `「${title}」を開く`, exact: true });
+    const openSaved = async (page: Page, title: string) => {
+      await savedNotice(page, title).click();
+      await expect(page.getByRole("heading", { name: new RegExp(title), level: 1 })).toBeVisible();
+    };
     type ActivityBody = { activity: { title: string; status: string; domains: string[]; time: { kind: string; local_date?: string; duration_minutes?: number; start?: string; end?: string } } };
 
     test(`S1 a duration-only activity (${width}px)`, async ({ page }) => {
       const title = `S1-${crypto.randomUUID().slice(0, 8)}`, ids = created(page);
       await page.goto("/records");
-      await expect(page.getByRole("heading", { name: "記録の履歴", level: 1 })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "記録", level: 1, exact: true })).toBeVisible();
       await scene(page, "S1", width, ["activity.create"], async () => {
         await page.locator("main").getByRole("link", { name: "活動を記録", exact: true }).click();
         await page.getByLabel("内容", { exact: true }).fill(title);
-        await page.getByLabel("かかった時間（分）", { exact: true }).fill("30");
+        await page.getByLabel("長さ（分）", { exact: true }).fill("30");
         await page.getByRole("button", { name: "記録を保存", exact: true }).click();
-        await expect(page.getByRole("heading", { name: new RegExp(title), level: 1 })).toBeVisible();
+        await expect(savedNotice(page, title)).toBeVisible();
+        await expect(page.getByTestId("records-timeline").getByRole("link", { name: title, exact: true })).toBeVisible();
+        if (literal) await openSaved(page, title);
       });
+      if (!literal) await openSaved(page, title);
       await expect.poll(() => ids.length).toBe(1);
       expect((await read<ActivityBody>(page, `/api/lp2/activities?id=${ids[0]}`)).activity).toMatchObject({ title, status: "active", time: { kind: "duration", local_date: today(), duration_minutes: 30 } });
     });
@@ -147,16 +165,18 @@ for (const size of widths) {
     test(`S2 an activity with start and end times (${width}px)`, async ({ page }) => {
       const title = `S2-${crypto.randomUUID().slice(0, 8)}`, ids = created(page);
       await page.goto("/records");
-      await expect(page.getByRole("heading", { name: "記録の履歴", level: 1 })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "記録", level: 1, exact: true })).toBeVisible();
       await scene(page, "S2", width, ["activity.create"], async () => {
         await page.locator("main").getByRole("link", { name: "活動を記録", exact: true }).click();
         await page.getByLabel("内容", { exact: true }).fill(title);
-        await page.getByRole("radio", { name: "開始と終了の時刻", exact: true }).check();
-        await page.getByLabel("開始時刻", { exact: true }).fill("09:00");
-        await page.getByLabel("終了時刻", { exact: true }).fill("10:00");
+        await page.getByLabel("開始時刻（任意）", { exact: true }).fill("09:00");
+        await page.getByLabel("終了時刻（任意）", { exact: true }).fill("10:00");
         await page.getByRole("button", { name: "記録を保存", exact: true }).click();
-        await expect(page.getByRole("heading", { name: new RegExp(title), level: 1 })).toBeVisible();
+        await expect(savedNotice(page, title)).toBeVisible();
+        await expect(page.getByTestId("records-timeline").getByRole("link", { name: title, exact: true })).toBeVisible();
+        if (literal) await openSaved(page, title);
       });
+      if (!literal) await openSaved(page, title);
       await expect.poll(() => ids.length).toBe(1);
       const time = (await read<ActivityBody>(page, `/api/lp2/activities?id=${ids[0]}`)).activity.time;
       expect(time.kind).toBe("interval");
@@ -168,19 +188,22 @@ for (const size of widths) {
     test(`S3 three activities with the same content in a row (${width}px)`, async ({ page }) => {
       const title = `S3-${crypto.randomUUID().slice(0, 8)}`, ids = created(page);
       await page.goto("/records");
-      await expect(page.getByRole("heading", { name: "記録の履歴", level: 1 })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "記録", level: 1, exact: true })).toBeVisible();
       await scene(page, "S3", width, ["activity.create"], async () => {
+        await page.locator("main").getByRole("link", { name: "活動を記録", exact: true }).click();
         for (let index = 0; index < 3; index++) {
-          if (index > 0) await page.getByRole("link", { name: "← 一覧に戻る", exact: true }).click();
-          await page.locator("main").getByRole("link", { name: "活動を記録", exact: true }).click();
+          // 保存して続けて記録 stays on the emptied form; the next record starts there.
+          await expect(page.getByLabel("内容", { exact: true })).toHaveValue("");
           await page.getByLabel("内容", { exact: true }).fill(title);
-          await page.getByLabel("かかった時間（分）", { exact: true }).fill("20");
+          await page.getByLabel("長さ（分）", { exact: true }).fill("20");
           await page.getByRole("checkbox", { name: "運動", exact: true }).check();
-          await page.getByRole("button", { name: "記録を保存", exact: true }).click();
-          await expect(page.getByRole("heading", { name: new RegExp(title), level: 1 })).toBeVisible();
+          await page.getByRole("button", { name: "保存して続けて記録", exact: true }).click();
           await expect.poll(() => ids.length).toBe(index + 1);
+          await expect(savedNotice(page, title).and(page.locator(`[href^="/records/activity/${ids[index]}?"]`))).toBeVisible();
         }
+        if (literal) await openSaved(page, title);
       });
+      if (!literal) await openSaved(page, title);
       expect(new Set(ids).size).toBe(3);
       for (const id of ids) expect((await read<ActivityBody>(page, `/api/lp2/activities?id=${id}`)).activity).toMatchObject({ title, status: "active", domains: ["exercise"], time: { kind: "duration", local_date: today(), duration_minutes: 20 } });
     });
@@ -236,7 +259,7 @@ for (const size of widths) {
       const product = async (name: string) => (await command<{ product_id: string }>(page, "product.create", { name: `${name}-${tag}`, unit: "個", product_kind: "material", domains: ["household"] })).product_id;
       const soap = await product("洗剤"), sponge = await product("スポンジ");
       await page.goto("/records");
-      await expect(page.getByRole("heading", { name: "記録の履歴", level: 1 })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "記録", level: 1, exact: true })).toBeVisible();
       await scene(page, "S6", width, ["purchase.create"], async () => {
         await page.locator("main").getByRole("link", { name: "購入を記録", exact: true }).click();
         await page.getByLabel("購入の名前（店名など）", { exact: true }).fill(title);
@@ -250,9 +273,12 @@ for (const size of widths) {
           await line.getByLabel("金額（円）", { exact: true }).fill(amount);
         }
         await page.getByRole("button", { name: "購入を保存", exact: true }).click();
-        await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
-        await expect(page.getByRole("heading", { name: new RegExp(title), level: 1 })).toBeVisible();
+        await expect(savedNotice(page, title)).toBeVisible();
+        await expect(page.getByTestId("records-purchases").getByRole("link", { name: title, exact: true })).toBeVisible();
+        if (literal) await openSaved(page, title);
       });
+      if (!literal) await openSaved(page, title);
+      await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
       const id = /\/records\/purchase\/([0-9a-f-]{36})/.exec(page.url())![1];
       const stored = await read<{ purchase: { title: string; purchased_on: string | null }; lines: { status: string; product_id: string; quantity: number | string; amount: number | string }[]; refs: Ref[] }>(page, `/api/lp2/purchases?id=${id}`);
       expect(stored.purchase).toMatchObject({ title, purchased_on: today() });

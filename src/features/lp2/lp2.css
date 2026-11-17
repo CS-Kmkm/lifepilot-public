@@ -117,6 +117,8 @@
 
 /* ---------- Moving, loading ---------- */
 .lp2-moving { position: sticky; top: 70px; z-index: 5; margin-bottom: 18px; background: var(--lp2-paper); box-shadow: var(--lp2-shadow); animation: lp2-reveal .2s ease .3s both; }
+/* The shell's saved notice (#211): an empty live region takes no space. */
+.lp2-saved-region > .lp2-notice { margin-bottom: 18px; }
 .lp2-moving-title { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--lp2-forest-dark); }
 .lp2-spinner { flex: none; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: lp2-spin .9s linear infinite; }
 .lp2-loading, .lp2 p.lp2-muted[role="status"] { display: flex; align-items: center; gap: 10px; color: var(--lp2-muted); padding: 6px 0; }
@@ -128,6 +130,19 @@
 /* ---------- Page structure ---------- */
 .lp2-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .lp2-stack-tight { gap: 10px; }
+/* A folded optional part of a form (日をまたぐ, the zone): the summary names it and its current value (#211). */
+.lp2 .lp2-fold { border-top: 1px solid var(--lp2-line); padding-top: 2px; min-width: 0; }
+.lp2 .lp2-fold > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; list-style: none; font-weight: 700; color: var(--lp2-forest); cursor: pointer; }
+.lp2 .lp2-fold > summary::-webkit-details-marker { display: none; }
+.lp2 .lp2-fold > summary::before { content: ""; flex: none; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg); transition: transform .15s ease; }
+.lp2 .lp2-fold[open] > summary { margin-bottom: 8px; }
+.lp2 .lp2-fold[open] > summary::before { transform: rotate(45deg); }
+.lp2 .lp2-fold-value { font-weight: 600; color: var(--lp2-text); }
+/* A field with a button beside it (今から, 今まで). */
+.lp2-inline { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lp2-inline > input { flex: 1 1 auto; min-width: 0; }
+.lp2-inline > .lp2-button { flex: none; }
 .lp2-stack-loose { gap: 22px; }
 .lp2-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
 .lp2-page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 24px; }
