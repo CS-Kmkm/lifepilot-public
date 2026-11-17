@@ -157,6 +157,57 @@ for (const [offset, size] of [{ width: 1440, height: 900 }, { width: 360, height
       expect((await activity(page, second)).time).toMatchObject({ kind: "interval", start: at(d, "08:00"), end: at(d, "09:15") });
     });
 
+    for (const kind of ["activity", "purchase"] as const) {
+      test(`a double press of 同じ操作で再試行 sends one resend, and its success never empties the next record's input (${kind}, ${width}px)`, async ({ page }) => {
+        const d = day(8 + (kind === "purchase" ? 1 : 0)), title = `再試行は一度 ${kind} ${tag} ${width}`, typed = `次の入力 ${kind} ${tag}`;
+        const bodies: string[] = [];
+        page.on("request", request => { if (isCommand(request)) bodies.push(request.postData() ?? ""); });
+        // The first send commits and its answer is lost; every resend reaches the server and its answer is held until released.
+        const held: (() => void)[] = [];
+        let first = true;
+        await page.route("**/api/lp2/commands", async route => {
+          const response = await route.fetch();
+          if (first) { first = false; return route.abort("connectionreset"); }
+          await new Promise<void>(resolve => held.push(resolve));
+          await route.fulfill({ response }).catch(() => undefined);
+        });
+        const titleField = page.getByLabel(kind === "purchase" ? "購入の名前（店名など）" : "内容", { exact: true });
+        if (kind === "purchase") {
+          await page.goto(`/records/purchase/new?${view(d)}`);
+          await expect(page.getByTestId("catalog-note")).toBeVisible();
+          await titleField.fill(title);
+          await page.getByLabel("日付", { exact: true }).fill(d);
+          const line = page.getByTestId("purchase-line").first();
+          await line.getByLabel("品名", { exact: true }).fill(`品 ${title}`);
+          await line.getByRole("textbox", { name: /^数量/ }).fill("1");
+          await line.getByLabel("単位", { exact: true }).fill("個");
+          await line.getByLabel("金額（円）", { exact: true }).fill("100");
+        } else {
+          await page.goto(`/records/new?${view(d)}`);
+          await titleField.fill(title);
+          await page.getByLabel("日付", { exact: true }).fill(d);
+          await page.getByLabel("長さ（分）", { exact: true }).fill("10");
+        }
+        await page.getByRole("button", { name: "保存して続けて記録", exact: true }).click();
+        const retry = page.getByRole("button", { name: "同じ操作で再試行" });
+        await expect(retry).toBeVisible();
+        // Two presses before the page renders the first: one resend of the same operation.
+        await retry.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
+        await expect.poll(() => held.length).toBeGreaterThan(0);
+        held.shift()!();
+        await savedId(page, title, kind);
+        await expect(titleField).toHaveValue("");
+        // The person starts the next record; any later answer for the settled operation changes nothing.
+        await titleField.fill(typed);
+        while (held.length) held.shift()!();
+        await page.evaluate(() => fetch("/api/auth/status", { cache: "no-store" }).then(response => response.json()));
+        await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        await expect(titleField).toHaveValue(typed);
+        expect(bodies).toHaveLength(2);
+        expect(bodies[1]).toBe(bodies[0]);
+      });
+    }
+
     test(`a double press saves once, and 保存して続けて記録 after an unknown result keeps that operation's key (${width}px)`, async ({ page }) => {
       const d = day(4), once = `一度だけ ${tag} ${width}`, held = `結果不明 ${tag} ${width}`, after = `次の記録 ${tag} ${width}`;
       const bodies: string[] = [];

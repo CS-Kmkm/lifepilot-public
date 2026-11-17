@@ -63,11 +63,14 @@ for (const [index, kind] of ["purchase", "activity", "schedule"].entries()) {
     });
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     expect(bodies).toHaveLength(1);
-    const response = await page.request.get(kind === "purchase" ? `/api/lp2/resources?${params}&limit=100` : `/api/lp2/timeline?${params}&limit=100`);
-    expect(response.status()).toBe(200);
-    const data = await response.json();
-    const items = kind === "purchase" ? data.purchases.items : data.items;
-    expect(items.filter((item: { title: string }) => item.title === title)).toHaveLength(1);
+    // The one save is stored (its answer may still be on the way: a held prefetch of the return screen can mark held first).
+    const stored = async () => {
+      const response = await page.request.get(kind === "purchase" ? `/api/lp2/resources?${params}&limit=100` : `/api/lp2/timeline?${params}&limit=100`);
+      expect(response.status()).toBe(200);
+      const data = await response.json();
+      return (kind === "purchase" ? data.purchases.items : data.items).filter((item: { title: string }) => item.title === title).length;
+    };
+    await expect.poll(stored).toBe(1);
     release();
     await expect(page).toHaveURL(new RegExp(`/records\\?`));
     await expect(page.getByTestId("lp2-saved").getByRole("link")).toHaveAttribute("href", new RegExp(`^${target}[0-9a-f-]+\\?`));

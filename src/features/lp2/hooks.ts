@@ -141,6 +141,8 @@ export function useCommand() {
   const pending = useRef<Attempt | null>(null);
   /** A successful action is terminal until its owner explicitly starts another action with reset. */
   const completed = useRef(false);
+  /** Operation keys whose success was handled: a later answer for the same key (a duplicate resend's) does nothing (#211). */
+  const succeeded = useRef(new Set<string>());
   /** Whether the action that owns this hook is still shown. Checked after every await. */
   const alive = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -163,6 +165,9 @@ export function useCommand() {
   const locked = phase.kind === "unknown" || phase.kind === "sending";
   useUnsaved(locked, "sent");
   const succeed = useCallback((attempt: Attempt, result: CommandResult) => {
+    // A success runs its callback once per operation, even after reset started the next record.
+    if (succeeded.current.has(attempt.key)) return;
+    succeeded.current.add(attempt.key);
     completed.current = true;
     pending.current = null; last.current = null;
     setPhase({ kind: "done", result });
@@ -199,15 +204,16 @@ export function useCommand() {
     last.current = attempt;
     return deliver(attempt);
   }, [deliver]);
-  /** Resends the pending (or last refused) attempt unchanged. */
+  /** Resends the pending (or last refused) attempt unchanged; single-flight while a send or lookup is awaited. */
   const retry = useCallback(() => {
+    if (waiting.current) return Promise.resolve(null);
     const attempt = pending.current ?? last.current;
     return attempt ? deliver(attempt) : Promise.resolve(null);
   }, [deliver]);
   /** Looks up the stored result of the pending key. Only a found result settles it. */
   const resolveUnknown = useCallback(async () => {
     const attempt = pending.current;
-    if (!attempt) return;
+    if (!attempt || waiting.current) return;
     const sentUnder = session.current, since = leaves();
     const request = { attempt };
     waiting.current = request;
