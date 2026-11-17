@@ -49,9 +49,15 @@ for (const [index, kind] of ["purchase", "activity", "schedule"].entries()) {
     await page.getByLabel("日付", { exact: true }).fill(day);
     const submit = page.getByRole("button", { name: kind === "purchase" ? "購入を保存" : kind === "schedule" ? "予定を保存" : "記録を保存", exact: true });
     const next = page.getByRole("button", { name: "保存して続けて記録", exact: true });
+    // The save's own successful answer, so the double submit below comes after success, while the move back is held.
+    const answered = page.waitForResponse(response => new URL(response.url()).pathname === "/api/lp2/commands" && response.request().postDataJSON()?.kind === `${kind}.create`);
     await submit.click();
+    const answer = await answered;
+    expect(answer.status()).toBe(200);
+    await answer.finished();
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect.poll(() => held).toBe(true);
-    await expect.poll(() => bodies.length).toBe(1);
+    expect(bodies).toHaveLength(1);
     await expect(submit).toBeDisabled();
     await expect(next).toBeDisabled();
     // The notice belongs to the screen the form returns to; it is not shown on the form meanwhile.
@@ -63,14 +69,11 @@ for (const [index, kind] of ["purchase", "activity", "schedule"].entries()) {
     });
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     expect(bodies).toHaveLength(1);
-    // The one save is stored (its answer may still be on the way: a held prefetch of the return screen can mark held first).
-    const stored = async () => {
-      const response = await page.request.get(kind === "purchase" ? `/api/lp2/resources?${params}&limit=100` : `/api/lp2/timeline?${params}&limit=100`);
-      expect(response.status()).toBe(200);
-      const data = await response.json();
-      return (kind === "purchase" ? data.purchases.items : data.items).filter((item: { title: string }) => item.title === title).length;
-    };
-    await expect.poll(stored).toBe(1);
+    const response = await page.request.get(kind === "purchase" ? `/api/lp2/resources?${params}&limit=100` : `/api/lp2/timeline?${params}&limit=100`);
+    expect(response.status()).toBe(200);
+    const data = await response.json();
+    const items = kind === "purchase" ? data.purchases.items : data.items;
+    expect(items.filter((item: { title: string }) => item.title === title)).toHaveLength(1);
     release();
     await expect(page).toHaveURL(new RegExp(`/records\\?`));
     await expect(page.getByTestId("lp2-saved").getByRole("link")).toHaveAttribute("href", new RegExp(`^${target}[0-9a-f-]+\\?`));
