@@ -1,0 +1,4 @@
+# YAML (workflows, configs) is checked out with LF on every OS: scripts/ci/workflow.test.mjs reads the workflow as
+# LF text, and core.autocrlf=true working copies would otherwise get CRLF (#240).
+*.yml text eol=lf
+*.yaml text eol=lf
