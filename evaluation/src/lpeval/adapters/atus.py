@@ -52,7 +52,8 @@ def convert(entry: dict, files: dict[str, Path]) -> Conversion:
     for index, row in enumerate(activity):
         try:
             case = row["TUCASEID"].strip()
-            code = row["TRCODEP"].strip().zfill(6)
+            # The 2025 file names the 6-digit lexicon code TRCODE; older layouts used TRCODEP.
+            code = (row.get("TRCODE") or row["TRCODEP"]).strip().zfill(6)
             item = {
                 "seq": int(row["TUACTIVITY_N"]),
                 "code": code,

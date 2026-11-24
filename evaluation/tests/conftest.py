@@ -19,7 +19,12 @@ from lpeval import registry  # noqa: E402
 
 @pytest.fixture
 def entries() -> list[dict]:
-    return copy.deepcopy(registry.load())
+    loaded = copy.deepcopy(registry.load())
+    # The pin/conversion tests use ATUS as the example of a source without registry hashes (how it was before the
+    # owner's download pinned them); test_committed_atus_hashes_are_enforced covers the committed pins.
+    for file_spec in registry.find(loaded, "atus-2025")["source"]["files"]:
+        file_spec["sha256"] = None
+    return loaded
 
 
 @pytest.fixture
@@ -29,7 +34,8 @@ def entry(entries):
 
 def _csv(rows: list[dict]) -> str:
     out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=list(rows[0]), lineterminator="\n")
+    fields = list(dict.fromkeys(key for row in rows for key in row))  # union, so a row may use an older column name
+    writer = csv.DictWriter(out, fieldnames=fields, lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
     return out.getvalue()
@@ -38,11 +44,11 @@ def _csv(rows: list[dict]) -> str:
 @pytest.fixture
 def atus_files(tmp_path) -> dict[str, Path]:
     activity = [
-        {"TUCASEID": "20250101000001", "TUACTIVITY_N": "2", "TRCODEP": "110101", "TUSTARTTIM": "07:00:00", "TUSTOPTIME": "07:30:00", "TUACTDUR24": "30"},
-        {"TUCASEID": "20250101000001", "TUACTIVITY_N": "1", "TRCODEP": "10101", "TUSTARTTIM": "04:00:00", "TUSTOPTIME": "07:00:00", "TUACTDUR24": "180"},
-        {"TUCASEID": "20250101000001", "TUACTIVITY_N": "3", "TRCODEP": "500101", "TUSTARTTIM": "07:30:00", "TUSTOPTIME": "08:00:00", "TUACTDUR24": "30"},
-        {"TUCASEID": "20250101000002", "TUACTIVITY_N": "1", "TRCODEP": "050101", "TUSTARTTIM": "09:00:00", "TUSTOPTIME": "17:00:00", "TUACTDUR24": "480"},
-        {"TUCASEID": "20250101000002", "TUACTIVITY_N": "2", "TRCODEP": "130124", "TUSTARTTIM": "17:00:00", "TUSTOPTIME": "18:00:00", "TUACTDUR24": "not-a-number"},
+        {"TUCASEID": "20250101000001", "TUACTIVITY_N": "2", "TRCODE": "110101", "TUSTARTTIM": "07:00:00", "TUSTOPTIME": "07:30:00", "TUACTDUR24": "30"},
+        {"TUCASEID": "20250101000001", "TUACTIVITY_N": "1", "TRCODE": "10101", "TUSTARTTIM": "04:00:00", "TUSTOPTIME": "07:00:00", "TUACTDUR24": "180"},
+        {"TUCASEID": "20250101000001", "TUACTIVITY_N": "3", "TRCODE": "500101", "TUSTARTTIM": "07:30:00", "TUSTOPTIME": "08:00:00", "TUACTDUR24": "30"},
+        {"TUCASEID": "20250101000002", "TUACTIVITY_N": "1", "TRCODE": "050101", "TUSTARTTIM": "09:00:00", "TUSTOPTIME": "17:00:00", "TUACTDUR24": "480"},
+        {"TUCASEID": "20250101000002", "TUACTIVITY_N": "2", "TRCODE": "130124", "TUSTARTTIM": "17:00:00", "TUSTOPTIME": "18:00:00", "TUACTDUR24": "not-a-number"},
         {"TUCASEID": "20250101000003", "TUACTIVITY_N": "1", "TRCODEP": "070101", "TUSTARTTIM": "10:00:00", "TUSTOPTIME": "10:20:00", "TUACTDUR24": "20"},
     ]
     respondent = [
