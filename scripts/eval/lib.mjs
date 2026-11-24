@@ -63,7 +63,7 @@ export function portIsFree(port) {
 }
 
 /** Options that never take a value, so `--offline convert` keeps `convert` positional. */
-export const BOOLEAN_OPTIONS = new Set(["keep", "server", "reuse-build", "json", "offline", "full", "python"]);
+export const BOOLEAN_OPTIONS = new Set(["keep", "server", "reuse-build", "json", "offline", "full", "python", "final"]);
 
 /** Parses `--name value`, `--name=value` and bare `--flag` (true); the rest stays positional. */
 export function parseArgs(argv) {
