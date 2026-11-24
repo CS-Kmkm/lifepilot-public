@@ -9,6 +9,7 @@
 //   pnpm eval:ui [--suite s]    build, start on fresh databases, run the UI evaluation suite, summarise, clean up
 //   pnpm eval:datasets [action] public dataset fetch/convert/verify via evaluation/ (uv); --offline, --full, --dataset id
 //   pnpm eval:scenarios [generate|seed]  scenario fixtures + IE diary corpus (seed: through Commands on a fresh server)
+//   pnpm eval:ie [--final]      IE evaluation: diary corpus + public gold, mock/replay systems, Python scorers (no DB)
 //   pnpm eval:smoke [--python]  network-free checks of the evaluation tooling (CI runs it without --python)
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,6 +22,8 @@ import { generate, loadAtus, writeScenarioSet } from "./scenarios/generate.mjs";
 import { seedScenarios, session } from "./scenarios/seed.mjs";
 import { buildUiReport, renderUiReportHtml } from "./report.mjs";
 import { DEFAULT_SEED } from "./scenarios/util.mjs";
+import { resolveSplits, runIe } from "./ie/run.mjs";
+import { SYSTEMS, TASKS, readReplay } from "./ie/systems.mjs";
 
 const node = process.execPath;
 const uvCommand = process.platform === "win32" ? "uv.exe" : "uv";
@@ -281,6 +284,40 @@ async function commandScenarios(options, rest) {
   });
 }
 
+/**
+ * IE evaluation (#229 A05): no database or server. Diary docs are generated (A03 + the challenge split), public gold
+ * comes from the converted samples (A02); systems are mocks (oracle, empty, rule) and --predictions replays; scoring is
+ * Python (`lpeval ie score`). Fails only on harness errors, never because a score is low.
+ */
+async function commandIe(options) {
+  const usage = "usage: pnpm eval:ie [--final] [--split s,...] [--task diary,receipt,massive] [--system oracle,empty,rule] [--predictions file.jsonl] [--seed n] [--data-dir dir]";
+  const list = value => [value].flat().flatMap(item => String(item).split(",")).filter(Boolean);
+  if (options.seed !== undefined && !(typeof options.seed === "string" && /^\d{1,15}$/.test(options.seed))) { console.error("--seed needs a non-negative integer"); return 2; }
+  const tasks = options.task === undefined ? TASKS : list(options.task);
+  const systems = options.system === undefined ? Object.keys(SYSTEMS) : list(options.system);
+  const bad = [...tasks.filter(task => !TASKS.includes(task)), ...systems.filter(name => !SYSTEMS[name])];
+  if (bad.length || (options.predictions !== undefined && typeof options.predictions !== "string")) { console.error(`${usage}\nunknown:${bad.join(", ") || "--predictions needs a file"}`); return 2; }
+  let replay = null;
+  if (options.predictions !== undefined) {
+    try { replay = { ...readReplay(options.predictions), path: options.predictions }; } catch (error) { console.error(`--predictions: ${error.message}`); return 2; }
+  }
+  // A held-out split without --final is a usage error, refused before a run directory exists.
+  try { resolveSplits({ final: Boolean(options.final), split: options.split ?? null }); } catch (error) { console.error(error.message); return 2; }
+  const seed = options.seed === undefined ? DEFAULT_SEED : Number(options.seed);
+  return withRun("ie", options, async context => {
+    const { dir, step, record } = context;
+    record.fixed = { timezone: null, seed, viewports: null, note: "diary corpus generated from the seed; public data from the converted fixed samples" };
+    await preflight(step, record, ["python"]);
+    const dataDir = dataDirOf(options);
+    const log = join(dir, "ie.log");
+    const scorer = ({ task, gold, predictions, out, details }) => run(uvCommand, ["run", "--project", "evaluation", "--frozen", "lpeval", "ie", "score", "--task", task, "--gold", gold, "--predictions", predictions, "--out", out, ...(details ? ["--details", details] : [])], { env: isolatedEnv(), log });
+    const report = await step("ie", () => runIe({ dir, runId: context.runId, seed, atus: loadAtus(dataDir), dataDir, final: Boolean(options.final), split: options.split ?? null, systems, replay, tasks, scorer, log: line => console.log(line), registerCleanup: cleanup => context.cleanups.push(async () => { await stopAll(); cleanup(); }) }));
+    record.results = { final: report.final, splits: report.splits, unavailable: report.unavailable, results: report.results.map(result => ({ task: result.task, system: result.system.name, kind: result.system.kind, series: Object.fromEntries(Object.entries(result.series).map(([key, value]) => [key, value.headline])) })) };
+    console.log(`ie report: ${join(dir, "ie-report.json")}`);
+    return 0;
+  });
+}
+
 async function commandSmoke(options) {
   // Every node:test file of the runner; later stages (datasets, IE) add theirs here without network access.
   const files = readdirSync(join(repoRoot, "scripts/eval")).filter(file => file.endsWith(".test.mjs")).sort().map(file => join(repoRoot, "scripts/eval", file));
@@ -306,7 +343,7 @@ async function commandSetup() {
 
 const { options, positional } = parseArgs(process.argv.slice(2));
 const [name, ...rest] = positional;
-const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), scenarios: () => commandScenarios(options, rest), smoke: () => commandSmoke(options) };
+const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), ie: () => commandIe(options), scenarios: () => commandScenarios(options, rest), smoke: () => commandSmoke(options) };
 if (!commands[name]) { console.error(`usage: node scripts/eval/cli.mjs <${Object.keys(commands).join("|")}> [options]`); process.exit(2); }
 // Explicit exit: a dependency's exit hook must not replace the run's exit code.
 process.exit(await commands[name]());

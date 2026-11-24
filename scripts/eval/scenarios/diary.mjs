@@ -67,7 +67,7 @@ class Doc {
 }
 
 /** Gold of one event: rendered attributes with their spans; facts not rendered go to `unobservable`. */
-function event(id, type, status, facts, rendered, mentions, extra = {}) {
+export function event(id, type, status, facts, rendered, mentions, extra = {}) {
   const attributes = {}, evidence = {};
   for (const [key, spans] of Object.entries(rendered)) { attributes[key] = facts[key]; evidence[key] = [spans].flat(); }
   const unobservable = Object.keys(facts).filter(key => !(key in rendered)).sort();
@@ -75,7 +75,7 @@ function event(id, type, status, facts, rendered, mentions, extra = {}) {
 }
 
 /** The renderer of one doc: date header, events and filler, all from the split's pool. */
-function writer(pool, rng, date) {
+export function writer(pool, rng, date) {
   const doc = new Doc();
   const events = [];
   let header = null;

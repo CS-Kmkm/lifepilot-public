@@ -135,6 +135,22 @@ def run_dataset(entry: dict, action: str, args) -> dict:
         return {**result, "status": "failed", "kind": stage, "error": f"{type(error).__name__}: {error}", "real_data_evaluated": False}
 
 
+def _ie_score(args) -> int:
+    """Exit 0 with a score whatever the model did; exit 2 only when the inputs cannot be scored (harness failure)."""
+    from . import ie
+
+    try:
+        report, details = ie.score_files(args.task, args.gold, args.predictions)
+    except (ie.InputError, OSError) as error:
+        print(f"lpeval ie score: {error}", file=sys.stderr)
+        return 2
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    if args.details:
+        args.details.write_text("".join(json.dumps(item, ensure_ascii=False, default=str) + "\n" for item in details), encoding="utf-8", newline="\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lpeval")
     sub = parser.add_subparsers(dest="group", required=True)
@@ -145,7 +161,17 @@ def main(argv: list[str] | None = None) -> int:
     datasets.add_argument("--full", action="store_true", help="convert the whole dataset instead of the fixed sample source")
     datasets.add_argument("--data-dir", type=Path, default=cache.DATA_ROOT)
     datasets.add_argument("--report", type=Path, help="also write the JSON report to this file")
+    ie = sub.add_parser("ie")
+    ie_sub = ie.add_subparsers(dest="action", required=True)
+    ie_score = ie_sub.add_parser("score", help="score one prediction file against one gold file (JSON to --out)")
+    ie_score.add_argument("--task", required=True, choices=["diary", "receipt", "massive"])
+    ie_score.add_argument("--gold", type=Path, required=True)
+    ie_score.add_argument("--predictions", type=Path, required=True)
+    ie_score.add_argument("--out", type=Path, required=True)
+    ie_score.add_argument("--details", type=Path, help="per-doc errors (JSONL); omit for final (test/challenge) runs")
     args = parser.parse_args(argv)
+    if args.group == "ie":
+        return _ie_score(args)
 
     entries = registry.load()
     if args.action == "list":

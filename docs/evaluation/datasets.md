@@ -69,7 +69,7 @@ pnpm eval:smoke --python                       # runner の試験と Python の�
 | `massive-ja-jp` | 成功 | 16,521件（train 11,514 / validation 2,033 / test 2,974。各分割の先頭300件が固定サンプル） | 解析の失敗0。slot 16,052件のうち評価対象外 11,964件（多い順に place_name 1,573、event_name 1,414、person 1,213） |
 | `happydb` | `blocked` | — | ライセンス未確認のため取得しない |
 
-スコアの計算（公式の評価方法での採点）は A05 で行う。この段階では gold の取得・変換・検証までである。
+スコアの計算は A05 の `pnpm eval:ie`（[情報抽出の評価](ie.md#公開データ)）。
 
 ## 実データについて
 
