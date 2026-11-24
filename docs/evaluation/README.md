@@ -24,7 +24,8 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | `eval:env` | 使い捨ての PostgreSQL（`--server` でアプリも）を起動し、Ctrl+C / SIGTERM まで保持する。接続先は実行ディレクトリの `manifest.json` | `--server`、`--keep` |
 | `eval:test` | 新しい使い捨てDBを `LIFEPILOT_LP2_TEST_DATABASE_URL` / `LIFEPILOT_LP2_RESTORE_DATABASE_URL` に入れて vitest を実行する。実PostgreSQLの試験が skip されない | vitest のファイル |
 | `eval:ui` | production build、使い捨てDBでの `next start`、UI評価の suite、結果の要約、片付け | `--suite baseline`、`--reuse-build`、`--keep` |
-| `eval:smoke` | `scripts/eval/*.test.mjs` を `node --test` で実行する | |
+| `eval:datasets` | 公開データの取得・変換・検証（[公開データ](datasets.md)） | `all`/`fetch`/`convert`/`verify`/`list`、`--dataset`、`--offline`、`--full` |
+| `eval:smoke` | `scripts/eval/*.test.mjs` を `node --test` で実行する。`--python` で `evaluation/tests` の pytest も | `--python` |
 
 `eval:ui` の suite：
 
@@ -32,7 +33,7 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | --- | --- | --- | --- |
 | `baseline` | #210 の6場面と5画面（`tests/browser/lp2-operation-baseline.spec.ts`） | 変更しない `playwright.config.ts`（#210 と同条件） | synthetic |
 
-後続（A02〜A06）で `eval:datasets`、`eval:ie` と UI の suite を足す。
+後続（A03〜A06）で `eval:ie` と UI の suite を足す。
 
 ## 実行ごとの記録
 
@@ -91,4 +92,5 @@ root 権限では PostgreSQL が起動しない（`embedded-postgres` の制約�
 
 Phase 1 の残り（A02〜A06）と、各段階で評価できなかった項目はここに追記する。
 
-- A02〜A06：未実装（#229）。
+- A03〜A06：未実装（#229）。
+- 公開データの取得状況と未取得のものは [公開データ](datasets.md#実行結果) に書く。
