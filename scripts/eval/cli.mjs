@@ -8,6 +8,7 @@
 //   pnpm eval:test [files]      vitest against a fresh disposable PostgreSQL (real-PostgreSQL tests no longer skip)
 //   pnpm eval:ui [--suite s]    build, start on fresh databases, run the UI evaluation suite, summarise, clean up
 //   pnpm eval:datasets [action] public dataset fetch/convert/verify via evaluation/ (uv); --offline, --full, --dataset id
+//   pnpm eval:scenarios [generate|seed]  scenario fixtures + IE diary corpus (seed: through Commands on a fresh server)
 //   pnpm eval:smoke [--python]  network-free checks of the evaluation tooling (CI runs it without --python)
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -16,6 +17,9 @@ import { doctor, format } from "./doctor.mjs";
 import { RUN_SCHEMA, createRunDirectory, freePort, gitInfo, isolatedEnv, localEnvFiles, makeRunId, parseArgs, repoRoot, run, stopAll, strippedEnvNames, waitFor, writeJson } from "./lib.mjs";
 import { startDisposablePostgres } from "./postgres.mjs";
 import { SUITES, summarizePlaywright } from "./ui.mjs";
+import { generate, loadAtus, writeScenarioSet } from "./scenarios/generate.mjs";
+import { seedScenarios, session } from "./scenarios/seed.mjs";
+import { DEFAULT_SEED } from "./scenarios/util.mjs";
 
 const node = process.execPath;
 const uvCommand = process.platform === "win32" ? "uv.exe" : "uv";
@@ -107,6 +111,13 @@ async function startServer({ dir, step, cleanups }, databaseUrl, { timezone = nu
   return { origin, port, exited: server.exited };
 }
 
+/** production build unless --reuse-build finds one. */
+async function build({ dir, step, record }, options, fixed = {}) {
+  if (!(options["reuse-build"] && existsSync(join(repoRoot, ".next", "BUILD_ID")))) {
+    await step("build", async () => { const code = await run(node, [bin.next, "build"], { env: isolatedEnv(process.env, fixed), log: join(dir, "build.log") }); if (code !== 0) throw new Error(`next build exited ${code} (see build.log)`); });
+  } else record.steps.push({ name: "build", status: "skipped", detail: "--reuse-build" });
+}
+
 async function commandUi(options) {
   const suite = SUITES[options.suite ?? "baseline"];
   if (!suite) { console.error(`unknown suite ${options.suite}; known: ${Object.keys(SUITES).join(", ")}`); return 2; }
@@ -115,9 +126,7 @@ async function commandUi(options) {
     const fixed = { timezone: suite.fixed.timezone, seed: suite.fixed.seed };
     record.fixed = suite.fixed;
     await preflight(step, record, ["app", "browser", "postgres"]);
-    if (!(options["reuse-build"] && existsSync(join(repoRoot, ".next", "BUILD_ID")))) {
-      await step("build", async () => { const code = await run(node, [bin.next, "build"], { env: isolatedEnv(process.env, fixed), log: join(dir, "build.log") }); if (code !== 0) throw new Error(`next build exited ${code} (see build.log)`); });
-    } else record.steps.push({ name: "build", status: "skipped", detail: "--reuse-build" });
+    await build(context, options, fixed);
     const postgres = await startPostgres(context, Boolean(options.keep));
     const { origin } = await startServer(context, postgres.urls.live, fixed);
     const report = join(dir, "playwright-report.json");
@@ -191,6 +200,53 @@ async function commandDatasets(options, rest) {
   });
 }
 
+/**
+ * Scenario fixtures and the IE diary corpus (#229 A03). `generate` writes scenarios/ into the run directory without a
+ * database; `seed` also seeds every ready fixture through Commands on a fresh disposable server and checks the reads.
+ * ATUS-based (semi-synthetic) parts need the converted ATUS sample; without it they are reported unavailable.
+ */
+async function commandScenarios(options, rest) {
+  const action = rest[0] ?? "generate";
+  if (!["generate", "seed"].includes(action)) { console.error("usage: pnpm eval:scenarios [generate|seed] [--seed n] [--scenario SC-id]... [--data-dir dir] [--reuse-build] [--keep]"); return 2; }
+  if (options.seed !== undefined && !(typeof options.seed === "string" && /^\d{1,15}$/.test(options.seed))) { console.error("--seed needs a non-negative integer"); return 2; }
+  const seed = options.seed === undefined ? DEFAULT_SEED : Number(options.seed);
+  const only = options.scenario === undefined ? null : [options.scenario].flat();
+  if (only?.some(id => typeof id !== "string")) { console.error("--scenario needs an id"); return 2; }
+  return withRun("scenarios", options, async context => {
+    const { dir, step, record } = context;
+    record.fixed = { timezone: "Asia/Tokyo", seed, viewports: null, note: "scenario dates are far-future windows per scenario; commands carry explicit Asia/Tokyo times" };
+    const dataDir = typeof options["data-dir"] === "string" ? options["data-dir"] : process.env.LIFEPILOT_EVAL_DATA_DIR ?? join(repoRoot, ".ai", "eval-data");
+    const set = await step("generate", () => {
+      const atus = loadAtus(dataDir);
+      const generated = generate({ seed, atus, only });
+      const manifest = writeScenarioSet(join(dir, "scenarios"), { seed, ...generated });
+      console.log(`scenarios: ${manifest.scenarios.map(scenario => `${scenario.id}${scenario.status === "ready" ? "" : ` (${scenario.status})`}`).join(", ")}`);
+      console.log(`ie docs: ${Object.entries(manifest.ie).map(([kind, value]) => `${kind} ${value.docs} docs / ${value.events} events`).join("; ")}`);
+      if (!atus.available) console.log(`atus unavailable: ${atus.reason}`);
+      return { generated, manifest };
+    });
+    record.results = { generate: { seed, atus: set.manifest.atus, scenarios: set.manifest.scenarios.map(({ id, status }) => ({ id, status })), ie: set.manifest.ie } };
+    // A scenario named with --scenario must be seeded: an unavailable one fails the run (before any server starts)
+    // instead of passing silently. Without --scenario, unavailable ones are reported and the rest is seeded.
+    const missing = only ? set.generated.fixtures.filter(fixture => fixture.status === "unavailable") : [];
+    if (missing.length) throw new Error(`requested but unavailable: ${missing.map(fixture => `${fixture.id} (${fixture.reason})`).join(", ")}`);
+    if (action === "generate") return 0;
+    await preflight(step, record, ["app", "postgres"]);
+    await build(context, options);
+    const postgres = await startPostgres(context, Boolean(options.keep));
+    const { origin } = await startServer(context, postgres.urls.live, { timezone: "Asia/Tokyo", seed });
+    const report = await step("seed", async () => {
+      const http = session(origin);
+      await http.login("lifepilot-local");
+      return seedScenarios(http, set.generated.fixtures, { log: line => console.log(line) });
+    });
+    writeJson(join(dir, "seed-report.json"), { ...report, run_id: context.runId, seed });
+    record.results.seed = { ok: report.ok, totals: report.totals, series: report.series };
+    if (!report.ok) throw new Error(`seed failed: ${report.scenarios.filter(result => result.status !== "passed").map(result => `${result.id} ${result.status}`).join(", ")} (see seed-report.json)`);
+    return 0;
+  });
+}
+
 async function commandSmoke(options) {
   // Every node:test file of the runner; later stages (datasets, IE) add theirs here without network access.
   const files = readdirSync(join(repoRoot, "scripts/eval")).filter(file => file.endsWith(".test.mjs")).sort().map(file => join(repoRoot, "scripts/eval", file));
@@ -216,7 +272,7 @@ async function commandSetup() {
 
 const { options, positional } = parseArgs(process.argv.slice(2));
 const [name, ...rest] = positional;
-const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), smoke: () => commandSmoke(options) };
+const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), scenarios: () => commandScenarios(options, rest), smoke: () => commandSmoke(options) };
 if (!commands[name]) { console.error(`usage: node scripts/eval/cli.mjs <${Object.keys(commands).join("|")}> [options]`); process.exit(2); }
 // Explicit exit: a dependency's exit hook must not replace the run's exit code.
 process.exit(await commands[name]());

@@ -19,7 +19,8 @@
     "eval:test": "node scripts/eval/cli.mjs test",
     "eval:ui": "node scripts/eval/cli.mjs ui",
     "eval:smoke": "node scripts/eval/cli.mjs smoke",
-    "eval:datasets": "node scripts/eval/cli.mjs datasets"
+    "eval:datasets": "node scripts/eval/cli.mjs datasets",
+    "eval:scenarios": "node scripts/eval/cli.mjs scenarios"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.3.14",
