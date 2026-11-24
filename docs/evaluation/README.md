@@ -14,6 +14,7 @@ pnpm eval:setup      # Playwright の Chromium を取得（初回だけ）
 pnpm eval:doctor     # 実行に必要なものを検査（不足があれば exit 1）
 pnpm eval:ui         # build → 使い捨てDBで起動 → UI評価 → 片付け
 pnpm eval:test       # 使い捨ての実PostgreSQLで vitest（引数でファイルを絞れる）
+pnpm eval:ie         # 情報抽出の評価（日記の正解・公開データ、mock/replay、Python の採点器）
 pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要。CIでも実行）
 ```
 
@@ -26,6 +27,7 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | `eval:ui` | production build、使い捨てDBでの `next start`、UI評価の suite、結果の要約、片付け | `--suite baseline`/`capture`、`--compare`、`--reuse-build`、`--keep` |
 | `eval:datasets` | 公開データの取得・変換・検証（[公開データ](datasets.md)） | `all`/`fetch`/`convert`/`verify`/`list`、`--dataset`、`--offline`、`--full` |
 | `eval:scenarios` | 合成生活シナリオの生成（`generate`）、または生成 → build → 使い捨てDBで起動 → Command で投入 → 読み取りで確認（`seed`）。[合成生活シナリオ](scenarios.md) | `generate`/`seed`、`--seed`、`--scenario`、`--data-dir`、`--reuse-build`、`--keep` |
+| `eval:ie` | 日記（A03 と challenge）と公開データの正解に対して、システム（mock・replay）の予測を Python の採点器で採点する。DB は使わない。[情報抽出の評価](ie.md) | `--final`、`--split`、`--task`、`--system`、`--predictions`、`--seed`、`--data-dir` |
 | `eval:smoke` | `scripts/eval/*.test.mjs` を `node --test` で実行する。`--python` で `evaluation/tests` の pytest も | `--python` |
 
 `eval:ui` の suite：
@@ -35,7 +37,7 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | `baseline` | #210 の6場面と5画面（`tests/browser/lp2-operation-baseline.spec.ts`） | 変更しない `playwright.config.ts`（#210 と同条件） | synthetic |
 | `capture` | 全画面の状態・幅ごとの撮影と測定、新しい操作の流れ（[UI の評価](ui.md)）。空の DB と、A03 のシナリオを投入した DB の2つのサーバーで動く | `playwright.eval.config.ts`（Asia/Tokyo、ja-JP、seed 229） | 撮影ごと（synthetic / semi-synthetic / mixed） |
 
-後続（A05〜A06）で `eval:ie` を足す。`--compare <run-id>`（`capture` のみ）で前の実行のスクリーンショットと比べる。
+`eval:ie` の内容と報告（`ie-report.json`）は [情報抽出の評価](ie.md)。`--compare <run-id>`（`capture` のみ）で前の実行のスクリーンショットと比べる。
 
 ## 実行ごとの記録
 
@@ -96,7 +98,8 @@ root 権限では PostgreSQL が起動しない（`embedded-postgres` の制約�
 
 Phase 1 の残り（A02〜A06）と、各段階で評価できなかった項目はここに追記する。
 
-- A05〜A06：未実装（#229）。
+- A06：未実装（#229）。
+- A05 の未評価（実際のモデル、レシートの画像、関係の正解、MASSIVE の intent、最終評価の独立性）は [情報抽出の評価](ie.md#限界)。
 - A04 の未評価（通信断・競合の画面、UI 部品のコントラスト、タッチ操作、実利用の INP、Vision レビュー）は [UI の評価](ui.md#未評価)。
-- A03 の UI fixture は投入と読み取りの確認まで。画面での評価は A04、IE の採点は A05 で行う。通信断は A04 で扱う。
+- A03 の UI fixture は投入と読み取りの確認まで。画面での評価は A04 で行う。通信断は A04 で扱う。
 - 公開データの取得状況と未取得のものは [公開データ](datasets.md#実行結果) に書く。
