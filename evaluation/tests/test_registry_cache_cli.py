@@ -27,6 +27,18 @@ def test_registry_rejects_unsafe_entries(mutate, message):
         registry.validate(raw)
 
 
+def test_committed_atus_hashes_are_enforced(tmp_path):
+    spec = registry.find(registry.load(), "atus-2025")
+    assert all(len(file_spec["sha256"]) == 64 for file_spec in spec["source"]["files"])
+    file_spec = spec["source"]["files"][0]
+    local = cache.raw_dir(spec["id"], tmp_path) / file_spec["name"]
+    local.parent.mkdir(parents=True)
+    local.write_bytes(b"another release")
+    with pytest.raises(cache.AcquisitionError) as error:
+        cache.acquire(spec, file_spec, offline=True, root=tmp_path)
+    assert error.value.kind == "checksum" and "registry" in str(error.value)
+
+
 def test_blocked_dataset_is_never_fetched(entry, tmp_path):
     with pytest.raises(cache.AcquisitionError) as error:
         cache.acquire(entry("happydb"), entry("happydb")["source"]["files"][0], offline=False, root=tmp_path)

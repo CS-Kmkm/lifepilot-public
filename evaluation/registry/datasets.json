@@ -13,15 +13,15 @@
       "source": {
         "type": "http",
         "files": [
-          { "name": "atusact-2025.zip", "url": "https://www.bls.gov/tus/datafiles/atusact-2025.zip", "sha256": null, "member": "atusact_2025.dat" },
-          { "name": "atusresp-2025.zip", "url": "https://www.bls.gov/tus/datafiles/atusresp-2025.zip", "sha256": null, "member": "atusresp_2025.dat" }
+          { "name": "atusact-2025.zip", "url": "https://www.bls.gov/tus/datafiles/atusact-2025.zip", "sha256": "664314e9f0c7373534f10bb1450a1dfc2b50d04c7932ecfea090ff4a1c65bca3", "size": 1882541, "member": "atusact_2025.dat" },
+          { "name": "atusresp-2025.zip", "url": "https://www.bls.gov/tus/datafiles/atusresp-2025.zip", "sha256": "978d4c9e1c1bfa2bed1467522a725a9f20ae922035085e41c247c96dea703e36", "size": 2311707, "member": "atusresp_2025.dat" }
         ],
         "revision": null
       },
       "license": { "id": "US-Government-public-domain", "url": "https://www.bls.gov/opub/copyright-information.htm", "verified": true, "notes": "BLS public data; cite the source." },
       "label_provenance": "Survey-coded activities (6-digit lexicon codes, start/stop, duration) from the BLS. Not a Japanese diary; one TUCASEID is one respondent-day and days of different respondents are never joined into one life. Money, stock and other LifePilot attributes are absent and, when added for fixtures, are labelled synthetic.",
       "usage": { "allowed": true, "purposes": ["ui-fixture", "semi-synthetic-diary"], "external_inference": "not-approved" },
-      "acquisition": "www.bls.gov refuses generic automated clients (403 on 2026-11-24). If the fetch is refused, download both zip files in a browser from the url above and place them in .ai/eval-data/raw/atus-2025/; the first placement records their sha256 in the cache manifest and later changes fail.",
+      "acquisition": "www.bls.gov refuses generic automated clients (403 on 2026-11-24). Download both zip files in a browser from the url above and place them in .ai/eval-data/raw/atus-2025/. The sha256 values were pinned from the files the owner downloaded on 2026-11-24 (Activity2025_info.txt / Resp2025_info.txt dated 2026-06-05); a re-release with other bytes fails the checksum and needs a registry update.",
       "splits": { "official": null, "rule": "by TUCASEID (person-day) with a fixed seed: dev 60% / validation 20% / test 20%; never split one case across parts" },
       "adapter": { "name": "atus", "version": "1" },
       "fixed_sample": { "size": 200, "rule": "per split, the first cases in ascending TUCASEID order: 60% dev, 20% validation, 20% test of N", "seed": 229 }
