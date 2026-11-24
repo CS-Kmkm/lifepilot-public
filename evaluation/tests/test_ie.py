@@ -295,7 +295,9 @@ def test_receipt_lp_mapping_counts_unmapped_gold():
     assert r["lp"]["unmapped_gold"] == {"amount": 1}
     assert r["lp"]["events"]["micro"]["fn"] == 2
     assert receipt._yen("*95") == 95 and receipt._yen("¥110内") == 110 and receipt._yen("@100") is None
-    assert receipt._quantity("2コ") == 2
+    assert receipt._quantity("2コ") == 2 and receipt._quantity("3枚") == 3 and receipt._quantity("0.5L") is None
+    for raw, amount in (("¥398軽", 398), ("¥1,280外", 1280), ("298*", 298), ("98※↓", 98), ("特  ¥198外", 198), ("¥500込", 500), ("¥300C", 300), ("ー50", -50)):
+        assert receipt._yen(raw) == amount, raw
 
 
 # --- MASSIVE -----------------------------------------------------------------------------------------------------------

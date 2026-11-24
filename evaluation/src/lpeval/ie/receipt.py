@@ -119,20 +119,30 @@ def official_aggregate(scores: list[dict]) -> dict:
 
 
 # --- LP mapping ------------------------------------------------------------------------------------------------------
+# Marks printed next to a line price that do not change the amount: tax category (軽 reduced rate, 外 tax excluded,
+# 内/込 tax included, C/* /※ category codes, ↓ discount applied below) and 特 (special price).
+_PRICE_MARKS_BEFORE = re.compile(r"^(?:特|[*※])+")
+_PRICE_MARKS_AFTER = re.compile(r"(?:[軽外内込*※↓]|C)+$")
+
+
 def _yen(value):
-    """A yen amount -> int. Receipt marks are dropped: a leading `*`/`※` (reduced tax rate) and a trailing `内`
-    (tax included). "¥1,130", "1130円", "*95", "¥110内" map; anything else (None, "1,130.5", "-", "@100") -> None."""
+    """A line amount in yen -> int, after dropping the price marks above; a leading `ー`/`−`/`-` is a discount
+    (negative). "¥1,130", "1130円", "*95", "¥110内", "¥398軽", "特 ¥298外", "ー50" map. A unit price ("@100"), a decimal
+    or anything else -> None (counted as unmapped, never guessed)."""
     if value is None:
         return None
     text = re.sub(r"[¥￥円,\s]", "", unicodedata.normalize("NFKC", str(value)))
-    text = re.sub(r"内$", "", re.sub(r"^[*※]", "", text))
+    text = _PRICE_MARKS_AFTER.sub("", _PRICE_MARKS_BEFORE.sub("", text))
+    text = re.sub(r"^[ー−‐-]", "-", text)
+    text = _PRICE_MARKS_BEFORE.sub("", text) if not text.startswith("-") else "-" + _PRICE_MARKS_BEFORE.sub("", text[1:])
     return int(text) if re.fullmatch(r"-?\d+", text) else None
 
 
 def _quantity(value):
     if value is None:
         return None
-    text = re.sub(r"[x×点個コ\s]", "", unicodedata.normalize("NFKC", str(value)).lower())
+    # Count suffixes only (点 個 コ 枚, x/×); volumes and weights ("0.5L", "300g") are not counts and stay unmapped.
+    text = re.sub(r"[x×点個コ枚\s]", "", unicodedata.normalize("NFKC", str(value)).lower())
     return int(text) if re.fullmatch(r"\d+", text) else None
 
 
