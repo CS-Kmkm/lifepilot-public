@@ -24,6 +24,7 @@ import { buildUiReport, renderUiReportHtml } from "./report.mjs";
 import { DEFAULT_SEED } from "./scenarios/util.mjs";
 import { resolveSplits, runIe } from "./ie/run.mjs";
 import { SYSTEMS, TASKS, readReplay } from "./ie/systems.mjs";
+import { MODEL_SYSTEMS, limitsOf, modelSystems } from "./ie/models.mjs";
 
 const node = process.execPath;
 const uvCommand = process.platform === "win32" ? "uv.exe" : "uv";
@@ -286,16 +287,17 @@ async function commandScenarios(options, rest) {
 
 /**
  * IE evaluation (#229 A05): no database or server. Diary docs are generated (A03 + the challenge split), public gold
- * comes from the converted samples (A02); systems are mocks (oracle, empty, rule) and --predictions replays; scoring is
- * Python (`lpeval ie score`). Fails only on harness errors, never because a score is low.
+ * comes from the converted samples (A02); systems are mocks (oracle, empty, rule), --predictions replays and model
+ * adapters (A06: openai, replay-store; off unless named and configured); scoring is Python (`lpeval ie score`).
+ * Fails only on harness errors, never because a score is low. An unconfigured model is reported unevaluated.
  */
 async function commandIe(options) {
-  const usage = "usage: pnpm eval:ie [--final] [--split s,...] [--task diary,receipt,massive] [--system oracle,empty,rule] [--predictions file.jsonl] [--seed n] [--data-dir dir]";
+  const usage = "usage: pnpm eval:ie [--final] [--split s,...] [--task diary,receipt,massive] [--system oracle,empty,rule,openai,replay-store] [--predictions file.jsonl] [--record store.jsonl] [--replay-store store.jsonl] [--allow-external] [--max-requests n] [--max-cost-usd x] [--time-limit-s s] [--seed n] [--data-dir dir]";
   const list = value => [value].flat().flatMap(item => String(item).split(",")).filter(Boolean);
   if (options.seed !== undefined && !(typeof options.seed === "string" && /^\d{1,15}$/.test(options.seed))) { console.error("--seed needs a non-negative integer"); return 2; }
   const tasks = options.task === undefined ? TASKS : list(options.task);
   const systems = options.system === undefined ? Object.keys(SYSTEMS) : list(options.system);
-  const bad = [...tasks.filter(task => !TASKS.includes(task)), ...systems.filter(name => !SYSTEMS[name])];
+  const bad = [...tasks.filter(task => !TASKS.includes(task)), ...systems.filter(name => !SYSTEMS[name] && !MODEL_SYSTEMS.includes(name))];
   if (bad.length || (options.predictions !== undefined && typeof options.predictions !== "string")) { console.error(`${usage}\nunknown:${bad.join(", ") || "--predictions needs a file"}`); return 2; }
   let replay = null;
   if (options.predictions !== undefined) {
@@ -304,6 +306,14 @@ async function commandIe(options) {
   // A held-out split without --final is a usage error, refused before a run directory exists.
   try { resolveSplits({ final: Boolean(options.final), split: options.split ?? null }); } catch (error) { console.error(error.message); return 2; }
   const seed = options.seed === undefined ? DEFAULT_SEED : Number(options.seed);
+  let limits, models;
+  try {
+    limits = limitsOf(options);
+    models = modelSystems(systems.filter(name => MODEL_SYSTEMS.includes(name)), options, { limits });
+  } catch (error) { console.error(`${usage}
+${error.message}`); return 2; }
+  for (const { name, reason } of models.unevaluated) console.log(`${name}: unevaluated (${reason})`);
+  for (const warning of models.warnings) console.warn(`warning: ${warning}`);
   return withRun("ie", options, async context => {
     const { dir, step, record } = context;
     record.fixed = { timezone: null, seed, viewports: null, note: "diary corpus generated from the seed; public data from the converted fixed samples" };
@@ -311,8 +321,10 @@ async function commandIe(options) {
     const dataDir = dataDirOf(options);
     const log = join(dir, "ie.log");
     const scorer = ({ task, gold, predictions, out, details }) => run(uvCommand, ["run", "--project", "evaluation", "--frozen", "lpeval", "ie", "score", "--task", task, "--gold", gold, "--predictions", predictions, "--out", out, ...(details ? ["--details", details] : [])], { env: isolatedEnv(), log });
-    const report = await step("ie", () => runIe({ dir, runId: context.runId, seed, atus: loadAtus(dataDir), dataDir, final: Boolean(options.final), split: options.split ?? null, systems, replay, tasks, scorer, log: line => console.log(line), registerCleanup: cleanup => context.cleanups.push(async () => { await stopAll(); cleanup(); }) }));
-    record.results = { final: report.final, splits: report.splits, unavailable: report.unavailable, results: report.results.map(result => ({ task: result.task, system: result.system.name, kind: result.system.kind, series: Object.fromEntries(Object.entries(result.series).map(([key, value]) => [key, value.headline])) })) };
+    // The --record store is written as a cleanup, so the calls already paid for survive a failed or interrupted run.
+    context.cleanups.push(() => { const stored = models.finish(); if (stored) console.log(`replay store: ${stored.entries} recordings -> ${stored.path}`); });
+    const report = await step("ie", () => runIe({ dir, runId: context.runId, seed, atus: loadAtus(dataDir), dataDir, final: Boolean(options.final), split: options.split ?? null, systems: systems.filter(name => SYSTEMS[name]), extraSystems: models.systems, unevaluatedSystems: models.unevaluated, limits, replay, tasks, scorer, log: line => console.log(line), registerCleanup: cleanup => context.cleanups.push(async () => { await stopAll(); cleanup(); }) }));
+    record.results = { final: report.final, splits: report.splits, unavailable: report.unavailable, systems_unevaluated: report.systems_unevaluated, limits: report.limits, results: report.results.map(result => ({ task: result.task, system: result.system.name, kind: result.system.kind, series: Object.fromEntries(Object.entries(result.series).map(([key, value]) => [key, value.headline])) })) };
     console.log(`ie report: ${join(dir, "ie-report.json")}`);
     return 0;
   });

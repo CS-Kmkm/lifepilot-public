@@ -1,8 +1,10 @@
 // Systems under test for the IE runner (#229 A05). Each writes lifepilot.eval.ie-prediction/v1 lines. A system sees only
 // `{task, doc_id, text}`; `oracle` alone is given the gold (an upper-bound check of the scorer, labelled as such).
-// A06 adds model adapters with the same `predict` contract.
+// Model adapters (A06) plug in through `adapterSystem`: `predict` may return a string or {raw, tokens, cost_usd}.
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+import { InferenceError, invoke } from "../adapters/contract.mjs";
+import { PROMPTS } from "../adapters/prompts.mjs";
 import { RULE_VERSION, extract } from "./rule.mjs";
 
 export const PREDICTION_SCHEMA = "lifepilot.eval.ie-prediction/v1";
@@ -30,17 +32,50 @@ export const SYSTEMS = {
 };
 
 /** Input a system may see: never the gold, except for systems that declare `needsGold` (oracle). */
-export const visibleInput = (system, item) => (system.needsGold ? item : { task: item.task, doc_id: item.doc_id, text: item.text ?? null });
+export const visibleInput = (system, item) => (system.needsGold ? item : { task: item.task, doc_id: item.doc_id, text: item.text ?? null, external_inference: item.external_inference ?? "not-approved" });
+
+/**
+ * A system backed by a model adapter (contract.mjs): text tasks only (receipts need images: Phase 4). Each call checks
+ * the run limits first. An output that fails the Zod validation is still passed on as raw text, because the scorer is
+ * the authority on what it is worth (valid events in it can still match), and the prediction line records the failed
+ * validation (`validation.kind = schema_error`), counted per result in the report. Every other typed failure becomes
+ * the prediction's error. Calls made and their cost are spent on the limits, also when the call failed. Nothing about
+ * the input is logged. `kind` is `model` for a live endpoint and `replay` for a replay store.
+ */
+export function adapterSystem({ name, adapter, limits = null, note = null, kind = "model", invokeOptions = {} }) {
+  const tasks = adapter.descriptor.modalities.includes("text") ? Object.keys(PROMPTS) : [];
+  return {
+    name, version: `${adapter.descriptor.version}+${Object.values(PROMPTS).map(prompt => prompt.version).join(",")}`, kind, tasks, note, descriptor: adapter.descriptor,
+    async predict(task, item) {
+      limits?.check();
+      const prompt = PROMPTS[task];
+      const request = { task, input: item.text, prompt_version: prompt.version, system: prompt.system, prompt: prompt.prompt(item.text), output_schema: prompt.output_schema, external_inference: item.external_inference };
+      try {
+        const result = await invoke(adapter, request, invokeOptions);
+        limits?.spend({ cost_usd: result.cost_usd, attempts: result.attempts });
+        return { raw: result.raw, tokens: result.tokens, cost_usd: result.cost_usd };
+      } catch (error) {
+        // An HTTP error answer (status set, no usage) costs nothing; only a call that may have been billed without usage
+        // data (timeout, network failure, an answer without tokens) leaves the cost unknown.
+        if (error instanceof InferenceError) limits?.spend({ cost_usd: error.cost_usd ?? (error.status !== null && error.status !== undefined ? 0 : null), attempts: error.attempts ?? 0 });
+        if (error instanceof InferenceError && error.kind === "schema_error" && error.raw !== null) return { raw: error.raw, tokens: error.tokens ?? null, cost_usd: error.cost_usd ?? null, validation: { kind: "schema_error", message: error.message } };
+        throw error;
+      }
+    },
+  };
+}
 
 /** Runs `system` over `items`; a throwing system yields a typed error line, never a skipped doc. */
 export async function predictAll(system, task, items) {
   const lines = [];
   for (const item of items) {
     const started = performance.now();
-    let raw = null, error = null;
-    try { raw = await system.predict(task, visibleInput(system, { ...item, task })); }
-    catch (caught) { error = { kind: caught?.kind ?? "system_error", message: String(caught?.message ?? caught) }; }
-    lines.push({ schema: PREDICTION_SCHEMA, doc_id: item.doc_id, task, system: { name: system.name, version: system.version, kind: system.kind }, raw, error, latency_ms: Math.round((performance.now() - started) * 1000) / 1000, cost_usd: null, tokens: null });
+    let raw = null, error = null, tokens = null, cost = null, validation = null;
+    try {
+      const answer = await system.predict(task, visibleInput(system, { ...item, task }));
+      if (answer !== null && typeof answer === "object") ({ raw, tokens = null, cost_usd: cost = null, validation = null } = answer); else raw = answer;
+    } catch (caught) { error = { kind: caught?.kind ?? "system_error", message: String(caught?.message ?? caught) }; }
+    lines.push({ schema: PREDICTION_SCHEMA, doc_id: item.doc_id, task, system: { name: system.name, version: system.version, kind: system.kind }, raw, error, latency_ms: Math.round((performance.now() - started) * 1000) / 1000, cost_usd: cost, tokens, ...(validation ? { validation } : {}) });
   }
   return lines;
 }
