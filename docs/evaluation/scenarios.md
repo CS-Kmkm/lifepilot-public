@@ -76,10 +76,12 @@ ACC-01〜15（[体験仕様](../refactoring/experience-spec.md)）と #210 の S
 | `split` | `dev` / `validation` / `test` |
 | `group` | 分割の単位：`persona`（合成の人物）または `atus-respondent-day` |
 | `template_pool` | 文の型の集合。分割と同じ名前で、分割をまたいで共有しない |
-| `phenomena` | 現象：basic、missing-time、missing-date、cross-midnight、negation、plan、correction、duplicate、long、many-items、empty（ATUS は atus-day と、該当すれば cross-midnight） |
+| `phenomena` | 現象：basic、missing-time、missing-date、cross-midnight、negation、plan、correction、duplicate、long、many-items、empty、other-person、linked（ATUS は atus-day と、該当すれば cross-midnight） |
 | `source` | 合成は `{kind: "generator"}`。ATUS は `dataset`、`record_id`、`synthetic_fields`（文・活動名）、`atus_fields`（日付・開始・長さ） |
 | `text` | 日記・短文 |
 | `events[]` | 正解イベント（下記）。現象 empty では空 |
+| `distractors[]` | 任意（#240 で追加）。書き手以外の人の活動・購入の文：`{kind: "other-person", type, anchor, span}`（`anchor` は活動名・品名、`span` は文全体の位置）。正解のイベントにはしない。challenge 分割と同じ形 |
+| `relations[]` | 任意（#240 で追加）。イベントの間の関係：`{relation_id, type: "uses", head, tail, evidence: [{start, end}]}`。`head` は活動の `event_id`、`tail` は購入の明細の `event_id` で、「その活動で、買った物を使った」を表す。`evidence` は指し示す句（「その牛乳」）の位置 |
 
 イベント：
 
@@ -98,7 +100,10 @@ ACC-01〜15（[体験仕様](../refactoring/experience-spec.md)）と #210 の S
 - 正解の属性は、文に書いた値だけ。書いていない属性は `null` で埋めず、属性ごと入れない（欠測を推測で補わない）。区間の長さのように計算で出せる値も、文に書いていなければ入れない。
 - 予定（「明日10時から…の予定」）の日付は、文書の日付と「明日」から決まり、その根拠は「明日」の位置。文書の日付がない文書には相対の日付を書かない。
 - 日を跨ぐ睡眠（「23時に寝て、翌朝6時半に起きた」）は `end_local_date` を持ち、その根拠は「翌朝」。
-- 分割：合成は人物（12人：dev 6 / validation 3 / test 3）、ATUS は A02 の TUCASEID の分割（60/20/20）をそのまま使う。文の型・埋め草の文・固定の語（「翌朝」「明日」など）と、日付・時刻の書き方は分割ごとに別で、同じ型の文が分割をまたがない（試験で確かめる）。1時間未満の長さ（「30分」）と数量（「2本」）の書き方は分割の間で同じになることがある。`challenge` 分割は A05 で作った（[情報抽出の評価](ie.md#challenge-分割)。任意のキー `distractors` を足した）。
+- 別の人（other-person）：書き手の活動1つ・購入1つと、ほかの人（「父」「弟」など、分割ごとに別の語）の活動1つ・購入1つを書く。正解は書き手のものだけで、ほかの人の文は `distractors` に入れる。
+- つながり（linked）：品物を買い、そのあとでそれを使った活動を書く（「牛乳を1本買って290円だった。…その牛乳で料理をした。」）。正解は購入の明細と活動（活動名と日付）と、`relations` の `uses`（活動 → 購入）。指し示す句の品名は、購入の明細の2つめの言及（`mentions`）にもなる。
+- `distractors` と `relations` は diary-gold/v1 に足した任意のキーで、使わない利用者には影響がない。どちらもない文書にはキーそのものがない。#240 の現象は `PHENOMENA` の末尾に足したので、人物ごとの乱数の流れで前の現象が引く値は変わらず、A03 の文書（ATUS の文書を含む）は1バイトも変わらない（main 029826b で生成した文書の正規化した JSON の sha256 と比べる試験がある）。
+- 分割：合成は人物（12人：dev 6 / validation 3 / test 3）、ATUS は A02 の TUCASEID の分割（60/20/20）をそのまま使う。文の型・埋め草の文・固定の語（「翌朝」「明日」、別の人を表す語など）と、日付・時刻の書き方は分割ごとに別で、同じ型の文が分割をまたがない（試験で確かめる）。1時間未満の長さ（「30分」）と数量（「2本」）の書き方は分割の間で同じになることがある。`challenge` 分割は A05 で作った（[情報抽出の評価](ie.md#challenge-分割)。任意のキー `distractors` を足した）。#240 の別の人・つながりの文の型と人を表す語は、challenge の文の型・語とも重ならない（試験で確かめる）。
 
 ## 実行結果
 
@@ -110,6 +115,13 @@ ACC-01〜15（[体験仕様](../refactoring/experience-spec.md)）と #210 の S
 | IE（合成） | 132文書（dev 66 / validation 33 / test 33）、456イベント（12人 × 11現象） |
 | IE（半合成、ATUS） | 200文書（固定サンプル：dev 120 / validation 40 / test 40）、1,188イベント。終わりが日を跨ぐ活動を含む文書91 |
 | 時間 | 生成0.1秒、投入と確認11.9秒（build 42秒、PostgreSQL の起動11秒を除く） |
+
+#240 で現象 other-person と linked を足した後（2026-11-24、commit 48032f6、`pnpm eval:scenarios`、生成だけ、run `20261124T094720Z-48032f6-e53f`、生成器の版 2）：
+
+| 項目 | 値 |
+| --- | --- |
+| IE（合成） | 156文書（dev 78 / validation 39 / test 39）、504イベント（dev 252 / validation 126 / test 126。12人 × 13現象）。別の人の文24（12人 × 活動・購入）、関係12（12人 × 1） |
+| IE（半合成、ATUS） | 200文書、1,188イベント（変わらない） |
 
 ## 限界
 
