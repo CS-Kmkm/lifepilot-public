@@ -22,7 +22,7 @@ pnpm eval:smoke --python                       # runner の試験と Python の�
 
 - 取得の失敗は種類つきで報告する：`refused`（401/403/429）、`unavailable`（通信・404 など）、`checksum`（ハッシュ不一致）、`offline`（キャッシュになく `--offline`）、`blocked`（利用不可）。失敗したデータは `real_data_evaluated: false` で、別のデータに置き換えない。
 - 登録簿に sha256 があるファイルは、それと一致しなければ拒否する。ダウンロードしたものは `*.rejected` に退避する。
-- 登録簿に sha256 がないファイル（ATUS、HappyDB）は、最初に見たファイルのハッシュを `.ai/eval-data/raw/<id>/manifest.json` に仮に記録する（`provisional`）。変換に成功した時点で確定し（`first-successful-conversion`）、その後に違うファイルが来たら拒否する。黙って更新しない。仮の記録は、変換できなかった間違いのファイルを置き直せるように差し替えを認め、前のハッシュを `history` に残す。確定した記録を意図して変えるときは、その manifest の該当ファイルの項目を消してから置き直す。
+- 登録簿に sha256 がないファイル（HappyDB。ATUS も手で置く前はそうだった）は、最初に見たファイルのハッシュを `.ai/eval-data/raw/<id>/manifest.json` に仮に記録する（`provisional`）。変換に成功した時点で確定し（`first-successful-conversion`）、その後に違うファイルが来たら拒否する。黙って更新しない。仮の記録は、変換できなかった間違いのファイルを置き直せるように差し替えを認め、前のハッシュを `history` に残す。確定した記録を意図して変えるときは、その manifest の該当ファイルの項目を消してから置き直す。
 - 変換や検証で例外が出たデータは、種類 `convert` / `verify` の失敗として報告し、ほかのデータの処理と報告は続ける。
 - 変換できた記録が0件、または読めなかった行の割合が上限（既定1%、登録簿の `adapter.max_failure_ratio` で変えられる）を超えた変換は、`failure_count` をつけた成功ではなく失敗（`convert`）とする。仮の記録の確定は、この判定と（`all` では）検証が通ってから行う。
 - 変換では、読めなかった行を `failures` に残す（捨てない）。LifePilot で表せないラベルは記録に残したうえで `unsupported_labels` に数える。
@@ -64,7 +64,7 @@ pnpm eval:smoke --python                       # runner の試験と Python の�
 
 | id | 結果 | 件数 | 補足 |
 | --- | --- | --- | --- |
-| `atus-2025` | 失敗（`refused`、HTTP 403。`--offline` では `offline`） | 0 | 汎用の User-Agent を BLS が拒否した（本人の判断で、連絡先は送らない）。手で zip を2つ `.ai/eval-data/raw/atus-2025/` に置けば、`--offline` で変換できる。**ATUS の実データの変換・評価は未実施**。adapter は形式だけを写した合成の模造データで試験した |
+| `atus-2025` | 成功（本人がブラウザーで取得したファイルを置き、`--offline` で変換。run `20261124T021021Z-117b97a-45e5`、再実行 `…021110Z-…-3abd` で同じ sha256） | 6,146人日（dev 3,688 / validation 1,237 / test 1,221）、活動114,151件（1日平均18.6件）。固定サンプル200 | 自動取得は汎用の User-Agent を BLS が拒否する（HTTP 403。本人の判断で連絡先は送らない）ため、手で置く。2つの zip の sha256 は登録簿に固定した。解析の失敗0。LifePilot の領域がないコードは1,635件で、すべて `50xxxx`（覚えていない・回答拒否などのデータコード）。1日あたりの平均：睡眠9.09時間、余暇5.19、家事2.30、仕事2.25、食事1.17、移動0.99（合計24.0時間。BLS の公表値と同じ水準） |
 | `jawildtext-receipt-kie` | 成功（`partial`：shard 0 の先頭50件） | 50件（明細169行） | 不明（`null`）の数：店の住所22、税5、レシート番号1、時刻1、店名・日付・合計0。全1,151件は `--full` で取得できる（未実施） |
 | `massive-ja-jp` | 成功 | 16,521件（train 11,514 / validation 2,033 / test 2,974。各分割の先頭300件が固定サンプル） | 解析の失敗0。slot 16,052件のうち評価対象外 11,964件（多い順に place_name 1,573、event_name 1,414、person 1,213） |
 | `happydb` | `blocked` | — | ライセンス未確認のため取得しない |
