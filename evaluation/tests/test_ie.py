@@ -381,7 +381,7 @@ def test_receipt_lp_mapping_counts_unmapped_gold():
     assert r["lp"]["unmapped_gold"] == {"amount": 1}
     assert r["lp"]["events"]["micro"]["fn"] == 2
     assert receipt._yen("*95") == 95 and receipt._yen("¥110内") == 110 and receipt._yen("@100") is None
-    assert receipt._quantity("2コ") == 2 and receipt._quantity("3枚") == 3 and receipt._quantity("0.5L") is None
+    assert receipt._quantity("2コ") == 2 and receipt._quantity("3枚") == 3 and receipt._quantity("1通") == 1 and receipt._quantity("2皿") == 2 and receipt._quantity("0.5L") is None
     for raw, amount in (("¥398軽", 398), ("¥1,280外", 1280), ("298*", 298), ("98※↓", 98), ("特  ¥198外", 198), ("¥500込", 500), ("¥300C", 300), ("ー50", -50)):
         assert receipt._yen(raw) == amount, raw
 
@@ -398,9 +398,9 @@ def test_receipt_header_dates(value, expected):
 
 
 def test_receipt_header_times_and_amounts():
-    for value, expected in (("19:25", "19:25"), ("17:06:21", "17:06"), ("22時18分", "22:18"), ("7:26", "07:26"), ("19時", "19:00"), ("午後1時5分", "13:05"), ("午前12時", "00:00"), ("25:00", None), ("午後13時", None), ("夜", None)):
+    for value, expected in (("19:25", "19:25"), ("17:06:21", "17:06"), ("22時18分", "22:18"), ("7:26", "07:26"), ("19時", "19:00"), ("17時06分21秒", "17:06"), ("午後1時5分", "13:05"), ("午前12時", "00:00"), ("25:00", None), ("午後13時", None), ("夜", None)):
         assert receipt._header_time(value) == expected, value
-    for value, expected in (("¥2,320", 2320), ("2,000円", 2000), ("金2,200円", 2200), ("800", 800), ("¥ 1,200", 1200), ("¥3.890", None), ("177 135", None), ("¥19 ¥107", None), ("¥329)", None)):
+    for value, expected in (("¥2,320", 2320), ("2,000円", 2000), ("金2,200円", 2200), ("800", 800), ("¥ 1,200", 1200), ("¥990-", 990), ("¥2,176 ¥2,176", 2176), ("金 1,000円 金 1,000円", 1000), ("¥3.890", None), ("¥1.414", None), ("177 135", None), ("¥19 ¥107", None), ("¥329)", None), ("990--", None)):
         assert receipt._header_yen(value) == expected, value
 
 

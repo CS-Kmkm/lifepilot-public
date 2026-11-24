@@ -148,8 +148,8 @@ def _yen(value):
 def _quantity(value):
     if value is None:
         return None
-    # Count suffixes only (点 個 コ 枚, x/×); volumes and weights ("0.5L", "300g") are not counts and stay unmapped.
-    text = re.sub(r"[x×点個コ枚\s]", "", unicodedata.normalize("NFKC", str(value)).lower())
+    # Count suffixes only (点 個 コ 枚 通 皿, x/×); volumes and weights ("0.5L", "300g") are not counts and stay unmapped.
+    text = re.sub(r"[x×点個コ枚通皿\s]", "", unicodedata.normalize("NFKC", str(value)).lower())
     return int(text) if re.fullmatch(r"\d+", text) else None
 
 
@@ -215,9 +215,9 @@ def _header_date(value):
 
 
 def _header_time(value):
-    """19:25, 17:06:21 (seconds dropped), 22時18分, 午後1時5分 -> HH:MM; anything else -> None."""
+    """19:25, 17:06:21 and 17時06分21秒 (seconds dropped), 22時18分, 午後1時5分 -> HH:MM; anything else -> None."""
     text = (norm_text(value) or "").replace(" ", "")
-    match = re.fullmatch(r"(?P<ampm>午前|午後)?(?P<h>\d{1,2})(?::(?P<m1>\d{2})(?::\d{2})?|時(?:(?P<m2>\d{1,2})分)?)", text)
+    match = re.fullmatch(r"(?P<ampm>午前|午後)?(?P<h>\d{1,2})(?::(?P<m1>\d{2})(?::\d{2})?|時(?:(?P<m2>\d{1,2})分(?:\d{1,2}秒)?)?)", text)
     if not match:
         return None
     hour, minute = int(match["h"]), int(match["m1"] or match["m2"] or 0)
@@ -231,14 +231,15 @@ def _header_time(value):
 
 
 def _header_yen(value):
-    """A header amount -> int yen with the line-item rule, plus a leading `金` (金2,200円). Two amounts in one value
-    ("177 135", "¥19 ¥107") do not map."""
+    """A header amount -> int yen with the line-price rule (`_yen`: marks, a leading `ー` = negative), plus a leading
+    `金` (金2,200円) and a trailing `-` (¥990-). The same amount written twice ("¥2,176 ¥2,176") maps once; two different
+    amounts ("177 135", "¥19 ¥107") and `.` as a thousands separator ("¥1.414", ambiguous with a decimal) do not map."""
     if value is None:
         return None
     text = unicodedata.normalize("NFKC", str(value)).strip()
-    if re.search(r"\d\s+\D*\d", text):
-        return None
-    return _yen(re.sub(r"^金\s*", "", text))
+    # Split only at spaces after an amount (a digit, `円` or `-`), so "¥ 1,200" stays one amount.
+    amounts = {_yen(re.sub(r"(?<=\d)-$", "", re.sub(r"^金\s*", "", part))) for part in re.split(r"(?<=[\d円-])\s+", text) if part}
+    return amounts.pop() if len(amounts) == 1 and None not in amounts else None
 
 
 HEADER_NORMALIZE = {"store": lambda value: norm_text(value) or None, "local_date": _header_date, "time": _header_time, "total": _header_yen, "tax": _header_yen}
