@@ -11,7 +11,7 @@
 //   pnpm eval:scenarios [generate|seed]  scenario fixtures + IE diary corpus (seed: through Commands on a fresh server)
 //   pnpm eval:smoke [--python]  network-free checks of the evaluation tooling (CI runs it without --python)
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { doctor, format } from "./doctor.mjs";
 import { RUN_SCHEMA, createRunDirectory, freePort, gitInfo, isolatedEnv, localEnvFiles, makeRunId, parseArgs, repoRoot, run, stopAll, strippedEnvNames, waitFor, writeJson } from "./lib.mjs";
@@ -19,6 +19,7 @@ import { startDisposablePostgres } from "./postgres.mjs";
 import { SUITES, summarizePlaywright } from "./ui.mjs";
 import { generate, loadAtus, writeScenarioSet } from "./scenarios/generate.mjs";
 import { seedScenarios, session } from "./scenarios/seed.mjs";
+import { buildUiReport, renderUiReportHtml } from "./report.mjs";
 import { DEFAULT_SEED } from "./scenarios/util.mjs";
 
 const node = process.execPath;
@@ -94,19 +95,19 @@ async function startPostgres({ dir, step, cleanups, record }, keep) {
   return postgres;
 }
 
-async function startServer({ dir, step, cleanups }, databaseUrl, { timezone = null, seed = null } = {}) {
+async function startServer({ dir, step, cleanups }, databaseUrl, { timezone = null, seed = null } = {}, logName = "server.log") {
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   // LIFEPILOT_APP_ORIGIN is the eval origin: a value from a local .env file must not reject the same-origin check.
   const env = { ...isolatedEnv(process.env, { timezone, seed }), NODE_ENV: "production", LIFEPILOT_LOCAL_ONLY: "1", LIFEPILOT_APP_ORIGIN: origin, LIFEPILOT_LP2_DATABASE_URL: databaseUrl, LIFEPILOT_PASSWORD: "lifepilot-local", LIFEPILOT_SESSION_SECRET: randomBytes(32).toString("hex") };
-  const server = run(node, [bin.next, "start", "--hostname", "127.0.0.1", "--port", String(port)], { env, log: join(dir, "server.log"), wait: false });
+  const server = run(node, [bin.next, "start", "--hostname", "127.0.0.1", "--port", String(port)], { env, log: join(dir, logName), wait: false });
   cleanups.push(() => server.stop());
   await step("server", async () => {
     let exited = false; server.exited.then(() => { exited = true; });
     await waitFor(async () => {
-      if (exited) throw new Error("server exited before readiness (see server.log)");
+      if (exited) throw new Error(`server exited before readiness (see ${logName})`);
       return (await fetch(`${origin}/api/auth/status`)).status < 500;
-    }, { timeoutMs: 120_000, what: "app server" }).catch(error => { if (exited) throw new Error("server exited before readiness (see server.log)"); throw error; });
+    }, { timeoutMs: 120_000, what: "app server" }).catch(error => { if (exited) throw new Error(`server exited before readiness (see ${logName})`); throw error; });
   });
   return { origin, port, exited: server.exited };
 }
@@ -121,6 +122,13 @@ async function build({ dir, step, record }, options, fixed = {}) {
 async function commandUi(options) {
   const suite = SUITES[options.suite ?? "baseline"];
   if (!suite) { console.error(`unknown suite ${options.suite}; known: ${Object.keys(SUITES).join(", ")}`); return 2; }
+  // --compare <run-id>: checked before anything starts, so a typo does not cost a build and two servers.
+  let compareDir = null;
+  if (options.compare !== undefined) {
+    if (typeof options.compare !== "string" || !/^[0-9A-Za-z-]+$/.test(options.compare)) { console.error("--compare needs the run id of an earlier capture run"); return 2; }
+    compareDir = join(repoRoot, ".ai", "eval-runs", options.compare, "captures");
+    if (!existsSync(compareDir)) { console.error(`--compare ${options.compare}: no captures in ${compareDir}`); return 2; }
+  }
   return withRun("ui", options, async context => {
     const { dir, step, record } = context;
     const fixed = { timezone: suite.fixed.timezone, seed: suite.fixed.seed };
@@ -129,13 +137,36 @@ async function commandUi(options) {
     await build(context, options, fixed);
     const postgres = await startPostgres(context, Boolean(options.keep));
     const { origin } = await startServer(context, postgres.urls.live, fixed);
+    const extra = compareDir ? { LIFEPILOT_EVAL_COMPARE_DIR: compareDir } : {};
+    if (suite.servers?.includes("empty")) {
+      // A second server on the `tests` database, which nothing is ever written to: the empty (first use) state.
+      const empty = await startServer({ ...context, step: (name, action) => step(`${name}-empty`, action) }, postgres.urls.tests, fixed, "server-empty.log");
+      extra.LIFEPILOT_EVAL_EMPTY_ORIGIN = empty.origin;
+    }
+    if (suite.seed) {
+      const seed = suite.fixed.seed;
+      const generated = await step("generate", () => generate({ seed, atus: loadAtus(dataDirOf(options)) }));
+      writeScenarioSet(join(dir, "scenarios"), { seed, ...generated });
+      const seeded = await step("seed", async () => { const http = session(origin); await http.login("lifepilot-local"); return seedScenarios(http, generated.fixtures, { log: line => console.log(line) }); });
+      writeJson(join(dir, "seed-report.json"), { ...seeded, run_id: context.runId, seed });
+      record.seed = { ok: seeded.ok, totals: seeded.totals, series: seeded.series };
+      if (!seeded.ok) throw new Error("seeding the scenarios failed (see seed-report.json)");
+      extra.LIFEPILOT_EVAL_SCENARIOS_DIR = join(dir, "scenarios");
+    }
     const report = join(dir, "playwright-report.json");
     const exit = await step("playwright", async () => {
-      const env = { ...isolatedEnv(process.env, fixed), LIFEPILOT_TEST_ORIGIN: origin, LIFEPILOT_TEST_PASSWORD: "lifepilot-local", PLAYWRIGHT_JSON_OUTPUT_NAME: report, LIFEPILOT_EVAL_RUN_ID: context.runId, LIFEPILOT_EVAL_RUN_DIR: dir, ...(process.env.PLAYWRIGHT_BROWSERS_PATH ? { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH } : {}) };
+      const env = { ...isolatedEnv(process.env, fixed), ...extra, LIFEPILOT_TEST_ORIGIN: origin, LIFEPILOT_TEST_PASSWORD: "lifepilot-local", PLAYWRIGHT_JSON_OUTPUT_NAME: report, LIFEPILOT_EVAL_RUN_ID: context.runId, LIFEPILOT_EVAL_RUN_DIR: dir, ...(process.env.PLAYWRIGHT_BROWSERS_PATH ? { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH } : {}) };
       return run(node, [bin.playwright, "test", ...suite.specs, "--config", suite.config, "--reporter", "list,json", "--output", join(dir, "playwright")], { env, log: join(dir, "playwright.log") });
     });
     record.results = existsSync(report) ? summarizePlaywright(JSON.parse(readFileSync(report, "utf8")), suite) : null;
     writeJson(join(dir, "results.json"), { schema: "lifepilot.eval.ui-results/v1", run_id: context.runId, suite: suite.name, ...record.results });
+    if (suite.report && record.results) {
+      const uiReport = buildUiReport(record.results, { runId: context.runId, seed: suite.fixed.seed });
+      writeJson(join(dir, "ui-report.json"), uiReport);
+      writeFileSync(join(dir, "ui-report.html"), renderUiReportHtml(uiReport, dir));
+      record.results = { ...record.results, tests: undefined, ui_report: { totals: uiReport.totals, series: uiReport.series } };
+      console.log(`ui report: ${uiReport.totals.captured} captures, ${uiReport.totals.issues} issues -> ${join(dir, "ui-report.html")}`);
+    }
     if (exit !== 0) throw new Error(`playwright exited ${exit} (see playwright.log)`);
     return 0;
   });
@@ -200,6 +231,9 @@ async function commandDatasets(options, rest) {
   });
 }
 
+/** Converted public data (A02): --data-dir, LIFEPILOT_EVAL_DATA_DIR or .ai/eval-data. */
+const dataDirOf = options => (typeof options["data-dir"] === "string" ? options["data-dir"] : process.env.LIFEPILOT_EVAL_DATA_DIR ?? join(repoRoot, ".ai", "eval-data"));
+
 /**
  * Scenario fixtures and the IE diary corpus (#229 A03). `generate` writes scenarios/ into the run directory without a
  * database; `seed` also seeds every ready fixture through Commands on a fresh disposable server and checks the reads.
@@ -215,7 +249,7 @@ async function commandScenarios(options, rest) {
   return withRun("scenarios", options, async context => {
     const { dir, step, record } = context;
     record.fixed = { timezone: "Asia/Tokyo", seed, viewports: null, note: "scenario dates are far-future windows per scenario; commands carry explicit Asia/Tokyo times" };
-    const dataDir = typeof options["data-dir"] === "string" ? options["data-dir"] : process.env.LIFEPILOT_EVAL_DATA_DIR ?? join(repoRoot, ".ai", "eval-data");
+    const dataDir = dataDirOf(options);
     const set = await step("generate", () => {
       const atus = loadAtus(dataDir);
       const generated = generate({ seed, atus, only });
