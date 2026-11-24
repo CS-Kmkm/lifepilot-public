@@ -2,12 +2,15 @@
 // Every gold attribute is a value rendered in the text, with its character span. Facts the generator knew but did not
 // render are listed in `unobservable` and are never gold: nothing absent from the text is filled in.
 // Wording pools are disjoint per split (dev / validation / test), so similar generations never cross splits.
+// Additive doc-level keys (#240): `distractors[]` (another person's activity or purchase: no gold event) and
+// `relations[]` (`uses`: an activity used a purchased item). Docs of earlier phenomena carry neither key and stay
+// byte-identical: new phenomena are appended to PHENOMENA, so they draw from each persona's stream after the old ones.
 import { addDays, minutesOf, stream, timeOf } from "./util.mjs";
 import { atusDomains, atusTitle, boundaryStart } from "./catalog.mjs";
 
 export const DIARY_SCHEMA = "lifepilot.eval.diary-gold/v1";
 export const SPLITS = ["dev", "validation", "test"];
-export const PHENOMENA = ["basic", "missing-time", "missing-date", "cross-midnight", "negation", "plan", "correction", "duplicate", "long", "many-items", "empty"];
+export const PHENOMENA = ["basic", "missing-time", "missing-date", "cross-midnight", "negation", "plan", "correction", "duplicate", "long", "many-items", "empty", "other-person", "linked"];
 
 // One entry per split: index 0 dev, 1 validation, 2 test. A test asserts no frame is shared across splits.
 const weekday = date => "日月火水木金土"[new Date(`${date}T00:00:00Z`).getUTCDay()];
@@ -21,6 +24,8 @@ export const POOLS = [
     purchase: "{item}を{quantity}買って{amount}だった。", sleep: "{start}に寝て、{next}{end}に起きた。", next: "翌朝",
     negated: "今日は{title}をしなかった。", planned: "{relative}{start}から{title}の予定。", relative: "明日",
     correction: "{title}を{old}した、いや、{duration}だった。", again: "さっきの{title}は気持ちよかった。", shopping: "スーパーでまとめ買いをした。",
+    other: "{person}が{title}をやっていた。", other_purchase: "{person}が{item}を買って帰ってきた。", people: ["父", "姉"],
+    use: "その{item}で{title}をした。",
     filler: ["天気がよかった。", "少し眠い。", "夕方は風が強かった。", "部屋の窓から夕焼けが見えた。", "特に変わったことはない一日だった。", "ラジオで古い歌が流れていた。"],
   },
   {
@@ -31,6 +36,8 @@ export const POOLS = [
     purchase: "{item}{quantity}、{amount}。", sleep: "就寝{start}、起床は{next}{end}。", next: "翌朝の",
     negated: "{title}はできなかった。", planned: "{relative}は{start}に{title}を入れている。", relative: "あした",
     correction: "{title}は{old}…と思ったけど実際は{duration}。", again: "{title}、またやりたい。", shopping: "まとめて買い出し。",
+    other: "{person}、{title}してた。", other_purchase: "{person}、{item}を買ってた。", people: ["弟", "友人"],
+    use: "買った{item}を使って{title}。",
     filler: ["曇りで肌寒い。", "頭が少し重かった。", "道に猫がいた。", "メールの返事を考えていた。", "静かな一日。", "窓を開けると涼しかった。"],
   },
   {
@@ -41,11 +48,15 @@ export const POOLS = [
     purchase: "{item}（{quantity}）を{amount}で購入。", sleep: "{start}に布団に入り、{next}{end}に目が覚めた。", next: "次の日の",
     negated: "{title}はお休みにした。", planned: "{relative}、{start}〜{title}予定。", relative: "翌日",
     correction: "{title}{old}（訂正：{duration}）。", again: "{title}のことをもう一度書いておく。", shopping: "買い物の記録。",
+    other: "{person}は{title}をやっていたらしい。", other_purchase: "{item}は{person}が買ってきた。", people: ["祖父", "後輩"],
+    use: "{item}は{title}に使った。",
     filler: ["雨が降ったり止んだり。", "お茶がおいしかった。", "電車が少し遅れていた。", "夜は虫の声がした。", "とくに何もなし。", "空が高かった。"],
   },
 ];
 
 const ACTIVITIES = [["ジョギング", "exercise"], ["散歩", "exercise"], ["筋トレ", "exercise"], ["掃除", "household"], ["洗濯", "household"], ["料理", "food"], ["読書", "learning"], ["英語の勉強", "learning"], ["会議", "work"], ["資料作成", "work"], ["衣替え", "wardrobe"], ["ヨガ", "exercise"]];
+// Purchased item -> an activity that uses it (phenomenon `linked`).
+const LINKS = [[["牛乳", "本"], ["料理", "food"]], [["卵", "パック"], ["料理", "food"]], [["にんじん", "本"], ["料理", "food"]], [["鶏肉", "パック"], ["料理", "food"]], [["洗剤", "本"], ["洗濯", "household"]]];
 const ITEMS = [["牛乳", "本"], ["卵", "パック"], ["洗剤", "本"], ["食パン", "袋"], ["りんご", "個"], ["トイレットペーパー", "パック"], ["豆腐", "丁"], ["納豆", "パック"], ["バナナ", "房"], ["米", "袋"], ["歯ブラシ", "本"], ["ティッシュ", "箱"], ["にんじん", "本"], ["玉ねぎ", "個"], ["鶏肉", "パック"]];
 
 /** Builds one text while recording the span of every rendered value. Offsets count UTF-16 units; the text is BMP-only, so they equal code points. */
@@ -98,6 +109,12 @@ export function writer(pool, rng, date) {
       const s = doc.frame(pool.bare, { title });
       events.push(event(id(), "activity", "actual", { title, domain, local_date: date, start, end }, api.dated({ title: s.title }), [s.title]));
     },
+    /** A sentence about another person's activity or purchase: no gold event, a doc-level distractor (whole sentence span). */
+    distractor(frame, values, type, anchor) {
+      const start = doc.text.length;
+      doc.frame(frame, values);
+      return { kind: "other-person", type, anchor, span: { start, end: doc.text.length } };
+    },
     purchase([item, unit], quantity, amount) {
       const s = doc.frame(pool.purchase, { item, quantity: pool.quantity(quantity, unit), amount: pool.amount(amount) });
       events.push(event(id(), "purchase_item", "actual", { item, quantity, unit, amount, local_date: date }, api.dated({ item: s.item, quantity: s.quantity, unit: s.quantity, amount: s.amount }), [s.item]));
@@ -115,6 +132,7 @@ const pickTimes = (rng, from, to, minLength = 30, maxLength = 120) => {
 function synthetic(phenomenon, pool, rng, date) {
   const w = writer(pool, rng, date);
   const act = () => rng.pick(ACTIVITIES);
+  const distractors = [], relations = [];
   switch (phenomenon) {
     case "basic": w.header(); w.interval(act(), ...pickTimes(rng, 6, 11)); w.duration(act(), rng.int(2, 8) * 10); w.purchase(rng.pick(ITEMS), rng.int(1, 3), rng.int(10, 60) * 10); break;
     case "missing-time": w.header(); w.bare(act(), ...pickTimes(rng, 6, 11)); w.interval(act(), ...pickTimes(rng, 13, 18)); break;
@@ -178,9 +196,36 @@ function synthetic(phenomenon, pool, rng, date) {
       break;
     }
     case "empty": w.header(); w.filler(3); break;
+    case "other-person": {
+      // Gold is the narrator's own events only; the other person's activity and purchase go to `distractors`.
+      w.header();
+      const [mine, theirs] = rng.sample(ACTIVITIES, 2), [bought, brought] = rng.sample(ITEMS, 2), [first, second] = rng.sample(pool.people, 2);
+      distractors.push(w.distractor(pool.other, { person: first, title: theirs[0] }, "activity", theirs[0]));
+      w.interval(mine, ...pickTimes(rng, 8, 17));
+      w.purchase(bought, rng.int(1, 3), rng.int(10, 60) * 10);
+      distractors.push(w.distractor(pool.other_purchase, { person: second, item: brought[0] }, "purchase_item", brought[0]));
+      w.filler();
+      break;
+    }
+    case "linked": {
+      // The narrator buys an item and then uses it: a `uses` relation from the activity (head) to the purchase (tail),
+      // with the referring phrase (the sentence up to the item, e.g. 「その牛乳」) as its evidence.
+      w.header();
+      const [[item, unit], [title, domain]] = rng.pick(LINKS);
+      w.purchase([item, unit], rng.int(1, 3), rng.int(10, 60) * 10);
+      const purchase = w.events.at(-1);
+      w.filler();
+      const start = w.doc.text.length;
+      const s = w.doc.frame(pool.use, { item, title });
+      purchase.mentions.push(s.item);
+      const head = `e${w.events.length + 1}`;
+      w.events.push(event(head, "activity", "actual", { title, domain, local_date: date }, w.dated({ title: s.title }), [s.title]));
+      relations.push({ relation_id: "r1", type: "uses", head, tail: purchase.event_id, evidence: [{ start, end: s.item.end }] });
+      break;
+    }
     default: throw new Error(`unknown phenomenon ${phenomenon}`);
   }
-  return { text: w.doc.text, events: w.events };
+  return { text: w.doc.text, events: w.events, distractors, relations };
 }
 
 /** Synthetic personas: split by persona, each persona writing one doc per phenomenon from its split's pool. */
@@ -193,8 +238,9 @@ export function syntheticDocs(seed) {
     const pool = POOLS[SPLITS.indexOf(persona.split)];
     let date = `${2101 + rng.int(0, 9)}-${String(rng.int(1, 12)).padStart(2, "0")}-${String(rng.int(1, 28)).padStart(2, "0")}`;
     for (const phenomenon of PHENOMENA) {
-      const { text, events } = synthetic(phenomenon, pool, rng, date);
-      docs.push({ schema: DIARY_SCHEMA, doc_id: `syn-${persona.id}-${phenomenon}`, data_kind: "synthetic", split: persona.split, group: { kind: "persona", id: persona.id }, template_pool: persona.split, phenomena: [phenomenon], source: { kind: "generator" }, text, events });
+      const { text, events, distractors, relations } = synthetic(phenomenon, pool, rng, date);
+      docs.push({ schema: DIARY_SCHEMA, doc_id: `syn-${persona.id}-${phenomenon}`, data_kind: "synthetic", split: persona.split, group: { kind: "persona", id: persona.id }, template_pool: persona.split, phenomena: [phenomenon], source: { kind: "generator" }, text, events,
+        ...(distractors.length ? { distractors } : {}), ...(relations.length ? { relations } : {}) });
       date = addDays(date, rng.int(1, 3));
     }
   }
