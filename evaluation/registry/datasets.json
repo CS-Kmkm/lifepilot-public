@@ -14,7 +14,7 @@
         "type": "http",
         "files": [
           { "name": "atusact-2025.zip", "url": "https://www.bls.gov/tus/datafiles/atusact-2025.zip", "sha256": "664314e9f0c7373534f10bb1450a1dfc2b50d04c7932ecfea090ff4a1c65bca3", "size": 1882541, "member": "atusact_2025.dat" },
-          { "name": "atusresp-2025.zip", "url": "https://www.bls.gov/tus/datafiles/atusresp-2025.zip", "sha256": "978d4c9e1c1bfa2bed1467522a725a9f20ae922035085e41c247c96dea703e36", "size": 2311707, "member": "atusresp_2025.dat" }
+          { "name": "atusresp-2025.zip", "url": "https://www.bls.gov/tus/datafiles/atusresp-2025.zip", "sha256": "77566d2864f1b96412a46ceeee9ea53709bc191b092f3573af04c17b2d409873", "size": 429058, "member": "atusresp_2025.dat" }
         ],
         "revision": null
       },
