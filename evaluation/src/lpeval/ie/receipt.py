@@ -13,7 +13,8 @@ item_quantity -> quantity) and scored with the diary scorer's one-to-one matchin
 `lp.header` (#240): the header mapped to one receipt-level LP record (store_name -> store, date -> local_date,
 time -> time HH:MM, total_amount -> total yen, tax_amount -> tax yen) and scored per attribute (exact after
 normalization) with per-field and micro P/R/F1. Values that do not map are counted per field in `unmapped_gold` /
-`unmapped_predicted` and are not scored; a null gold value stays absent.
+`unmapped_predicted` and are not scored; an attribute whose gold does not map is skipped on both sides (a mapped
+prediction for it is counted in `skipped_predicted`); a null gold value stays absent.
 """
 from __future__ import annotations
 
@@ -243,9 +244,9 @@ def _header_yen(value):
 HEADER_NORMALIZE = {"store": lambda value: norm_text(value) or None, "local_date": _header_date, "time": _header_time, "total": _header_yen, "tax": _header_yen}
 
 
-def header_record(data: dict, unmapped: Counter) -> dict:
+def header_record(data: dict, unmapped: Counter, skipped: set | None = None) -> dict:
     """The receipt-level LP record of a header ({official field: value}). Null stays absent; a value that does not map is
-    counted in `unmapped` under its LP attribute."""
+    counted in `unmapped` under its LP attribute (and added to `skipped`, if given)."""
     record = {}
     for field, key in HEADER_FIELDS.items():
         value = data.get(field)
@@ -254,16 +255,24 @@ def header_record(data: dict, unmapped: Counter) -> dict:
         mapped = HEADER_NORMALIZE[key](value)
         if mapped is None:
             unmapped[key] += 1
+            if skipped is not None:
+                skipped.add(key)
         else:
             record[key] = mapped
     return record
 
 
-def score_header(gold: dict, pred: dict | None, counts: dict[str, Counter]) -> list[dict]:
-    """Per-attribute tp/fp/fn of two header records (pred None: the prediction failed, every gold value is missed)."""
+def score_header(gold: dict, pred: dict | None, counts: dict[str, Counter], skipped: set = frozenset(), skipped_predicted: Counter | None = None) -> list[dict]:
+    """Per-attribute tp/fp/fn of two header records (pred None: the prediction failed, every gold value is missed).
+    An attribute whose gold value does not map (`skipped`) is not scored on either side: a mapped prediction for it is
+    counted in `skipped_predicted`, not as a false positive."""
     errors = []
     pred = pred or {}
     for key in HEADER_FIELDS.values():
+        if key in skipped:
+            if key in pred and skipped_predicted is not None:
+                skipped_predicted[key] += 1
+            continue
         in_gold, in_pred = key in gold, key in pred
         counter = counts[key]
         if in_gold and in_pred and gold[key] == pred[key]:
@@ -302,7 +311,7 @@ def score(records: list[dict], predictions: dict[str, dict]) -> tuple[dict, list
     official_scores, lp_scores, details = [], [], []
     unmapped, unmapped_predicted = Counter(), Counter()
     header_counts: dict[str, Counter] = defaultdict(Counter)
-    header_unmapped, header_unmapped_predicted = Counter(), Counter()
+    header_unmapped, header_unmapped_predicted, header_skipped_predicted = Counter(), Counter(), Counter()
     for record in records:
         prediction = predictions.get(record["id"])
         outcome, message = prediction_outcome(prediction)
@@ -311,15 +320,17 @@ def score(records: list[dict], predictions: dict[str, dict]) -> tuple[dict, list
         lp = diary.score_doc(lp_doc(record, unmapped), lp_prediction(prediction, unmapped_predicted))
         lp_scores.append(lp)
         parsed = extract_json(prediction["raw"]) if outcome == "ok" and isinstance(prediction.get("raw"), str) else None
-        gold_header = header_record({field: record["gold"]["header"][field]["value"] for field in HEADER_FIELDS}, header_unmapped)
-        header_errors = score_header(gold_header, header_record(parsed, header_unmapped_predicted) if isinstance(parsed, dict) else None, header_counts)
+        skipped: set = set()
+        gold_header = header_record({field: record["gold"]["header"][field]["value"] for field in HEADER_FIELDS}, header_unmapped, skipped)
+        header_errors = score_header(gold_header, header_record(parsed, header_unmapped_predicted) if isinstance(parsed, dict) else None, header_counts, skipped, header_skipped_predicted)
         details.append({"doc_id": record["id"], "split": record["split"], "outcome": outcome if outcome != "ok" else ("parse_failure" if official["parse_error"] else "ok"), "message": message, "official": {k: official[k] for k in ("f1", "precision", "recall", "parse_error")}, "lp_errors": lp.errors, "lp_header_errors": header_errors})
     lp = diary.aggregate(lp_scores)
     lp["unmapped_gold"] = dict(sorted(unmapped.items()))
     lp["unmapped_predicted"] = dict(sorted(unmapped_predicted.items()))
     for key in HEADER_FIELDS.values():
         header_counts[key].update({})  # every field is listed, also without gold or predictions
-    lp["header"] = {"mapping": HEADER_FIELDS, **counter_prf(header_counts), "unmapped_gold": {key: header_unmapped[key] for key in HEADER_FIELDS.values()}, "unmapped_predicted": {key: header_unmapped_predicted[key] for key in HEADER_FIELDS.values()}}
+    lp["header"] = {"mapping": HEADER_FIELDS, **counter_prf(header_counts), "unmapped_gold": {key: header_unmapped[key] for key in HEADER_FIELDS.values()}, "unmapped_predicted": {key: header_unmapped_predicted[key] for key in HEADER_FIELDS.values()},
+                   "skipped_predicted": {key: header_skipped_predicted[key] for key in HEADER_FIELDS.values()}}
     lp["unevaluated"] = ["header fields without an LP attribute (store_address, receipt_id)", "evidence: receipts have polygons, not text spans", "linking/relations: receipts have no relation gold"]
     runtime = runtime_summary([predictions.get(record["id"]) for record in records])
     result = {"official": {"metric": "jawildtext-receipt-kie", "upstream": UPSTREAM, **official_aggregate(official_scores)}, "lp": lp, **runtime}

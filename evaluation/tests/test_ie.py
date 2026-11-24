@@ -432,8 +432,12 @@ def test_receipt_header_unmapped_values_are_counted_not_dropped():
     pred = {**receipt.official_reference(record), "total_amount": "¥3,890", "tax_amount": "¥19 ¥90"}
     h = header_of(receipt.score([record], receipt_pred(json.dumps(pred, ensure_ascii=False)))[0])
     assert h["unmapped_gold"]["total"] == 1 and h["unmapped_predicted"]["tax"] == 1
-    assert h["by_class"]["total"] == {"tp": 0, "fp": 1, "fn": 0, "precision": 0.0, "recall": None, "f1": 0.0}  # unmapped gold is not scored
+    # An unmapped gold value is skipped on both sides: the mappable prediction is counted, not scored as a false positive.
+    assert h["by_class"]["total"] == {"tp": 0, "fp": 0, "fn": 0, "precision": None, "recall": None, "f1": None}
+    assert h["skipped_predicted"]["total"] == 1 and h["skipped_predicted"]["tax"] == 0
     assert h["by_class"]["tax"]["fn"] == 1  # an unmapped prediction is no answer
+    h = header_of(receipt.score([record], receipt_pred(json.dumps({**pred, "total_amount": None}, ensure_ascii=False)))[0])
+    assert h["skipped_predicted"]["total"] == 0 and h["by_class"]["total"]["f1"] is None
 
 
 def test_receipt_header_null_gold_stays_absent_and_failures_miss_every_field():
