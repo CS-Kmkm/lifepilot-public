@@ -13,3 +13,4 @@ coverage/
 .ai/browser-cache/
 .data/
 .ai/eval-runs/
+.ai/eval-data/

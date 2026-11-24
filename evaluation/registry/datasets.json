@@ -1,0 +1,109 @@
+{
+  "schema": "lifepilot.eval.dataset-registry/v1",
+  "checked_at": "2026-11-24",
+  "notes": "Originals are never committed. Raw files are cached under .ai/eval-data/raw/<id>/ and converted samples under .ai/eval-data/converted/<id>/<adapter_version>/ (both git-ignored). data_kind keeps report series apart: public | semi-synthetic | synthetic | mock.",
+  "datasets": [
+    {
+      "id": "atus-2025",
+      "title": "American Time Use Survey 2025 (Activity and Respondent files)",
+      "data_kind": "public",
+      "version": "2025",
+      "url": "https://www.bls.gov/tus/data/datafiles-2025.htm",
+      "documentation": ["https://www.bls.gov/tus/dictionaries.htm"],
+      "source": {
+        "type": "http",
+        "files": [
+          { "name": "atusact-2025.zip", "url": "https://www.bls.gov/tus/datafiles/atusact-2025.zip", "sha256": "664314e9f0c7373534f10bb1450a1dfc2b50d04c7932ecfea090ff4a1c65bca3", "size": 1882541, "member": "atusact_2025.dat" },
+          { "name": "atusresp-2025.zip", "url": "https://www.bls.gov/tus/datafiles/atusresp-2025.zip", "sha256": "77566d2864f1b96412a46ceeee9ea53709bc191b092f3573af04c17b2d409873", "size": 429058, "member": "atusresp_2025.dat" }
+        ],
+        "revision": null
+      },
+      "license": { "id": "US-Government-public-domain", "url": "https://www.bls.gov/opub/copyright-information.htm", "verified": true, "notes": "BLS public data; cite the source." },
+      "label_provenance": "Survey-coded activities (6-digit lexicon codes, start/stop, duration) from the BLS. Not a Japanese diary; one TUCASEID is one respondent-day and days of different respondents are never joined into one life. Money, stock and other LifePilot attributes are absent and, when added for fixtures, are labelled synthetic.",
+      "usage": { "allowed": true, "purposes": ["ui-fixture", "semi-synthetic-diary"], "external_inference": "not-approved" },
+      "acquisition": "www.bls.gov refuses generic automated clients (403 on 2026-11-24). Download both zip files in a browser from the url above and place them in .ai/eval-data/raw/atus-2025/. The sha256 values were pinned from the files the owner downloaded on 2026-11-24 (Activity2025_info.txt / Resp2025_info.txt dated 2026-06-05); a re-release with other bytes fails the checksum and needs a registry update.",
+      "splits": { "official": null, "rule": "by TUCASEID (person-day) with a fixed seed: dev 60% / validation 20% / test 20%; never split one case across parts" },
+      "adapter": { "name": "atus", "version": "1" },
+      "fixed_sample": { "size": 200, "rule": "per split, the first cases in ascending TUCASEID order: 60% dev, 20% validation, 20% test of N", "seed": 229 }
+    },
+    {
+      "id": "jawildtext-receipt-kie",
+      "title": "JaWildText receipt_kie",
+      "data_kind": "public",
+      "version": "2026-05-25",
+      "url": "https://huggingface.co/datasets/llm-jp/jawildtext",
+      "documentation": ["https://arxiv.org/abs/2603.27942", "https://github.com/llm-jp/llm-jp-eval-mm", "https://github.com/llm-jp/jawildtext/blob/main/docs/result_schema.md"],
+      "source": {
+        "type": "huggingface",
+        "repo": "llm-jp/jawildtext",
+        "config": "receipt_kie",
+        "revision": "627ca7ea7c224ffe1accff8737991fc2240784fa",
+        "files": [
+          { "name": "receipt_kie/train-00000-of-00008.parquet", "sha256": "07c3683d639e327dd4a0d8941990a9a9ce5cc604b9ecb828a760f5586e0f19b4", "size": 318241920 },
+          { "name": "receipt_kie/train-00001-of-00008.parquet", "sha256": "31d4ef98d94bd7ab4e1c96a582d9d4b3331a03c0ddc45e94bc701087803bda76", "size": 624404698 },
+          { "name": "receipt_kie/train-00002-of-00008.parquet", "sha256": "e82f929c46ea49bc3487ced2041f5de1e4e678ef14f66299a020be1c9836a76c", "size": 420943527 },
+          { "name": "receipt_kie/train-00003-of-00008.parquet", "sha256": "0d3737e3b5254097b988cd35d2e4b4c840e573b1ab547e43c34beaf74894dc2d", "size": 416559294 },
+          { "name": "receipt_kie/train-00004-of-00008.parquet", "sha256": "397358151ddcff40940c18eca332b15202985270b34cb5d670c70abc5179b207", "size": 552463057 },
+          { "name": "receipt_kie/train-00005-of-00008.parquet", "sha256": "384058c6d470c2f862828e96a9060f1b56b665ca04de5c1fac56edef44205b0c", "size": 456836081 },
+          { "name": "receipt_kie/train-00006-of-00008.parquet", "sha256": "7069b62df14e82e90c4e0f108ca111e91f9f35a93c8c6cb1ce02fe947dc23d07", "size": 570864701 },
+          { "name": "receipt_kie/train-00007-of-00008.parquet", "sha256": "92dcce33cd629e3f1756500c4483a2cdab95b82eda0159bf8a4eb8e8522cd18a", "size": 361867366 }
+        ]
+      },
+      "license": { "id": "Apache-2.0", "url": "https://huggingface.co/datasets/llm-jp/jawildtext/blob/627ca7ea7c224ffe1accff8737991fc2240784fa/LICENSE", "verified": true, "notes": "Dataset card: an evaluation benchmark; the single `train` split exists only for Hugging Face compatibility." },
+      "label_provenance": "Human-annotated official fields (store_name, store_address, receipt_id, date, time, total_amount, tax_amount, line_items with polygon ids) on real Japanese receipt photographs.",
+      "usage": { "allowed": true, "purposes": ["ie-gold-receipt"], "external_inference": "not-approved" },
+      "acquisition": "Anonymous Hugging Face download at the pinned revision. The default fetch downloads only shard 0 (318 MB) for the fixed sample; --full downloads all 8 shards (3.7 GB). Images are kept in the cache; passing images to a model is Phase 4.",
+      "splits": { "official": "train (used as the evaluation set, per the card)", "rule": "official split kept; no re-split" },
+      "adapter": { "name": "jawildtext_receipt", "version": "1" },
+      "fixed_sample": { "size": 50, "rule": "first N rows of shard 0 in file order", "seed": null }
+    },
+    {
+      "id": "massive-ja-jp",
+      "title": "MASSIVE 1.1 ja-JP",
+      "data_kind": "public",
+      "version": "1.1",
+      "url": "https://huggingface.co/datasets/AmazonScience/massive",
+      "documentation": ["https://arxiv.org/abs/2204.08582"],
+      "source": {
+        "type": "huggingface",
+        "repo": "AmazonScience/massive",
+        "revision": "ed58ac423a2f4121720918bf5301577edce4ffd3",
+        "revision_note": "refs/convert/parquet of main ff6bd8e4b27c3543e4f8fe2108f32bb95a6f8740 (the repository itself is a loading script)",
+        "files": [
+          { "name": "ja-JP/train/0000.parquet", "sha256": "90fb4b86ba1b6ff76d07deb21c9b4d08a5fba329e09f79c14ae64a5c01fb1c6e", "size": 821838, "split": "train" },
+          { "name": "ja-JP/validation/0000.parquet", "sha256": "c98ddb8e6f3c172fdc42c5a0653adc2bf8e2160ae13d4a23fef67b84bdff437e", "size": 165174, "split": "validation" },
+          { "name": "ja-JP/test/0000.parquet", "sha256": "017d55af0c9d90faa93363798976570e0f58c3c1f90bbdc4be45da43c1310d01", "size": 225859, "split": "test" }
+        ]
+      },
+      "license": { "id": "CC-BY-4.0", "url": "https://huggingface.co/datasets/AmazonScience/massive", "verified": true, "notes": "Attribution required." },
+      "label_provenance": "Crowd-annotated intent and bracketed slots (annot_utt) of virtual-assistant utterances, translated/localised to ja-JP. A proxy task: reported separately and never as diary performance.",
+      "usage": { "allowed": true, "purposes": ["ie-proxy-slots"], "external_inference": "not-approved" },
+      "acquisition": "Anonymous Hugging Face download (about 1.2 MB) at the pinned revision.",
+      "splits": { "official": "train / validation / test", "rule": "official splits kept" },
+      "adapter": { "name": "massive", "version": "1" },
+      "fixed_sample": { "size": 300, "rule": "first N rows of each official split in file order", "seed": null }
+    },
+    {
+      "id": "happydb",
+      "title": "HappyDB (cleaned_hm.csv)",
+      "data_kind": "public",
+      "version": "master b9e529e1e639db96871b6fa3250bf8664ba1ff85",
+      "url": "https://github.com/megagonlabs/HappyDB",
+      "documentation": ["https://arxiv.org/abs/1801.07746"],
+      "source": {
+        "type": "http",
+        "files": [
+          { "name": "cleaned_hm.csv", "url": "https://raw.githubusercontent.com/megagonlabs/HappyDB/b9e529e1e639db96871b6fa3250bf8664ba1ff85/happydb/data/cleaned_hm.csv", "sha256": null, "size": 22501526 }
+        ],
+        "revision": "b9e529e1e639db96871b6fa3250bf8664ba1ff85"
+      },
+      "license": { "id": null, "url": null, "verified": false, "notes": "No license is stated in the repository (GitHub reports none; the README asks only for citation), checked 2026-11-24. Usage stays blocked until the terms are confirmed." },
+      "label_provenance": "Crowd-written English happy moments. No LifePilot attribute gold; pseudo-labels must never be mixed with human gold.",
+      "usage": { "allowed": false, "purposes": ["robustness-unlabelled"], "external_inference": "not-approved", "blocked_reason": "license not confirmed" },
+      "acquisition": "Not fetched while usage.allowed is false.",
+      "splits": { "official": null, "rule": "by worker id with a fixed seed when enabled" },
+      "adapter": { "name": "happydb", "version": "1" },
+      "fixed_sample": { "size": 200, "rule": "first N rows", "seed": 229 }
+    }
+  ]
+}

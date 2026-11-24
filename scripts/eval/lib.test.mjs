@@ -37,6 +37,8 @@ test("secrets are redacted from logs", () => {
 
 test("argument parsing", () => {
   assert.deepEqual(parseArgs(["ui", "--suite", "baseline", "--keep", "--seed=7", "a.ts"]), { options: { suite: "baseline", keep: true, seed: "7" }, positional: ["ui", "a.ts"] });
+  assert.deepEqual(parseArgs(["datasets", "--dataset", "a", "--dataset=b", "--offline"]).options, { dataset: ["a", "b"], offline: true });
+  assert.deepEqual(parseArgs(["datasets", "--offline", "convert"]), { options: { offline: true }, positional: ["datasets", "convert"] });
 });
 
 test("a run directory is never reused", () => {

@@ -62,6 +62,9 @@ export function portIsFree(port) {
   });
 }
 
+/** Options that never take a value, so `--offline convert` keeps `convert` positional. */
+export const BOOLEAN_OPTIONS = new Set(["keep", "server", "reuse-build", "json", "offline", "full", "python"]);
+
 /** Parses `--name value`, `--name=value` and bare `--flag` (true); the rest stays positional. */
 export function parseArgs(argv) {
   const options = {}; const positional = [];
@@ -69,9 +72,9 @@ export function parseArgs(argv) {
     const arg = argv[i];
     if (!arg.startsWith("--")) { positional.push(arg); continue; }
     const [name, inline] = arg.slice(2).split(/=(.*)/s, 2);
-    if (inline !== undefined) options[name] = inline;
-    else if (i + 1 < argv.length && !argv[i + 1].startsWith("--")) options[name] = argv[++i];
-    else options[name] = true;
+    const value = inline !== undefined ? inline : !BOOLEAN_OPTIONS.has(name) && i + 1 < argv.length && !argv[i + 1].startsWith("--") ? argv[++i] : true;
+    // A repeated option collects its values (`--dataset a --dataset b`).
+    options[name] = name in options ? [options[name]].flat().concat(value) : value;
   }
   return { options, positional };
 }
