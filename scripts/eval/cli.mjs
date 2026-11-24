@@ -7,7 +7,8 @@
 //   pnpm eval:env               disposable PostgreSQL (+ --server) held until Ctrl+C; prints the manifest path
 //   pnpm eval:test [files]      vitest against a fresh disposable PostgreSQL (real-PostgreSQL tests no longer skip)
 //   pnpm eval:ui [--suite s]    build, start on fresh databases, run the UI evaluation suite, summarise, clean up
-//   pnpm eval:smoke             network-free checks of the evaluation tooling (CI)
+//   pnpm eval:datasets [action] public dataset fetch/convert/verify via evaluation/ (uv); --offline, --full, --dataset id
+//   pnpm eval:smoke [--python]  network-free checks of the evaluation tooling (CI runs it without --python)
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +18,7 @@ import { startDisposablePostgres } from "./postgres.mjs";
 import { SUITES, summarizePlaywright } from "./ui.mjs";
 
 const node = process.execPath;
+const uvCommand = process.platform === "win32" ? "uv.exe" : "uv";
 const bin = { next: join(repoRoot, "node_modules/next/dist/bin/next"), playwright: join(repoRoot, "node_modules/@playwright/test/cli.js"), vitest: join(repoRoot, "node_modules/vitest/vitest.mjs") };
 
 /** Creates the run, records run.json before and after `body`, and always runs cleanups. Returns the exit code. */
@@ -165,10 +167,38 @@ async function commandEnv(options) {
   });
 }
 
-async function commandSmoke() {
+/**
+ * Public datasets (#229 A02): runs the Python CLI (evaluation/, uv-locked) inside a run record. A refused or missing
+ * download fails the run with the typed reason; nothing is replaced by other data. Blocked datasets are reported only.
+ */
+async function commandDatasets(options, rest) {
+  return withRun("datasets", options, async context => {
+    const { dir, step, record } = context;
+    await preflight(step, record, ["python"]);
+    const report = join(dir, "datasets-report.json");
+    const args = ["run", "--project", "evaluation", "--frozen", "lpeval", "datasets", ...(rest.length ? rest : ["all"]), "--report", report];
+    for (const flag of ["offline", "full"]) if (options[flag]) args.push(`--${flag}`);
+    const ids = options.dataset === undefined ? [] : [options.dataset].flat();
+    if (ids.some(id => typeof id !== "string")) throw new Error("--dataset needs an id");
+    for (const id of ids) args.push("--dataset", id);
+    // LIFEPILOT_EVAL_DATA_DIR is not inherited (isolatedEnv), so a different cache is passed explicitly.
+    const dataDir = options["data-dir"] ?? process.env.LIFEPILOT_EVAL_DATA_DIR;
+    if (typeof dataDir === "string") args.push("--data-dir", dataDir);
+    const code = await step("lpeval", () => run(uvCommand, args, { env: isolatedEnv(), log: join(dir, "datasets.log") }));
+    record.results = existsSync(report) ? JSON.parse(readFileSync(report, "utf8")) : null;
+    if (code !== 0) throw new Error(`lpeval exited ${code}: see datasets-report.json (a dataset failed; its real-data evaluation is not done)`);
+    return 0;
+  });
+}
+
+async function commandSmoke(options) {
   // Every node:test file of the runner; later stages (datasets, IE) add theirs here without network access.
   const files = readdirSync(join(repoRoot, "scripts/eval")).filter(file => file.endsWith(".test.mjs")).sort().map(file => join(repoRoot, "scripts/eval", file));
-  return run(node, ["--test", ...files], { env: isolatedEnv(), log: "inherit" }).then(code => { console.log(`eval smoke: exit ${code}`); return code; });
+  let code = await run(node, ["--test", ...files], { env: isolatedEnv(), log: "inherit" });
+  // The Python dataset tests need the uv environment (a network install the first time), so they run with --python only.
+  if (code === 0 && options.python) code = await run(uvCommand, ["run", "--project", "evaluation", "--frozen", "pytest", "-q", "evaluation/tests"], { env: isolatedEnv(), log: "inherit" });
+  console.log(`eval smoke: exit ${code}`);
+  return code;
 }
 
 async function commandDoctor(options) {
@@ -186,7 +216,7 @@ async function commandSetup() {
 
 const { options, positional } = parseArgs(process.argv.slice(2));
 const [name, ...rest] = positional;
-const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), smoke: commandSmoke };
+const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), smoke: () => commandSmoke(options) };
 if (!commands[name]) { console.error(`usage: node scripts/eval/cli.mjs <${Object.keys(commands).join("|")}> [options]`); process.exit(2); }
 // Explicit exit: a dependency's exit hook must not replace the run's exit code.
 process.exit(await commands[name]());
