@@ -7,6 +7,11 @@ export const SUITES = Object.freeze({
   baseline: Object.freeze({ name: "baseline", specs: ["tests/browser/lp2-operation-baseline.spec.ts"], config: "playwright.config.ts", data_kind: "synthetic", reference: "docs/refactoring/operation-baseline-20261113.md",
     // The #210 conditions: the spec sets its own viewports and random tags; the runner fixes neither TZ nor a seed.
     fixed: Object.freeze({ timezone: null, seed: null, viewports: ["1440x900", "360x800"], note: "conditions of operation-baseline-20261113.md; the browser timezone is the host's and the spec computes dates in Asia/Tokyo" }) }),
+  // #229 A04: manifest-driven captures and new flows on the A03 scenarios. Two servers: "empty" (never written to) and
+  // "seeded" (scenarios seeded through Commands before Playwright). Its own config and its own baseline values.
+  capture: Object.freeze({ name: "capture", specs: ["tests/browser/eval/capture.eval.ts", "tests/browser/eval/flows.eval.ts"], config: "playwright.eval.config.ts", data_kind: "per-capture (synthetic / semi-synthetic / mixed, see ui-report.json series)", reference: "docs/evaluation/ui.md",
+    servers: Object.freeze(["seeded", "empty"]), seed: true, report: true,
+    fixed: Object.freeze({ timezone: "Asia/Tokyo", seed: 229, viewports: ["320x800", "360x800", "390x800", "768x1024", "1440x900"], note: "playwright.eval.config.ts: locale ja-JP, deviceScaleFactor 1, light colour scheme, reduced motion, one worker; scenario seed 229" }) }),
 });
 
 function decode(attachment) {
