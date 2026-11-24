@@ -287,7 +287,7 @@ def lp_doc(record: dict, unmapped: Counter) -> dict:
 
 
 def lp_prediction(prediction: dict | None, unmapped: Counter) -> dict | None:
-    """The official-format output re-expressed as lifepilot.eval.ie-output/v1 (an unparseable one stays unparseable)."""
+    """The official-format output re-expressed as lifepilot.eval.ie-output/v2 (an unparseable one stays unparseable)."""
     if prediction is None or prediction.get("error"):
         return prediction
     pred = extract_json(prediction["raw"]) if isinstance(prediction.get("raw"), str) else None

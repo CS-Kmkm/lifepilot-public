@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import date
 
 PREDICTION_SCHEMA = "lifepilot.eval.ie-prediction/v1"
-OUTPUT_SCHEMA = "lifepilot.eval.ie-output/v1"
+OUTPUT_SCHEMA = "lifepilot.eval.ie-output/v2"  # v1 plus the optional `relations` (#240); v1 outputs score the same
 SCORE_SCHEMA = "lifepilot.eval.ie-score/v1"
 DETAIL_SCHEMA = "lifepilot.eval.ie-detail/v1"
 

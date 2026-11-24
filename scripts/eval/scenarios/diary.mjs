@@ -1,14 +1,15 @@
-// Diary texts and observable gold events for IE evaluation (#229 A03), schema lifepilot.eval.diary-gold/v1.
+// Diary texts and observable gold events for IE evaluation (#229 A03), schema lifepilot.eval.diary-gold/v2.
 // Every gold attribute is a value rendered in the text, with its character span. Facts the generator knew but did not
 // render are listed in `unobservable` and are never gold: nothing absent from the text is filled in.
 // Wording pools are disjoint per split (dev / validation / test), so similar generations never cross splits.
-// Additive doc-level keys (#240): `distractors[]` (another person's activity or purchase: no gold event) and
-// `relations[]` (`uses`: an activity used a purchased item). Docs of earlier phenomena carry neither key and stay
-// byte-identical: new phenomena are appended to PHENOMENA, so they draw from each persona's stream after the old ones.
+// diary-gold/v2 (#240) = v1 plus the optional doc-level keys `distractors[]` (another person's activity or purchase:
+// no gold event) and `relations[]` (`uses`: an activity used a purchased item); a v1 doc is a valid v2 doc. Docs of
+// earlier phenomena carry neither key and differ from their v1 form only in `schema`: new phenomena are appended to
+// PHENOMENA, so they draw from each persona's stream after the old ones.
 import { addDays, minutesOf, stream, timeOf } from "./util.mjs";
 import { atusDomains, atusTitle, boundaryStart } from "./catalog.mjs";
 
-export const DIARY_SCHEMA = "lifepilot.eval.diary-gold/v1";
+export const DIARY_SCHEMA = "lifepilot.eval.diary-gold/v2";
 export const SPLITS = ["dev", "validation", "test"];
 export const PHENOMENA = ["basic", "missing-time", "missing-date", "cross-midnight", "negation", "plan", "correction", "duplicate", "long", "many-items", "empty", "other-person", "linked"];
 

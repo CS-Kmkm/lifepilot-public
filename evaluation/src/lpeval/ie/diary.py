@@ -1,12 +1,12 @@
-"""LP score of event extraction on lifepilot.eval.diary-gold/v1 (#229 A05).
+"""LP score of event extraction on lifepilot.eval.diary-gold/v1 and v2 (#229 A05, #240).
 
 Gold events hold only values rendered in the text. Predicted events are matched one-to-one per document (same type
 plus an anchor: equal title/item, overlapping spans, or for sleep any equal attribute), by maximum weight. Every failure
 (missing prediction, system error, parse or schema failure, invalid event) stays in the denominator. The design and the
 meaning of each counter are in docs/evaluation/ie.md.
 
-Relations (#240): gold docs may carry the additive `relations[]` ({type, head, tail} with event ids); predictions may
-carry a top-level `relations[]` ({type, head, tail} with 0-based indexes into the predicted `events`). A predicted
+Relations (#240): diary-gold/v2 docs may carry the optional `relations[]` ({type, head, tail} with event ids); ie-output/v2 predictions
+may carry a top-level `relations[]` ({type, head, tail} with 0-based indexes into the predicted `events`). A predicted
 relation is correct when its type is equal and both endpoints are matched (by the event assignment) to the gold head and
 tail. A series without relation gold reports `relations.micro` as null ("not covered").
 """
@@ -86,7 +86,7 @@ def parse_relations(value: dict, size: int) -> tuple[list[dict], int]:
 
 
 def parse_events(raw, text_length: int) -> tuple[list[dict], Counter, list[dict]]:
-    """Predicted events and relations of a lifepilot.eval.ie-output/v1 output. Raises OutputError for a doc-level failure."""
+    """Predicted events and relations of a lifepilot.eval.ie-output/v1 or v2 output. Raises OutputError for a doc-level failure."""
     value = parse_json_output(raw)
     if not isinstance(value, dict) or not isinstance(value.get("events"), list):
         raise OutputError("schema_failure", "output must be an object with an `events` array")

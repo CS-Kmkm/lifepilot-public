@@ -477,6 +477,18 @@ def write_jsonl(path, records):
     return path
 
 
+def test_diary_gold_v1_and_v2_are_accepted_other_schemas_are_not(tmp_path):
+    docs = [DOC, {**REL_DOC, "doc_id": "d2", "schema": "lifepilot.eval.diary-gold/v2"}]
+    gold = write_jsonl(tmp_path / "gold.jsonl", docs)
+    preds = write_jsonl(tmp_path / "p.jsonl", [pred(oracle_output()), {**pred(rel_output([{"type": "uses", "head": 1, "tail": 0}])), "doc_id": "d2"}])
+    report, _ = ie.score_files("diary", gold, preds)
+    assert report["gold"]["record_schema"] == ["lifepilot.eval.diary-gold/v1", "lifepilot.eval.diary-gold/v2"]
+    assert report["series"]["synthetic/dev"]["relations"]["micro"]["f1"] == 1.0
+    other = write_jsonl(tmp_path / "other.jsonl", [{**DOC, "schema": "lifepilot.eval.diary-gold/v3"}])
+    with pytest.raises(ie.InputError):
+        ie.score_files("diary", other, preds)
+
+
 def test_cli_scores_series_separately_and_rejects_bad_prediction_files(tmp_path):
     docs = [DOC, {**DOC, "doc_id": "d2", "split": "validation"}, {**DOC, "doc_id": "d3", "data_kind": "semi-synthetic"}]
     gold = write_jsonl(tmp_path / "gold.jsonl", docs)

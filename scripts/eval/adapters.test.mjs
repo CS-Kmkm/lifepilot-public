@@ -164,6 +164,18 @@ test("adapter systems: typed failures become prediction errors, schema errors re
   assert.equal(seen[0].prompt_version, PROMPTS.diary.version);
 });
 
+test("#240: the diary prompt is diary/v2 with ie-output/v2 (optional relations); ie-output/v1 stays accepted", async () => {
+  assert.equal(PROMPTS.diary.version, "diary/v2");
+  assert.equal(PROMPTS.diary.output_schema, "lifepilot.eval.ie-output/v2");
+  assert.match(PROMPTS.diary.system, /relations/);
+  const v2 = { ...request, prompt_version: "diary/v2", output_schema: "lifepilot.eval.ie-output/v2" };
+  const withRelations = '{"events":[{"type":"activity","status":"actual"},{"type":"purchase_item","status":"actual"}],"relations":[{"type":"uses","head":0,"tail":1}]}';
+  assert.deepEqual((await invoke(mockAdapter("m", () => withRelations), v2)).output.relations, [{ type: "uses", head: 0, tail: 1 }]);
+  assert.ok(await invoke(mockAdapter("m", () => EVENTS), v2), "relations are optional");
+  assert.equal((await invoke(mockAdapter("m", () => '{"events":[],"relations":[{"type":"uses","head":"0","tail":1}]}'), v2).catch(caught => caught)).kind, "schema_error");
+  assert.ok(await invoke(mockAdapter("m", () => EVENTS), request), "v1 is still a known output schema");
+});
+
 test("runIe with a model system records it as kind model; an unconfigured one is reported unevaluated", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ie-model-"));
   try {
@@ -188,7 +200,7 @@ test("audit r1: schema errors keep raw, tokens and cost; the line records the fa
   assert.deepEqual([error.tokens, error.cost_usd, error.attempts], [{ input: 1, output: 0 }, 1, 1]);
   const limits = budget({ maxCostUsd: 1.5 });
   const lines = await predictAll(adapterSystem({ name: "p", adapter, limits }), "diary", ["a", "b", "c"].map(doc_id => ({ doc_id, text: doc_id })));
-  assert.deepEqual(lines[0].validation, { kind: "schema_error", message: "output does not match lifepilot.eval.ie-output/v1" });
+  assert.deepEqual(lines[0].validation, { kind: "schema_error", message: "output does not match lifepilot.eval.ie-output/v2" });
   assert.equal(lines[0].cost_usd, 1);
   assert.equal(lines[2].error.kind, "cancelled", "the cost limit stops the run");
   await assert.rejects(invoke(mockAdapter("m", () => EVENTS), { ...request, output_schema: "nope" }), /unknown output schema/);

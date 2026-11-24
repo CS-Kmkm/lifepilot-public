@@ -9,7 +9,7 @@ export const REPLAY_SCHEMA = "lifepilot.eval.replay/v1";
 const sha256 = text => createHash("sha256").update(text).digest("hex");
 
 /** A deterministic adapter around `fn(request) -> raw text` (no tokens, no cost, nothing sent anywhere). */
-export function mockAdapter(id, fn, { version = "1", output_schema = "lifepilot.eval.ie-output/v1" } = {}) {
+export function mockAdapter(id, fn, { version = "1", output_schema = "lifepilot.eval.ie-output/v2" } = {}) {
   return { descriptor: { id, version, model: null, modalities: ["text"], output_schema, timeout_ms: 10_000, retries: 0, cost: null, destination: "none" }, call: async request => ({ raw: await fn(request), tokens: null }) };
 }
 
@@ -98,7 +98,7 @@ const notSent = error => Object.assign(error, { sent: false });
  */
 export function openAiAdapter(config, { allowExternal = false, version = "1", timeoutMs = 60_000, retries = 2, fetchImpl = fetch } = {}) {
   const destination = config.baseUrl ? (isLoopback(config.baseUrl) ? "loopback" : "external") : "none";
-  const descriptor = { id: "openai-compatible", version, model: config.model, modalities: ["text"], output_schema: "lifepilot.eval.ie-output/v1", timeout_ms: timeoutMs, retries, cost: config.cost, destination };
+  const descriptor = { id: "openai-compatible", version, model: config.model, modalities: ["text"], output_schema: "lifepilot.eval.ie-output/v2", timeout_ms: timeoutMs, retries, cost: config.cost, destination };
   return {
     descriptor,
     async call(request, { signal } = {}) {

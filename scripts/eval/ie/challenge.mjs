@@ -1,5 +1,5 @@
-// The `challenge` split of the IE diary corpus (#229 A05), schema lifepilot.eval.diary-gold/v1 plus the optional
-// doc-level `distractors` key. Own personas (C01-C03), own wording pool (shared with no other split) and own PRNG
+// The `challenge` split of the IE diary corpus (#229 A05), schema lifepilot.eval.diary-gold/v2 (with the optional
+// doc-level `distractors` key). Own personas (C01-C03), own wording pool (shared with no other split) and own PRNG
 // streams, so the A03 docs stay byte-identical. Each doc combines cases the other splits keep apart: several statuses in
 // one doc, a relative date two days ahead, another person's activity or purchase (no gold event: an event predicted for
 // it is an other-person error) and a negated purchase.
