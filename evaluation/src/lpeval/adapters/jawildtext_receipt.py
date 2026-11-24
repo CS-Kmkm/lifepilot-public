@@ -98,7 +98,25 @@ def convert(entry: dict, files: dict[str, Path], *, limit: int | None = None, im
             records.append(record)
         if limit is not None and len(records) >= limit:
             break
-    return Conversion(SCHEMA, records, dict(sorted(unsupported.items())), failures)
+    return Conversion(SCHEMA, records, dict(sorted(unsupported.items())), failures, notes=_unique_ids(records))
+
+
+def _unique_ids(records: list[dict]) -> dict:
+    """The official `image_id` is not unique in the full set (three ids name two different receipts each, at revision
+    627ca7e). Records of such an id get the id `<image_id>:<filename>` (filenames are unique) and keep the official one
+    in `official_image_id`; unique ids stay as they are, so the fixed sample is unchanged."""
+    groups: dict[str, list[dict]] = {}
+    for record in records:
+        groups.setdefault(record["id"], []).append(record)
+    duplicated = {}
+    for official, group in sorted(groups.items()):
+        if len(group) < 2:
+            continue
+        for record in group:
+            record["official_image_id"] = official
+            record["id"] = f"{official}:{record['filename']}"
+        duplicated[official] = [record["id"] for record in group]
+    return {"duplicate_image_ids": duplicated} if duplicated else {}
 
 
 def sample(conversion: Conversion, entry: dict) -> list[dict]:

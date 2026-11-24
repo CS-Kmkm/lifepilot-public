@@ -66,8 +66,10 @@ def score_files(task: str, gold_path: Path, predictions_path: Path) -> tuple[dic
             raise InputError(f"{gold_path}: a record is not {schema}")
         if not isinstance(record.get(id_key), str):
             raise InputError(f"{gold_path}: a record has no {id_key}")
-    predictions, prediction_info = read_predictions(predictions_path, task)
     ids = {record[id_key] for record in records}
+    if len(ids) != len(records):
+        raise InputError(f"{gold_path}: record ids are not unique; a duplicated id cannot be scored one-to-one")
+    predictions, prediction_info = read_predictions(predictions_path, task)
     groups = defaultdict(list)
     for record in records:
         groups[f"{kind or record['data_kind']}/{record['split']}"].append(record)

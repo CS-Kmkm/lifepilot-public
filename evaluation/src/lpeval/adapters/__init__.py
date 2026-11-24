@@ -16,6 +16,8 @@ class Conversion:
     records: list[dict]
     unsupported_labels: dict[str, int] = field(default_factory=dict)
     failures: list[dict] = field(default_factory=list)
+    # Facts about the source the manifest should carry (e.g. official ids that are not unique and how they were resolved).
+    notes: dict = field(default_factory=dict)
 
     def split_counts(self) -> dict[str, int]:
         counts: dict[str, int] = {}

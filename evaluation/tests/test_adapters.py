@@ -81,6 +81,24 @@ def test_receipt_gold_keeps_official_fields_unknowns_and_images(entry, receipt_f
     for record in conversion.records:
         assert schemas.check(jawildtext_receipt.SCHEMA, record) == []
     assert len(jawildtext_receipt.convert(spec, files).records) == 3
+    assert conversion.notes == {}
+
+
+def test_receipt_duplicate_official_ids_become_unique(entry, tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    field = lambda value: {"value": value, "polygon_ids": []}  # noqa: E731
+    rows = [{"subset": "receipt_kie", "image_id": image_id, "filename": filename, "polygons": [],
+             "fields": {**{name: field(None) for name in ("store_name", "store_address", "receipt_id", "date", "time", "total_amount", "tax_amount")}, "line_items": []},
+             "image": {"bytes": bytes([index]), "path": None}} for index, (image_id, filename) in enumerate([("a", "a.jpg"), ("b", "b.jpg"), ("b", "c.jpg")])]
+    path = tmp_path / "train-00000-of-00008.parquet"
+    pq.write_table(pa.Table.from_pylist(rows), path)
+    spec = entry("jawildtext-receipt-kie")
+    conversion = jawildtext_receipt.convert(spec, {spec["source"]["files"][0]["name"]: path})
+    assert [record["id"] for record in conversion.records] == ["a", "b:b.jpg", "b:c.jpg"]
+    assert [record.get("official_image_id") for record in conversion.records] == [None, "b", "b"]
+    assert conversion.notes == {"duplicate_image_ids": {"b": ["b:b.jpg", "b:c.jpg"]}}
 
 
 def test_happydb_has_no_gold(entry, happydb_file):

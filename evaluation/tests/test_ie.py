@@ -339,6 +339,9 @@ def test_cli_scores_series_separately_and_rejects_bad_prediction_files(tmp_path)
     assert len(details.read_text(encoding="utf-8").splitlines()) == 3
     twice = write_jsonl(tmp_path / "twice.jsonl", [pred("{}"), pred("{}")])
     assert cli.main(["ie", "score", "--task", "diary", "--gold", str(gold), "--predictions", str(twice), "--out", str(out)]) == 2
+    duplicated = write_jsonl(tmp_path / "dup.jsonl", [DOC, DOC])
+    with pytest.raises(ie.InputError, match="not unique"):
+        ie.score_files("diary", duplicated, preds)
     other_task = write_jsonl(tmp_path / "task.jsonl", [{**pred("{}"), "task": "receipt"}])
     with pytest.raises(ie.InputError):
         ie.score_files("diary", gold, other_task)
