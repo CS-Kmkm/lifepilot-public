@@ -1,0 +1,192 @@
+#!/usr/bin/env node
+// Evaluation runner entry (#229 A01). One command per stage, each non-interactive, each writing a run directory
+// .ai/eval-runs/<run-id>/ with run.json (schema lifepilot.eval.run/v1, docs/evaluation/README.md). Every resource a
+// run starts (disposable PostgreSQL, app server) is stopped and removed when it ends, also on failure or Ctrl+C.
+//   pnpm eval:doctor            preflight (exit 1 when a required item is missing)
+//   pnpm eval:setup             install the pinned Chromium for Playwright
+//   pnpm eval:env               disposable PostgreSQL (+ --server) held until Ctrl+C; prints the manifest path
+//   pnpm eval:test [files]      vitest against a fresh disposable PostgreSQL (real-PostgreSQL tests no longer skip)
+//   pnpm eval:ui [--suite s]    build, start on fresh databases, run the UI evaluation suite, summarise, clean up
+//   pnpm eval:smoke             network-free checks of the evaluation tooling (CI)
+import { randomBytes } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { doctor, format } from "./doctor.mjs";
+import { RUN_SCHEMA, createRunDirectory, freePort, gitInfo, isolatedEnv, localEnvFiles, makeRunId, parseArgs, repoRoot, run, stopAll, strippedEnvNames, waitFor, writeJson } from "./lib.mjs";
+import { startDisposablePostgres } from "./postgres.mjs";
+import { SUITES, summarizePlaywright } from "./ui.mjs";
+
+const node = process.execPath;
+const bin = { next: join(repoRoot, "node_modules/next/dist/bin/next"), playwright: join(repoRoot, "node_modules/@playwright/test/cli.js"), vitest: join(repoRoot, "node_modules/vitest/vitest.mjs") };
+
+/** Creates the run, records run.json before and after `body`, and always runs cleanups. Returns the exit code. */
+async function withRun(command, options, body) {
+  const git = gitInfo();
+  const runId = makeRunId(new Date(), git.commit ?? "nocommit");
+  const dir = createRunDirectory(runId);
+  const record = {
+    schema: RUN_SCHEMA, run_id: runId, command, options, status: "running", exit_code: null,
+    started_at: new Date().toISOString(), finished_at: null, git,
+    environment: {
+      os: process.platform, arch: process.arch, node: process.versions.node,
+      host_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      // Names only: inherited variables the runner did not pass on, and local .env files whose keys it blanked.
+      stripped_env: strippedEnvNames(), local_env_files: localEnvFiles(),
+    },
+    fixed: null, steps: [], results: null, errors: [],
+  };
+  const save = () => writeJson(join(dir, "run.json"), record);
+  const cleanups = [];
+  const step = async (name, action) => {
+    const entry = { name, status: "running", started_at: new Date().toISOString(), duration_ms: null };
+    record.steps.push(entry); save();
+    const start = Date.now();
+    // A child's exit code is the step's outcome: non-zero fails the step even though the caller decides what follows.
+    try { const value = await action(); entry.status = typeof value === "number" && value !== 0 ? "failed" : "passed"; if (entry.status === "failed") entry.exit_code = value; return value; }
+    catch (error) { entry.status = "failed"; entry.error = String(error?.message ?? error); throw error; }
+    finally { entry.duration_ms = Date.now() - start; save(); }
+  };
+  // Every caller waits for the same cleanup: an interrupt and a body that fails because of it must not race to exit.
+  let interrupted = null;
+  let finishing = null;
+  const finish = code => finishing ??= (async () => {
+    for (const cleanup of cleanups.reverse()) { try { await cleanup(); } catch (error) { record.errors.push(`cleanup: ${error.message}`); } }
+    await stopAll();
+    const exit = interrupted ? 130 : code;
+    record.exit_code = exit; record.status = interrupted ? "interrupted" : exit === 0 ? "passed" : "failed"; record.finished_at = new Date().toISOString();
+    save();
+    return exit;
+  })();
+  // A second signal quits at once (escape hatch if cleanup hangs); the first runs the shared cleanup.
+  const interrupt = signal => { if (interrupted) { console.error("second interrupt: exiting without waiting for cleanup"); process.exit(130); } interrupted = signal; record.errors.push(`interrupted by ${signal}`); finish(130).then(exit => process.exit(exit)); };
+  process.on("SIGINT", interrupt); process.on("SIGTERM", interrupt);
+  console.log(`run ${runId} -> ${dir}`);
+  let code = 1;
+  try { code = await body({ dir, runId, record, step, cleanups, save }); }
+  catch (error) { if (!interrupted) { record.errors.push(String(error?.message ?? error)); console.error(`eval ${command}: ${error?.message ?? error}`); } code = 1; }
+  const exit = await finish(code);
+  console.log(`run ${runId}: ${record.status} (exit ${exit})`);
+  return exit;
+}
+
+async function preflight(step, record, needs) {
+  return step("doctor", async () => {
+    const result = await doctor({ needs });
+    record.doctor = result.checks.map(({ name, ok, required, detail }) => ({ name, ok, required, detail }));
+    console.log(format(result));
+    if (!result.ok) throw new Error(`missing: ${result.missing.join(", ")}`);
+    record.environment.chromium = result.checks.find(check => check.name === "chromium")?.detail ?? null;
+    record.environment.pnpm = result.checks.find(check => check.name === "pnpm")?.detail.match(/found (\S+);/)?.[1] ?? null;
+  });
+}
+
+async function startPostgres({ dir, step, cleanups, record }, keep) {
+  // The stop is registered before the cluster starts, so an interrupt during initdb or startup still removes it.
+  const postgres = await step("postgres", () => startDisposablePostgres(dir, { register: stop => cleanups.push(() => stop({ keep })) }));
+  record.environment.postgres = postgres.version;
+  record.databases = Object.fromEntries(Object.entries(postgres.urls).map(([purpose, url]) => [purpose, new URL(url).pathname.slice(1)]));
+  return postgres;
+}
+
+async function startServer({ dir, step, cleanups }, databaseUrl, { timezone = null, seed = null } = {}) {
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  // LIFEPILOT_APP_ORIGIN is the eval origin: a value from a local .env file must not reject the same-origin check.
+  const env = { ...isolatedEnv(process.env, { timezone, seed }), NODE_ENV: "production", LIFEPILOT_LOCAL_ONLY: "1", LIFEPILOT_APP_ORIGIN: origin, LIFEPILOT_LP2_DATABASE_URL: databaseUrl, LIFEPILOT_PASSWORD: "lifepilot-local", LIFEPILOT_SESSION_SECRET: randomBytes(32).toString("hex") };
+  const server = run(node, [bin.next, "start", "--hostname", "127.0.0.1", "--port", String(port)], { env, log: join(dir, "server.log"), wait: false });
+  cleanups.push(() => server.stop());
+  await step("server", async () => {
+    let exited = false; server.exited.then(() => { exited = true; });
+    await waitFor(async () => {
+      if (exited) throw new Error("server exited before readiness (see server.log)");
+      return (await fetch(`${origin}/api/auth/status`)).status < 500;
+    }, { timeoutMs: 120_000, what: "app server" }).catch(error => { if (exited) throw new Error("server exited before readiness (see server.log)"); throw error; });
+  });
+  return { origin, port, exited: server.exited };
+}
+
+async function commandUi(options) {
+  const suite = SUITES[options.suite ?? "baseline"];
+  if (!suite) { console.error(`unknown suite ${options.suite}; known: ${Object.keys(SUITES).join(", ")}`); return 2; }
+  return withRun("ui", options, async context => {
+    const { dir, step, record } = context;
+    const fixed = { timezone: suite.fixed.timezone, seed: suite.fixed.seed };
+    record.fixed = suite.fixed;
+    await preflight(step, record, ["app", "browser", "postgres"]);
+    if (!(options["reuse-build"] && existsSync(join(repoRoot, ".next", "BUILD_ID")))) {
+      await step("build", async () => { const code = await run(node, [bin.next, "build"], { env: isolatedEnv(process.env, fixed), log: join(dir, "build.log") }); if (code !== 0) throw new Error(`next build exited ${code} (see build.log)`); });
+    } else record.steps.push({ name: "build", status: "skipped", detail: "--reuse-build" });
+    const postgres = await startPostgres(context, Boolean(options.keep));
+    const { origin } = await startServer(context, postgres.urls.live, fixed);
+    const report = join(dir, "playwright-report.json");
+    const exit = await step("playwright", async () => {
+      const env = { ...isolatedEnv(process.env, fixed), LIFEPILOT_TEST_ORIGIN: origin, LIFEPILOT_TEST_PASSWORD: "lifepilot-local", PLAYWRIGHT_JSON_OUTPUT_NAME: report, LIFEPILOT_EVAL_RUN_ID: context.runId, LIFEPILOT_EVAL_RUN_DIR: dir, ...(process.env.PLAYWRIGHT_BROWSERS_PATH ? { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH } : {}) };
+      return run(node, [bin.playwright, "test", ...suite.specs, "--config", suite.config, "--reporter", "list,json", "--output", join(dir, "playwright")], { env, log: join(dir, "playwright.log") });
+    });
+    record.results = existsSync(report) ? summarizePlaywright(JSON.parse(readFileSync(report, "utf8")), suite) : null;
+    writeJson(join(dir, "results.json"), { schema: "lifepilot.eval.ui-results/v1", run_id: context.runId, suite: suite.name, ...record.results });
+    if (exit !== 0) throw new Error(`playwright exited ${exit} (see playwright.log)`);
+    return 0;
+  });
+}
+
+async function commandTest(options, files) {
+  return withRun("test", options, async context => {
+    const { dir, step, record } = context;
+    await preflight(step, record, ["app", "postgres"]);
+    const postgres = await startPostgres(context, Boolean(options.keep));
+    const env = { ...isolatedEnv(), LIFEPILOT_LP2_TEST_DATABASE_URL: postgres.urls.tests, LIFEPILOT_LP2_RESTORE_DATABASE_URL: postgres.urls.restore };
+    const report = join(dir, "vitest-report.json");
+    const code = await step("vitest", () => run(node, [bin.vitest, "run", ...files, "--reporter=default", "--reporter=json", `--outputFile.json=${report}`], { env, log: join(dir, "vitest.log") }));
+    if (existsSync(report)) {
+      const { numTotalTests, numPassedTests, numFailedTests, numPendingTests, numTodoTests } = JSON.parse(readFileSync(report, "utf8"));
+      record.results = { totals: { tests: numTotalTests, passed: numPassedTests, failed: numFailedTests, skipped: numPendingTests + numTodoTests }, real_postgres: true };
+    }
+    if (code !== 0) throw new Error(`vitest exited ${code} (see vitest.log)`);
+    return 0;
+  });
+}
+
+async function commandEnv(options) {
+  return withRun("env", options, async context => {
+    const { dir, step, record } = context;
+    await preflight(step, record, ["app", "postgres"]);
+    const postgres = await startPostgres(context, Boolean(options.keep));
+    const manifest = { tests: postgres.urls.tests, restore: postgres.urls.restore, live: postgres.urls.live };
+    const ended = [postgres.exited.then(() => "postgres")];
+    if (options.server) { const server = await startServer(context, postgres.urls.live); manifest.origin = server.origin; ended.push(server.exited.then(() => "server")); }
+    writeJson(join(dir, "manifest.json"), manifest);
+    console.log(`manifest (contains disposable credentials): ${join(dir, "manifest.json")}`);
+    console.log("holding until Ctrl+C / SIGTERM; everything is removed on exit");
+    // A timer keeps the process alive (an unsettled promise alone would not); a child that ends on its own fails the run.
+    const keepAlive = setInterval(() => {}, 60_000);
+    try { throw new Error(`${await Promise.race(ended)} exited while held (see its log)`); }
+    finally { clearInterval(keepAlive); }
+  });
+}
+
+async function commandSmoke() {
+  // Every node:test file of the runner; later stages (datasets, IE) add theirs here without network access.
+  const files = readdirSync(join(repoRoot, "scripts/eval")).filter(file => file.endsWith(".test.mjs")).sort().map(file => join(repoRoot, "scripts/eval", file));
+  return run(node, ["--test", ...files], { env: isolatedEnv(), log: "inherit" }).then(code => { console.log(`eval smoke: exit ${code}`); return code; });
+}
+
+async function commandDoctor(options) {
+  const needs = String(options.needs ?? "app,browser,postgres").split(",");
+  const result = await doctor({ needs });
+  if (options.json) console.log(JSON.stringify(result, null, 2)); else console.log(format(result));
+  return result.ok ? 0 : 1;
+}
+
+async function commandSetup() {
+  const code = await run(node, [bin.playwright, "install", "chromium"], { env: process.env, log: "inherit" });
+  console.log(code === 0 ? "chromium installed" : `playwright install exited ${code}`);
+  return code;
+}
+
+const { options, positional } = parseArgs(process.argv.slice(2));
+const [name, ...rest] = positional;
+const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), smoke: commandSmoke };
+if (!commands[name]) { console.error(`usage: node scripts/eval/cli.mjs <${Object.keys(commands).join("|")}> [options]`); process.exit(2); }
+// Explicit exit: a dependency's exit hook must not replace the run's exit code.
+process.exit(await commands[name]());
