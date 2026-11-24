@@ -153,7 +153,7 @@ export async function runIe({ dir, runId = null, seed, atus, dataDir, final = fa
         ? `real-model baseline: not decided by the runner; model systems in this run: ${[...new Set(results.filter(result => result.system.kind === "model").map(result => `${result.system.name} (${result.system.adapter?.destination}, model ${result.system.adapter?.model})`))].join(", ")}`
         : "real models: no model adapter ran in this run (see systems_unevaluated)",
       "receipt images are not sent to any system (Phase 4); receipt scores come from oracle/empty/replay only",
-      "linking/relations: gold only for `uses` (activity -> purchased item) in the synthetic `linked` docs of dev/validation/test; other relation types, the challenge split, ATUS docs and receipts have none",
+      "linking/relations: gold only for `uses` (activity -> purchased item) in the synthetic `linked` docs of dev/validation/test; other relation types, the challenge split, ATUS docs and receipts have none; relation evidence spans are not scored",
       "MASSIVE intent: LP systems do not predict intents",
     ],
   };

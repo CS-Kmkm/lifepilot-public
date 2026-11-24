@@ -424,7 +424,7 @@ def aggregate(scores: list[DocScore]) -> dict:
         "high_risk": high_risk_table(scores),
         "relations": relations,
         "phenomena": by_phenomenon,
-        "unevaluated": ([] if relations["gold_relations"] else ["linking/relations: no relation gold in this series"]) + ["factuality beyond status (hedges, reported speech): no gold"],
+        "unevaluated": (["relation evidence: gold spans exist, predicted relations carry none and are not scored on them"] if relations["gold_relations"] else ["linking/relations: no relation gold in this series"]) + ["factuality beyond status (hedges, reported speech): no gold"],
     }
 
 

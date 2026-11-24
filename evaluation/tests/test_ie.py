@@ -268,6 +268,7 @@ def test_relation_correct_including_reordered_events():
     assert r["relations"]["micro"] == {"tp": 1, "fp": 0, "fn": 0, "precision": 1.0, "recall": 1.0, "f1": 1.0}
     assert r["relations"]["gold_relations"] == 1 and r["relations"]["note"] is None
     assert not any(item.startswith("linking") for item in r["unevaluated"])
+    assert any(item.startswith("relation evidence") for item in r["unevaluated"])
     # Indexes point into the predicted events; the endpoints are resolved through the one-to-one event assignment.
     r = run(rel_output([{"type": "uses", "head": 0, "tail": 1}], events=REL_EVENTS[::-1]), doc=REL_DOC)
     assert r["relations"]["micro"]["f1"] == 1.0
