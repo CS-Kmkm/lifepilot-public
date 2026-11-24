@@ -93,7 +93,7 @@ const sha = text => createHash("sha256").update(text).digest("hex");
 export function headline(task, series) {
   const f = value => (value === null || value === undefined ? "n/a" : value.toFixed(3));
   if (task === "diary") return `events F1 ${f(series.events.micro.f1)}, strict ${f(series.events_strict.micro.f1)}, attributes F1 ${f(series.attributes.micro.f1)}, exact ${f(series.exact.micro.f1)}${series.relations?.micro ? `, relations F1 ${f(series.relations.micro.f1)}` : ""}, failures ${series.docs - (series.outcomes.ok ?? 0)}/${series.docs}`;
-  if (task === "receipt") return `official F1 ${f(series.official.score)} (parse errors ${series.official.parse_error_count}), LP line items F1 ${f(series.lp.events.micro.f1)}`;
+  if (task === "receipt") return `official F1 ${f(series.official.score)} (parse errors ${series.official.parse_error_count}), LP line items F1 ${f(series.lp.events.micro.f1)}${series.lp.header ? `, LP header F1 ${f(series.lp.header.micro.f1)}` : ""}`;
   return `official-style slot F1 ${f(series.official_style.micro.f1)}, LP proxy F1 ${f(series.lp.micro.f1)}, failures ${series.docs - (series.outcomes.ok ?? 0)}/${series.docs}`;
 }
 

@@ -386,6 +386,70 @@ def test_receipt_lp_mapping_counts_unmapped_gold():
         assert receipt._yen(raw) == amount, raw
 
 
+# --- receipt header LP mapping (#240) ----------------------------------------------------------------------------------
+@pytest.mark.parametrize("value, expected", [
+    ("2025年11月21日(金)", "2025-11-21"), ("2025年06月21日(土)", "2025-06-21"), ("2025/12/09(火)", "2025-12-09"), ("2025-12-02", "2025-12-02"),
+    ("２０２５年１１月２１日（金）", "2025-11-21"), ("2025.11.3", "2025-11-03"), ("'25.04.27", "2025-04-27"), ("令和7年11月21日", "2025-11-21"),
+    ("令和元年5月1日", "2019-05-01"), ("25/04/27", None), ("25年11月21日", None), ("2025/02/30", None), ("2025年11月21日 19:25", None),
+    ("2025/11-21", None), ("", None), (20251121, None),
+])
+def test_receipt_header_dates(value, expected):
+    assert receipt._header_date(value) == expected
+
+
+def test_receipt_header_times_and_amounts():
+    for value, expected in (("19:25", "19:25"), ("17:06:21", "17:06"), ("22時18分", "22:18"), ("7:26", "07:26"), ("19時", "19:00"), ("午後1時5分", "13:05"), ("午前12時", "00:00"), ("25:00", None), ("午後13時", None), ("夜", None)):
+        assert receipt._header_time(value) == expected, value
+    for value, expected in (("¥2,320", 2320), ("2,000円", 2000), ("金2,200円", 2200), ("800", 800), ("¥ 1,200", 1200), ("¥3.890", None), ("177 135", None), ("¥19 ¥107", None), ("¥329)", None)):
+        assert receipt._header_yen(value) == expected, value
+
+
+def header_of(result):
+    return result["lp"]["header"]
+
+
+def test_receipt_header_correct_partial_and_wrong():
+    record = receipt_record()
+    reference = receipt.official_reference(record)
+    h = header_of(receipt.score([record], receipt_pred(json.dumps(reference, ensure_ascii=False)))[0])
+    assert h["micro"]["f1"] == 1.0 and h["micro"]["tp"] == 5
+    assert all(h["by_class"][key]["f1"] == 1.0 for key in ("store", "local_date", "time", "total", "tax"))
+    assert h["unmapped_gold"] == {"store": 0, "local_date": 0, "time": 0, "total": 0, "tax": 0}
+    # Other surface forms of the same values are equal after normalization.
+    other_forms = {"store_name": "テスト商店 ", "date": "2101/04/01", "time": "10時00分"}
+    h = header_of(receipt.score([record], receipt_pred(json.dumps(other_forms, ensure_ascii=False)))[0])
+    assert (h["micro"]["tp"], h["micro"]["fp"], h["micro"]["fn"]) == (3, 0, 2)
+    wrong = {**reference, "total_amount": "¥1,300", "date": "2101年4月2日"}
+    r, details = receipt.score([record], receipt_pred(json.dumps(wrong, ensure_ascii=False)))
+    h = header_of(r)
+    assert h["by_class"]["total"] == {"tp": 0, "fp": 1, "fn": 1, "precision": 0.0, "recall": 0.0, "f1": 0.0}
+    assert (h["micro"]["tp"], h["micro"]["fp"], h["micro"]["fn"]) == (3, 2, 2)
+    assert {e["attribute"] for e in details[0]["lp_header_errors"]} == {"total", "local_date"}
+
+
+def test_receipt_header_unmapped_values_are_counted_not_dropped():
+    record = receipt_record(total_amount="¥3.890")
+    pred = {**receipt.official_reference(record), "total_amount": "¥3,890", "tax_amount": "¥19 ¥90"}
+    h = header_of(receipt.score([record], receipt_pred(json.dumps(pred, ensure_ascii=False)))[0])
+    assert h["unmapped_gold"]["total"] == 1 and h["unmapped_predicted"]["tax"] == 1
+    assert h["by_class"]["total"] == {"tp": 0, "fp": 1, "fn": 0, "precision": 0.0, "recall": None, "f1": 0.0}  # unmapped gold is not scored
+    assert h["by_class"]["tax"]["fn"] == 1  # an unmapped prediction is no answer
+
+
+def test_receipt_header_null_gold_stays_absent_and_failures_miss_every_field():
+    record = receipt_record(tax_amount=None, time=None)
+    reference = receipt.official_reference(record)
+    h = header_of(receipt.score([record], receipt_pred(json.dumps(reference, ensure_ascii=False)))[0])
+    assert h["micro"]["f1"] == 1.0 and h["micro"]["tp"] == 3 and h["by_class"]["tax"]["f1"] is None
+    h = header_of(receipt.score([record], receipt_pred(json.dumps({**reference, "tax_amount": "¥109"}, ensure_ascii=False)))[0])
+    assert h["by_class"]["tax"]["fp"] == 1
+    for raw in ("no json here", "{}"):
+        h = header_of(receipt.score([record], receipt_pred(raw))[0])
+        assert (h["micro"]["tp"], h["micro"]["fn"], h["micro"]["precision"], h["micro"]["recall"]) == (0, 3, None, 0.0)
+    h = header_of(receipt.score([record], {})[0])
+    assert h["micro"]["fn"] == 3
+
+
 # --- MASSIVE -----------------------------------------------------------------------------------------------------------
 def slot_record(rid, *slots):
     return {"id": rid, "split": "validation", "utt": "x", "slots": [{"type": t, "value": v, "lp_type": massive.LP_TYPES.get(t), "start": 0, "end": 1} for t, v in slots]}
