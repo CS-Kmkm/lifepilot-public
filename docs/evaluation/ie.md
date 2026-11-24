@@ -1,6 +1,6 @@
 # 情報抽出（IE）の評価（#229 A05）
 
-日記・短文やレシートから、LifePilot の記録になる出来事（活動・睡眠・購入の明細）を取り出す仕組みを、同じ条件で繰り返し採点する。A05 で作ったのは採点の仕組み（runner と採点器）と、モデルを使わない比較の基準（mock と replay）までである。実際のモデルをつなぐのは A06。
+日記・短文やレシートから、LifePilot の記録になる出来事（活動・睡眠・購入の明細）を取り出す仕組みを、同じ条件で繰り返し採点する。A05 で作ったのは採点の仕組み（runner と採点器）と、モデルを使わない比較の基準（mock と replay）である。モデルをつなぐ adapter は A06（[モデルの adapter](adapters.md)）。
 
 ## コマンド
 
@@ -16,7 +16,7 @@ pnpm eval:smoke --python                      # 採点器の golden test（pytes
 | `--final` | test と challenge だけを採点する。なしのときは dev と validation |
 | `--split` | 分割を絞る（`dev,validation` の一部、`--final` なら `test,challenge` の一部）。`--final` なしで test・challenge を指定すると、実行を始める前に終了コード2 |
 | `--task` | `diary`、`receipt`、`massive`（既定はすべて） |
-| `--system` | `oracle`、`empty`、`rule`（既定はすべて。その課題を扱えるものだけ動く） |
+| `--system` | `oracle`、`empty`、`rule`（既定はこの3つ。その課題を扱えるものだけ動く）。モデルの `openai`・`replay-store` は名前を指定したときだけ（[モデルの adapter](adapters.md)） |
 | `--predictions` | `lifepilot.eval.ie-prediction/v1` の JSONL。課題ごとに1つのシステムの予測を replay として採点する。`system.name` は英数字と `.`・`_`・`-` だけ（ファイル名 `replay-<name>` になる） |
 | `--seed`、`--data-dir` | 日記の生成の seed（既定 229）、変換済みの公開データの場所 |
 
@@ -42,6 +42,7 @@ DB とアプリは使わない。流れ：doctor（uv）→ 日記の生成（A0
 | `raw` | システムが返した文字列。解析は採点器が行う |
 | `error` | 失敗のとき `{kind, message}`（timeout など）。失敗した文書も採点に含める |
 | `latency_ms`、`cost_usd`、`tokens` | 不明は `null`（0 にしない） |
+| `validation` | 任意。モデルの adapter の Zod の検査で形が合わなかったとき `{kind: "schema_error", message}`。採点は `raw` で行う（[モデルの adapter](adapters.md)） |
 
 予測の行がない文書は `missing_prediction` として採点する（正解はすべて見落とし）。正解にない `doc_id` の行は数えて報告する。同じ文書の行が2つある、課題が違う、形式が違うファイルは入力の誤り（終了コード2）。
 
@@ -125,7 +126,7 @@ A03 の dev / validation / test に加えて、A05 で `challenge` を作った�
 
 ## 報告（`ie-report.json`、`lifepilot.eval.ie-report/v1`）
 
-`run_id`、`seed`、`final`、`splits`、`massive_splits`、`details`（文書ごとの誤りの場所、または省いた理由）、`independence`、`contamination`、`data`（課題ごとの件数・固定サンプルの sha256・取得できないときの理由）、`results[]`（課題、システム、正解と予測の sha256、系列ごとの採点結果と1行の要約 `headline`）、`unavailable[]`（変換済みのデータがない課題。合格にも失敗にもしない）、`unevaluated[]`。
+`run_id`、`seed`、`final`、`splits`、`massive_splits`、`details`（文書ごとの誤りの場所、または省いた理由）、`independence`、`contamination`、`data`（課題ごとの件数・固定サンプルの sha256・取得できないときの理由）、`results[]`（課題、システム、正解と予測の sha256、系列ごとの採点結果と1行の要約 `headline`）、`unavailable[]`（変換済みのデータがない課題。合格にも失敗にもしない）、`systems_unevaluated[]`（動かせなかったモデルとその理由）、`limits`（上限、使った回数と費用、止まった理由）、`unevaluated[]`。
 
 採点器ひとつ分の出力は `ie/score-<課題>-<システム>.json`（`lifepilot.eval.ie-score/v1`）、文書ごとの誤りは `ie/details-*.jsonl`（`lifepilot.eval.ie-detail/v1`）。
 
@@ -154,7 +155,7 @@ replay の確認（run `20261124T070046Z-c73dcbe-942c`）：rule の dev の予�
 
 ## 限界
 
-- 実際のモデルの評価はしていない（A06）。rule は dev の文の型から書いた基準で、製品の機能ではない。
+- 実際のモデルの評価はしていない（adapter は A06 で用意したが、承認された接続先がない）。rule は dev の文の型から書いた基準で、製品の機能ではない。
 - 日記は合成と半合成（ATUS の時刻に合成の文）だけで、本人の生活を日本語で書いた日記の正解はない。公開データの代わりにもならない。
 - 「別の人」の正解は challenge の6文書だけで、dev・validation・test にはない（その系列の `high_risk.other_person` は not covered）。
 - レシートの画像を読むシステムはまだない。見出しの項目の LP への写像はしていない。

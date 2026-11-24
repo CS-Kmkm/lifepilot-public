@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { generate } from "../scenarios/generate.mjs";
 import { canonicalJson } from "../scenarios/util.mjs";
 import { challengeDocs } from "./challenge.mjs";
+import { repoRoot } from "../lib.mjs";
 import { SYSTEMS, TASKS, predictAll } from "./systems.mjs";
 
 export const IE_REPORT_SCHEMA = "lifepilot.eval.ie-report/v1";
@@ -29,6 +30,16 @@ export const CONTAMINATION = {
   "jawildtext-receipt-kie": { public_test_contamination_possible: true, note: "public on Hugging Face (2025-); a model may have seen the receipts" },
   "massive-ja-jp": { public_test_contamination_possible: true, note: "public since 2022, including its test split" },
 };
+
+/**
+ * Whether a dataset may go to external inference, from the registry (`usage.external_inference`). Generated synthetic
+ * text has no registry entry and is "allowed"; it still reaches an external endpoint only with --allow-external.
+ */
+export function externalInference(registryPath = join(repoRoot, "evaluation", "registry", "datasets.json")) {
+  const registry = JSON.parse(readFileSync(registryPath, "utf8"));
+  const entries = Array.isArray(registry) ? registry : registry.datasets;
+  return { synthetic: "allowed", ...Object.fromEntries(entries.map(entry => [entry.id, entry.usage?.external_inference === "approved" ? "allowed" : "not-approved"])) };
+}
 
 /** Which splits a run scores: dev+validation, or test+challenge with `final`. Asking for a held-out split without `final` is an error. */
 export function resolveSplits({ final = false, split = null } = {}) {
@@ -54,11 +65,11 @@ export function loadPublic(dataDir, id) {
 }
 
 /** Task inputs: `gold` records (written for the scorer) and `items` ({doc_id, text, gold}) for the systems. */
-export function buildTasks({ seed, atus, dataDir, splits, final, tasks = TASKS }) {
+export function buildTasks({ seed, atus, dataDir, splits, final, tasks = TASKS, permissions = externalInference() }) {
   const built = {};
   if (tasks.includes("diary")) {
     const docs = [...generate({ seed, atus }).docs, ...challengeDocs(seed)].filter(doc => splits.includes(doc.split));
-    built.diary = { available: true, reason: null, gold: docs, items: docs.map(doc => ({ doc_id: doc.doc_id, text: doc.text, gold: doc })), source: { seed, atus: atus.available ? { sample_sha256: atus.sample_sha256 } : { unavailable: atus.reason } } };
+    built.diary = { available: true, reason: null, gold: docs, items: docs.map(doc => ({ doc_id: doc.doc_id, text: doc.text, gold: doc, external_inference: permissions[doc.data_kind === "synthetic" ? "synthetic" : doc.source?.dataset] ?? "not-approved" })), source: { seed, atus: atus.available ? { sample_sha256: atus.sample_sha256 } : { unavailable: atus.reason } } };
   }
   if (tasks.includes("receipt")) {
     const data = loadPublic(dataDir, "jawildtext-receipt-kie");
@@ -69,7 +80,7 @@ export function buildTasks({ seed, atus, dataDir, splits, final, tasks = TASKS }
     const data = loadPublic(dataDir, "massive-ja-jp");
     const wanted = MASSIVE_SPLITS[final ? "final" : "dev"];
     const records = data.records.filter(record => wanted.includes(record.split));
-    built.massive = { ...data, gold: records, items: records.map(record => ({ doc_id: record.id, text: record.utt, gold: record })), source: { dataset: "massive-ja-jp", splits: wanted, sample_sha256: data.sample_sha256 ?? null } };
+    built.massive = { ...data, gold: records, items: records.map(record => ({ doc_id: record.id, text: record.utt, gold: record, external_inference: permissions["massive-ja-jp"] ?? "not-approved" })), source: { dataset: "massive-ja-jp", splits: wanted, sample_sha256: data.sample_sha256 ?? null } };
   }
   for (const value of Object.values(built)) delete value.records;
   return built;
@@ -90,7 +101,7 @@ export function headline(task, series) {
  * Runs every (task, system) pair and scores it. `scorer({task, gold, predictions, out, details})` returns an exit code
  * (the CLI passes `uv run lpeval ie score`). A scorer exit != 0 is a harness failure and fails the run.
  */
-export async function runIe({ dir, runId = null, seed, atus, dataDir, final = false, split = null, systems = ["oracle", "empty", "rule"], replay = null, tasks = TASKS, scorer, log = () => {}, registerCleanup = () => {} }) {
+export async function runIe({ dir, runId = null, seed, atus, dataDir, final = false, split = null, systems = ["oracle", "empty", "rule"], extraSystems = [], unevaluatedSystems = [], limits = null, replay = null, tasks = TASKS, scorer, log = () => {}, registerCleanup = () => {} }) {
   const splits = resolveSplits({ final, split });
   const built = buildTasks({ seed, atus, dataDir, splits, final, tasks });
   // Final runs keep gold, predictions and details out of the run directory (removed after scoring).
@@ -106,7 +117,7 @@ export async function runIe({ dir, runId = null, seed, atus, dataDir, final = fa
       const goldText = jsonl(input.gold);
       const goldPath = join(work, `gold-${task}.jsonl`);
       writeFileSync(goldPath, goldText);
-      const runs = systems.map(name => SYSTEMS[name]).filter(system => system.tasks.includes(task)).map(system => ({ system, lines: null }));
+      const runs = [...systems.map(name => SYSTEMS[name]), ...extraSystems].filter(system => system.tasks.includes(task)).map(system => ({ system, lines: null }));
       if (replay?.[task]) runs.push({ system: { ...replay[task][0].system, replay: replay.path }, lines: replay[task] });
       for (const { system, lines: given } of runs) {
         const lines = given ?? await predictAll(system, task, input.items);
@@ -120,8 +131,8 @@ export async function runIe({ dir, runId = null, seed, atus, dataDir, final = fa
         const score = JSON.parse(readFileSync(out, "utf8"));
         const series = Object.fromEntries(Object.entries(score.series).map(([key, value]) => [key, { ...value, headline: headline(task, value) }]));
         for (const [key, value] of Object.entries(series)) log(`${label} ${key}: ${value.headline}`);
-        results.push({ task, system: { name: system.name, version: system.version ?? null, kind: given ? "replay" : system.kind, note: system.note ?? null, replay: system.replay ?? null },
-          gold_sha256: sha(goldText), predictions: { sha256: sha(predictionsText), lines: lines.length, unknown_doc_ids: score.predictions.unknown_count }, series });
+        results.push({ task, system: { name: system.name, version: system.version ?? null, kind: given ? "replay" : system.kind, note: system.note ?? null, replay: system.replay ?? null, adapter: system.descriptor ?? null },
+          gold_sha256: sha(goldText), predictions: { sha256: sha(predictionsText), lines: lines.length, unknown_doc_ids: score.predictions.unknown_count, contract_validation_failures: lines.filter(line => line.validation?.kind === "schema_error").length }, series });
       }
     }
   } finally {
@@ -133,8 +144,14 @@ export async function runIe({ dir, runId = null, seed, atus, dataDir, final = fa
     independence: INDEPENDENCE, contamination: CONTAMINATION,
     data: Object.fromEntries(Object.entries(built).map(([task, input]) => [task, { available: input.available, reason: input.reason, docs: input.gold.length, ...input.source }])),
     results, unavailable,
+    systems_unevaluated: unevaluatedSystems,
+    limits: limits ? { ...limits.state } : null,
     unevaluated: [
-      "real models: A05 runs mock (oracle, empty, rule) and replay systems only; model adapters are A06",
+      // The runner cannot tell an approved real model from a stand-in on the same endpoint: it lists what ran and never
+      // marks the real-model baseline as done.
+      results.some(result => result.system.kind === "model")
+        ? `real-model baseline: not decided by the runner; model systems in this run: ${[...new Set(results.filter(result => result.system.kind === "model").map(result => `${result.system.name} (${result.system.adapter?.destination}, model ${result.system.adapter?.model})`))].join(", ")}`
+        : "real models: no model adapter ran in this run (see systems_unevaluated)",
       "receipt images are not sent to any system (Phase 4); receipt scores come from oracle/empty/replay only",
       "linking/relations: no gold in diary-gold/v1",
       "MASSIVE intent: LP systems do not predict intents",
