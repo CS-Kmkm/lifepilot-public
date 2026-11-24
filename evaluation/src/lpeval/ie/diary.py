@@ -4,6 +4,11 @@ Gold events hold only values rendered in the text. Predicted events are matched 
 plus an anchor: equal title/item, overlapping spans, or for sleep any equal attribute), by maximum weight. Every failure
 (missing prediction, system error, parse or schema failure, invalid event) stays in the denominator. The design and the
 meaning of each counter are in docs/evaluation/ie.md.
+
+Relations (#240): gold docs may carry the additive `relations[]` ({type, head, tail} with event ids); predictions may
+carry a top-level `relations[]` ({type, head, tail} with 0-based indexes into the predicted `events`). A predicted
+relation is correct when its type is equal and both endpoints are matched (by the event assignment) to the gold head and
+tail. A series without relation gold reports `relations.micro` as null ("not covered").
 """
 from __future__ import annotations
 
@@ -57,8 +62,31 @@ def _gold_spans(event: dict) -> list[tuple[int, int]]:
     return spans
 
 
-def parse_events(raw, text_length: int) -> tuple[list[dict], Counter]:
-    """Predicted events of a lifepilot.eval.ie-output/v1 output. Raises OutputError for a doc-level failure."""
+def _index(value, size: int) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < size else None
+
+
+def parse_relations(value: dict, size: int) -> tuple[list[dict], int]:
+    """Predicted relations ({type, head, tail}, indexes into `events`) and the number of invalid ones: not an object, a
+    type that is not a string, or a head/tail that is not an index of a predicted event. A `relations` that is present
+    but not an array is one invalid relation (the events are still scored)."""
+    if value.get("relations") is None:
+        return [], 0
+    if not isinstance(value["relations"], list):
+        return [], 1
+    relations, invalid = [], 0
+    for item in value["relations"]:
+        head = _index(item.get("head"), size) if isinstance(item, dict) else None
+        tail = _index(item.get("tail"), size) if isinstance(item, dict) else None
+        if head is None or tail is None or not isinstance(item.get("type"), str):
+            invalid += 1
+            continue
+        relations.append({"type": item["type"], "head": head, "tail": tail})
+    return relations, invalid
+
+
+def parse_events(raw, text_length: int) -> tuple[list[dict], Counter, list[dict]]:
+    """Predicted events and relations of a lifepilot.eval.ie-output/v1 output. Raises OutputError for a doc-level failure."""
     value = parse_json_output(raw)
     if not isinstance(value, dict) or not isinstance(value.get("events"), list):
         raise OutputError("schema_failure", "output must be an object with an `events` array")
@@ -91,7 +119,9 @@ def parse_events(raw, text_length: int) -> tuple[list[dict], Counter]:
         mentions, invalid = _spans(item.get("mentions"), text_length)
         counts["invalid_evidence"] += bad + invalid
         events.append({"index": index, "invalid": False, "type": item["type"], "status": item["status"], "attributes": attributes, "evidence": evidence, "invalid_evidence": invalid_evidence, "mentions": mentions})
-    return events, counts
+    relations, invalid = parse_relations(value, len(value["events"]))
+    counts["invalid_relations"] += invalid
+    return events, counts, relations
 
 
 def _pred_spans(event: dict) -> list[tuple[int, int]]:
@@ -131,6 +161,8 @@ class DocScore:
         self.gold_attributes = 0
         self.gold_attributes_predicted = 0
         self.high_risk_gold = Counter()  # gold attributes per key, for the high-risk table
+        self.relations = Counter()  # tp / fp / fn of relations
+        self.relation_gold = 0
 
     def error(self, severity: str, kind: str, **fields):
         self.errors.append({"severity": severity, "kind": kind, **fields})
@@ -216,9 +248,10 @@ def score_doc(doc: dict, prediction: dict | None) -> DocScore:
     score.counts["distractors"] = len(distractors)
     outcome, message = prediction_outcome(prediction)
     predicted: list[dict] = []
+    predicted_relations: list[dict] = []
     if outcome == "ok":
         try:
-            predicted, counts = parse_events(prediction.get("raw"), len(doc["text"]))
+            predicted, counts, predicted_relations = parse_events(prediction.get("raw"), len(doc["text"]))
             score.counts.update(counts)
         except OutputError as error:
             outcome, message = error.kind, str(error)
@@ -287,7 +320,44 @@ def score_doc(doc: dict, prediction: dict | None) -> DocScore:
             score.error("medium", "hallucinated_event", index=pred["index"], type=pred["type"], status=pred["status"])
     if outcome == "ok" and not valid and gold_events:
         score.counts["empty_outputs"] += 1
+    _score_relations(score, doc, gold_events, valid, pairs, predicted_relations)
     return score
+
+
+def _score_relations(score: DocScore, doc: dict, gold_events: list[dict], valid: list[dict], pairs: list[tuple[int, int]], predicted: list[dict]):
+    """A predicted relation is a TP when its type is equal and its head and tail are the predicted events matched to the
+    gold head and tail; each gold relation is used once. Invalid references were counted while parsing (FP here too)."""
+    gold_of = {valid[j]["index"]: gold_events[i]["event_id"] for i, j in pairs}
+    remaining = Counter((r["type"], r["head"], r["tail"]) for r in doc.get("relations", []))
+    score.relation_gold = sum(remaining.values())
+    invalid = score.counts["invalid_relations"]
+    score.relations["fp"] += invalid
+    if invalid:
+        score.error("medium", "invalid_relation", count=invalid)
+    for relation in predicted:
+        key = (relation["type"], gold_of.get(relation["head"]), gold_of.get(relation["tail"]))
+        if remaining[key] > 0:
+            remaining[key] -= 1
+            score.relations["tp"] += 1
+        else:
+            score.relations["fp"] += 1
+            score.error("medium", "wrong_relation", type=relation["type"], head=relation["head"], tail=relation["tail"], matched_head=key[1], matched_tail=key[2])
+    for (type_, head, tail), n in sorted(remaining.items()):
+        if n > 0:
+            score.relations["fn"] += n
+            score.error("medium", "missed_relation", type=type_, head=head, tail=tail, count=n)
+
+
+def relations_table(scores: list[DocScore]) -> dict:
+    """Relation P/R/F1 (micro). Without relation gold in the series the scores are null: not covered (predicted and
+    invalid relations are still counted)."""
+    total = Counter()
+    for score in scores:
+        total.update(score.relations)
+    gold = sum(score.relation_gold for score in scores)
+    return {"gold_relations": gold, "predicted_relations": total["tp"] + total["fp"], "invalid_references": sum(score.counts["invalid_relations"] for score in scores),
+            "micro": prf(total["tp"], total["fp"], total["fn"]) if gold else None,
+            "note": None if gold else "not covered: no relation gold in this series"}
 
 
 def _sum(scores: list[DocScore], field: str) -> dict[str, Counter]:
@@ -334,6 +404,7 @@ def aggregate(scores: list[DocScore]) -> dict:
     for score in scores:
         for tag in score.phenomena:
             phenomena[tag].append(score)
+    relations = relations_table(scores)
     by_phenomenon = {tag: {"docs": len(group), "events": counter_prf(_sum(group, "events"))["micro"], "events_strict": counter_prf(_sum(group, "strict"))["micro"], "attributes": counter_prf(_sum(group, "attributes"))["micro"]} for tag, group in sorted(phenomena.items())}
     return {
         "docs": len(scores),
@@ -345,14 +416,15 @@ def aggregate(scores: list[DocScore]) -> dict:
         "evidence": prf(*(sum(score.evidence[k] for score in scores) for k in ("tp", "fp", "fn"))),
         "status": {"matched_events": matched, "accuracy": sum(n for (g, p), n in status.items() if g == p) / matched if matched else None,
                    "confusion": {f"{g}->{p}": n for (g, p), n in sorted(status.items())}},
-        "counts": {key: counts[key] for key in ("invalid_events", "invalid_values", "unknown_attributes", "invalid_evidence", "duplicates", "hallucinated", "other_person", "unsupported_inference", "unsupported_unobservable", "superseded_value_used", "empty_outputs")},
+        "counts": {key: counts[key] for key in ("invalid_events", "invalid_values", "unknown_attributes", "invalid_evidence", "invalid_relations", "duplicates", "hallucinated", "other_person", "unsupported_inference", "unsupported_unobservable", "superseded_value_used", "empty_outputs")},
         "coverage": {"valid_output_rate": outcomes["ok"] / len(scores) if scores else None, "gold_attributes": gold_attributes,
                      "gold_attributes_predicted": sum(score.gold_attributes_predicted for score in scores),
                      "attribute_coverage": sum(score.gold_attributes_predicted for score in scores) / gold_attributes if gold_attributes else None},
         "severity": {key: severity[key] for key in ("high", "medium", "low")},
         "high_risk": high_risk_table(scores),
+        "relations": relations,
         "phenomena": by_phenomenon,
-        "unevaluated": ["linking/relations: diary-gold/v1 has no relation gold", "factuality beyond status (hedges, reported speech): no gold"],
+        "unevaluated": ([] if relations["gold_relations"] else ["linking/relations: no relation gold in this series"]) + ["factuality beyond status (hedges, reported speech): no gold"],
     }
 
 

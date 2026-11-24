@@ -92,7 +92,7 @@ const sha = text => createHash("sha256").update(text).digest("hex");
 /** One-line summary of a scored series for the console and the report. */
 export function headline(task, series) {
   const f = value => (value === null || value === undefined ? "n/a" : value.toFixed(3));
-  if (task === "diary") return `events F1 ${f(series.events.micro.f1)}, strict ${f(series.events_strict.micro.f1)}, attributes F1 ${f(series.attributes.micro.f1)}, exact ${f(series.exact.micro.f1)}, failures ${series.docs - (series.outcomes.ok ?? 0)}/${series.docs}`;
+  if (task === "diary") return `events F1 ${f(series.events.micro.f1)}, strict ${f(series.events_strict.micro.f1)}, attributes F1 ${f(series.attributes.micro.f1)}, exact ${f(series.exact.micro.f1)}${series.relations?.micro ? `, relations F1 ${f(series.relations.micro.f1)}` : ""}, failures ${series.docs - (series.outcomes.ok ?? 0)}/${series.docs}`;
   if (task === "receipt") return `official F1 ${f(series.official.score)} (parse errors ${series.official.parse_error_count}), LP line items F1 ${f(series.lp.events.micro.f1)}`;
   return `official-style slot F1 ${f(series.official_style.micro.f1)}, LP proxy F1 ${f(series.lp.micro.f1)}, failures ${series.docs - (series.outcomes.ok ?? 0)}/${series.docs}`;
 }
@@ -153,7 +153,7 @@ export async function runIe({ dir, runId = null, seed, atus, dataDir, final = fa
         ? `real-model baseline: not decided by the runner; model systems in this run: ${[...new Set(results.filter(result => result.system.kind === "model").map(result => `${result.system.name} (${result.system.adapter?.destination}, model ${result.system.adapter?.model})`))].join(", ")}`
         : "real models: no model adapter ran in this run (see systems_unevaluated)",
       "receipt images are not sent to any system (Phase 4); receipt scores come from oracle/empty/replay only",
-      "linking/relations: no gold in diary-gold/v1",
+      "linking/relations: gold only for `uses` (activity -> purchased item) in the synthetic `linked` docs of dev/validation/test; other relation types, the challenge split, ATUS docs and receipts have none",
       "MASSIVE intent: LP systems do not predict intents",
     ],
   };

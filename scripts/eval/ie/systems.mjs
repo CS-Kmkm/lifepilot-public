@@ -14,7 +14,12 @@ const RECEIPT_FIELDS = ["store_name", "store_address", "receipt_id", "date", "ti
 
 /** The gold re-expressed as each task's output format (what a perfect system would answer). */
 export function goldOutput(task, item) {
-  if (task === "diary") return { events: item.gold.events.map(({ type, status, attributes, evidence, mentions }) => ({ type, status, attributes, evidence, mentions })) };
+  if (task === "diary") {
+    const events = item.gold.events.map(({ type, status, attributes, evidence, mentions }) => ({ type, status, attributes, evidence, mentions }));
+    // Gold relations name event ids; the output format names 0-based indexes into `events` (#240).
+    const index = id => item.gold.events.findIndex(event => event.event_id === id);
+    return item.gold.relations ? { events, relations: item.gold.relations.map(({ type, head, tail }) => ({ type, head: index(head), tail: index(tail) })) } : { events };
+  }
   if (task === "receipt") {
     const gold = item.gold;
     return { ...Object.fromEntries(RECEIPT_FIELDS.map(field => [field, gold.header[field].value])), line_items: gold.line_items.map(line => ({ item_name: line.item_name.value, item_price: line.item_price.value, item_quantity: line.item_quantity.value })) };

@@ -236,6 +236,92 @@ def test_assignment_is_optimal_not_greedy():
     assert common.assign([[1], [5], [2]]) == [(1, 0)]
 
 
+# --- diary relations (#240) --------------------------------------------------------------------------------------------
+REL_TEXT = "2101年4月1日\n牛乳を2本買って350円だった。その牛乳で料理をした。"
+
+
+def rel_span(fragment: str, nth: int = 0) -> dict:
+    start = -1
+    for _ in range(nth + 1):
+        start = REL_TEXT.index(fragment, start + 1)
+    return {"start": start, "end": start + len(fragment)}
+
+
+REL_EVENTS = [
+    {"event_id": "e1", "type": "purchase_item", "status": "actual", "attributes": {"item": "牛乳", "quantity": 2, "unit": "本", "amount": 350},
+     "evidence": {"item": [rel_span("牛乳")], "quantity": [rel_span("2本")], "unit": [rel_span("2本")], "amount": [rel_span("350円")]}, "mentions": [rel_span("牛乳"), rel_span("牛乳", 1)], "unobservable": []},
+    {"event_id": "e2", "type": "activity", "status": "actual", "attributes": {"title": "料理"}, "evidence": {"title": [rel_span("料理")]}, "mentions": [rel_span("料理")], "unobservable": ["domain"]},
+]
+REL_DOC = {**DOC, "doc_id": "d1", "phenomena": ["linked"], "text": REL_TEXT, "events": REL_EVENTS,
+           "relations": [{"relation_id": "r1", "type": "uses", "head": "e2", "tail": "e1", "evidence": [rel_span("その牛乳")]}]}
+
+
+def rel_output(relations, events=REL_EVENTS) -> str:
+    value = json.loads(oracle_output(events))
+    if relations is not ...:
+        value["relations"] = relations
+    return json.dumps(value, ensure_ascii=False)
+
+
+def test_relation_correct_including_reordered_events():
+    r = run(rel_output([{"type": "uses", "head": 1, "tail": 0}]), doc=REL_DOC)
+    assert r["relations"]["micro"] == {"tp": 1, "fp": 0, "fn": 0, "precision": 1.0, "recall": 1.0, "f1": 1.0}
+    assert r["relations"]["gold_relations"] == 1 and r["relations"]["note"] is None
+    assert not any(item.startswith("linking") for item in r["unevaluated"])
+    # Indexes point into the predicted events; the endpoints are resolved through the one-to-one event assignment.
+    r = run(rel_output([{"type": "uses", "head": 0, "tail": 1}], events=REL_EVENTS[::-1]), doc=REL_DOC)
+    assert r["relations"]["micro"]["f1"] == 1.0
+
+
+def test_relation_partial_missing_and_duplicate():
+    r = run(rel_output(...), doc=REL_DOC)
+    assert r["events"]["micro"]["f1"] == 1.0
+    assert (r["relations"]["micro"]["tp"], r["relations"]["micro"]["fn"], r["relations"]["micro"]["recall"], r["relations"]["micro"]["precision"]) == (0, 1, 0.0, None)
+    twice = [{"type": "uses", "head": 1, "tail": 0}] * 2
+    r = run(rel_output(twice), doc=REL_DOC)
+    assert (r["relations"]["micro"]["tp"], r["relations"]["micro"]["fp"]) == (1, 1)
+
+
+def test_relation_wrong_direction_type_or_unmatched_endpoint():
+    for relations in ([{"type": "uses", "head": 0, "tail": 1}], [{"type": "bought_for", "head": 1, "tail": 0}]):
+        r = run(rel_output(relations), doc=REL_DOC)
+        assert (r["relations"]["micro"]["tp"], r["relations"]["micro"]["fp"], r["relations"]["micro"]["fn"]) == (0, 1, 1)
+    # The head is an event that matches no gold event (hallucinated): the relation is wrong even with the right type.
+    events = [*REL_EVENTS, {**REL_EVENTS[1], "attributes": {"title": "散歩"}, "evidence": {}, "mentions": []}]
+    r = run(rel_output([{"type": "uses", "head": 2, "tail": 0}], events=events), doc=REL_DOC)
+    assert (r["relations"]["micro"]["tp"], r["relations"]["micro"]["fp"]) == (0, 1)
+    assert r["counts"]["hallucinated"] == 1
+
+
+def test_relation_invalid_references_are_counted_and_wrong():
+    bad = [{"type": "uses", "head": 5, "tail": 0}, {"type": "uses", "head": "1", "tail": 0}, {"type": "uses", "head": True, "tail": 0}, {"type": 3, "head": 1, "tail": 0}, "uses", {"type": "uses", "head": -1, "tail": 0}]
+    r = run(rel_output(bad), doc=REL_DOC)
+    assert r["counts"]["invalid_relations"] == 6 and r["relations"]["invalid_references"] == 6
+    assert (r["relations"]["micro"]["tp"], r["relations"]["micro"]["fp"], r["relations"]["micro"]["fn"]) == (0, 6, 1)
+    assert r["events"]["micro"]["f1"] == 1.0, "invalid relations do not invalidate the events"
+    r = run(rel_output({"type": "uses"}), doc=REL_DOC)
+    assert r["counts"]["invalid_relations"] == 1 and r["outcomes"] == {"ok": 1}
+    assert run(rel_output(None), doc=REL_DOC)["counts"]["invalid_relations"] == 0  # null = no relations predicted
+
+
+def test_relation_empty_output_and_failures_miss_the_gold():
+    for raw in ('{"events": []}', "not json"):
+        r = run(raw, doc=REL_DOC)
+        assert (r["relations"]["micro"]["fn"], r["relations"]["micro"]["recall"]) == (1, 0.0)
+    result, _ = diary.score([REL_DOC], {})
+    assert result["relations"]["micro"]["fn"] == 1 and result["outcomes"] == {"missing_prediction": 1}
+
+
+def test_relation_not_covered_without_relation_gold():
+    r = run(oracle_output())
+    assert r["relations"] == {"gold_relations": 0, "predicted_relations": 0, "invalid_references": 0, "micro": None, "note": "not covered: no relation gold in this series"}
+    assert any(item.startswith("linking/relations") for item in r["unevaluated"])
+    value = json.loads(oracle_output())
+    value["relations"] = [{"type": "uses", "head": 0, "tail": 1}, {"type": "uses", "head": 9, "tail": 1}]
+    r = run(json.dumps(value, ensure_ascii=False))
+    assert r["relations"]["micro"] is None and r["relations"]["predicted_relations"] == 2 and r["relations"]["invalid_references"] == 1
+
+
 # --- receipt (official port + LP mapping) ------------------------------------------------------------------------------
 def receipt_record(rid="r1", **header) -> dict:
     values = {"store_name": "テスト商店", "store_address": None, "receipt_id": "0001", "date": "2101年4月1日", "time": "10:00", "total_amount": "¥1,200", "tax_amount": "¥109"} | header
