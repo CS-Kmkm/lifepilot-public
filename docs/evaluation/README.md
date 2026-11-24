@@ -23,7 +23,7 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | `eval:setup` | 固定版の Playwright に合う Chromium を入れる | |
 | `eval:env` | 使い捨ての PostgreSQL（`--server` でアプリも）を起動し、Ctrl+C / SIGTERM まで保持する。接続先は実行ディレクトリの `manifest.json` | `--server`、`--keep` |
 | `eval:test` | 新しい使い捨てDBを `LIFEPILOT_LP2_TEST_DATABASE_URL` / `LIFEPILOT_LP2_RESTORE_DATABASE_URL` に入れて vitest を実行する。実PostgreSQLの試験が skip されない | vitest のファイル |
-| `eval:ui` | production build、使い捨てDBでの `next start`、UI評価の suite、結果の要約、片付け | `--suite baseline`、`--reuse-build`、`--keep` |
+| `eval:ui` | production build、使い捨てDBでの `next start`、UI評価の suite、結果の要約、片付け | `--suite baseline`/`capture`、`--compare`、`--reuse-build`、`--keep` |
 | `eval:datasets` | 公開データの取得・変換・検証（[公開データ](datasets.md)） | `all`/`fetch`/`convert`/`verify`/`list`、`--dataset`、`--offline`、`--full` |
 | `eval:scenarios` | 合成生活シナリオの生成（`generate`）、または生成 → build → 使い捨てDBで起動 → Command で投入 → 読み取りで確認（`seed`）。[合成生活シナリオ](scenarios.md) | `generate`/`seed`、`--seed`、`--scenario`、`--data-dir`、`--reuse-build`、`--keep` |
 | `eval:smoke` | `scripts/eval/*.test.mjs` を `node --test` で実行する。`--python` で `evaluation/tests` の pytest も | `--python` |
@@ -33,8 +33,9 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | suite | 内容 | 設定 | データの種類 |
 | --- | --- | --- | --- |
 | `baseline` | #210 の6場面と5画面（`tests/browser/lp2-operation-baseline.spec.ts`） | 変更しない `playwright.config.ts`（#210 と同条件） | synthetic |
+| `capture` | 全画面の状態・幅ごとの撮影と測定、新しい操作の流れ（[UI の評価](ui.md)）。空の DB と、A03 のシナリオを投入した DB の2つのサーバーで動く | `playwright.eval.config.ts`（Asia/Tokyo、ja-JP、seed 229） | 撮影ごと（synthetic / semi-synthetic / mixed） |
 
-後続（A03〜A06）で `eval:ie` と UI の suite を足す。
+後続（A05〜A06）で `eval:ie` を足す。`--compare <run-id>`（`capture` のみ）で前の実行のスクリーンショットと比べる。
 
 ## 実行ごとの記録
 
@@ -44,6 +45,7 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | --- | --- |
 | `run.json` | 実行記録（下記）。各段階の開始時と終了時に書き直す |
 | `results.json` | `eval:ui` の要約（`lifepilot.eval.ui-results/v1`） |
+| `ui-report.json`、`ui-report.html`、`captures/`、`scenarios/`、`seed-report.json`、`server-empty.log` | `eval:ui --suite capture` だけ。報告（`lifepilot.eval.ui-report/v1`）、スクリーンショット、投入したシナリオとその結果、空の DB のサーバーの出力（[UI の評価](ui.md)） |
 | `playwright-report.json`、`playwright/` | Playwright の JSON 報告と失敗時の出力 |
 | `vitest-report.json` | `eval:test` の JSON 報告 |
 | `*.log` | build・server・playwright・vitest・postgres の出力。接続文字列の資格情報と `*SECRET*`・`*PASSWORD*`・`*TOKEN*`・`*API_KEY*` の値は伏せる |
@@ -62,6 +64,7 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | `steps[]` | `name`、`status`（passed / failed / skipped）、`started_at`、`duration_ms`、失敗時の `error` |
 | `doctor[]` | 検査結果（値を含まない） |
 | `databases` | 作ったDBの名前（資格情報は含まない） |
+| `seed` | シナリオを投入する suite（`capture`）だけ：投入の成否と合計（`seed-report.json` の要約） |
 | `results` | コマンドごとの要約。`eval:test` は件数、`eval:ui` は `results.json` と同じ内容 |
 | `errors[]` | 失敗・中断・片付けの失敗 |
 
@@ -93,6 +96,7 @@ root 権限では PostgreSQL が起動しない（`embedded-postgres` の制約�
 
 Phase 1 の残り（A02〜A06）と、各段階で評価できなかった項目はここに追記する。
 
-- A04〜A06：未実装（#229）。
+- A05〜A06：未実装（#229）。
+- A04 の未評価（通信断・競合の画面、UI 部品のコントラスト、タッチ操作、実利用の INP、Vision レビュー）は [UI の評価](ui.md#未評価)。
 - A03 の UI fixture は投入と読み取りの確認まで。画面での評価は A04、IE の採点は A05 で行う。通信断は A04 で扱う。
 - 公開データの取得状況と未取得のものは [公開データ](datasets.md#実行結果) に書く。

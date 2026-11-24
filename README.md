@@ -47,6 +47,7 @@ pnpm eval:doctor   # 必要なものの検査
 pnpm eval:ui       # build → 使い捨てDBで起動 → #210 の基準値の試験 → 片付け
 pnpm eval:test tests/lp2/activity.test.ts   # 使い捨ての実PostgreSQLで vitest
 pnpm eval:scenarios seed   # 合成生活シナリオを Command で投入し、読み取りで確認
+pnpm eval:ui --suite capture   # 全画面の撮影・axe・はみ出し・操作の流れ（docs/evaluation/ui.md）
 ```
 ## 配備
 
