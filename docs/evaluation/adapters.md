@@ -29,7 +29,7 @@ adapter は `{descriptor, call(request, {signal}) -> {raw, tokens}}`。
 | --- | --- |
 | `id`、`version`、`model` | adapter と版、モデル名（mock・replay は `null` または記録したもの） |
 | `modalities` | `text` / `image` / `audio`。A06 の adapter は `text` だけ（レシートの画像は Phase 4） |
-| `output_schema` | 構造化出力の形（`lifepilot.eval.ie-output/v1`、`lifepilot.eval.slot-output/v1`） |
+| `output_schema` | 構造化出力の形（`lifepilot.eval.ie-output/v2`、`lifepilot.eval.slot-output/v1`）。v2（#240）は v1 に任意の `relations`（`[{type, head, tail}]`、`head`・`tail` は `events` の位置）を足したもの。v1 も検査できる形として残す |
 | `timeout_ms`、`retries` | 1回の待ち時間と再試行の回数 |
 | `cost` | 100万 token あたりの価格。不明は `null`（費用も `null`。0 にしない） |
 | `destination` | `none`（送らない）/ `loopback`（この端末）/ `external` |
@@ -51,7 +51,7 @@ adapter は `{descriptor, call(request, {signal}) -> {raw, tokens}}`。
 | replay | 記録（`lifepilot.eval.replay/v1`）から答える。何も送らない。記録の鍵は、adapter の id・版・モデル・課題・プロンプトの版、プロンプトの本文と出力の形の sha256、入力の sha256（プロンプトを書き換えれば、版を上げ忘れても古い答えは返さない）。記録には答えの sha256 も持つ。記録がない → `unavailable`、記録した adapter の版がいまの版と違う、または答えの書き換え → `stale` |
 | OpenAI 互換 | 設定がなければ `unconfigured`（実行は「未評価」として記録）。ループバック以外の接続先は `--allow-external` が必要。さらに、登録簿で外部の推論が未承認のデータ（ATUS・JaWildText・MASSIVE。`external_inference: not-approved`）は、外部の接続先には送らない（`refused`）。外部に送れるのは生成した合成の日記だけ。HTTP 401・403 → `refused`、404 → `unconfigured`（接続先やモデル名の誤り）、429 → `rate_limited`、408 → `timeout`、5xx・通信の失敗 → `unavailable`、ほかの 4xx（要求を受け付けない）→ `refused`、モデルの拒否（`refusal`、`content_filter`）→ `refused`。転送（3xx）はたどらず `refused`（この端末の接続先がデータを外へ転送しないように。転送する代理サーバーを置くのは運用者の責任） |
 
-プロンプト（`scripts/eval/adapters/prompts.mjs`）は課題ごとに版（`diary/v1`、`massive/v1`）を持ち、その版は replay の鍵に入る。プロンプトには、正解も、分割ごとの言い回しも入れない。モデルには `{task, doc_id, text}` から作った文だけを渡し、正解は渡さない（試験で確かめる）。
+プロンプト（`scripts/eval/adapters/prompts.mjs`）は課題ごとに版（`diary/v2`、`massive/v1`）を持ち、その版は replay の鍵に入る。`diary/v2`（#240）は ie-output/v2 を求め、関係（`{type: "uses", head, tail}`、出来事の位置）を出すことと、書き手以外の人がしたこと・買ったことは出来事にしないことを書いた。`diary/v1` で記録した replay は、版が違うので使われない。プロンプトには、正解も、分割ごとの言い回しも入れない。モデルには `{task, doc_id, text}` から作った文だけを渡し、正解は渡さない（試験で確かめる）。
 
 ## 資格情報と記録
 

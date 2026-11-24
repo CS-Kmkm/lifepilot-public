@@ -25,7 +25,7 @@ pnpm eval:scenarios --seed 7            # 別の seed（既定は 229）
 | --- | --- |
 | `scenarios/manifest.json` | `lifepilot.eval.scenario-set/v1`：seed、生成器の版、ATUS の有無と固定サンプルの sha256、シナリオごとの状態・網羅・手順と確認の数、IE の件数（データの種類ごと・分割ごと・現象ごと）、各ファイルの sha256 |
 | `scenarios/fixtures/SC-*.json` | `lifepilot.eval.scenario-fixture/v1`：手順（Command・読み取り・preview）と、投入直後の確認 |
-| `scenarios/ie/docs.jsonl` | `lifepilot.eval.diary-gold/v1`：日記・短文と正解イベント（下記） |
+| `scenarios/ie/docs.jsonl` | `lifepilot.eval.diary-gold/v2`：日記・短文と正解イベント（下記） |
 | `seed-report.json` | `seed` だけ。`lifepilot.eval.seed-report/v1`：シナリオごとの結果（送った手順の数、確認ごとの成否と件数、失敗の内容）、合計、データの種類ごとの合計 |
 
 ## UI の fixture
@@ -65,7 +65,9 @@ ACC-01〜15（[体験仕様](../refactoring/experience-spec.md)）と #210 の S
 - データコード（`50xxxx`：覚えていない・回答拒否など）は欠測なので投入しない。ATUS の領域のうち LifePilot にないもの（移動、身支度、余暇など）は領域なしの活動にする。
 - 変換済みの ATUS（`pnpm eval:datasets --dataset atus-2025`）がないとき、または固定サンプルの sha256 が manifest と合わないときは、`SC-ATUS-DAYS` を `unavailable` とし、IE の半合成の文書も作らない。別のデータで代えない。
 
-## IE の日記と正解イベント（`lifepilot.eval.diary-gold/v1`）
+## IE の日記と正解イベント（`lifepilot.eval.diary-gold/v2`）
+
+v2（#240）は v1 に任意のキー `distractors[]` と `relations[]` を足したもので、ほかは同じ。v1 の文書はそのまま v2 としても正しく、採点器は v1 と v2 の両方を読む。
 
 1行が1文書。
 
@@ -80,8 +82,8 @@ ACC-01〜15（[体験仕様](../refactoring/experience-spec.md)）と #210 の S
 | `source` | 合成は `{kind: "generator"}`。ATUS は `dataset`、`record_id`、`synthetic_fields`（文・活動名）、`atus_fields`（日付・開始・長さ） |
 | `text` | 日記・短文 |
 | `events[]` | 正解イベント（下記）。現象 empty では空 |
-| `distractors[]` | 任意（#240 で追加）。書き手以外の人の活動・購入の文：`{kind: "other-person", type, anchor, span}`（`anchor` は活動名・品名、`span` は文全体の位置）。正解のイベントにはしない。challenge 分割と同じ形 |
-| `relations[]` | 任意（#240 で追加）。イベントの間の関係：`{relation_id, type: "uses", head, tail, evidence: [{start, end}]}`。`head` は活動の `event_id`、`tail` は購入の明細の `event_id` で、「その活動で、買った物を使った」を表す。`evidence` は指し示す句（「その牛乳」）の位置 |
+| `distractors[]` | 任意（v2）。書き手以外の人の活動・購入の文：`{kind: "other-person", type, anchor, span}`（`anchor` は活動名・品名、`span` は文全体の位置）。正解のイベントにはしない。challenge 分割と同じ形 |
+| `relations[]` | 任意（v2）。イベントの間の関係：`{relation_id, type: "uses", head, tail, evidence: [{start, end}]}`。`head` は活動の `event_id`、`tail` は購入の明細の `event_id` で、「その活動で、買った物を使った」を表す。`evidence` は品物を指す言及の位置（dev は「その牛乳」、validation は「買った鶏肉」のような句、test は品名だけの「鶏肉」）。採点には使わない（[情報抽出の評価](ie.md#関係240)） |
 
 イベント：
 
@@ -101,8 +103,8 @@ ACC-01〜15（[体験仕様](../refactoring/experience-spec.md)）と #210 の S
 - 予定（「明日10時から…の予定」）の日付は、文書の日付と「明日」から決まり、その根拠は「明日」の位置。文書の日付がない文書には相対の日付を書かない。
 - 日を跨ぐ睡眠（「23時に寝て、翌朝6時半に起きた」）は `end_local_date` を持ち、その根拠は「翌朝」。
 - 別の人（other-person）：書き手の活動1つ・購入1つと、ほかの人（「父」「弟」など、分割ごとに別の語）の活動1つ・購入1つを書く。正解は書き手のものだけで、ほかの人の文は `distractors` に入れる。
-- つながり（linked）：品物を買い、そのあとでそれを使った活動を書く（「牛乳を1本買って290円だった。…その牛乳で料理をした。」）。正解は購入の明細と活動（活動名と日付）と、`relations` の `uses`（活動 → 購入）。指し示す句の品名は、購入の明細の2つめの言及（`mentions`）にもなる。
-- `distractors` と `relations` は diary-gold/v1 に足した任意のキーで、使わない利用者には影響がない。どちらもない文書にはキーそのものがない。#240 の現象は `PHENOMENA` の末尾に足したので、人物ごとの乱数の流れで前の現象が引く値は変わらず、A03 の文書（ATUS の文書を含む）は1バイトも変わらない（main 029826b で生成した文書の正規化した JSON の sha256 と比べる試験がある）。
+- つながり（linked）：品物を買い、そのあとでそれを使った活動を書く（「牛乳を1本買って290円だった。…その牛乳で料理をした。」）。正解は購入の明細と活動（活動名と日付）と、`relations` の `uses`（活動 → 購入）。関係の根拠は、使った文の頭から品名の終わりまで（dev「その牛乳」、validation「買った鶏肉」、test は文が品名で始まるので品名だけ「鶏肉」）。その品名は、購入の明細の2つめの言及（`mentions`）にもなる。
+- `distractors` と `relations` は v2 で足した任意のキーで、使わない利用者には影響がない。どちらもない文書にはキーそのものがない。#240 の現象は `PHENOMENA` の末尾に足したので、人物ごとの乱数の流れで前の現象が引く値は変わらず、A03 の文書（ATUS の文書を含む）は `schema` の値（v1 → v2）のほかは1バイトも変わらない。試験は、main 029826b で生成した文書の正規化した JSON の sha256 と、`schema` を v1 に置き換えた今の文書の sha256 を比べる。
 - 分割：合成は人物（12人：dev 6 / validation 3 / test 3）、ATUS は A02 の TUCASEID の分割（60/20/20）をそのまま使う。文の型・埋め草の文・固定の語（「翌朝」「明日」、別の人を表す語など）と、日付・時刻の書き方は分割ごとに別で、同じ型の文が分割をまたがない（試験で確かめる）。1時間未満の長さ（「30分」）と数量（「2本」）の書き方は分割の間で同じになることがある。`challenge` 分割は A05 で作った（[情報抽出の評価](ie.md#challenge-分割)。任意のキー `distractors` を足した）。#240 の別の人・つながりの文の型と人を表す語は、challenge の文の型・語とも重ならない（試験で確かめる）。
 
 ## 実行結果
@@ -116,7 +118,7 @@ ACC-01〜15（[体験仕様](../refactoring/experience-spec.md)）と #210 の S
 | IE（半合成、ATUS） | 200文書（固定サンプル：dev 120 / validation 40 / test 40）、1,188イベント。終わりが日を跨ぐ活動を含む文書91 |
 | 時間 | 生成0.1秒、投入と確認11.9秒（build 42秒、PostgreSQL の起動11秒を除く） |
 
-#240 で現象 other-person と linked を足した後（2026-11-24、commit 48032f6、`pnpm eval:scenarios`、生成だけ、run `20261124T094720Z-48032f6-e53f`、生成器の版 2）：
+#240 で現象 other-person と linked を足した後（2026-11-24、commit d0afa7a、`pnpm eval:scenarios`、生成だけ、run `20261124T101012Z-d0afa7a-4801`、生成器の版 2、diary-gold/v2）：
 
 | 項目 | 値 |
 | --- | --- |

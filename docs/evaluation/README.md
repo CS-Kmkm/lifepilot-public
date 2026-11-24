@@ -99,7 +99,7 @@ root 権限では PostgreSQL が起動しない（`embedded-postgres` の制約�
 Phase 1 の残り（A02〜A06）と、各段階で評価できなかった項目はここに追記する。
 
 - A06 の未評価（実際のモデルの baseline、画像・音声の adapter、アプリの API・画面からの呼び出し）は [モデルの adapter](adapters.md#未評価)。
-- A05 の未評価（実際のモデル、レシートの画像、`uses` 以外の関係と半合成・challenge の関係、店の住所・レシート番号、MASSIVE の intent、最終評価の独立性）は [情報抽出の評価](ie.md#限界)。#240 で dev・validation・test の「別の人」の正解、`uses` の関係の正解と採点、レシートの見出しの LP 写像を足した。
+- A05 の未評価（実際のモデル、レシートの画像、`uses` 以外の関係と半合成・challenge の関係、店の住所・レシート番号、MASSIVE の intent、最終評価の独立性）は [情報抽出の評価](ie.md#限界)。#240 で dev・validation・test の「別の人」の正解、`uses` の関係の正解と採点（形式は `diary-gold/v2`・`ie-output/v2`、プロンプトは `diary/v2`）、レシートの見出しの LP 写像を足した。関係の根拠の位置は採点しない。
 - A04 の未評価（通信断・競合の画面、UI 部品のコントラスト、タッチ操作、実利用の INP、Vision レビュー）は [UI の評価](ui.md#未評価)。
 - A03 の UI fixture は投入と読み取りの確認まで。画面での評価は A04 で行う。通信断は A04 で扱う。
 - 公開データの取得状況と未取得のものは [公開データ](datasets.md#実行結果) に書く。
