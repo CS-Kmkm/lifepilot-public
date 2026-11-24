@@ -7,3 +7,10 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+# Repository pointers
+
+- Toolchain, local startup, and DB rules: README.md (ローカルで起動). Verify with `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`; CI-gate script tests: `node --test scripts/ci/*.test.mjs` (docs/ci-quality-gates.md).
+- Layout: `src/` app; `tests/` vitest (`tests/browser` = Playwright); `scripts/` ai-worker, ci, derived-search; `docs/` specs; `.ai/` agent records (history, not requirements).
+- Spec entry: docs/refactoring/README.md. Older-version docs are history.
+- Use only synthetic loopback databases named `lifepilot_lp2_*`; never point tests or browser runs at real data.
