@@ -25,6 +25,7 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | `eval:test` | 新しい使い捨てDBを `LIFEPILOT_LP2_TEST_DATABASE_URL` / `LIFEPILOT_LP2_RESTORE_DATABASE_URL` に入れて vitest を実行する。実PostgreSQLの試験が skip されない | vitest のファイル |
 | `eval:ui` | production build、使い捨てDBでの `next start`、UI評価の suite、結果の要約、片付け | `--suite baseline`、`--reuse-build`、`--keep` |
 | `eval:datasets` | 公開データの取得・変換・検証（[公開データ](datasets.md)） | `all`/`fetch`/`convert`/`verify`/`list`、`--dataset`、`--offline`、`--full` |
+| `eval:scenarios` | 合成生活シナリオの生成（`generate`）、または生成 → build → 使い捨てDBで起動 → Command で投入 → 読み取りで確認（`seed`）。[合成生活シナリオ](scenarios.md) | `generate`/`seed`、`--seed`、`--scenario`、`--data-dir`、`--reuse-build`、`--keep` |
 | `eval:smoke` | `scripts/eval/*.test.mjs` を `node --test` で実行する。`--python` で `evaluation/tests` の pytest も | `--python` |
 
 `eval:ui` の suite：
@@ -92,5 +93,6 @@ root 権限では PostgreSQL が起動しない（`embedded-postgres` の制約�
 
 Phase 1 の残り（A02〜A06）と、各段階で評価できなかった項目はここに追記する。
 
-- A03〜A06：未実装（#229）。
+- A04〜A06：未実装（#229）。
+- A03 の UI fixture は投入と読み取りの確認まで。画面での評価は A04、IE の採点は A05 で行う。通信断は A04 で扱う。
 - 公開データの取得状況と未取得のものは [公開データ](datasets.md#実行結果) に書く。
