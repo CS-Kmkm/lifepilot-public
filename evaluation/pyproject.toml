@@ -1,7 +1,7 @@
 [project]
 name = "lifepilot-eval"
 version = "0.1.0"
-description = "LifePilot evaluation datasets: registry, fetch, convert, verify (#229 A02)"
+description = "LifePilot evaluation: dataset registry, fetch, convert, verify (#229 A02) and IE scorers (A05)"
 requires-python = "==3.12.*"
 dependencies = [
   "huggingface-hub",

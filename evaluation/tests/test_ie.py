@@ -1,0 +1,344 @@
+"""Golden tests of the IE scorers (#229 A05): correct, partial, wrong, malformed, empty, parse failure, duplicate, and
+the high-risk cases. Every doc here is invented for the test (diary-gold/v1 shape), not taken from any dataset."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from lpeval import cli, ie
+from lpeval.ie import common, diary, massive, receipt
+
+TEXT = "2101年4月1日\n10時から11時まで掃除をした。牛乳を2本買って350円だった。会議はしなかった。さっきの掃除は楽しかった。"
+
+
+def span(fragment: str, nth: int = 0) -> dict:
+    start = -1
+    for _ in range(nth + 1):
+        start = TEXT.index(fragment, start + 1)
+    return {"start": start, "end": start + len(fragment)}
+
+
+DATE = span("2101年4月1日")
+GOLD_EVENTS = [
+    {"event_id": "e1", "type": "activity", "status": "actual", "attributes": {"title": "掃除", "local_date": "2101-04-01", "start": "10:00", "end": "11:00"},
+     "evidence": {"title": [span("掃除")], "local_date": [DATE], "start": [span("10時")], "end": [span("11時")]}, "mentions": [span("掃除"), span("掃除", 1)], "unobservable": ["domain"]},
+    {"event_id": "e2", "type": "purchase_item", "status": "actual", "attributes": {"item": "牛乳", "quantity": 2, "unit": "本", "amount": 350, "local_date": "2101-04-01"},
+     "evidence": {"item": [span("牛乳")], "quantity": [span("2本")], "unit": [span("2本")], "amount": [span("350円")], "local_date": [DATE]}, "mentions": [span("牛乳")], "unobservable": []},
+    {"event_id": "e3", "type": "activity", "status": "negated", "attributes": {"title": "会議", "local_date": "2101-04-01"},
+     "evidence": {"title": [span("会議")], "local_date": [DATE]}, "mentions": [span("会議")], "unobservable": ["domain", "start", "end"]},
+]
+DOC = {"schema": "lifepilot.eval.diary-gold/v1", "doc_id": "d1", "data_kind": "synthetic", "split": "dev", "phenomena": ["basic"], "text": TEXT, "events": GOLD_EVENTS}
+
+
+def oracle_output(events=GOLD_EVENTS) -> str:
+    return json.dumps({"events": [{k: e[k] for k in ("type", "status", "attributes", "evidence", "mentions")} for e in events]}, ensure_ascii=False)
+
+
+def pred(raw, **extra) -> dict:
+    return {"schema": common.PREDICTION_SCHEMA, "doc_id": "d1", "task": "diary", "system": {"name": "t", "version": "1", "kind": "mock"}, "raw": raw, "error": None, "latency_ms": 10, "cost_usd": None, **extra}
+
+
+def run(raw, doc=DOC, **extra) -> dict:
+    result, _ = diary.score([doc], {doc["doc_id"]: pred(raw, **extra)})
+    return result
+
+
+def event(type_, status, **attributes) -> dict:
+    return {"type": type_, "status": status, "attributes": attributes}
+
+
+def output(*events) -> str:
+    return json.dumps({"events": list(events)}, ensure_ascii=False)
+
+
+# --- diary: the required golden cases ----------------------------------------------------------------------------------
+def test_correct_prediction_scores_one_everywhere():
+    r = run(oracle_output())
+    for key in ("events", "events_strict", "exact", "attributes"):
+        assert r[key]["micro"]["f1"] == 1.0, key
+    assert r["evidence"]["f1"] == 1.0
+    assert r["status"]["accuracy"] == 1.0
+    assert r["outcomes"] == {"ok": 1}
+    assert r["severity"] == {"high": 0, "medium": 0, "low": 0}
+    assert r["coverage"]["attribute_coverage"] == 1.0
+
+
+def test_partial_prediction_counts_missing_events_and_values():
+    r = run(output(event("activity", "actual", title="掃除", start="10:00")))
+    assert (r["events"]["micro"]["tp"], r["events"]["micro"]["fp"], r["events"]["micro"]["fn"]) == (1, 0, 2)
+    assert r["attributes"]["micro"]["tp"] == 2
+    assert r["attributes"]["micro"]["fn"] == 9  # end + local_date of e1, all 5 of e2, both of e3
+    assert r["exact"]["micro"]["tp"] == 0
+    # Missed purchase: its amount and quantity/unit are high-risk misses, its date a date miss.
+    assert r["high_risk"]["amount"]["by_kind"] == {"missing": 1}
+    assert r["high_risk"]["inventory"]["by_kind"] == {"missing": 2}
+    assert r["high_risk"]["amount"]["error_rate"] == 1.0
+
+
+def test_wrong_values_are_false_positive_and_false_negative():
+    events = json.loads(oracle_output())["events"]
+    events[1]["attributes"]["amount"] = 530
+    events[0]["attributes"]["start"] = "10:30"
+    r = run(output(*events))
+    assert r["attributes"]["by_class"]["amount"] == {"tp": 0, "fp": 1, "fn": 1, "precision": 0.0, "recall": 0.0, "f1": 0.0}
+    assert r["events"]["micro"]["f1"] == 1.0  # still matched one-to-one (anchor title/item)
+    assert r["exact"]["micro"]["tp"] == 1  # only e3 is fully equal
+    assert r["high_risk"]["amount"]["by_kind"] == {"wrong": 1}
+    assert r["severity"]["high"] == 1 and r["severity"]["medium"] == 1
+
+
+def test_malformed_output_is_a_schema_failure_with_every_gold_missed():
+    for raw in ('{"items": []}', "[]", '{"events": {}}'):
+        r = run(raw)
+        assert r["outcomes"] == {"schema_failure": 1}
+        assert r["events"]["micro"]["fn"] == 3 and r["events"]["micro"]["recall"] == 0.0
+        assert r["coverage"]["valid_output_rate"] == 0.0
+
+
+def test_parse_failure_and_fenced_json():
+    r = run("申し訳ありませんが抽出できません")
+    assert r["outcomes"] == {"parse_failure": 1}
+    assert r["events"]["micro"]["fn"] == 3
+    fenced = run("結果です。\n```json\n" + oracle_output() + "\n```")
+    assert fenced["events"]["micro"]["f1"] == 1.0
+
+
+def test_empty_output_counts_all_gold_as_missed_and_empty_gold_with_empty_output_is_null_not_one():
+    r = run('{"events": []}')
+    assert r["outcomes"] == {"ok": 1}
+    assert r["counts"]["empty_outputs"] == 1
+    assert r["events"]["micro"]["recall"] == 0.0 and r["events"]["micro"]["precision"] is None
+    empty_doc = {**DOC, "doc_id": "d1", "events": []}
+    r = run('{"events": []}', doc=empty_doc)
+    assert r["events"]["micro"]["f1"] is None  # nothing to find and nothing found: undefined, not perfect
+    r = run(output(event("activity", "actual", title="散歩")), doc=empty_doc)
+    assert r["counts"]["hallucinated"] == 1 and r["events"]["micro"]["fp"] == 1
+
+
+def test_duplicate_prediction_of_one_event_is_counted_and_penalised():
+    events = json.loads(oracle_output())["events"]
+    duplicate = {"type": "activity", "status": "actual", "attributes": {"title": "掃除"}, "mentions": [span("掃除", 1)]}
+    r = run(output(*events, duplicate))
+    assert r["counts"]["duplicates"] == 1 and r["counts"]["hallucinated"] == 0
+    assert r["events"]["micro"]["fp"] == 1 and r["events"]["micro"]["tp"] == 3
+
+
+def test_same_type_events_are_matched_one_to_one_by_best_assignment():
+    text = "散歩を30分した。散歩を10分した。"
+    doc = {**DOC, "text": text, "events": [
+        {"event_id": "a", "type": "activity", "status": "actual", "attributes": {"title": "散歩", "duration_minutes": 30}, "evidence": {}, "mentions": [{"start": 0, "end": 2}]},
+        {"event_id": "b", "type": "activity", "status": "actual", "attributes": {"title": "散歩", "duration_minutes": 10}, "evidence": {}, "mentions": [{"start": 9, "end": 11}]},
+    ]}
+    # Predictions in reverse order: greedy-by-order would pair them wrongly; the assignment must not.
+    r = run(output(event("activity", "actual", title="散歩", duration_minutes=10), event("activity", "actual", title="散歩", duration_minutes=30)), doc=doc)
+    assert r["exact"]["micro"]["tp"] == 2
+    r = run(output(event("activity", "actual", title="散歩", duration_minutes=30)), doc=doc)
+    assert (r["events"]["micro"]["tp"], r["events"]["micro"]["fn"]) == (1, 1)
+    assert r["attributes"]["micro"]["tp"] == 2  # matched to `a`, not to `b`
+
+
+def test_negation_predicted_as_actual_is_a_high_risk_status_error():
+    events = json.loads(oracle_output())["events"]
+    events[2]["status"] = "actual"
+    r = run(output(*events))
+    assert r["events"]["micro"]["f1"] == 1.0
+    assert r["events_strict"]["micro"]["tp"] == 2
+    assert r["status"]["confusion"]["negated->actual"] == 1
+    assert r["high_risk"]["negation_to_actual"] == {"gold_cases": 1, "errors": 1, "by_kind": {"wrong": 1}, "error_rate": 1.0, "note": None}
+    assert r["severity"]["high"] == 1
+
+
+def test_other_person_event_is_reported_separately_from_hallucination():
+    text = "妻が洗濯をした。私は読書をした。"
+    doc = {**DOC, "text": text, "events": [{"event_id": "e1", "type": "activity", "status": "actual", "attributes": {"title": "読書"}, "evidence": {"title": [{"start": 10, "end": 12}]}, "mentions": [{"start": 10, "end": 12}]}],
+           "distractors": [{"kind": "other-person", "type": "activity", "anchor": "洗濯", "span": {"start": 0, "end": 7}}]}
+    r = run(output(event("activity", "actual", title="洗濯"), event("activity", "actual", title="読書")), doc=doc)
+    assert r["counts"]["other_person"] == 1 and r["counts"]["hallucinated"] == 0
+    assert r["high_risk"]["other_person"]["error_rate"] == 1.0
+    no_distractor = run('{"events": []}')
+    assert no_distractor["high_risk"]["other_person"]["note"].startswith("not covered")
+
+
+def test_missing_prediction_and_system_error_stay_in_the_denominator():
+    result, details = diary.score([DOC, {**DOC, "doc_id": "d2"}], {"d1": pred(None, error={"kind": "timeout", "message": "30 s"})})
+    assert result["outcomes"] == {"missing_prediction": 1, "system_error": 1}
+    assert result["events"]["micro"]["fn"] == 6
+    assert result["latency_ms"]["with_value"] == 1 and result["latency_ms"]["without_value"] == 1
+    assert result["cost_usd"]["total"] is None
+    assert {d["outcome"] for d in details} == {"missing_prediction", "system_error"}
+
+
+def test_unknown_attribute_invalid_value_and_unsupported_inference():
+    events = json.loads(oracle_output())["events"]
+    events[0]["attributes"]["mood"] = "good"           # not an attribute of activity
+    events[1]["attributes"]["amount"] = "三百五十円"      # does not normalize
+    events[2]["attributes"]["start"] = "09:00"          # not in the text (generator knew a start: unobservable)
+    r = run(output(*events))
+    assert r["counts"]["unknown_attributes"] == 1
+    assert r["counts"]["invalid_values"] == 1
+    assert r["counts"]["unsupported_inference"] == 1 and r["counts"]["unsupported_unobservable"] == 1
+    assert r["attributes"]["by_class"]["_unknown"]["fp"] == 1
+
+
+def test_normalization_of_predicted_values():
+    events = json.loads(oracle_output())["events"]
+    events[0]["attributes"].update(start="10:00", end="11:00", title=" 掃除 ")
+    events[1]["attributes"].update(amount="¥350", quantity="2", unit="本")
+    r = run(output(*events))
+    assert r["attributes"]["micro"]["f1"] == 1.0
+    assert common.norm_time("9:05") == "09:05" and common.norm_time("25:00") is None
+    assert common.norm_date("2101-02-30") is None
+    assert common.norm_number("1,200円") == 1200 and common.norm_number(True) is None
+
+
+def test_superseded_correction_value_is_counted():
+    text = "筋トレを60分した、いや、40分だった。"
+    doc = {**DOC, "text": text, "events": [{"event_id": "e1", "type": "activity", "status": "actual", "attributes": {"title": "筋トレ", "duration_minutes": 40}, "evidence": {}, "mentions": [{"start": 0, "end": 3}],
+                                            "corrections": [{"attribute": "duration_minutes", "superseded_value": 60, "evidence": [{"start": 4, "end": 7}]}]}]}
+    r = run(output(event("activity", "actual", title="筋トレ", duration_minutes=60)), doc=doc)
+    assert r["counts"]["superseded_value_used"] == 1
+
+
+def test_invalid_event_and_out_of_text_spans():
+    r = run(output({"type": "meal", "status": "actual", "attributes": {}}, {"type": "activity", "status": "actual", "attributes": {"title": "掃除"}, "mentions": [{"start": 0, "end": 9999}]}))
+    assert r["counts"]["invalid_events"] == 1 and r["counts"]["invalid_evidence"] == 1
+    assert r["events"]["by_class"]["_invalid"]["fp"] == 1
+
+
+def test_macro_leaves_out_pseudo_classes_and_invalid_spans_are_evidence_errors():
+    events = json.loads(oracle_output())["events"]
+    r = run(output(*events, {"type": "meal", "status": "actual", "attributes": {}}))
+    assert r["events"]["macro"]["f1"] == 1.0 and r["events"]["macro"]["classes"] == ["activity", "purchase_item"]
+    assert r["events"]["micro"]["fp"] == 1
+    events[0]["evidence"]["start"] = [{"start": 5, "end": 99999}]
+    r = run(output(*events))
+    assert (r["evidence"]["fp"], r["evidence"]["fn"]) == (1, 1) and r["counts"]["invalid_evidence"] == 1
+
+
+def test_other_person_rate_counts_each_distractor_once():
+    text = "妻が洗濯をした。"
+    doc = {**DOC, "text": text, "events": [], "distractors": [{"kind": "other-person", "type": "activity", "anchor": "洗濯", "span": {"start": 0, "end": 8}}]}
+    r = run(output(event("activity", "actual", title="洗濯"), event("activity", "planned", title="洗濯")), doc=doc)
+    assert r["counts"]["other_person"] == 2
+    assert r["high_risk"]["other_person"]["error_rate"] == 1.0
+
+
+def test_latency_percentiles_use_nearest_rank():
+    assert common.nearest_rank([5, 1, 3, 2, 4], 0.5) == 3
+    assert common.nearest_rank(list(range(1, 101)), 0.95) == 95
+    assert common.runtime_summary([{"latency_ms": 1, "cost_usd": 0.5}, {"latency_ms": 3, "cost_usd": 0.25}])["cost_usd"]["total"] == 0.75
+
+
+def test_assignment_is_optimal_not_greedy():
+    assert common.assign([[10, 9], [9, None]]) == [(0, 1), (1, 0)]
+    assert common.assign([[None, None]]) == []
+    assert common.assign([[1], [5], [2]]) == [(1, 0)]
+
+
+# --- receipt (official port + LP mapping) ------------------------------------------------------------------------------
+def receipt_record(rid="r1", **header) -> dict:
+    values = {"store_name": "テスト商店", "store_address": None, "receipt_id": "0001", "date": "2101年4月1日", "time": "10:00", "total_amount": "¥1,200", "tax_amount": "¥109"} | header
+    return {"id": rid, "split": "train", "gold": {"currency": None, "header": {k: {"value": v, "polygon_ids": []} for k, v in values.items()},
+            "line_items": [{"item_name": {"value": "りんご", "polygon_ids": []}, "item_price": {"value": "¥200", "polygon_ids": []}, "item_quantity": {"value": "2", "polygon_ids": []}},
+                           {"item_name": {"value": "みかん", "polygon_ids": []}, "item_price": {"value": "¥1,000", "polygon_ids": []}, "item_quantity": {"value": None, "polygon_ids": []}}]}}
+
+
+def receipt_pred(raw, rid="r1"):
+    return {rid: {"schema": common.PREDICTION_SCHEMA, "doc_id": rid, "task": "receipt", "system": {"name": "t"}, "raw": raw, "error": None, "latency_ms": None, "cost_usd": None}}
+
+
+def test_receipt_official_oracle_is_one_and_follows_the_upstream_normalization():
+    record = receipt_record()
+    reference = receipt.official_reference(record)
+    r, _ = receipt.score([record], receipt_pred(json.dumps(reference, ensure_ascii=False)))
+    assert r["official"]["score"] == 1.0 and r["official"]["parse_error_count"] == 0
+    assert r["official"]["field_store_address"] == 1.0  # null vs null matches (upstream compares "none")
+    # Upstream normalization: NFKC, lower, ¥ and comma removed; full-width digits equal.
+    assert receipt.normalize("￥１，２００") == "1200"
+    assert r["lp"]["events"]["micro"]["f1"] == 1.0 and r["lp"]["unmapped_gold"] == {}
+
+
+def test_receipt_official_partial_parse_failure_and_non_object():
+    record = receipt_record()
+    partial = {"store_name": "テスト商店", "total_amount": "1200", "line_items": [{"item_name": "りんご", "item_price": "200"}]}
+    r, _ = receipt.score([record], receipt_pred("```json\n" + json.dumps(partial, ensure_ascii=False) + "\n```"))
+    gold_tokens = 6 + 5  # 6 non-null scalars; line tokens: 3 + 2 (null quantity adds none)
+    assert r["official"]["recall"] == pytest.approx(4 / gold_tokens)
+    assert r["official"]["precision"] == 1.0
+    for raw in ("no json here", "[1, 2]"):
+        r, _ = receipt.score([record], receipt_pred(raw))
+        assert r["official"]["parse_error_count"] == 1 and r["official"]["score"] == 0.0
+        assert r["lp"]["outcomes"] == {"parse_failure": 1}
+
+
+def test_receipt_non_list_line_items_are_scored_not_raised():
+    record = receipt_record()
+    for raw in ('{"store_name": "テスト商店", "line_items": 5}', '{"line_items": true}'):
+        r, _ = receipt.score([record], receipt_pred(raw))
+        assert r["official"]["parse_error_count"] == 0 and 0.0 <= r["official"]["score"] < 1.0
+        assert r["lp"]["outcomes"] == {"ok": 1} and r["lp"]["events"]["micro"]["fn"] == 2
+
+
+def test_receipt_line_without_a_name_still_matches_on_its_values():
+    record = receipt_record()
+    record["gold"]["line_items"][0]["item_name"]["value"] = None
+    reference = receipt.official_reference(record)
+    r, _ = receipt.score([record], receipt_pred(json.dumps(reference, ensure_ascii=False)))
+    assert r["lp"]["exact"]["micro"]["f1"] == 1.0
+
+
+def test_receipt_lp_mapping_counts_unmapped_gold():
+    record = receipt_record()
+    record["gold"]["line_items"][1]["item_price"]["value"] = "1,000-"  # not a plain yen amount
+    r, _ = receipt.score([record], receipt_pred('{"line_items": []}'))
+    assert r["lp"]["unmapped_gold"] == {"amount": 1}
+    assert r["lp"]["events"]["micro"]["fn"] == 2
+    assert receipt._yen("*95") == 95 and receipt._yen("¥110内") == 110 and receipt._yen("@100") is None
+    assert receipt._quantity("2コ") == 2
+
+
+# --- MASSIVE -----------------------------------------------------------------------------------------------------------
+def slot_record(rid, *slots):
+    return {"id": rid, "split": "validation", "utt": "x", "slots": [{"type": t, "value": v, "lp_type": massive.LP_TYPES.get(t), "start": 0, "end": 1} for t, v in slots]}
+
+
+def test_massive_official_style_and_lp_proxy_are_separate():
+    records = [slot_record("m1", ("date", "金曜日"), ("place_name", "東京")), slot_record("m2")]
+    preds = {"m1": {"schema": common.PREDICTION_SCHEMA, "doc_id": "m1", "task": "massive", "raw": json.dumps({"slots": [{"type": "date", "value": "金曜日"}]}, ensure_ascii=False), "error": None}}
+    r, details = massive.score(records, preds)
+    assert r["outcomes"] == {"missing_prediction": 1, "ok": 1}
+    assert r["official_style"]["micro"]["tp"] == 1 and r["official_style"]["micro"]["fn"] == 1
+    assert r["lp"]["micro"]["f1"] == 1.0 and r["lp"]["unsupported_gold"]["total"] == 1
+    assert r["official_style"]["exact_match_rate"] == 0.0  # m1 misses place_name; m2 has no prediction
+    assert r["lp"]["exact_match_rate"] == 0.5
+    preds["m1"]["raw"] = json.dumps({"slots": [{"type": "date", "value": "金曜日"}, {"type": "time", "value": ""}, {"value": 3}]}, ensure_ascii=False)
+    r, _ = massive.score(records, preds)
+    assert r["invalid_slots"] == 2 and r["official_style"]["micro"]["fp"] == 2
+    assert r["official_style"]["macro"]["classes"] == ["date", "place_name"]
+    assert r["lp"]["exact_match_rate"] == 0.0
+
+
+# --- files and CLI -----------------------------------------------------------------------------------------------------
+def write_jsonl(path, records):
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8")
+    return path
+
+
+def test_cli_scores_series_separately_and_rejects_bad_prediction_files(tmp_path):
+    docs = [DOC, {**DOC, "doc_id": "d2", "split": "validation"}, {**DOC, "doc_id": "d3", "data_kind": "semi-synthetic"}]
+    gold = write_jsonl(tmp_path / "gold.jsonl", docs)
+    preds = write_jsonl(tmp_path / "p.jsonl", [pred(oracle_output()), {**pred(oracle_output()), "doc_id": "zz"}])
+    out, details = tmp_path / "s.json", tmp_path / "d.jsonl"
+    assert cli.main(["ie", "score", "--task", "diary", "--gold", str(gold), "--predictions", str(preds), "--out", str(out), "--details", str(details)]) == 0
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert sorted(report["series"]) == ["semi-synthetic/dev", "synthetic/dev", "synthetic/validation"]
+    assert report["series"]["synthetic/dev"]["events"]["micro"]["f1"] == 1.0
+    assert report["series"]["synthetic/validation"]["outcomes"] == {"missing_prediction": 1}
+    assert report["predictions"]["unknown_count"] == 1
+    assert len(details.read_text(encoding="utf-8").splitlines()) == 3
+    twice = write_jsonl(tmp_path / "twice.jsonl", [pred("{}"), pred("{}")])
+    assert cli.main(["ie", "score", "--task", "diary", "--gold", str(gold), "--predictions", str(twice), "--out", str(out)]) == 2
+    other_task = write_jsonl(tmp_path / "task.jsonl", [{**pred("{}"), "task": "receipt"}])
+    with pytest.raises(ie.InputError):
+        ie.score_files("diary", gold, other_task)
