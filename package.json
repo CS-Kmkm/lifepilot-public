@@ -12,7 +12,13 @@
     "start": "next start --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "eval:doctor": "node scripts/eval/cli.mjs doctor",
+    "eval:setup": "node scripts/eval/cli.mjs setup",
+    "eval:env": "node scripts/eval/cli.mjs env",
+    "eval:test": "node scripts/eval/cli.mjs test",
+    "eval:ui": "node scripts/eval/cli.mjs ui",
+    "eval:smoke": "node scripts/eval/cli.mjs smoke"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.3.14",
@@ -29,10 +35,23 @@
     "@types/pg": "8.15.5",
     "@types/react": "19.1.13",
     "@types/react-dom": "19.1.9",
+    "embedded-postgres": "17.10.0-beta.17",
     "eslint": "9.36.0",
     "eslint-config-next": "16.3.8",
     "kuromoji": "0.1.2",
     "typescript": "5.9.2",
     "vitest": "3.2.4"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@embedded-postgres/darwin-arm64",
+      "@embedded-postgres/darwin-x64",
+      "@embedded-postgres/linux-arm",
+      "@embedded-postgres/linux-arm64",
+      "@embedded-postgres/linux-ia32",
+      "@embedded-postgres/linux-ppc64",
+      "@embedded-postgres/linux-x64",
+      "@embedded-postgres/windows-x64"
+    ]
   }
 }

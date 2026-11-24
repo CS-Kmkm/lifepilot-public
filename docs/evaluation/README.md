@@ -1,0 +1,94 @@
+# 評価基盤（#229 Phase 1）
+
+UI/UXと情報抽出（IE）の実装・評価・比較を、Coding Agentが非対話で繰り返すためのローカル基盤である。#210（[操作基準値](../refactoring/operation-baseline-20261113.md)）・#209・#211・#214 の資産は置き換えず、そのまま使う。
+
+この文書は実行契約（コマンド、実行記録の形式、安全条件）を定める。Phase 2/3 はここに書いた形式を前提にしてよい。形式を変えるときは `schema` の版を上げる。
+
+## コマンド
+
+clean checkout から次の順で動く。どれも対話しない。失敗したら終了コードは0以外になる。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm eval:setup      # Playwright の Chromium を取得（初回だけ）
+pnpm eval:doctor     # 実行に必要なものを検査（不足があれば exit 1）
+pnpm eval:ui         # build → 使い捨てDBで起動 → UI評価 → 片付け
+pnpm eval:test       # 使い捨ての実PostgreSQLで vitest（引数でファイルを絞れる）
+pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要。CIでも実行）
+```
+
+| コマンド | 内容 | 主な引数 |
+| --- | --- | --- |
+| `eval:doctor` | Node・pnpm の版、依存の導入、PostgreSQL のバイナリ、Chromium の起動、ループバックのポート、build の有無、ローカルの `.env*`、uv、モデル用の環境変数（名前と有無だけ。値は出さない。接続先の疎通は A06 まで検査しない）を検査する | `--needs app,browser,postgres,python`（必須にする項目）、`--json` |
+| `eval:setup` | 固定版の Playwright に合う Chromium を入れる | |
+| `eval:env` | 使い捨ての PostgreSQL（`--server` でアプリも）を起動し、Ctrl+C / SIGTERM まで保持する。接続先は実行ディレクトリの `manifest.json` | `--server`、`--keep` |
+| `eval:test` | 新しい使い捨てDBを `LIFEPILOT_LP2_TEST_DATABASE_URL` / `LIFEPILOT_LP2_RESTORE_DATABASE_URL` に入れて vitest を実行する。実PostgreSQLの試験が skip されない | vitest のファイル |
+| `eval:ui` | production build、使い捨てDBでの `next start`、UI評価の suite、結果の要約、片付け | `--suite baseline`、`--reuse-build`、`--keep` |
+| `eval:smoke` | `scripts/eval/*.test.mjs` を `node --test` で実行する | |
+
+`eval:ui` の suite：
+
+| suite | 内容 | 設定 | データの種類 |
+| --- | --- | --- | --- |
+| `baseline` | #210 の6場面と5画面（`tests/browser/lp2-operation-baseline.spec.ts`） | 変更しない `playwright.config.ts`（#210 と同条件） | synthetic |
+
+後続（A02〜A06）で `eval:datasets`、`eval:ie` と UI の suite を足す。
+
+## 実行ごとの記録
+
+各実行は `.ai/eval-runs/<run-id>/`（Git 対象外）に書く。同じディレクトリを再利用しない。run id は `YYYYMMDDTHHMMSSZ-<commit7>-<4hex>`。
+
+| ファイル | 内容 |
+| --- | --- |
+| `run.json` | 実行記録（下記）。各段階の開始時と終了時に書き直す |
+| `results.json` | `eval:ui` の要約（`lifepilot.eval.ui-results/v1`） |
+| `playwright-report.json`、`playwright/` | Playwright の JSON 報告と失敗時の出力 |
+| `vitest-report.json` | `eval:test` の JSON 報告 |
+| `*.log` | build・server・playwright・vitest・postgres の出力。接続文字列の資格情報と `*SECRET*`・`*PASSWORD*`・`*TOKEN*`・`*API_KEY*` の値は伏せる |
+| `manifest.json` | `eval:env` だけ。使い捨てDBの接続先（使い捨ての資格情報を含む） |
+
+### `run.json`（`lifepilot.eval.run/v1`）
+
+| キー | 内容 |
+| --- | --- |
+| `run_id`、`command`、`options` | 実行の識別と引数 |
+| `status`、`exit_code` | `running` / `passed` / `failed` / `interrupted`（Ctrl+C・SIGTERM。終了コード130）と終了コード。`running` のまま残った記録は runner 自体が強制終了されたことを示す |
+| `started_at`、`finished_at` | ISO 8601（UTC） |
+| `git` | `commit`、`branch`、`dirty`（追跡ファイルに未コミットの変更があるか） |
+| `environment` | `os`、`arch`、`node`、`pnpm`、`postgres`（サーバー版）、`chromium`、`host_timezone`、`stripped_env`（引き継がなかった変数の名前）、`local_env_files`（空にした `.env*` の名前） |
+| `fixed` | suite が固定する条件（`timezone`、`seed`、`viewports`、`note`）。`null` の項目は runner が固定していない。`eval:test`・`eval:env` は `null` |
+| `steps[]` | `name`、`status`（passed / failed / skipped）、`started_at`、`duration_ms`、失敗時の `error` |
+| `doctor[]` | 検査結果（値を含まない） |
+| `databases` | 作ったDBの名前（資格情報は含まない） |
+| `results` | コマンドごとの要約。`eval:test` は件数、`eval:ui` は `results.json` と同じ内容 |
+| `errors[]` | 失敗・中断・片付けの失敗 |
+
+### `results.json`（`lifepilot.eval.ui-results/v1`）
+
+`data_kind`（public / semi-synthetic / synthetic / mock。系列を混ぜない）、`reference`（基準値の文書）、`totals`（tests・expected・unexpected・flaky・skipped）、`tests[]`（title、status、outcome、attempts、duration_ms、error の1行目、`measurements[]`）。`measurements` は試験が付けた JSON（`measure()`・`density()` の値など）で、失敗・skip した試験も除かない。
+
+## 安全条件
+
+- DB は実行ごとに `embedded-postgres`（固定版、PostgreSQL 17）で新しく作る。`127.0.0.1` だけで待ち受け、名前は `lifepilot_lp2_<用途>_<20桁>`。終了時（失敗・Ctrl+C を含む）にサーバーとアプリを止め、DB のファイルを消す（`--keep` のときだけ残す）。
+- 子プロセスには `DATABASE_URL`、`LIFEPILOT_*`、`LP2_*`、`PG*`、`POSTGRES*`、`SUPABASE*`、`VERCEL*`、`NODE_OPTIONS` を引き継がない（名前を `stripped_env` に記録）。runner が使い捨ての値だけを渡す。評価用のモデルの資格情報（`LIFEPILOT_EVAL_*`）はアプリのサーバーに渡さない。#210 の旧規則（`LP2_BASELINE_RULE=literal`）は runner からは使えない。
+- Next.js は `.env*` を build と server に読み込むため、`.env.example` と手元の `.env*` に現れるキーのうち上の対象（アプリ・本番用）は空文字にして渡す（値は読まない）。`TZ`・`NODE_ENV`・`PATH` などは空にしない。`LIFEPILOT_APP_ORIGIN` は評価用の origin にする。
+- アプリは `LIFEPILOT_LOCAL_ONLY=1` の開発用ログインで、ループバックだけで動く。本番DB・実データ・外部送信は使わない。
+- `TZ` と seed は suite が固定するときだけ子プロセスに渡す。#210 の baseline は固定しない（ブラウザーの時刻帯は端末の設定、日付は試験内で Asia/Tokyo として計算。識別子は乱数）。端末の時刻帯は `host_timezone` に残る。新しい suite は自分の設定で timezone・locale・viewport・seed を固定する（A04）。
+- ポートは実行ごとにOSが空きを選ぶ。選んでから使うまでに他のプロセスが取った場合は、その段階が失敗として記録される（再試行はしない）。
+- DB の停止は、PostgreSQL がすでに終了していれば待たず、停止要求に15秒応じなければ強制終了する。停止の登録は起動前に行い、initdb・起動の途中の中断ではその段階が終わるのを待ってから止めて消す。2回目の Ctrl+C は片付けを待たずに終了する（その場合は `run.json` が `running` のまま残り、DB のファイルが残ることがある）。
+
+## 対応範囲
+
+| 環境 | 状態 |
+| --- | --- |
+| Windows 11 x64、PowerShell、Node 22.18.0、pnpm 10.33.0 | 確認済み（2026-11-24） |
+| Linux x64（GitHub Actions ubuntu-24.04） | `eval:smoke` を CI で実行。`eval:ui` は未確認 |
+| macOS | 未確認（`embedded-postgres` は darwin 用バイナリを持つ） |
+
+root 権限では PostgreSQL が起動しない（`embedded-postgres` の制約）。Docker などでは一般ユーザーで実行する。
+
+## 未評価・未実装
+
+Phase 1 の残り（A02〜A06）と、各段階で評価できなかった項目はここに追記する。
+
+- A02〜A06：未実装（#229）。

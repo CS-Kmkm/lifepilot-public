@@ -36,6 +36,17 @@ $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path (Get-Location) '.ai/browser-cache'
 pnpm exec playwright install chromium
 pnpm exec playwright test
 ```
+
+### 評価の自動実行
+
+PostgreSQL を入れていない clean checkout でも、使い捨ての合成データDBで起動から評価・片付けまでを1コマンドで実行できます（#229）。実行記録は `.ai/eval-runs/<run-id>/run.json` に残ります。形式と安全条件は[評価基盤](docs/evaluation/README.md)を参照してください。
+
+```powershell
+pnpm eval:setup    # 初回だけ：Chromium の取得
+pnpm eval:doctor   # 必要なものの検査
+pnpm eval:ui       # build → 使い捨てDBで起動 → #210 の基準値の試験 → 片付け
+pnpm eval:test tests/lp2/activity.test.ts   # 使い捨ての実PostgreSQLで vitest
+```
 ## 配備
 
 配備先はVercel Hobby（関数は東京 `hnd1`）とSupabase Free（東京）です。`vercel.json` で関数リージョンを指定しています。アカウント保護、接続文字列とTLS、環境変数、Deployment Protection、手動のバックアップ、秘密値の更新は[配備手順](docs/deployment.md)を参照してください。
