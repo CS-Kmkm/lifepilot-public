@@ -103,6 +103,11 @@ jobs:
       # #229: network-free checks of the evaluation runner; data, model and UI evaluations stay local commands.
       - name: Evaluation tooling smoke
         run: pnpm eval:smoke
+      # #229 A02: dataset adapters, checksums and registry on synthetic look-alike fixtures (no dataset download).
+      - name: Evaluation dataset tests
+        run: |
+          pipx install uv==0.9.0
+          uv run --project evaluation --frozen pytest -q evaluation/tests
       - name: Unit and SQL tests (including real PostgreSQL)
         run: pnpm test
       - name: Production build
