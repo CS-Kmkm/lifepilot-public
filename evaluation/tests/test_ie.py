@@ -402,7 +402,13 @@ def test_receipt_header_times_and_amounts():
     for value, expected in (("19:25", "19:25"), ("17:06:21", "17:06"), ("22時18分", "22:18"), ("7:26", "07:26"), ("19時", "19:00"), ("17時06分21秒", "17:06"), ("午後1時5分", "13:05"), ("午前12時", "00:00"), ("25:00", None), ("午後13時", None), ("夜", None)):
         assert receipt._header_time(value) == expected, value
     for value, expected in (("¥2,320", 2320), ("2,000円", 2000), ("金2,200円", 2200), ("800", 800), ("¥ 1,200", 1200), ("¥990-", 990), ("¥2,176 ¥2,176", 2176), ("金 1,000円 金 1,000円", 1000), ("¥3.890", None), ("¥1.414", None), ("177 135", None), ("¥19 ¥107", None), ("¥329)", None), ("990--", None)):
-        assert receipt._header_yen(value) == expected, value
+        assert receipt._header_total(value) == expected, value
+    # Audit r2: a unit or mark after a space stays with its amount; several tax amounts (even equal) do not map.
+    for value, expected in (("1,200 円", 1200), ("¥1,200 内", 1200), ("¥398 軽", 398), ("特 ¥298外", 298)):
+        assert receipt._header_total(value) == expected, value
+    for value, expected in (("¥107", 107), ("¥ 80", 80), ("¥50 ¥50", None), ("107 ¥107", None)):
+        assert receipt._header_tax(value) == expected, value
+    assert receipt._header_time("17時06分99秒") is None and receipt._header_time("17:06:61") is None
 
 
 def header_of(result):

@@ -217,7 +217,7 @@ def _header_date(value):
 def _header_time(value):
     """19:25, 17:06:21 and 17時06分21秒 (seconds dropped), 22時18分, 午後1時5分 -> HH:MM; anything else -> None."""
     text = (norm_text(value) or "").replace(" ", "")
-    match = re.fullmatch(r"(?P<ampm>午前|午後)?(?P<h>\d{1,2})(?::(?P<m1>\d{2})(?::\d{2})?|時(?:(?P<m2>\d{1,2})分(?:\d{1,2}秒)?)?)", text)
+    match = re.fullmatch(r"(?P<ampm>午前|午後)?(?P<h>\d{1,2})(?::(?P<m1>\d{2})(?::(?P<s1>\d{2}))?|時(?:(?P<m2>\d{1,2})分(?:(?P<s2>\d{1,2})秒)?)?)", text)
     if not match:
         return None
     hour, minute = int(match["h"]), int(match["m1"] or match["m2"] or 0)
@@ -225,24 +225,56 @@ def _header_time(value):
         if hour > 12:
             return None
         hour = hour % 12 + (12 if match["ampm"] == "午後" else 0)
-    if hour > 23 or minute > 59:
+    if hour > 23 or minute > 59 or int(match["s1"] or match["s2"] or 0) > 59:
         return None
     return f"{hour:02d}:{minute:02d}"
 
 
-def _header_yen(value):
-    """A header amount -> int yen with the line-price rule (`_yen`: marks, a leading `ー` = negative), plus a leading
-    `金` (金2,200円) and a trailing `-` (¥990-). The same amount written twice ("¥2,176 ¥2,176") maps once; two different
-    amounts ("177 135", "¥19 ¥107") and `.` as a thousands separator ("¥1.414", ambiguous with a decimal) do not map."""
+def _amount_pieces(text: str) -> list[str]:
+    """Splits at spaces into amounts: a piece without a digit joins the amount next to it (a sign before an amount, "¥ 1,200",
+    "金 1,000円"; a unit or mark after it, "1,200 円", "¥398 軽"), so only spaces between two numbers separate amounts."""
+    pieces: list[str] = []
+    pending = ""
+    for part in text.split():
+        if not re.search(r"\d", part):
+            # A sign or mark printed before an amount belongs to the next amount; a unit or tax mark to the previous one.
+            if re.fullmatch(r"[¥￥金特*※]+", part) or not pieces:
+                pending += part
+            else:
+                pieces[-1] += part
+            continue
+        pieces.append(pending + part)
+        pending = ""
+    return pieces or ([pending] if pending else [])
+
+
+def _header_amounts(value) -> set | None:
     if value is None:
         return None
-    text = unicodedata.normalize("NFKC", str(value)).strip()
-    # Split only at spaces after an amount (a digit, `円` or `-`), so "¥ 1,200" stays one amount.
-    amounts = {_yen(re.sub(r"(?<=\d)-$", "", re.sub(r"^金\s*", "", part))) for part in re.split(r"(?<=[\d円-])\s+", text) if part}
-    return amounts.pop() if len(amounts) == 1 and None not in amounts else None
+    pieces = _amount_pieces(unicodedata.normalize("NFKC", str(value)).strip())
+    return {_yen(re.sub(r"(?<=\d)-$", "", re.sub(r"^金", "", piece))) for piece in pieces} if pieces else None
 
 
-HEADER_NORMALIZE = {"store": lambda value: norm_text(value) or None, "local_date": _header_date, "time": _header_time, "total": _header_yen, "tax": _header_yen}
+def _header_total(value):
+    """The total -> int yen with the line-price rule (`_yen`: marks, a leading `ー` = negative), plus a leading `金`
+    (金2,200円) and a trailing `-` (¥990-). The same amount printed twice ("¥2,176 ¥2,176") maps once; two different
+    amounts and `.` as a thousands separator ("¥1.414", ambiguous with a decimal) do not map."""
+    amounts = _header_amounts(value)
+    return amounts.pop() if amounts and len(amounts) == 1 and None not in amounts else None
+
+
+def _header_tax(value):
+    """The tax -> int yen by the same rule, but only when one amount is printed: several amounts, even equal ones
+    ("¥50 ¥50"), may be taxes per rate (8% and 10%) whose sum is the tax, so they do not map (counted, never guessed)."""
+    amounts = _header_amounts(value)
+    pieces = _amount_pieces(unicodedata.normalize("NFKC", str(value)).strip()) if value is not None else []
+    return amounts.pop() if amounts and len(pieces) == 1 and None not in amounts else None
+
+
+# Kept for callers of the earlier name: the total's rule.
+_header_yen = _header_total
+
+HEADER_NORMALIZE = {"store": lambda value: norm_text(value) or None, "local_date": _header_date, "time": _header_time, "total": _header_total, "tax": _header_tax}
 
 
 def header_record(data: dict, unmapped: Counter, skipped: set | None = None) -> dict:
