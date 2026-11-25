@@ -253,11 +253,20 @@ export const SCENARIOS = [
         const d = day(index * 35);
         const seeded = record.activities.filter(item => atusTitle(item) !== null && item.duration_min > 0 && !boundaryStart(item));
         const spans = seeded.map(item => ({ item, ...atusInterval(d, item) }));
-        for (const { item, start, end } of spans) b.command("activity.create", activity(atusTitle(item), interval(start.date, start.time, end.date, end.time), atusDomains(item)));
+        // ATUS sleep is LifePilot's sleep record (#248, as in the IE gold): sleep.create with the bed interval (an untitled
+        // bed_interval activity) on the waking date; every other activity is an activity record.
+        for (const { item, start, end } of spans) {
+          const time = interval(start.date, start.time, end.date, end.time);
+          if (item.area === "sleep") b.command("sleep.create", { sleep_date: end.date, timezone: ZONE, sleep_minutes: minutesBetween(start, end), quality: null, note: "", bed: time });
+          else b.command("activity.create", activity(atusTitle(item), time, atusDomains(item)));
+        }
+        const sleeps = spans.filter(span => span.item.area === "sleep");
+        if (sleeps.length) b.check({ path: `/api/lp2/sleep?from=${sleeps[0].end.date}&to=${sleeps.at(-1).end.date}&tz=${q(ZONE)}&limit=100`, count: sleeps.length, source: record.id });
         // The timeline returns what overlaps [date 00:00, next day 00:00). Every activity is checked on its own date: one starting after midnight must be on the next day, not on d.
         for (const date of [...new Set(spans.map(span => span.start.date))]) {
           const own = spans.filter(span => span.start.date === date);
-          b.check({ path: timeline(date, date, "&types=activity"), count: spans.filter(span => span.start.date <= date && (span.end.date > date || span.end.date === date && span.end.time > "00:00")).length, titles: [...new Set(own.map(span => atusTitle(span.item)))], source: record.id });
+          // Bed intervals are untitled activities: they count, but have no title to look for.
+          b.check({ path: timeline(date, date, "&types=activity"), count: spans.filter(span => span.start.date <= date && (span.end.date > date || span.end.date === date && span.end.time > "00:00")).length, titles: [...new Set(own.filter(span => span.item.area !== "sleep").map(span => atusTitle(span.item)))], source: record.id });
         }
       });
     },
@@ -279,6 +288,9 @@ export const atusDomains = item => ATUS_AREA[item.area]?.[1] ?? [];
  * start), and the first activity of the day has no observed start (`boundaryStart`).
  */
 export const boundaryStart = item => item.seq === 1 && item.start.slice(0, 5) === "04:00";
+/** Minutes from one {date, time} point to a later one. */
+const minutesBetween = (start, end) => Math.round((Date.parse(`${end.date}T${end.time}:00Z`) - Date.parse(`${start.date}T${start.time}:00Z`)) / 60_000);
+
 export function atusInterval(date, item) {
   const startMinute = minutesOf(item.start) + (item.start < "04:00" ? 1440 : 0);
   let endMinute = minutesOf(item.stop) + Math.floor(startMinute / 1440) * 1440;
