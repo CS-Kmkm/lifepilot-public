@@ -88,7 +88,7 @@ UI 部品のコントラスト（#240、WCAG 1.4.11、3:1）：主要な画面�
 - 試験が失敗するのは、画面が表示されないとき（文書が 400 以上、main が出ない、読み込み中が終わらない）と、操作の流れが完了しないときだけ。1つの撮影が失敗しても同じ画面のほかの撮影は続け、失敗した撮影は理由つきで報告に残す。目標に届かない項目（操作の流れの目標とキーボードを含む）は失敗にせず、報告の「指摘」に画面・状態・幅・証拠・画像つきで並べる。Phase 1 は基準値を記録する段階で、ここで出た値を Phase 2 以降の比較の元にする。
 - #240 で足した指摘：`text_clipped`（中）、`text_setting_not_followed`（中）、`non_text_contrast_field`・`non_text_contrast_focus`（高）、`non_text_contrast_button`・`non_text_contrast_link`（文字で分かるものは中）、`offline_error_shown`・`offline_input_kept`・`conflict_explained`・`conflict_input_kept`（高）、`offline_retry_available`・`offline_retry_saved`・`conflict_reload_available`（中）、`flow_completed`（高）、`non_text_contrast_choice`（文字のあるものは中）、`conflict_stale_alert_after_reload`・`non_text_contrast_unmeasured_graphic`・`non_text_contrast_unmeasured_share`（低）。コントラストの指摘は画面・確認の種類・部品の種類・見える文字の有無ごとにまとめ、`actual` に3:1 未満の部品の数、`min_ratio` に最小の比、`evidence` にセレクター・比・色を最大10件入れる。
 - 報告は実行ディレクトリの `ui-report.json`（`lifepilot.eval.ui-report/v1`）と `ui-report.html`。#240 の値は足しただけ（`offline`・`conflict`・`contrast` の配列、撮影の `text_scale`・`text_clipping`、流れの `input`・`completed`・`failure`・`extras.pointer_types`）で、既存の項目の意味は変えていないので schema の版は v1 のまま。合成と半合成は別に集計する（`series`）。`results.json`（`lifepilot.eval.ui-results/v1`）には各撮影の値がそのまま入る。`run.json` の `seed` に投入の結果の要約が入る。
-- Vision レビュー：観点（主操作の明瞭さ、視覚階層、整列、余白、文字の可読性、状態・根拠の表示、一貫性）だけを記録し、承認されたモデルがないので未評価。行うときも補助で、単独の合否にしない。
+- Vision レビュー（#240、本人の判断で外部送信を許可）：`pnpm eval:vision --from <capture の run id> --system claude-cli|codex-cli --allow-external`（`--system` は必須。点は観点の名前どおりの7つが揃わなければ形式の誤り。画像は撮影の実行が記録した sha256 と一致するものだけ送る）。撮影の報告から、合成データだけが映る主要画面（既定：今日・記録の履歴・予定と記録・食事、normal、390 と 1440）のスクリーンショットをモデルに渡し、観点（主操作の明瞭さ、視覚階層、整列、余白、文字の可読性、状態・根拠の表示、一貫性）ごとの1〜5点と、画像の座標つきの指摘を `vision-report.json`（`lifepilot.eval.vision-report/v1`）に書く。半合成・mixed の撮影は ATUS 由来の記録が映るので送らない。補助で、合否には使わない（指摘は人が確かめる）。ページ全体を1枚にした画像では固定のヘッダー・タブが途中に描かれるので、プロンプトでそれ自体を指摘しないよう伝えている。
 
 ## 入れなかったもの
 
@@ -98,7 +98,7 @@ UI 部品のコントラスト（#240、WCAG 1.4.11、3:1）：主要な画面�
 
 ## 未評価
 
-実利用の INP、Vision レビュー、ページのズーム（Ctrl +）と OS・スマートフォンの文字の大きさの設定、通信断・競合の観察した流れ以外の画面、ブラウザーが描く部品（チェックボックス・ラジオなど）と画像・グラデーション・アイコンのコントラスト、タップ以外のタッチ操作（スワイプ・長押し・ピンチ）と実機。理由は `ui-report.json` の `unevaluated` に入る。
+実利用の INP、ページのズーム（Ctrl +）と OS・スマートフォンの文字の大きさの設定、通信断・競合の観察した流れ以外の画面、ブラウザーが描く部品（チェックボックス・ラジオなど）と画像・グラデーション・アイコンのコントラスト、タップ以外のタッチ操作（スワイプ・長押し・ピンチ）と実機。理由は `ui-report.json` の `unevaluated` に入る。 Vision レビューは別のコマンド `eval:vision` で行う（下記）。
 
 ## 実行結果
 
@@ -194,3 +194,21 @@ UI 部品のコントラスト（主要6画面、1440、normal）：
 | 情報 | ナビゲーション | capture の contrast、1440 | 今の画面を示す地の色が背景と1.13。ほかの手がかりがなければ状態の表示として3:1 に届かない | Phase 2 で確認 |
 | 情報 | タスクの訂正 | states の conflict、390・1440 | 競合の表示の最初の1文がサーバーの文（「関連するすべての記録の最新の版を指定してください。」） | Phase 2 で確認 |
 | 低 | タスクの訂正 | states の conflict、390・1440 | 「最新の内容を読み込む」を押した後も、409 の表示（「最新の内容を読み込み、確認してから…」）が残る（`conflict_stale_alert_after_reload`） | Phase 2（UI） |
+
+### Vision レビュー（#240、2026-11-25）
+
+`pnpm eval:vision --from 20261124T045414Z-98f74dc-f9fb --system claude-cli --allow-external`（run `20261125T052129Z-bce5c6c-84f7`、モデル `claude-sonnet-5-5`、プロンプト `vision/v1`）。A04 の撮影の8枚（今日・記録の履歴・予定と記録・食事 × 390・1440）をすべてレビューし、指摘42（高1、中19、低22）。座標が画像の外を指す指摘は0。
+
+| 観点 | 平均点（1〜5） |
+| --- | --- |
+| 主操作の明瞭さ | 3.25 |
+| 視覚階層 | 3.00 |
+| 整列 | 3.38 |
+| 余白 | 3.00 |
+| 文字の可読性 | 3.00 |
+| 状態・根拠の表示 | 3.63 |
+| 一貫性 | 3.25 |
+
+- 多い指摘は、文字の可読性（中7：濃い背景の上の小さく薄い補助文など）、主操作の明瞭さ（中5）、整列・視覚階層（中3ずつ）、余白（中1）。
+- 高1は、食事の390でタブバーが見出しに重なって見えるというもので、モデル自身も撮影の都合の可能性を書いている（ページ全体の撮影の制約）。
+- モデルの判断で、測った結果とは別の系列。Phase 2 で直す候補を探す手がかりにする。この実行は監査の修正（点の形式の厳格化、画像の sha256 の照合など）の前のコードで行ったが、8件とも7つの観点が揃い、画像も撮影のときのままなので、結果は変わらない。先に1枚だけ試した run `20261125T045838Z-bce5c6c-78b9` は、撮影の都合の注意を足す前のプロンプト。

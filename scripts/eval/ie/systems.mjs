@@ -50,7 +50,7 @@ export const visibleInput = (system, item) => (system.needsGold ? item : { task:
 export function adapterSystem({ name, adapter, limits = null, note = null, kind = "model", invokeOptions = {} }) {
   const tasks = adapter.descriptor.modalities.includes("text") ? Object.keys(PROMPTS) : [];
   return {
-    name, version: `${adapter.descriptor.version}+${Object.values(PROMPTS).map(prompt => prompt.version).join(",")}`, kind, tasks, note, descriptor: adapter.descriptor,
+    name, version: `${adapter.descriptor.version}+${Object.values(PROMPTS).map(prompt => prompt.version).join(",")}`, kind, tasks, note, descriptor: adapter.descriptor, adapter,
     async predict(task, item) {
       limits?.check();
       const prompt = PROMPTS[task];

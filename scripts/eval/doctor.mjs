@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { freePort, localEnvFiles, portIsFree, repoRoot } from "./lib.mjs";
 
 /** Environment variables a model adapter may read (#229 A06). Only presence is reported, never the value. */
-export const MODEL_ENV = ["LIFEPILOT_EVAL_OPENAI_BASE_URL", "LIFEPILOT_EVAL_OPENAI_API_KEY", "LIFEPILOT_EVAL_OPENAI_MODEL"];
+export const MODEL_ENV = ["LIFEPILOT_EVAL_OPENAI_BASE_URL", "LIFEPILOT_EVAL_OPENAI_API_KEY", "LIFEPILOT_EVAL_OPENAI_MODEL", "LIFEPILOT_EVAL_CODEX_HOME", "LIFEPILOT_EVAL_CLAUDE_MODEL", "LIFEPILOT_EVAL_CODEX_MODEL"];
 
 /** `{ name, ok, required, detail }` per check; `ok: null` means not applicable / not checked. */
 export function summarize(checks) {
@@ -73,7 +73,7 @@ export async function doctor({ needs = ["app", "browser", "postgres"] } = {}) {
   const uv = tryRun("uv", ["--version"]);
   add("uv", uv !== null, needs.includes("python"), uv ?? "uv not on PATH (needed for dataset commands)");
 
-  for (const name of MODEL_ENV) add(`env:${name}`, process.env[name] ? true : null, false, process.env[name] ? "set (value hidden; reachability is not probed until the A06 adapters)" : "not set: real-model evaluation is reported as unevaluated");
+  for (const name of MODEL_ENV) add(`env:${name}`, process.env[name] ? true : null, false, process.env[name] ? "set (value hidden; reachability is not probed)" : "not set (an adapter that needs it reports itself unevaluated)");
 
   return summarize(checks);
 }

@@ -21,6 +21,7 @@
     "eval:smoke": "node scripts/eval/cli.mjs smoke",
     "eval:datasets": "node scripts/eval/cli.mjs datasets",
     "eval:ie": "node scripts/eval/cli.mjs ie",
+    "eval:vision": "node scripts/eval/cli.mjs vision",
     "eval:scenarios": "node scripts/eval/cli.mjs scenarios"
   },
   "dependencies": {

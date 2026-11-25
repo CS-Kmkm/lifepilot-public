@@ -28,6 +28,7 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | `eval:datasets` | 公開データの取得・変換・検証（[公開データ](datasets.md)） | `all`/`fetch`/`convert`/`verify`/`list`、`--dataset`、`--offline`、`--full` |
 | `eval:scenarios` | 合成生活シナリオの生成（`generate`）、または生成 → build → 使い捨てDBで起動 → Command で投入 → 読み取りで確認（`seed`）。[合成生活シナリオ](scenarios.md) | `generate`/`seed`、`--seed`、`--scenario`、`--data-dir`、`--reuse-build`、`--keep` |
 | `eval:ie` | 日記（A03 と challenge）と公開データの正解に対して、システム（mock・replay・モデルの adapter）の予測を Python の採点器で採点する。DB は使わない。[情報抽出の評価](ie.md)、[モデルの adapter](adapters.md) | `--final`、`--split`、`--task`、`--system`、`--predictions`、`--record`、`--replay-store`、`--allow-external`、`--max-requests`、`--max-cost-usd`、`--time-limit-s`、`--seed`、`--data-dir` |
+| `eval:vision` | 撮影の実行のスクリーンショットを、承認されたモデル（契約枠の CLI）でレビューする（補助、合否に使わない）。[UI の評価](ui.md) | `--from`、`--system`、`--allow-external`、`--route`、`--width`、`--max-requests`、`--time-limit-s` |
 | `eval:smoke` | `scripts/eval/*.test.mjs` を `node --test` で実行する。`--python` で `evaluation/tests` の pytest も | `--python` |
 
 `eval:ui` の suite：
@@ -98,7 +99,7 @@ root 権限では PostgreSQL が起動しない（`embedded-postgres` の制約�
 
 Phase 1 の残り（A02〜A06）と、各段階で評価できなかった項目はここに追記する。
 
-- A06 の未評価（実際のモデルの baseline、画像・音声の adapter、アプリの API・画面からの呼び出し）は [モデルの adapter](adapters.md#未評価)。
+- A06 の未評価（GPT-5.6 terra の基準値は評価専用の Codex のホームへのログイン待ち、半合成・公開データでの実モデル評価、画像・音声の IE、アプリの API・画面からの呼び出し）は [モデルの adapter](adapters.md#未評価)。Claude Sonnet 5.5 の基準値は取った（#240）。
 - A05 の未評価（実際のモデル、レシートの画像、`uses` 以外の関係と半合成・challenge の関係、店の住所・レシート番号、MASSIVE の intent、最終評価の独立性）は [情報抽出の評価](ie.md#限界)。#240 で dev・validation・test の「別の人」の正解、`uses` の関係の正解と採点（形式は `diary-gold/v2`・`ie-output/v2`、プロンプトは `diary/v2`）、レシートの見出しの LP 写像を足した。関係の根拠の位置は採点しない。
 - A04 の未評価（実利用の INP、ページのズームと OS の文字の大きさ、観察した流れ以外の通信断・競合、ブラウザーが描く部品と画像のコントラスト、タップ以外のタッチ操作と実機）は [UI の評価](ui.md#未評価)。通信断・競合・タップ・ブラウザーの文字サイズの設定・UI 部品のコントラスト（3:1）は #240 で測った（[実行結果](ui.md#240-で足した測定2026-11-25)）。 Vision レビューは別のコマンド `eval:vision` で行う（#240）。
 - A03 の UI fixture は投入と読み取りの確認まで。画面での評価は A04 で行う。通信断と `SC-CONFLICT` の画面は #240 で観察した。

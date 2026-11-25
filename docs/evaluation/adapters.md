@@ -53,6 +53,24 @@ adapter は `{descriptor, call(request, {signal}) -> {raw, tokens}}`。
 
 プロンプト（`scripts/eval/adapters/prompts.mjs`）は課題ごとに版（`diary/v2`、`massive/v1`）を持ち、その版は replay の鍵に入る。`diary/v2`（#240）は ie-output/v2 を求め、関係（`{type: "uses", head, tail}`、出来事の位置）を出すことと、書き手以外の人がしたこと・買ったことは出来事にしないことを書いた。`diary/v1` で記録した replay は、版が違うので使われない。プロンプトには、正解も、分割ごとの言い回しも入れない。モデルには `{task, doc_id, text}` から作った文だけを渡し、正解は渡さない（試験で確かめる）。
 
+## 契約枠の CLI（`claude-cli`・`codex-cli`、#240）
+
+本人の判断（2026-11-25）：外部への送信を許可する。モデルは当面、OpenAI の GPT-5.6 terra（API 経由）か、Codex・Claude の契約枠。この端末には API キーがないので、契約枠の CLI を adapter にした（`scripts/eval/adapters/cli.mjs`）。`codex-cli` の既定は本人が名前を挙げた GPT-5.6 terra。`claude-cli` の既定の Sonnet 5.5 は、Claude の契約枠の経路でのこちらの選択（Opus より枠の消費が少ない）で、本人の指定ではない。
+
+| system | 呼び出し | 既定のモデル | 条件 |
+| --- | --- | --- | --- |
+| `claude-cli` | `claude -p`（Claude Code） | `claude-sonnet-5-5`（こちらの選択。`LIFEPILOT_EVAL_CLAUDE_MODEL` で変える） | `--allow-external` |
+| `codex-cli` | `codex exec` | `gpt-5.6-terra`（`LIFEPILOT_EVAL_CODEX_MODEL`） | `--allow-external` と、評価専用の Codex のホーム `LIFEPILOT_EVAL_CODEX_HOME` |
+
+- 呼び出しごとに空の一時フォルダーで動かし、終わったら消す（中断したときも実行の片付けで子プロセスを止めて消す）。プロジェクトや本人の指示ファイル・設定・MCP は読まない（Claude：`--tools ""`・`--system-prompt`・`--setting-sources ""`・`--strict-mcp-config`。Codex：`--ignore-user-config`・`--ephemeral`・`--ignore-rules`）。プロンプトは標準入力で渡す。
+- ツール：Claude はなし（画像のときは Read だけ）。Codex はシェルを外せない（`codex exec` は常にシェルを持つ）ので、読み取り専用の sandbox と、シェルに環境変数を渡さない設定（`shell_environment_policy.inherit=none`）で狭める。読み取り専用でも端末のファイルは読めるので、Codex の経路は Claude ほど閉じていない（`codex-cli` はまだ実際には動かしていない）。
+- 子プロセスの環境：runner の `isolatedEnv`（`DATABASE_URL`・`LIFEPILOT_*`・`LP2_*`・`PG*`・`POSTGRES*`・`SUPABASE*`・`VERCEL*`・`NODE_OPTIONS` を除き、手元の `.env*` のキーを空にする）から、さらに `ANTHROPIC_*`・`OPENAI_*`・`CODEX_*`・`CLAUDE_CODE_*`・`AWS_*` などと、名前に TOKEN・SECRET・PASSWORD・API_KEY・PRIVATE_KEY を含むものを除く。API の課金に切り替わらず、本番・DB・秘密の値は渡らない。
+- Codex は、ふだん使う `~/.codex` に本人の AGENTS.md とスキルがあり、すべてのプロンプトに入ってしまう（1回の問い合わせで入力が約2万 token）。そのため評価専用のホームを使う：`$env:CODEX_HOME = "<評価用のフォルダー>"; codex login` を一度行い、そのフォルダーを `LIFEPILOT_EVAL_CODEX_HOME` にする。指示ファイル（AGENTS.md・skills・rules）がそのフォルダーにあれば `unconfigured`。
+- 外部の推論が未承認のデータ（ATUS・JaWildText・MASSIVE、半合成の日記）は送らない（`refused`、送る前に止めるので回数に数えない）。日記を合成だけにするには `--data-kind synthetic`。
+- 使用量の上限に当たったら（`rate_limited`）、その実行の残りは CLI を起動せずに `rate_limited` とする（上限は数時間続くので、繰り返し叩かない）。誤りの分類は CLI の誤りの文（`result`・`error`・標準エラー）だけで行い、出力の JSON 全体の数字（`duration_ms: 429` など）では判断しない。モデル名の誤りは `unconfigured`。
+- 契約枠の呼び出しには価格がないので、費用は `null`。`--max-cost-usd` は使えない（終了コード2）。回数と時間の上限を使う。
+- 画像（Vision レビュー）：Claude は画像を空のフォルダーに写して Read で開かせ、Codex は `-i` で渡す。
+
 ## 資格情報と記録
 
 - 読むのは `LIFEPILOT_EVAL_*` だけ。`OPENAI_API_KEY` や本番の `LIFEPILOT_*` は読まない。
@@ -94,9 +112,23 @@ adapter は `{descriptor, call(request, {signal}) -> {raw, tokens}}`。
 | 上限 | run `20261124T074507Z-4241177-a799`：`--max-requests 50` で呼び出し50回（再試行を含む）のあと止まり、残りの文書は `cancelled` の失敗として採点（synthetic/dev は66文書のうち18件が失敗で events F1 0.816、semi-synthetic/dev は120件すべて失敗） |
 | 記録の上書き | 同じ `--record` のファイルを指定すると、実行を始める前に終了コード2 |
 
+### 実モデルの基準値（#240、2026-11-25）
+
+`pnpm eval:ie --task diary --system claude-cli --allow-external --data-kind synthetic --record .ai/eval-runs/replay-stores/claude-sonnet-5-5-diary-dev-val-20261125.jsonl`（run `20261125T045704Z-bce5c6c-d907`、commit bce5c6c に #240 の adapter の作業ツリーを足した状態。モデル `claude-sonnet-5-5`、プロンプト `diary/v2`、seed 229）。117件を記録したので、`--system replay-store --replay-store <その記録>` で再生できる。
+
+| 系列 | 文書 | 出来事 F1 | 属性 F1 | 完全一致 F1 | 根拠 F1 | 関係 F1 | 遅延 p50 / p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| synthetic/dev | 78（失敗0） | 0.998 | 0.998 | 0.994 | 0.974 | 1.000 | 9.4秒 / 32.8秒 |
+| synthetic/validation | 39（失敗0） | 0.977 | 0.988 | 0.977 | 0.949 | 1.000 | 8.8秒 / 28.9秒 |
+
+- 高リスク：金額・在庫・否定→実績・別の人の誤りは0（別の人の正解 dev 12・validation 6）。日付は dev 1・validation 6（幻覚や重複の出来事についた日付）。
+- 誤りのほとんどは validation の「買った鶏肉を使って料理」の言い回しで購入を二重に取り出したもの（重複3）と、空の日記・日を跨ぐ睡眠の文書での余計な出来事（幻覚3）。dev では1件、文にない長さ（30分）を補った（推測1）。
+- 入力は1件あたり約1,200 token（1,140〜1,735。指示ファイルを読まないため）、費用は契約枠なので `null`。
+- 合成の日記は文の型から作るので、実際の日記より易しい。この点は実際の日記での性能ではない。
+
 ## 未評価
 
-- 実際のモデルの baseline：承認されたローカルの推論も、設定済みの接続先もないので、していない。
+- 実際のモデルの baseline：Claude Sonnet 5.5（契約枠）で、合成の日記の dev・validation を取った（下記）。GPT-5.6 terra（`codex-cli`）は、評価専用の Codex のホームへの本人のログインを待っている。半合成・公開データは外部の推論が未承認なので、実モデルでは評価していない。test・challenge（`--final`）は、改善を始める前の今は使っていない。
 - 画像（レシート）と音声の adapter：Phase 4 以降。
 - アプリの API・画面で失敗の種類を返す処理：約束（`src/contracts/lp2-inference.ts`）だけで、呼び出す処理はまだない。
 - 用途ごとの queue：評価は worker を通らないので足していない。

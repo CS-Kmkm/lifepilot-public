@@ -239,11 +239,11 @@ test("audit r1: replay is stale for another adapter version, misses an edited pr
     assert.equal(await kindOf(invoke(replayAdapter(store, recordedDescriptor(store, live.descriptor), { currentVersion: "2" }), request)), "stale");
     assert.equal(await kindOf(invoke(replayAdapter(store, live.descriptor), { ...request, prompt: "edited" })), "unavailable");
     assert.throws(() => modelSystems(["openai"], { record: store }, { env: local }), /never overwritten/);
-    assert.throws(() => modelSystems([], { record: join(dir, "new.jsonl") }, { env: local }), /needs --system openai/);
+    assert.throws(() => modelSystems([], { record: join(dir, "new.jsonl") }, { env: local }), /needs a live model system/);
     assert.throws(() => modelSystems(["openai"], {}, { env: local, limits: budget({ maxCostUsd: 1 }) }), /--max-cost-usd needs/);
     const replay = modelSystems(["replay-store"], { "replay-store": store }, { env: {} });
     assert.equal(replay.systems[0].kind, "replay");
-    assert.deepEqual(modelSystems([], { "allow-external": true }, { env: {} }).warnings, ["--allow-external has no effect without --system openai"]);
+    assert.deepEqual(modelSystems([], { "allow-external": true }, { env: {} }).warnings, ["--allow-external has no effect without a live model system"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
