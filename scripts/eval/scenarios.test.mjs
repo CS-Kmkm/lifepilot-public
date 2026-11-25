@@ -88,7 +88,16 @@ test("ATUS days: data codes are not seeded, a sleep past midnight ends on the ne
   // The end is `stop`, not start + duration_min (which the conversion cuts at the 04:00 diary boundary).
   assert.deepEqual(atusInterval("2170-04-01", { start: "22:30:00", stop: "07:10:00", duration_min: 330 }), { start: { date: "2170-04-01", time: "22:30" }, end: { date: "2170-04-02", time: "07:10" } });
   assert.deepEqual(atusInterval("2170-04-01", { start: "02:00:00", stop: "03:00:00", duration_min: 60 }), { start: { date: "2170-04-02", time: "02:00" }, end: { date: "2170-04-02", time: "03:00" } });
-  const dates = fixture.steps.map(step => step.payload.time.start.slice(0, 10));
+  const dates = fixture.steps.map(step => (step.payload.time ?? step.payload.bed).start.slice(0, 10));
+  // #248: ATUS sleep is seeded as a sleep record (bed interval, waking date, minutes), every other activity as an activity.
+  const sleeps = fixture.steps.filter(step => step.kind === "sleep.create");
+  assert.equal(sleeps.length, 3, "one sleep past midnight per look-alike day");
+  for (const step of sleeps) {
+    assert.equal(step.payload.sleep_date, step.payload.bed.end.slice(0, 10), "the sleep date is the waking date");
+    assert.equal(step.payload.sleep_minutes, 520, "22:30 to 07:10");
+    assert.equal(step.payload.quality, null);
+  }
+  assert.ok(!fixture.steps.some(step => step.kind === "activity.create" && step.payload.title === "睡眠"));
   assert.ok(new Set(dates.map(date => date.slice(0, 7))).size >= 3, "each respondent-day in its own month");
   const docs = full.docs.filter(doc => doc.data_kind === "semi-synthetic");
   assert.ok(docs.every(doc => doc.events.every(event => event.attributes.start !== "04:00")), "the 04:00 diary boundary is not written as a start");
