@@ -1,8 +1,8 @@
 // Vision review of UI captures (#229 A04 rubric, #240 owner decision 2026-11-25): screenshots of a capture run are sent
 // to an approved model (claude-cli / codex-cli, external) with the rubric; it returns a 1-5 score per rubric item and
 // findings with a box in image pixels. Auxiliary only: never a pass/fail gate, never mixed with the measured results.
-// Only captures whose data kind is synthetic are sent (semi-synthetic / mixed captures show ATUS-derived records, which
-// are not approved for external inference).
+// The default selection sends synthetic captures only; ATUS-derived (semi-synthetic / mixed) screenshots may be sent
+// since the owner approved external inference for ATUS (#248), but are not selected by default.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { VISION_RUBRIC, invoke } from "./adapters/contract.mjs";
@@ -11,6 +11,8 @@ export const VISION_SCHEMA = "lifepilot.eval.vision-report/v1";
 export const VISION_PROMPT_VERSION = "vision/v1";
 export const RUBRIC = VISION_RUBRIC;
 /** Default selection: the main routes whose normal capture shows synthetic data only, at a phone and a desktop width. */
+/** Data kinds whose screenshots may go to external inference: synthetic, and ATUS-derived since the owner approved it (#248). */
+export const VISION_DATA_KINDS = ["synthetic", "semi-synthetic", "mixed"];
 export const DEFAULT_SELECTION = { routes: ["home", "records", "calendar", "food"], states: ["normal"], widths: [390, 1440], dataKinds: ["synthetic"] };
 
 export const VISION_SYSTEM = [
@@ -56,7 +58,7 @@ export async function reviewCaptures(report, adapter, { selection = DEFAULT_SELE
     const size = entry.image_size = pngSize(bytes);
     const request = { task: "vision", input: capture.screenshot.sha256, prompt_version: VISION_PROMPT_VERSION, system: VISION_SYSTEM,
       prompt: `画面: ${capture.path}（${capture.state}、幅 ${capture.width}px）。画像の大きさ: ${size ? `${size.width}×${size.height}` : "不明"}。`, images: [capture.screenshot.file],
-      output_schema: "lifepilot.eval.vision-output/v1", external_inference: capture.data_kind === "synthetic" ? "allowed" : "not-approved" };
+      output_schema: "lifepilot.eval.vision-output/v1", external_inference: VISION_DATA_KINDS.includes(capture.data_kind) ? "allowed" : "not-approved" };
     try {
       limits?.check();
       const result = await invoke(adapter, request);

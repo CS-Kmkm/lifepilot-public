@@ -160,7 +160,10 @@ export function codexCliAdapter({ model, codexHome, env = process.env, timeoutMs
   return guarded(baseDescriptor("codex-cli", model, timeoutMs), async (request, { signal, folder }) => {
     if (!codexHome) throw notSent(new InferenceError("unconfigured", "set LIFEPILOT_EVAL_CODEX_HOME to a Codex home used only for evaluation (log in once: CODEX_HOME=<that folder> codex login)"));
     if (!existsSync(join(codexHome, "auth.json"))) throw notSent(new InferenceError("unconfigured", `no Codex login in ${codexHome} (run codex login with CODEX_HOME set to it)`));
-    const instructions = readdirSync(codexHome).filter(name => /^(AGENTS|AGENTS\.override)\.md$|^skills$|^rules$/i.test(name));
+    // Codex installs its own system skills under skills/.system on first use (part of the vendor baseline, like its
+    // system prompt); anything else there, AGENTS.md or rules would be the owner's instructions and is refused.
+    const userSkills = existsSync(join(codexHome, "skills")) ? readdirSync(join(codexHome, "skills")).filter(name => name !== ".system").map(name => `skills/${name}`) : [];
+    const instructions = [...readdirSync(codexHome).filter(name => /^(AGENTS|AGENTS\.override)\.md$|^rules$/i.test(name)), ...userSkills];
     if (instructions.length) throw notSent(new InferenceError("unconfigured", `the evaluation Codex home holds instructions (${instructions.join(", ")}); remove them`));
     if (!cli) throw notSent(new InferenceError("unconfigured", "codex not found on PATH; set LIFEPILOT_EVAL_CODEX_JS"));
     const out = join(folder, "answer.md");
