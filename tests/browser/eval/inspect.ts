@@ -279,11 +279,20 @@ export async function textClipping(page: Page) {
  * with whether a background image/gradient is in the way), and, after focusing it with focus-visible, the outline and
  * box-shadow of the control, its wrapping label and its parent, focused and unfocused. A Tab press first puts the page in
  * keyboard modality. Scrolls back to the top at the end.
+ * - has_text: visible text only (innerText; the value of an input button). aria-label is kept apart (aria_label), so an
+ *   icon-only control is not treated as identified by text.
+ * - Labels that wrap a native radio/checkbox (chips, segmented choices) are sampled as kind "choice" in the state shown
+ *   (checked or not); their input is sampled too (native drawing, focus indicator on the label).
+ * - offscreen: the box lies outside the page (a skip link before it is focused).
+ * - A control out of the flow (absolute/fixed/sticky on it or between it and the first opaque ancestor) gets the colours
+ *   painted just outside its box (document.elementsFromPoint after scrolling it into view), basis "painted"; when no
+ *   point outside the box is in the viewport, the ancestors (basis "ancestors", positioned true).
  */
 export async function controlSamples(page: Page): Promise<ControlSample[]> {
   await page.keyboard.press("Tab");
   return page.evaluate(() => {
     const controls = 'input:not([type="hidden" i]), select, textarea, button, a[href], summary, [role="button"], [role="tab"], [role="checkbox"], [role="switch"]';
+    const choices = 'label:has(> input[type="radio"]), label:has(> input[type="checkbox"])';
     const shown = (element: Element) => {
       const box = element.getBoundingClientRect();
       if (!(box.width > 0 && box.height > 0) || !element.checkVisibility({ visibilityProperty: true })) return false;
@@ -307,18 +316,67 @@ export async function controlSamples(page: Page): Promise<ControlSample[]> {
       }
       return { list, image };
     };
+    const outOfFlow = (node: Element) => ["absolute", "fixed", "sticky"].includes(getComputedStyle(node).position);
+    /** Whether the backdrop found through the ancestors may not be what is painted behind the element. */
+    const positioned = (element: Element) => {
+      if (outOfFlow(element)) return true;
+      for (let node = element.parentElement; node; node = node.parentElement) {
+        if (opaque(getComputedStyle(node).backgroundColor)) return false;
+        if (outOfFlow(node)) return true;
+      }
+      return false;
+    };
+    /** Colours painted just outside the element's box (topmost first, until an opaque one), or null when no point is in view. */
+    const painted = (element: HTMLElement) => {
+      element.scrollIntoView({ block: "center", inline: "center" });
+      const box = element.getBoundingClientRect();
+      const points = [[box.left - 2, box.top + box.height / 2], [box.right + 2, box.top + box.height / 2], [box.left + box.width / 2, box.top - 2], [box.left + box.width / 2, box.bottom + 2]];
+      for (const [x, y] of points) {
+        if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) continue;
+        const list: string[] = [];
+        let image = false;
+        for (const node of document.elementsFromPoint(x, y)) {
+          if (element.contains(node)) continue;
+          const style = getComputedStyle(node);
+          if (style.backgroundImage !== "none") image = true;
+          list.push(style.backgroundColor);
+          if (opaque(style.backgroundColor)) break;
+        }
+        return { list, image };
+      }
+      return null;
+    };
+    const backdrop = (element: HTMLElement) => {
+      if (!positioned(element)) return { ...layers(element.parentElement), basis: "ancestors" as const, positioned: false };
+      const seen = painted(element);
+      return seen ? { ...seen, basis: "painted" as const, positioned: true } : { ...layers(element.parentElement), basis: "ancestors" as const, positioned: true };
+    };
+    const offscreen = (element: Element) => { const box = element.getBoundingClientRect(); return box.bottom + window.scrollY <= 0 || box.right + window.scrollX <= 0; };
+    const borders = (style: CSSStyleDeclaration) => ["top", "right", "bottom", "left"].map(side => ({ width: Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0, style: style.getPropertyValue(`border-${side}-style`), color: style.getPropertyValue(`border-${side}-color`) }));
     const selector = (element: Element) => `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : ""}${element instanceof HTMLInputElement ? `[type=${element.type}]` : ""}${[...element.classList].slice(0, 2).map(name => `.${name}`).join("")}`;
     const look = (node: HTMLElement) => { const style = getComputedStyle(node); return { outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`, shadow: style.boxShadow }; };
-    const samples = [];
+    const samples: ControlSample[] = [];
+    window.scrollTo(0, 0);
+    for (const label of [...document.querySelectorAll(choices)] as HTMLLabelElement[]) {
+      const input = label.querySelector(":scope > input") as HTMLInputElement | null;
+      if (!input || !shown(label) || disabled(input)) continue;
+      const style = getComputedStyle(label), text = (label.innerText ?? "").trim(), offscreenNow = offscreen(label), around = backdrop(label);
+      samples.push({ selector: selector(label), text: text.slice(0, 30), kind: "choice", tag: "label", type: input.type, has_text: text !== "", aria_label: null, appearance: style.appearance, checked: input.checked, offscreen: offscreenNow,
+        own: { background: style.backgroundColor, image: style.backgroundImage !== "none" }, borders: borders(style), adjacent: { layers: around.list, image: around.image, basis: around.basis, positioned: around.positioned }, focus: null });
+    }
+    window.scrollTo(0, 0);
     for (const element of [...document.querySelectorAll(controls)] as HTMLElement[]) {
       if (!shown(element) || disabled(element)) continue;
+      const offscreenNow = offscreen(element);
       const style = getComputedStyle(element);
       const tag = element.tagName.toLowerCase(), type = element instanceof HTMLInputElement ? element.type : undefined;
       const buttonLike = tag === "button" || tag === "summary" || (tag === "input" && ["button", "submit", "reset"].includes(type ?? "")) || element.matches('[role="button"], [role="tab"]');
       const kind: "field" | "button" | "link" = tag === "a" && !buttonLike ? "link" : buttonLike ? "button" : "field";
-      const text = (element.innerText || (element as HTMLInputElement).value || element.getAttribute("aria-label") || "").trim();
-      const sides = ["top", "right", "bottom", "left"].map(side => ({ width: Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0, style: style.getPropertyValue(`border-${side}-style`), color: style.getPropertyValue(`border-${side}-color`) }));
-      const around = layers(element.parentElement);
+      // Visible text only: an input button shows its value; any other control its rendered text. aria-label is apart.
+      const text = (tag === "input" ? (buttonLike ? (element as HTMLInputElement).value : "") : element.innerText ?? "").trim();
+      const ariaLabel = element.getAttribute("aria-label");
+      const sides = borders(style);
+      const around = backdrop(element);
       const nodes = ([["self", element], ["label", element.closest("label")], ["parent", element.parentElement]] as [string, HTMLElement | null][])
         .filter((entry): entry is [string, HTMLElement] => !!entry[1] && (entry[0] === "self" || entry[1] !== element));
       element.blur();
@@ -336,8 +394,8 @@ export async function controlSamples(page: Page): Promise<ControlSample[]> {
         };
         element.blur();
       }
-      samples.push({ selector: selector(element), text: text.slice(0, 30), kind, tag, type, has_text: text !== "", appearance: style.appearance,
-        own: { background: style.backgroundColor, image: style.backgroundImage !== "none" }, borders: sides, adjacent: { layers: around.list, image: around.image }, focus });
+      samples.push({ selector: selector(element), text: text.slice(0, 30), kind, tag, type, has_text: text !== "", aria_label: ariaLabel, appearance: style.appearance, offscreen: offscreenNow,
+        own: { background: style.backgroundColor, image: style.backgroundImage !== "none" }, borders: sides, adjacent: { layers: around.list, image: around.image, basis: around.basis, positioned: around.positioned }, focus });
     }
     window.scrollTo(0, 0);
     return samples;

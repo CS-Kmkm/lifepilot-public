@@ -83,3 +83,17 @@ test("#240 states: text enlargement, contrast, offline, conflict and touch becom
   const html = renderUiReportHtml(report, "/run");
   assert.match(html, /通信断/); assert.match(html, /F-NEW-ACTIVITY-TOUCH/);
 });
+
+test("#240 audit: icon-only controls keep the high severity, unevaluated states are listed, stale alerts and unmeasured shares are flagged", () => {
+  const contrast = { kind: "contrast", route: "home", path: "/home", state: "normal", width: 1440, data_kind: "synthetic", status: "captured", minimum: 3, totals: { controls: 10, boundary: { unmeasurable: 3, measured: 7 }, unmeasured_share: 0.3 },
+    failures: [{ selector: "button.icon", kind: "button", has_text: false, check: "boundary", ratio: 1.5 }, { selector: "button.text", kind: "button", has_text: true, check: "boundary", ratio: 1.5 }],
+    observations: [{ selector: "button.close", kind: "button", has_text: false, status: "unmeasured_graphic", aria_label: "閉じる" }, { selector: "button.ghost", kind: "button", has_text: true, status: "no_boundary", aria_label: null }] };
+  const conflict = { kind: "conflict", route: "detail-task", path: "/records/task/1", state: "conflict", width: 390, data_kind: "synthetic", status: "captured", explained: true, input_kept: true, reload_available: true,
+    after_reload: { shows_latest: true, input_kept: true, stale_alert_after_reload: true, alert_texts: ["…最新の内容を読み込み、確認してから…"] } };
+  const missing = { kind: "conflict", route: "detail-task", state: "conflict", width: 1440, status: "unevaluated", reason: "SC-CONFLICT fixture missing" };
+  const unchanged = capture({ state: "text-200-setting", text_scale: { median_ratio: 2, unchanged_share: 0.4 }, text_clipping: { clipped_text: 0 } });
+  const report = buildUiReport(results([contrast, conflict, missing, unchanged]));
+  const found = report.issues.map(issue => `${issue.target}:${issue.severity}:${issue.actual?.median_ratio ?? issue.actual}`).sort();
+  assert.deepEqual(found, ["conflict_stale_alert_after_reload:low:true", "non_text_contrast_button:high:1", "non_text_contrast_button:medium:1", "non_text_contrast_unmeasured_graphic:low:1", "non_text_contrast_unmeasured_share:low:0.3", "text_setting_not_followed:medium:2"]);
+  assert.deepEqual(report.unevaluated_captures, [{ kind: "conflict", route: "detail-task", state: "conflict", width: 1440, status: "unevaluated", reason: "SC-CONFLICT fixture missing" }]);
+});

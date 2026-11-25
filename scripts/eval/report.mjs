@@ -23,6 +23,10 @@ export const UNEVALUATED = Object.freeze([
 
 /** text-200-setting: the median text should grow at least this much when the default font size is doubled. */
 export const TEXT_SETTING_MIN_RATIO = 1.5;
+/** text-200-setting: at most this share of the text elements may keep their size (< 1.05x). */
+export const TEXT_SETTING_MAX_UNCHANGED = 0.25;
+/** Contrast passes whose boundary samples are unmeasurable or native above this share are flagged as incomplete. */
+export const CONTRAST_UNMEASURED_MAX = 0.2;
 
 export const VISION_RUBRIC = Object.freeze(["主操作の明瞭さ", "視覚階層", "整列", "余白", "文字の可読性", "状態・根拠の表示", "一貫性"]);
 
@@ -41,9 +45,11 @@ const findings = capture => {
   if (capture.errors?.length) out.push({ target: "no_page_errors", expected: 0, actual: capture.errors.length, evidence: capture.errors.slice(0, 3) });
   // Text enlargement (#240): text cut by its box, and (browser text-size setting) text that does not follow the setting.
   if (capture.text_clipping?.clipped_text > 0) out.push({ target: "text_clipped", expected: 0, actual: capture.text_clipping.clipped_text, evidence: capture.text_clipping.clipped_text_examples ?? [] });
-  const ratio = capture.text_scale?.median_ratio;
-  if (capture.state === "text-200-setting" && typeof ratio === "number" && ratio < TEXT_SETTING_MIN_RATIO)
-    out.push({ target: "text_setting_not_followed", expected: `median >= ${TEXT_SETTING_MIN_RATIO}`, actual: ratio, evidence: [capture.text_scale] });
+  // Not followed: the median text grows less than 1.5x, or more than a quarter of the text elements do not grow at all
+  // (a median alone hides a large share of fixed-size text).
+  const ratio = capture.text_scale?.median_ratio, unchanged = capture.text_scale?.unchanged_share;
+  if (capture.state === "text-200-setting" && ((typeof ratio === "number" && ratio < TEXT_SETTING_MIN_RATIO) || (typeof unchanged === "number" && unchanged > TEXT_SETTING_MAX_UNCHANGED)))
+    out.push({ target: "text_setting_not_followed", expected: `median >= ${TEXT_SETTING_MIN_RATIO} and unchanged share <= ${TEXT_SETTING_MAX_UNCHANGED}`, actual: { median_ratio: ratio, unchanged_share: unchanged }, evidence: [capture.text_scale] });
   return out;
 };
 const severity = target => (["axe_serious_or_critical", "occluded_controls", "error_shown", "cross_check_missing", "no_page_errors"].includes(target) ? "high" : "medium");
@@ -61,23 +67,30 @@ export function buildUiReport(results, { runId = null, seed = null } = {}) {
     if (pass.without_indicator > 0) issues.push({ ...base, severity: "high", target: "keyboard_focus_indicator", expected: 0, actual: pass.without_indicator, evidence: pass.steps.filter(step => !step.indicator && step.selector !== "body" && !native(step)).slice(0, 5) });
     if (pass.reached_main_at === null && pass.skip_link_moves_focus_into_main !== true) issues.push({ ...base, severity: "high", target: "keyboard_reaches_main", expected: true, actual: false, evidence: [`${pass.tabs} Tab presses; skip link ${pass.skip_link ?? "none"}`] });
   }
-  // Non-text contrast (#240): failures grouped per route, check and kind of control; the failing selectors are evidence.
+  // Non-text contrast (#240): failures grouped per route, check, kind of control and whether it has visible text; the
+  // failing selectors are evidence. Only a button, link or choice with visible text gets the "identified by its text"
+  // downgrade; an icon-only control (aria-label only) does not.
   for (const pass of values.filter(value => value.kind === "contrast" && value.status === "captured")) {
+    const base = { route: pass.route, width: pass.width, data_kind: pass.data_kind, scenario: null, path: pass.path, screenshot: null };
     const groups = new Map();
     for (const failure of pass.failures ?? []) {
-      const key = `${failure.check}|${failure.kind}`;
+      const key = `${failure.check}|${failure.kind}|${failure.has_text ? "text" : "no-text"}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(failure);
     }
     for (const [key, failures] of groups) {
-      const [check, kind] = key.split("|");
-      // A button or link with text is identified by its text (Understanding 1.4.11), so its boundary is a medium issue.
-      const textual = check === "boundary" && kind !== "field" && failures.every(failure => failure.has_text);
-      issues.push({ route: pass.route, state: check === "focus" ? "focus" : "default", width: pass.width, data_kind: pass.data_kind, scenario: null, path: pass.path, screenshot: null, severity: textual ? "medium" : "high",
+      const [check, kind, text] = key.split("|");
+      const textual = check === "boundary" && kind !== "field" && text === "text";
+      issues.push({ ...base, state: check === "focus" ? "focus" : "default", severity: textual ? "medium" : "high",
         target: check === "focus" ? "non_text_contrast_focus" : `non_text_contrast_${kind}`, expected: `>= ${pass.minimum ?? 3}:1`, actual: failures.length, min_ratio: Math.min(...failures.map(failure => failure.ratio)),
-        evidence: failures.slice(0, 10).map(({ selector, text, ratio, basis, color, background }) => ({ selector, text, ratio, basis, color, background })),
-        note: textual ? "the text identifies the control; 1.4.11 does not require its boundary when the text is enough" : null });
+        evidence: failures.slice(0, 10).map(({ selector, text: label, ratio, basis, color, background, checked, background_basis }) => ({ selector, text: label, ratio, basis, color, background, ...(checked === undefined ? {} : { checked }), ...(background_basis ? { background_basis } : {}) })),
+        note: textual ? (kind === "choice" ? "the text and the native radio/checkbox inside identify the choice" : "the text identifies the control; 1.4.11 does not require its boundary when the text is enough") : null });
     }
+    const graphics = (pass.observations ?? []).filter(item => item.status === "unmeasured_graphic");
+    if (graphics.length) issues.push({ ...base, state: "default", severity: "low", target: "non_text_contrast_unmeasured_graphic", expected: 0, actual: graphics.length, evidence: graphics.slice(0, 10),
+      note: "icon-only controls without a boundary: the icon is a graphic this check does not measure" });
+    const share = pass.totals?.unmeasured_share;
+    if (typeof share === "number" && share > CONTRAST_UNMEASURED_MAX) issues.push({ ...base, state: "default", severity: "low", target: "non_text_contrast_unmeasured_share", expected: `<= ${CONTRAST_UNMEASURED_MAX}`, actual: share, evidence: [pass.totals.boundary] });
   }
   // Offline and conflict (#240): a missing explanation or lost input is high; no retry/reload offered is medium.
   const stateIssue = (value, target, severity, actual) => issues.push({ route: value.route, state: value.state, width: value.width, data_kind: value.data_kind, scenario: value.scenario ?? null, path: value.path,
@@ -92,6 +105,9 @@ export function buildUiReport(results, { runId = null, seed = null } = {}) {
     if (value.explained !== true) stateIssue(value, "conflict_explained", "high", value.explained);
     if (value.input_kept !== true) stateIssue(value, "conflict_input_kept", "high", value.input_kept);
     if (value.reload_available !== true) stateIssue(value, "conflict_reload_available", "medium", value.reload_available);
+    // After the reload the refusal's message (asking to reload) still shows: stale guidance (observation).
+    if (value.after_reload?.stale_alert_after_reload === true) issues.push({ route: value.route, state: value.state, width: value.width, data_kind: value.data_kind, scenario: value.scenario ?? null, path: value.path,
+      screenshot: value.screenshot?.file ?? null, severity: "low", target: "conflict_stale_alert_after_reload", expected: false, actual: true, evidence: value.after_reload.alert_texts ?? [] });
   }
   // Touch flows (#240) report whether they completed; one that cannot be completed by taps is an issue.
   for (const flow of values.filter(value => value.kind === "flow" && value.completed === false)) issues.push({ route: flow.flow, state: "flow", width: flow.width, data_kind: flow.data_kind, scenario: null, path: null, screenshot: null,
@@ -117,7 +133,9 @@ export function buildUiReport(results, { runId = null, seed = null } = {}) {
     schema: UI_REPORT_SCHEMA, run_id: runId, seed, targets: TARGETS,
     totals: { captures: captures.length, captured: captured.length, unevaluated: captures.length - captured.length, issues: issues.length, tests: results.totals },
     series, axe_rules: rules, issues,
-    unevaluated_captures: captures.filter(value => value.status !== "captured").map(({ route, state, width, status, reason }) => ({ route, state, width, status, reason })),
+    // Captures and the #240 state records (offline, conflict, contrast) that could not be evaluated, with their reason.
+    unevaluated_captures: values.filter(value => ["capture", "offline", "conflict", "contrast"].includes(value.kind) && value.status !== "captured")
+      .map(({ kind, route, state, width, status, reason }) => ({ ...(kind === "capture" ? {} : { kind }), route, state, width, status, reason })),
     keyboard: values.filter(value => value.kind === "keyboard"), flows: values.filter(value => value.kind === "flow"), navigation: values.filter(value => value.kind === "navigation"),
     // #240 (additive): offline and conflict observations, and the non-text contrast passes.
     offline: values.filter(value => value.kind === "offline"), conflict: values.filter(value => value.kind === "conflict"), contrast: values.filter(value => value.kind === "contrast"),
@@ -135,7 +153,7 @@ export function renderUiReportHtml(report, runDir) {
   const table = (items, columns) => `<table><thead><tr>${columns.map(([name]) => `<th>${escape(name)}</th>`).join("")}</tr></thead><tbody>${rows(items, columns)}</tbody></table>`;
   const series = Object.entries(report.series).map(([kind, value]) => ({ kind, ...value }));
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>UI評価 ${escape(report.run_id)}</title>
-<style>body{font-family:system-ui,sans-serif;margin:16px;color:#111;background:#fff}table{border-collapse:collapse;margin:8px 0 24px;font-size:13px}th,td{border:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f3f3f3}h2{margin-top:28px}.high{color:#a40000;font-weight:600}</style></head><body>
+<style>body{font-family:system-ui,sans-serif;margin:16px;color:#111;background:#fff}table{border-collapse:collapse;margin:8px 0 24px;font-size:13px}th,td{border:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f3f3f3}h2{margin-top:28px}.high{color:#a40000;font-weight:600}.low{color:#555}</style></head><body>
 <h1>UI評価 ${escape(report.run_id)}</h1>
 <p>撮影 ${report.totals.captured} / 未評価・失敗 ${report.totals.unevaluated} / 指摘 ${report.totals.issues}。データの種類ごとに分けて集計する（合成と半合成を混ぜない。日付の範囲を持たない画面は投入したすべてを映すので mixed として別に数える）。目標値：${escape(JSON.stringify(report.targets))}</p>
 <h2>データの種類ごと</h2>${table(series, [["種類", s => escape(s.kind)], ["撮影", s => s.captures], ["指摘のある撮影", s => s.with_issues], ["axe serious/critical", s => s.axe_serious_or_critical], ["横はみ出しの撮影", s => s.overflow], ["遮蔽", s => s.occluded], ["24px未満", s => s.small_targets]])}
@@ -144,7 +162,7 @@ export function renderUiReportHtml(report, runDir) {
 <h2>操作の流れ（新しい基準値。#210 の S1〜S6 とは別）</h2>${table(report.flows, [["流れ", f => escape(f.flow)], ["幅", f => f.width], ["入力方法", f => escape(f.input ?? "pointer")], ["完了", f => escape(f.completed ?? true)], ["入力", f => escape(f.counts?.input_fields)], ["選択", f => escape(f.counts?.choice_fields)], ["確定", f => escape(f.counts?.confirmations)], ["画面移動", f => escape(f.counts?.page_transitions)], ["入力文字数", f => escape(f.extras?.typed_chars)], ["訂正した既定値", f => escape(f.extras?.corrected_prefilled_fields)], ["Command待ち ms", f => escape(f.extras?.command_wait_ms)], ["INP代理 ms（ラボ）", f => escape(f.extras?.inp_proxy_ms)], ["ポインター", f => escape(JSON.stringify(f.extras?.pointer_types ?? null))], ["目標", f => escape(JSON.stringify(f.target_met))]])}
 <h2>通信断</h2>${table(report.offline ?? [], [["画面", o => escape(o.route)], ["幅", o => o.width], ["エラーの表示", o => escape(o.error_shown)], ["入力が残る", o => escape(o.input_kept)], ["入力の固定", o => escape(o.input_locked)], ["再試行", o => escape(o.retry_available)], ["復帰後の再試行で保存", o => escape(o.retry_saved)], ["表示", o => escape((o.alert_texts ?? []).join(" / ").slice(0, 200))], ["画像", o => (o.screenshot ? `<a href="${escape(relative(o.screenshot.file))}">png</a>` : "")]])}
 <h2>競合</h2>${table(report.conflict ?? [], [["画面", c => escape(c.route)], ["幅", c => c.width], ["保存前に気づく", c => escape(c.noticed_before_save)], ["Command の応答", c => escape(c.command_status)], ["説明", c => escape(c.explained)], ["入力が残る", c => escape(c.input_kept)], ["読み込み直し", c => escape(c.reload_available)], ["読み込み後", c => escape(JSON.stringify(c.after_reload))], ["画像", c => (c.screenshot ? `<a href="${escape(relative(c.screenshot.file))}">png</a>` : "")]])}
-<h2>UI 部品のコントラスト（3:1）</h2>${table(report.contrast ?? [], [["画面", c => escape(c.route)], ["幅", c => c.width], ["部品", c => escape(c.totals?.controls)], ["境界", c => escape(JSON.stringify(c.totals?.boundary ?? null))], ["フォーカス", c => escape(JSON.stringify(c.totals?.focus ?? null))], ["最小の比", c => escape(JSON.stringify(c.totals?.min_ratio ?? null))], ["3:1 未満", c => escape((c.failures ?? []).length)]])}
+<h2>UI 部品のコントラスト（3:1）</h2>${table(report.contrast ?? [], [["画面", c => escape(c.route)], ["幅", c => c.width], ["部品", c => escape(c.totals?.controls)], ["境界", c => escape(JSON.stringify(c.totals?.boundary ?? null))], ["フォーカス", c => escape(JSON.stringify(c.totals?.focus ?? null))], ["最小の比", c => escape(JSON.stringify(c.totals?.min_ratio ?? null))], ["3:1 未満", c => escape((c.failures ?? []).length)], ["境界なし・アイコンのみ", c => escape((c.observations ?? []).map(item => `${item.selector}(${item.status})`).join(" ").slice(0, 200))]])}
 <h2>キーボード</h2>${table(report.keyboard, [["画面", k => escape(k.route)], ["スキップリンク", k => escape(k.skip_link)], ["スキップで main へ", k => escape(k.skip_link_moves_focus_into_main)], ["Tab", k => escape(k.tabs)], ["表示のないフォーカス", k => escape(k.without_indicator)], ["main に入った回", k => escape(k.reached_main_at)]])}
 <h2>戻る・再読込・未保存</h2><pre>${escape(JSON.stringify(report.navigation, null, 2))}</pre>
 <h2>未評価</h2>${table([...report.unevaluated, ...report.unevaluated_captures.map(item => ({ item: `${item.route} ${item.state} ${item.width}`, reason: item.reason }))], [["項目", u => escape(u.item)], ["理由", u => escape(u.reason)]])}

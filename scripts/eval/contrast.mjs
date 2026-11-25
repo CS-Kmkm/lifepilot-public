@@ -4,6 +4,12 @@
 // background; a background image or gradient anywhere in that chain makes the sample unmeasurable (not guessed).
 // Limits: element opacity, filters, blend modes, SVG/icon graphics and controls drawn by the browser itself
 // (checkbox/radio/range/color/file with native appearance) are not measured; they are counted apart.
+// Background behind a control: normally the ancestors' backgrounds. A control taken out of the flow (position absolute,
+// fixed or sticky on it or between it and the first opaque ancestor) may lie over something else; the browser then
+// samples what is painted just outside its box (document.elementsFromPoint, adjacent.basis "painted") and falls back to
+// the ancestors (basis "ancestors", positioned true) when no point outside the box is in the viewport. A control whose
+// box lies outside the page until it is focused (a skip link) is "offscreen": its boundary is not measured, its focus
+// indicator is.
 
 export const NON_TEXT_MIN = 3;
 const WHITE = Object.freeze({ r: 255, g: 255, b: 255, a: 1 });
@@ -71,8 +77,10 @@ const NATIVE_TYPES = new Set(["checkbox", "radio", "range", "color", "file"]);
 
 /**
  * Boundary contrast of one control against its adjacent background. Sample (from controlSamples):
- * { kind: "field" | "button" | "link", tag, type, has_text, appearance, own: { background, image }, borders: [{ width, style, color }] x4,
- *   adjacent: { layers: [colour, ...] nearest first, image } }.
+ * { kind: "field" | "button" | "link" | "choice", tag, type, has_text (visible text only), aria_label, appearance, offscreen,
+ *   own: { background, image }, borders: [{ width, style, color }] x4, adjacent: { layers: [colour, ...] nearest first, image, basis, positioned } }.
+ * kind "choice": a label that wraps a native radio/checkbox (chips, segmented choices); its boundary is measured in the
+ * state it is shown in (checked true/false), never by toggling it.
  * The control is identified by its border (each visible side, composited over its own fill) or by its fill; the higher
  * ratio counts, as either suffices under 1.4.11. Result status:
  * - measured: ratio (and pass = ratio >= 3);
@@ -80,9 +88,11 @@ const NATIVE_TYPES = new Set(["checkbox", "radio", "range", "color", "file"]);
  * - unmeasurable: a background image/gradient in the chain, or an unparsable colour;
  * - no_boundary: neither a visible border nor a fill that differs from the background (a field without a boundary is an
  *   issue; a button or link identified by its text is not, per Understanding 1.4.11);
- * - not_applicable: a text link without border or fill (text contrast is axe's color-contrast).
+ * - not_applicable: a text link without border or fill (text contrast is axe's color-contrast);
+ * - offscreen: outside the page until focused (only its focus indicator is measured).
  */
 export function boundaryContrast(sample) {
+  if (sample.offscreen) return { status: "offscreen" };
   if (sample.tag === "input" && NATIVE_TYPES.has(sample.type) && sample.appearance !== "none") return { status: "native" };
   if (sample.own?.image || sample.adjacent?.image) return { status: "unmeasurable", reason: "background image or gradient" };
   const layers = parsedLayers(sample.adjacent?.layers ?? []), fillColour = parseColor(sample.own?.background ?? "transparent");
@@ -146,10 +156,19 @@ export function focusContrast(sample) {
   return { status: "measured", ratio: round(best.ratio), pass: best.ratio >= NON_TEXT_MIN, basis: best.basis, color: best.color, background: best.background };
 }
 
-/** Summary of one route: counts per status and the failures (boundary below 3:1, field without boundary, focus below 3:1). */
+/** Share of boundary samples that could not be measured above which the route's result is flagged as incomplete. */
+export const UNMEASURED_SHARE_MAX = 0.2;
+
+/**
+ * Summary of one route: counts per status, the failures (boundary below 3:1, field without boundary, focus below 3:1)
+ * and observations that are not failures: buttons/links without a boundary (identified by their text), and icon-only
+ * controls without visible text or boundary ("unmeasured_graphic": the icon itself is a graphic this check cannot read).
+ * unmeasured_share: boundary samples that are unmeasurable or native, over all boundary samples except offscreen ones.
+ */
 export function evaluateContrast(samples) {
   // min_ratio: the lowest measured ratio per check and kind of control (null when none was measured).
-  const totals = { controls: samples.length, boundary: {}, focus: {}, min_ratio: { field: null, button: null, link: null, focus: null } };
+  const totals = { controls: samples.length, boundary: {}, focus: {}, min_ratio: { field: null, button: null, link: null, choice: null, focus: null }, unmeasured_share: null };
+  const observations = [];
   const lowest = (key, ratio) => { totals.min_ratio[key] = totals.min_ratio[key] === null ? ratio : Math.min(totals.min_ratio[key], ratio); };
   const failures = [];
   for (const sample of samples) {
@@ -158,10 +177,14 @@ export function evaluateContrast(samples) {
     if (boundary.status === "measured") lowest(sample.kind, boundary.ratio);
     if (focus.status === "measured") lowest("focus", focus.ratio);
     totals.focus[focus.status] = (totals.focus[focus.status] ?? 0) + 1;
-    const where = { selector: sample.selector, text: sample.text ?? "", kind: sample.kind, has_text: Boolean(sample.has_text) };
+    const where = { selector: sample.selector, text: sample.text ?? "", kind: sample.kind, has_text: Boolean(sample.has_text), ...(sample.kind === "choice" ? { checked: Boolean(sample.checked) } : {}),
+      ...(sample.adjacent?.positioned ? { background_basis: sample.adjacent.basis ?? "ancestors" } : {}) };
+    if (boundary.status === "no_boundary" && sample.kind !== "field") observations.push({ ...where, status: sample.has_text ? "no_boundary" : "unmeasured_graphic", aria_label: sample.aria_label ?? null });
     if (boundary.status === "measured" && !boundary.pass) failures.push({ ...where, check: "boundary", ratio: boundary.ratio, basis: boundary.basis, color: boundary.color, background: boundary.background });
     if (boundary.status === "no_boundary" && sample.kind === "field") failures.push({ ...where, check: "boundary", ratio: 1, basis: "none", color: null, background: boundary.background });
     if (focus.status === "measured" && !focus.pass) failures.push({ ...where, check: "focus", ratio: focus.ratio, basis: focus.basis, color: focus.color, background: focus.background });
   }
-  return { totals, failures };
+  const counted = samples.length - (totals.boundary.offscreen ?? 0);
+  totals.unmeasured_share = counted ? round(((totals.boundary.unmeasurable ?? 0) + (totals.boundary.native ?? 0)) / counted) : null;
+  return { totals, failures, observations };
 }

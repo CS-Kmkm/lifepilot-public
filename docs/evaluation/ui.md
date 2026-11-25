@@ -39,7 +39,7 @@ pnpm eval:ui --suite capture --compare <run-id>  # 前の実行と同じ画面�
 
 | 項目 | 内容 | 目標 |
 | --- | --- | --- |
-| スクリーンショット | ページ全体の PNG（`captures/<画面>--<状態>--<幅>.png`）と sha256。`--compare` のとき、同じ名前の画像と画素の差の割合（ブラウザーの canvas で計算）。ページ全体の画像では、固定の上下の帯（ヘッダー・下のタブバー）が最初の画面の位置に1回だけ写る（Playwright の全体撮影の性質で、実際の表示では画面に固定されている） | 差の判断は人が行う |
+| スクリーンショット | ページ全体の PNG（`captures/<画面>--<状態>--<幅>.png`）と sha256。`--compare` のとき、同じ名前の画像と画素の差の割合（ブラウザーの canvas で計算）。ページ全体の画像では、固定の上下の帯（ヘッダー・下のタブバー）が最初の画面の位置に1回だけ写る（Playwright の全体撮影の性質で、実際の表示では画面に固定されている）。そのため画像の途中に帯が描かれ、その下の内容（指摘の証拠を含む）が隠れることがある。証拠は画像だけでなく報告の値（セレクター・座標）で確かめる | 差の判断は人が行う |
 | 横のはみ出し | ページの横スクロール量（px）と、画面の外にはみ出す要素。実際に横にスクロールする入れ物（overflow-x が auto か scroll で、中身が入れ物より広い）の中は意図した内部スクロールとして除く。overflow-x が hidden・clip の入れ物に切られて見えない要素は `clipped_elements` として別に記録する（文字の省略表示などがあるので目標にはしない） | 0 |
 | 遮蔽 | 見えている操作要素の中心が、固定・sticky の層（ナビ・ダイアログ）に覆われている数。先頭と末尾までスクロールした位置で候補を探し、その要素を画面の中央までスクロールしても覆われたままのものだけを数える（スクロールの途中で帯の下に入るだけのものは数えない）。「見えている」は、大きさがあり、`checkVisibility()` が真で、閉じた `<details>` の中（その summary を除く）にないこと | 0 |
 | 小さい操作対象 | 24 × 24 CSS px 未満の操作要素。WCAG 2.2 の 2.5.8 の例外のうち、配置から判断できるもの（文中にある inline の要素、24 × 24 以上のラベルが同じ操作を担う入力、中心の半径12px の円がほかの操作要素にも、ほかの小さい操作要素の円にも重ならない間隔）は除く。例外を除く前の数も `small_targets_raw` に残す | 0（主要なモバイル操作は 44px 程度が設計の目標） |
@@ -48,23 +48,27 @@ pnpm eval:ui --suite capture --compare <run-id>  # 前の実行と同じ画面�
 | 性能（ラボ値） | Navigation Timing（TTFB、DOMContentLoaded、load）、LCP、CLS（layout shift の最大のセッション窓：間隔1秒未満・窓5秒以内）。ほかの測定でスクロールする前に読む | 記録のみ。ローカルの自動実行の値で、実利用の値ではない |
 | UI と API の突合 | normal のホーム・記録の履歴・予定と記録で、投入した活動の題名が main に見えるか | 欠け0 |
 | エラー | ページの例外と console のエラー | 0 |
-| 文字の拡大（text-200・text-200-setting） | `text_scale`：自分の文字を持つ見えている要素の文字の大きさを拡大の前後で比べ、倍率の中央値、1.9倍以上になった割合、1.05倍未満の割合、ルートの font-size。`text_clipping`：自分の overflow が hidden・clip（または行数の制限）で、中身が箱より2px を超えて大きい、文字のある要素（入れ子では内側だけ。入力欄と2px 以下の視覚的に隠した要素は除く）。横のはみ出し・遮蔽はほかの撮影と同じ | 切れる文字0。text-200-setting は倍率の中央値1.5以上 |
+| 文字の拡大（text-200・text-200-setting） | `text_scale`：自分の文字を持つ見えている要素の文字の大きさを拡大の前後で比べ、倍率の中央値、1.9倍以上になった割合、1.05倍未満の割合、ルートの font-size。`text_clipping`：自分の overflow が hidden・clip（または行数の制限）で、中身が箱より2px を超えて大きい、文字のある要素（入れ子では内側だけ。入力欄と2px 以下の視覚的に隠した要素は除く）。横のはみ出し・遮蔽はほかの撮影と同じ | 切れる文字0。text-200-setting は倍率の中央値1.5以上、かつ大きくならない（1.05倍未満）要素の割合が0.25以下（中央値だけでは、大きくならない文字が多いことを見落とすため） |
 
 キーボード：主要な画面を 1440 の normal で調べる。最初の Tab でスキップリンクに来るか、その Enter で main に入れるか。続けて先頭から Tab を80回押し、フォーカスの表示がない回数と、main に初めて入った回を記録する。表示は、要素・それを包むラベル・親の outline か box-shadow が、フォーカスを外したときと違うこと（カードの影のような常にある装飾は表示とみなさない）。日付・時刻の入力は、Chromium が欄の中の区切りを強調して示すので計算済みのスタイルでは判定できず、`native_segment_focus` として別に数える。
 
-UI 部品のコントラスト（#240、WCAG 1.4.11、3:1）：主要な画面を 1440 の normal で調べる。見えていて無効でない入力欄・選択・テキストエリア・ボタン・タブ・summary・リンクについて、ブラウザーで計算済みの色を集め（`controlSamples`）、比は `scripts/eval/contrast.mjs` で計算する（node の試験つき）。
+UI 部品のコントラスト（#240、WCAG 1.4.11、3:1）：主要な画面を 1440 の normal で調べる。見えていて無効でない入力欄・選択・テキストエリア・ボタン・タブ・summary・リンクと、ネイティブのラジオ・チェックボックスを包むラベル（チップ・選択肢。種類 `choice`）について、ブラウザーで計算済みの色を集め（`controlSamples`）、比は `scripts/eval/contrast.mjs` で計算する（node の試験つき）。
 
 - 境界：部品の枠線（見えている辺ごとに、部品の塗りの上に重ねた色）と塗りのうち、周りの背景との比が高いほう。周りの背景は、親から上へ背景色を重ね、不透明な色に着いたところまで（その下はキャンバスの白）。半透明の色はアルファで重ねる。
+- 配置で浮いた部品：部品自身か、部品から最初の不透明な祖先までの間に position が absolute・fixed・sticky の要素があると、祖先の背景は実際に後ろに描かれているものと違うことがある。そのときは部品を画面に入れ、箱のすぐ外の点（左右上下の2px 外）で `document.elementsFromPoint` が返す要素の背景を上から重ねる（`background_basis: painted`）。画面の中にその点がないときは祖先の背景のまま（`positioned: true` で区別する）。
+- 画面の外の部品：フォーカスされるまでページの外にある部品（スキップリンク）は `offscreen` として境界を測らず、フォーカスの表示だけ測る。
+- 選択肢（`choice`）：表示されている状態（選ばれているか、`checked`）のまま測り、切り替えない。選ばれていないものの境界と、選ばれているものの見た目（枠線・塗り）を周りの背景と比べる。中のネイティブの部品は別に `native` として数え、フォーカスの表示はその入力（ラベルに描く輪）で測る。
 - フォーカスの表示：部品・それを包むラベル・親のうち、フォーカスしたときに outline か box-shadow が変わる要素の、outline と新しく出る影の色。外側に描くもの（outline-offset が0以上、inset でない影）は周りの背景と、内側に描くものはその要素の背景と比べ、いちばん見えるものを採る。先に Tab を1回押して、キーボードの操作として `:focus-visible` が付くようにする。
-- 分類：入力欄で境界がない（枠線も塗りも背景と同じ）ものは比1の指摘。文字のあるボタン・リンクは文字で部品と分かるので、境界の不足は「中」の指摘にとどめる（Understanding 1.4.11）。枠線も塗りもないリンクは文字のリンクとして境界を測らず、フォーカスの表示だけ測る。
-- 測らないもの：ブラウザーが描くチェックボックス・ラジオ・range・color・file（`appearance` が none でないもの。`native` として数える）、背景の画像・グラデーション（`unmeasurable`）、opacity・filter・合成モード、アイコンと SVG。
+- 分類：入力欄で境界がない（枠線も塗りも背景と同じ）ものは比1の指摘。見える文字（`innerText`、入力のボタンは value）のあるボタン・リンク・選択肢は文字で部品と分かるので、境界の不足は「中」の指摘にとどめる（Understanding 1.4.11）。aria-label だけで見える文字のない部品（アイコンだけのもの）はこの扱いにせず「高」とし、境界もないものは `unmeasured_graphic`（アイコンは測れない図形）として「低」の観察にする。枠線も塗りもないリンクは文字のリンクとして境界を測らず、フォーカスの表示だけ測る。文字のあるボタン・リンクで境界のないものは `observations` にセレクターを残す。
+- 測れなかった割合：境界の測定のうち `unmeasurable` と `native` の割合（`unmeasured_share`、画面の外の部品を除く）が0.2を超える画面は、結果が不完全として「低」の指摘（`non_text_contrast_unmeasured_share`）にする。
+- 測らないもの：ブラウザーが描くチェックボックス・ラジオ・range・color・file（`appearance` が none でないもの。`native` として数える。それを包むラベルは上の `choice` で測る）、背景の画像・グラデーション（`unmeasurable`）、opacity・filter・合成モード、アイコンと SVG。
 
 ## 通信断・競合（#240）
 
-試験は `tests/browser/eval/states.eval.ts`（capture の最後に実行する）。見えたものを記録し、表示がない・入力が消えるものを指摘にする。
+試験は `tests/browser/eval/states.eval.ts`。見えたものを記録し、表示がない・入力が消えるものを指摘にする。競合の試験は投入済みの `SC-CONFLICT` のタスクを書き換えるので、capture と flows の後に実行する必要がある（worker 1 でファイルはパスの順に実行される。`playwright.eval.config.ts` に注記）。シナリオのディレクトリ・`SC-CONFLICT` の fixture がない、または ready でないときは、黙って飛ばさず、理由つきの未評価として報告の `unevaluated_captures` に入れる。
 
-- 通信断：活動の記録（`/records/new`）と購入の記録（`/records/purchase/new`）を 390 と 1440 で、通信があるうちに入力し、`context.setOffline(true)` にしてから保存を押す。15秒以内に文字のあるエラーの表示（文書の `role=alert`）が出るか、入力した値が欄に残るか、欄が固定されるか、「同じ操作で再試行」と「保存されたか確認する」が出るかを記録し、画面を撮る。続けて通信を戻して再試行を押し、保存の通知が出るか（`retry_saved`）も記録する。
-- 競合：A03 の `SC-CONFLICT` のタスク（投入済みの合成データ）を 390 と 1440 で開き、「訂正する」でタスク名を変えて「変更内容を確認」まで進める。そこで同じセッションの `page.request` から Command（`task.correct`、そのときの revision）で同じタスクを訂正し、画面の「この内容で訂正」を押す。保存の前に画面が変更に気づいたか、Command の応答（409 を期待）、競合の説明（「ほかの操作」を含む表示）、入力が残るか、読み込み直しのボタンがあるか、押した後に新しい内容が見えて入力が残るかを記録する。同じタスクを2回使う（2回目は1回目の結果の上で同じ手順）。
+- 通信断：活動の記録（`/records/new`）と購入の記録（`/records/purchase/new`）を 390 と 1440 で、通信があるうちに入力し、`context.setOffline(true)` にしてから保存を押す。15秒以内に、押す前にはなかった文字のあるエラーの表示（文書の `role=alert` が押す前より増えるか、前になかった文が出る）が出るか、入力した値が欄に残るか、欄が固定されるか、「同じ操作で再試行」と「保存されたか確認する」が出るかを記録し、画面を撮る。続けて通信を戻して再試行を押し、保存の通知が出るか（`retry_saved`）も記録する。
+- 競合：A03 の `SC-CONFLICT` のタスク（投入済みの合成データ）を 390 と 1440 で開き、「訂正する」でタスク名を変えて「変更内容を確認」まで進める。そこで同じセッションの `page.request` から Command（`task.correct`、そのときの revision）で同じタスクを訂正し、画面の「この内容で訂正」を押す。保存の前に画面が変更に気づいたか（`noticed_before_save`。API の応答の直後に待たずに見た値）、Command の応答（409 を期待）、競合の説明（「ほかの操作」を含む表示）、入力が残るか（隠れた入力欄の値 `field_value_kept` と、確認の比較表に見える値 `shown_in_preview` を別に記録）、読み込み直しのボタンがあるか、押した後に新しい題名が出るまで最大15秒待って、新しい内容が見えて入力が残るか、409 の表示（「最新の内容を読み込み、確認してから…」）が残っているか（`stale_alert_after_reload`）を記録する。同じタスクを2回使う（2回目は1回目の結果の上で同じ手順）。
 
 ## 操作の流れ（新しい基準値）
 
@@ -82,7 +86,7 @@ UI 部品のコントラスト（#240、WCAG 1.4.11、3:1）：主要な画面�
 ## 合否と報告
 
 - 試験が失敗するのは、画面が表示されないとき（文書が 400 以上、main が出ない、読み込み中が終わらない）と、操作の流れが完了しないときだけ。1つの撮影が失敗しても同じ画面のほかの撮影は続け、失敗した撮影は理由つきで報告に残す。目標に届かない項目（操作の流れの目標とキーボードを含む）は失敗にせず、報告の「指摘」に画面・状態・幅・証拠・画像つきで並べる。Phase 1 は基準値を記録する段階で、ここで出た値を Phase 2 以降の比較の元にする。
-- #240 で足した指摘：`text_clipped`（中）、`text_setting_not_followed`（中）、`non_text_contrast_field`・`non_text_contrast_focus`（高）、`non_text_contrast_button`・`non_text_contrast_link`（文字で分かるものは中）、`offline_error_shown`・`offline_input_kept`・`conflict_explained`・`conflict_input_kept`（高）、`offline_retry_available`・`offline_retry_saved`・`conflict_reload_available`（中）、`flow_completed`（高）。コントラストの指摘は画面・確認の種類・部品の種類ごとにまとめ、`actual` に3:1 未満の部品の数、`min_ratio` に最小の比、`evidence` にセレクター・比・色を最大10件入れる。
+- #240 で足した指摘：`text_clipped`（中）、`text_setting_not_followed`（中）、`non_text_contrast_field`・`non_text_contrast_focus`（高）、`non_text_contrast_button`・`non_text_contrast_link`（文字で分かるものは中）、`offline_error_shown`・`offline_input_kept`・`conflict_explained`・`conflict_input_kept`（高）、`offline_retry_available`・`offline_retry_saved`・`conflict_reload_available`（中）、`flow_completed`（高）、`non_text_contrast_choice`（文字のあるものは中）、`conflict_stale_alert_after_reload`・`non_text_contrast_unmeasured_graphic`・`non_text_contrast_unmeasured_share`（低）。コントラストの指摘は画面・確認の種類・部品の種類・見える文字の有無ごとにまとめ、`actual` に3:1 未満の部品の数、`min_ratio` に最小の比、`evidence` にセレクター・比・色を最大10件入れる。
 - 報告は実行ディレクトリの `ui-report.json`（`lifepilot.eval.ui-report/v1`）と `ui-report.html`。#240 の値は足しただけ（`offline`・`conflict`・`contrast` の配列、撮影の `text_scale`・`text_clipping`、流れの `input`・`completed`・`failure`・`extras.pointer_types`）で、既存の項目の意味は変えていないので schema の版は v1 のまま。合成と半合成は別に集計する（`series`）。`results.json`（`lifepilot.eval.ui-results/v1`）には各撮影の値がそのまま入る。`run.json` の `seed` に投入の結果の要約が入る。
 - Vision レビュー：観点（主操作の明瞭さ、視覚階層、整列、余白、文字の可読性、状態・根拠の表示、一貫性）だけを記録し、承認されたモデルがないので未評価。行うときも補助で、単独の合否にしない。
 

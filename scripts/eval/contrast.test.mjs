@@ -84,3 +84,17 @@ test("evaluateContrast lists failures per check and counts statuses", () => {
   assert.ok(result.totals.min_ratio.field < 3 && result.totals.min_ratio.focus === null);
   assert.deepEqual(result.failures.map(failure => [failure.selector, failure.check, failure.basis]), [["input#pale", "boundary", "border"], ["input#bare", "boundary", "none"]]);
 });
+
+test("offscreen controls, icon-only controls and choices: classified apart, with the unmeasured share", () => {
+  const result = evaluateContrast([
+    sample({ selector: "a.lp2-skip", kind: "link", tag: "a", has_text: true, offscreen: true }),
+    sample({ selector: "button.icon", kind: "button", tag: "button", has_text: false, aria_label: "閉じる", own: { background: "transparent", image: false }, borders: [] }),
+    sample({ selector: "button.text", kind: "button", tag: "button", has_text: true, own: { background: "transparent", image: false }, borders: [] }),
+    sample({ selector: "label.lp2-chip", kind: "choice", tag: "label", has_text: true, checked: false, borders: [side("rgb(198, 207, 191)")] }),
+    sample({ type: "radio" }),
+  ]);
+  assert.equal(result.totals.boundary.offscreen, 1);
+  assert.deepEqual(result.observations.map(item => [item.selector, item.status, item.aria_label]), [["button.icon", "unmeasured_graphic", "閉じる"], ["button.text", "no_boundary", null]]);
+  assert.deepEqual(result.failures.map(item => [item.selector, item.kind, item.checked]), [["label.lp2-chip", "choice", false]]);
+  assert.equal(result.totals.unmeasured_share, 0.25, "1 native of the 4 samples that are not offscreen");
+});

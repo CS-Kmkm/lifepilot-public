@@ -262,10 +262,10 @@ test("non-text contrast on main routes", async ({ browser }) => {
       await page.goto(where.path);
       await settled(page);
       const samples = await controlSamples(page);
-      const { totals, failures } = evaluateContrast(samples);
-      await report(`contrast:${route.id}`, { kind: "contrast", route: route.id, path: where.path, state: "normal", width: 1440, data_kind: where.data_kind, status: "captured", minimum: 3, totals, failures,
+      const { totals, failures, observations } = evaluateContrast(samples);
+      await report(`contrast:${route.id}`, { kind: "contrast", route: route.id, path: where.path, state: "normal", width: 1440, data_kind: where.data_kind, status: "captured", minimum: 3, totals, failures, observations,
         method: "computed colours composited onto the nearest opaque background; boundary = the stronger of a visible border (over the control's fill) and the fill, against the background around the control; focus = outline / new box-shadow of the control, its label or parent, against the background it is drawn on",
-        limits: "no background images or gradients (unmeasurable), no opacity/filters/blend modes, native checkbox/radio/range/color/file drawing not measured, icons and SVG graphics not measured" });
+        limits: "no background images or gradients (unmeasurable), no opacity/filters/blend modes, native checkbox/radio/range/color/file drawing not measured (a choice label around one is), icons and SVG graphics not measured (icon-only controls without boundary are observations), offscreen controls (skip link) only for focus; an out-of-flow control is compared with what is painted just outside its box when a point is in view, else with its ancestors" });
     } finally { await context.close(); }
   }
 });
