@@ -68,7 +68,7 @@ pnpm eval:ui --suite capture --compare <run-id>  # 前の実行と同じ画面�
 ## 入れなかったもの
 
 - Lighthouse CI：依存が重く、ラボの性能値は Performance API で取れるので入れない。
-- Modern Web Guidance（MWG）：導入しない。公式の `npx modern-web-guidance install` は、版を固定しない `npx -y skills add …/modern-web-guidance/tree/next`（GitHub の動くブランチ）を実行し、既定で利用状況を Google に送る。版を固定できないため、オーナーの判断（固定した版をこのリポジトリの中にだけ入れられるときに限る）に合わない。npm の 0.0.206（2026-11-09）は公開から2週間以上たつが、公式 CLI はその中身からは入れない。
+- Modern Web Guidance（MWG）：公式の `npx modern-web-guidance install` は、版を固定しない取り込みでテレメトリも既定で有効なので使わない。本人の判断（#240、2026-11-25）で、v1.0.0（commit `4dd9683`、Apache-2.0、公開から2週間以上の最新版）のガイド209件をそのまま `.agents/skills/modern-web-guidance/` に置き、手順（`SKILL.md`）を「手元の `INDEX.tsv` で探して読む。npx は実行しない」に書き換えた（テレメトリなし。`legacy-scan` は使えない）。Claude Code からは `.claude/skills/modern-web-guidance/` の案内で同じ場所を読む。出所と変更点は `PROVENANCE.md`。ガイドは指針で、合否の判定には使わない（評価の証拠は実測）。
 - ダークテーマ：アプリに暗い配色がない（`prefers-color-scheme` もテーマの設定もない）ので、明るい配色だけを撮る。
 
 ## 未評価
