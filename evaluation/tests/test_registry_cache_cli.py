@@ -120,7 +120,7 @@ def test_cli_offline_all_then_tamper(entries, massive_files, tmp_path, monkeypat
     result = json.loads(report_path.read_text(encoding="utf-8"))["results"][0]
     assert result["status"] == "ok" and result["counts"]["records"] == 4 and result["failure_count"] == 1 and result["unsupported_label_total"] == 2
     manifest = json.loads((tmp_path / "converted" / "massive-ja-jp" / "v1" / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["license"] == "CC-BY-4.0" and manifest["usage"]["external_inference"] == "not-approved"
+    assert manifest["license"] == "CC-BY-4.0" and manifest["usage"]["external_inference"] == "approved"
     # Re-running offline reproduces the same converted bytes.
     assert cli.main(["datasets", "convert", "--dataset", "massive-ja-jp", "--offline", "--data-dir", str(tmp_path)]) == 0
     again = json.loads((tmp_path / "converted" / "massive-ja-jp" / "v1" / "manifest.json").read_text(encoding="utf-8"))

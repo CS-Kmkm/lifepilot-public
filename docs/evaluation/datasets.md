@@ -56,7 +56,7 @@ pnpm eval:smoke --python                       # runner の試験と Python の�
 | `massive-ja-jp` | 公開（発話の slot） | 日時・数量などの代理評価。日記での性能とは書かない | 公式 annot_utt | 公式の train/validation/test | 下記 |
 | `happydb` | 公開（英語の文） | 頑健性（gold なし） | なし | 作業者単位 | 対象外（本人の判断、2026-11-25）：ライセンスの記載がなく、英語で LifePilot の正解もないため。取得しない。登録は経緯として残す |
 
-どのデータも、外部の推論へ送ることは未承認（`external_inference: not-approved`）。取得の許可とは別に管理する。
+外部の推論へ送る可否は、取得の許可とは別に管理する（`external_inference`）。ATUS・JaWildText・MASSIVE は本人の承認（2026-11-25、#248）で `approved`、HappyDB は対象外なので `not-approved`。送るのは `--allow-external` を付けた実行だけ。
 
 ## 実行結果
 

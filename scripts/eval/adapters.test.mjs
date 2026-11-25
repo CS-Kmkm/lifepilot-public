@@ -129,8 +129,11 @@ test("OpenAI-compatible adapter: external endpoints need --allow-external and ap
   assert.equal((await invoke(openAiAdapter(external, { allowExternal: true, fetchImpl }), request)).raw, EVENTS);
   assert.equal(sent.length, 1);
   const permissions = externalInference();
-  assert.equal(permissions["massive-ja-jp"], "not-approved");
-  assert.equal(permissions["atus-2025"], "not-approved");
+  // Owner approval 2026-11-25 (#248): the public datasets may go to external inference; HappyDB stays excluded.
+  assert.equal(permissions["massive-ja-jp"], "allowed");
+  assert.equal(permissions["atus-2025"], "allowed");
+  assert.equal(permissions["jawildtext-receipt-kie"], "allowed");
+  assert.equal(permissions.happydb, "not-approved");
 });
 
 test("OpenAI-compatible adapter: tokens, cost, typed HTTP failures and refusals", async () => {
