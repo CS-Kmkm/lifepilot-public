@@ -7,7 +7,9 @@ import { describeTime, type DiffRow } from "../drafts";
 import { DiffTable, Notices } from "../fields";
 import { CorrectionEvidence } from "../CorrectionEvidence";
 import { useCommand, useLoad, useView } from "../hooks";
-import { certaintyLabel, inclusionText, isUuid } from "../model";
+import { certaintyLabel, inclusionText, isUuid, todayIn } from "../model";
+import { RerecordPanel } from "../AgainPanel";
+import { againFromLearning, againFromWork } from "../rerecord";
 import { restorePlanningFocus, StateBadge } from "../planning/parts";
 import { confirmDiscard, GuardedLink as Link, useUnsaved } from "../Shell";
 import { ActivityChangeFields, focusInvalid, LearningFieldsEditor, RefreshFields, WorkFieldsEditor } from "./forms";
@@ -36,7 +38,9 @@ export function SessionDetailView({ family, id }: { family: Family; id: string }
       <RefreshProblem problem={problem} noun={noun} onReload={reload} />
       <LoadState outcome={current} noun={noun} back={back} onReload={reload}>
         {/* Keyed by the record only: a refetch or a new login never remounts the open action or its Command. */}
-        {view => <SessionBody key={recordOf(view).id} family={family} view={view} fresh={outcome?.kind === "ok"} refreshKey={dataKey ?? ""} reload={reload} tz={state.tz} />}
+        {view => <SessionBody key={recordOf(view).id} family={family} view={view} fresh={outcome?.kind === "ok"} refreshKey={dataKey ?? ""} reload={reload} tz={state.tz}
+          again={close => <RerecordPanel source={family === "work" ? againFromWork(view as WorkView) : againFromLearning(view as LearningView)} today={todayIn(state.tz, now)} state={state}
+            here={selfHref(`/records/${family}/${recordOf(view).id}`, state.tz)} idPrefix={`${family}-again`} onSaved={close} />} />}
       </LoadState>
     </div>
   );
@@ -105,16 +109,17 @@ const learningSpec: Spec<LearningView, LearningDraft, LearningContent> = {
   },
 };
 
-function SessionBody({ family, view, fresh, refreshKey, reload, tz }: { family: Family; view: AnyView; fresh: boolean; refreshKey: string; reload(): void; tz: string }) {
+type Again = (close: () => void) => ReactNode;
+function SessionBody({ family, view, fresh, refreshKey, reload, tz, again }: { family: Family; view: AnyView; fresh: boolean; refreshKey: string; reload(): void; tz: string; again: Again }) {
   return family === "work"
-    ? <Body family="work" view={view as WorkView} spec={workSpec} fresh={fresh} refreshKey={refreshKey} reload={reload} tz={tz} />
-    : <Body family="learning" view={view as LearningView} spec={learningSpec} fresh={fresh} refreshKey={refreshKey} reload={reload} tz={tz} />;
+    ? <Body family="work" view={view as WorkView} spec={workSpec} fresh={fresh} refreshKey={refreshKey} reload={reload} tz={tz} again={again} />
+    : <Body family="learning" view={view as LearningView} spec={learningSpec} fresh={fresh} refreshKey={refreshKey} reload={reload} tz={tz} again={again} />;
 }
 
-type Step = "view" | "correct" | "confirm" | "cancel";
+type Step = "view" | "correct" | "confirm" | "cancel" | "again";
 interface Edit<V, D> { base: V; baseline: D; draft: D }
 
-function Body<V extends AnyView, D extends { activity: ActivityDraft }, C>({ family, view, spec, fresh, refreshKey, reload, tz }: { family: Family; view: V; spec: Spec<V, D, C>; fresh: boolean; refreshKey: string; reload(): void; tz: string }) {
+function Body<V extends AnyView, D extends { activity: ActivityDraft }, C>({ family, view, spec, fresh, refreshKey, reload, tz, again }: { family: Family; view: V; spec: Spec<V, D, C>; fresh: boolean; refreshKey: string; reload(): void; tz: string; again: Again }) {
   const command = useCommand();
   const [step, setStep] = useState<Step>("view");
   const trigger = useRef<HTMLElement | null>(null);
@@ -146,10 +151,11 @@ function Body<V extends AnyView, D extends { activity: ActivityDraft }, C>({ fam
   const freshPicks = useFreshPicks(chosen, `${refreshKey}:${command.phase.kind}`);
   const built = edit ? spec.build(edit.draft, edit.base) : null;
 
-  const open = (next: "correct" | "cancel") => {
+  const open = (next: "correct" | "cancel" | "again") => {
     if (step === "view") trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     command.reset(); setMessage(null); setErrors({}); setChoice("");
-    if (next === "correct") { const baseline = spec.draftFrom(view, tz); setEdit({ base: view, baseline, draft: baseline }); setCancelBase(null); }
+    if (next === "again") { setEdit(null); setCancelBase(null); }
+    else if (next === "correct") { const baseline = spec.draftFrom(view, tz); setEdit({ base: view, baseline, draft: baseline }); setCancelBase(null); }
     else { setCancelBase(view); setEdit(null); }
     setStep(next);
   };
@@ -201,6 +207,7 @@ function Body<V extends AnyView, D extends { activity: ActivityDraft }, C>({ fam
             <div className="lp2-stack lp2-stack-tight">
               <div className="lp2-actions">
                 <button type="button" className="lp2-button" onClick={() => open("correct")} disabled={!fresh}>訂正する</button>
+                <button type="button" className="lp2-button" onClick={() => open("again")}>同じ内容で記録</button>
                 {activity.status === "active" && activity.activity_kind === "generic" && <Link href={workspaceHref(other, tz, { attach: activity.id })} className="lp2-button lp2-quiet">同じ活動に{familyNames[other]}も付ける</Link>}
               </div>
               <div className="lp2-plan-danger">
@@ -212,6 +219,14 @@ function Body<V extends AnyView, D extends { activity: ActivityDraft }, C>({ fam
           )}
         </article>
 
+        {step === "again" && (
+          <section className="lp2-card lp2-stack" aria-labelledby="session-again-title">
+            <h2 id="session-again-title">同じ内容で記録</h2>
+            <p className="lp2-muted">今日の日付で新しい{name}の記録を作ります。この記録は変わりません。</p>
+            {again(close)}
+            <div className="lp2-actions"><button type="button" className="lp2-button lp2-quiet" onClick={close}>やめる</button></div>
+          </section>
+        )}
         {(step === "correct" || step === "confirm") && edit && (
           <section className="lp2-card lp2-stack" aria-labelledby="session-correct-title">
             <h2 id="session-correct-title" tabIndex={-1}>この{name}の記録を訂正</h2>

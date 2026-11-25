@@ -50,8 +50,13 @@ for (const [width, keyboard] of [[1440, false], [1440, true], [360, false], [360
     const menuButton = page.getByRole("navigation", { name: "主な移動先" }).getByRole("button", { name: "メニュー", exact: true });
     const select = async (target: Locator) => { if (keyboard) { await tabTo(page, target); await page.keyboard.press("Enter"); } else await target.click(); };
     const entry = (destination: string) => menu.locator(`a[href^="${destination}?"], a[href="${destination}"]`).first();
-    /** The menu marks destination as the current place; on a narrow screen the menu is opened and closed again. */
+    // #212: the two entry screens left the menu for 「＋」 (記録を追加): 「＋」 and the entry are two selections at every width.
+    const viaAdd: Record<string, string> = { "/records/new": "活動", "/records/purchase/new": "購入" };
+    const addButton = narrow ? page.getByRole("navigation", { name: "主な移動先" }).getByRole("button", { name: "記録を追加" }) : page.locator(".lp2-topbar").getByRole("button", { name: "記録を追加" });
+    const addEntry = (label: string) => page.getByRole("dialog", { name: "記録を追加" }).getByRole("link", { name: label, exact: true });
+    /** The menu marks destination as the current place; on a narrow screen the menu is opened and closed again. An entry screen has no menu item to mark. */
     const current = async (destination: string) => {
+      if (viaAdd[destination]) { await expect(menu.locator("[aria-current=page]")).toHaveCount(0); return; }
       if (narrow) await menuButton.click();
       await expect(entry(destination), `${destination} is marked current`).toHaveAttribute("aria-current", "page");
       if (narrow) await page.keyboard.press("Escape");
@@ -78,9 +83,10 @@ for (const [width, keyboard] of [[1440, false], [1440, true], [360, false], [360
         await page.goto(start);
         const previous = page.url();
         let selections = 0;
-        if (narrow) { await select(menuButton); selections++; }
-        const link = entry(destination);
-        await expect(link, `${destination} is in the menu`).toBeVisible();
+        if (viaAdd[destination]) { await select(addButton); selections++; }
+        else if (narrow) { await select(menuButton); selections++; }
+        const link = viaAdd[destination] ? addEntry(viaAdd[destination]) : entry(destination);
+        await expect(link, `${destination} is in the menu or under 「＋」`).toBeVisible();
         const label = (await link.innerText()).trim();
         await select(link); selections++;
         // Home is also the start page: wait for the move itself, not just a matching path.
@@ -104,7 +110,7 @@ for (const [width, keyboard] of [[1440, false], [1440, true], [360, false], [360
     expect(report.map(r => r.destination)).toEqual(destinations);
     expect(Math.max(...report.map(r => r.selections))).toBeLessThanOrEqual(2);
     // Every screen has a browser tab title of its own, and a menu screen is titled and headed with its menu name (#214).
-    // Only Home (its heading is the period) and the two quick-entry screens (their menu entries go in #212) keep names of their own.
+    // Only Home (its heading is the period) and the two entry screens (reached from 「＋」 since #212) keep names of their own.
     expect(report.filter(r => !r.title.endsWith(" — LifePilot")).map(r => r.destination)).toEqual([]);
     const ownTitles = ["/home", "/records/new", "/records/purchase/new"], ownHeadings = ownTitles;
     expect(report.filter(r => !ownTitles.includes(r.destination) && r.title !== `${r.label} — LifePilot`).map(r => `${r.destination}: ${r.label} / ${r.title}`)).toEqual([]);
@@ -136,7 +142,8 @@ for (const width of [1440, 360] as const) {
       await expect(group("計画")).toHaveText(["タスク・習慣", "目標", "手続き", "プロジェクト・文脈"]);
       await expect(group("取り込みと設定")).toHaveText(["取り込み", "取得元と許可", "品目の整理", "表示と許可"]);
       const icons = await menu.getByRole("link").evaluateAll(links => links.map(link => link.querySelector("svg path")?.getAttribute("d") ?? ""));
-      expect(icons.length).toBe(27);
+      // #212: 活動を記録 and 購入を記録 moved from the menu to 「＋」.
+      expect(icons.length).toBe(25);
       expect(icons.filter(d => !d)).toEqual([]);
       expect(new Set(icons).size).toBe(icons.length);
       if (width < 960) await page.keyboard.press("Escape");

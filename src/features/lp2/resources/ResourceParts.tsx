@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { DomainPicker, Field } from "../fields";
 import { addDays, dayCount, domainLabels, domains, domainText, formatPeriod, hasUnresolved, hrefWith, isLocalDate, maximumRangeDays, statusLabels, statuses, todayIn, type Domain, type Status, type ViewState } from "../model";
+import { againEntryHref } from "../AgainPanel";
 import { GuardedLink as Link, useShell } from "../Shell";
 import { isValidTimezone } from "../zoned";
 import { inventoryHref } from "../inventory/inventoryApi";
@@ -85,7 +86,9 @@ export function ResourceFilters({ path, state, now, showDomains = true, showStat
 }
 
 /** Active purchases with their own net amount; each opens the source purchase with this view and return. */
-export function PurchaseRows({ list, state, returnTo, empty, testId }: { list: ResourceList<ResourcePurchase>; state: ViewState; returnTo: string; empty: string; testId: string }) {
+export function PurchaseRows({ list, state, returnTo, empty, testId, again = false }: { list: ResourceList<ResourcePurchase>; state: ViewState; returnTo: string; empty: string; testId: string;
+  /** Offer 同じ内容で記録 on each row (#212): a new purchase from this one's title and lines. */
+  again?: boolean }) {
   return (
     <div className="lp2-stack" data-testid={testId}>
       {list.items.length ? (
@@ -95,6 +98,7 @@ export function PurchaseRows({ list, state, returnTo, empty, testId }: { list: R
               <Link href={purchaseHref(purchase.id, state, returnTo)}>{purchase.title}</Link>
               <span className="lp2-muted"> {purchaseDateText(purchase.purchased_on)}・購入全体 <span data-testid="purchase-net">{formatYen(purchase.net_amount)}</span>・明細{purchase.line_count}件・{domainText(purchase.domains)}</span>
               {purchase.unknown_quantity_count > 0 && <span className="lp2-badge lp2-badge-warn">数量不明 {purchase.unknown_quantity_count}件</span>}
+              {again && <> <Link href={againEntryHref({ type: "purchase", id: purchase.id }, state.tz, returnTo)} className="lp2-again-link" aria-label={`「${purchase.title}」と同じ内容で記録`}>同じ内容で記録</Link></>}
             </li>
           ))}
         </ul>

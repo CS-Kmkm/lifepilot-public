@@ -3,12 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CommandStatus, Notices } from "../fields";
-import { useCommand, useView } from "../hooks";
-import { domainText, hrefWith, safeReturn, todayIn, viewIdentity, type ViewState } from "../model";
+import { useCommand, useLoad, useView } from "../hooks";
+import { domainText, formatDate, hrefWith, isUuid, safeReturn, todayIn, viewIdentity, type ViewState } from "../model";
+import { againParam } from "../rerecord";
 import { GuardedLink as Link, useShell } from "../Shell";
-import { emptyPurchaseDraft, purchaseCreatePayload, type ProductChoice, type PurchaseContent } from "./purchase";
+import { againPurchaseDraft, emptyPurchaseDraft, productsOfLines, purchaseCreatePayload, type ProductChoice, type PurchaseContent, type PurchaseDraft } from "./purchase";
 import { PurchaseForm, useProductCatalog } from "./PurchaseForm";
-import { purchaseHref, purchaseIdOf, resourceState } from "./resourceApi";
+import { activeLines, purchaseHref, purchaseIdOf, purchaseUrl, resourceState, type PurchaseFacts } from "./resourceApi";
 
 const noProducts: readonly ProductChoice[] = [];
 
@@ -22,6 +23,9 @@ export function NewPurchaseView() {
   const back = safeReturn(params.get("return"), now);
   const returnTo = back ?? hrefWith("/records", state);
   const here = hrefWith("/records/purchase/new", state, { return: back ?? undefined });
+  // 同じ内容で記録 (#212): a new purchase started from an earlier one (?again=<id>).
+  const rawAgain = params.get(againParam);
+  const again = rawAgain && isUuid(rawAgain) ? rawAgain : null;
   return (
     <div className="lp2-stack">
       <p><Link href={returnTo} className="lp2-back">← 戻る</Link></p>
@@ -33,8 +37,30 @@ export function NewPurchaseView() {
       <Notices notices={notices} />
       <section className="lp2-card">
         {/* One action per form identity: a late answer of a left form never acts on another one. */}
-        <NewPurchaseAction key={identity} state={state} now={now} back={back} here={here} />
+        {again ? <AgainPurchase key={identity} id={again} state={state} now={now} back={back} here={here} />
+          : <NewPurchaseAction key={identity} state={state} now={now} back={back} here={here} />}
       </section>
+    </div>
+  );
+}
+
+/** The purchase form started from an earlier purchase: read it, then the same form with its title and lines, dated today. */
+function AgainPurchase({ id, state, now, back, here }: { id: string; state: ViewState; now: Date; back: string | null; here: string }) {
+  const { current, reload } = useLoad<PurchaseFacts>(purchaseUrl(id));
+  const today = todayIn(state.tz, now);
+  const facts = current?.kind === "ok" && current.data.purchase.status === "active" && activeLines(current.data).length > 0 ? current.data : null;
+  const prefill = useMemo(() => facts ? { draft: againPurchaseDraft(facts, today), products: productsOfLines(activeLines(facts)) } : null, [facts, today]);
+  if (current === null) return <p role="status" className="lp2-loading">元の購入を読み込んでいます…</p>;
+  const problem = current.kind !== "ok" ? (current.kind === "not_found" ? "元の購入が見つかりません。" : "元の購入を読み込めませんでした。") : prefill ? null : "取消した購入は同じ内容で記録できません。";
+  return (
+    <div className="lp2-stack">
+      {problem ? (
+        <div role="alert" className="lp2-notice lp2-warn" data-testid="again-problem">
+          <p>{problem}空の入力欄から記録できます。</p>
+          {current.kind !== "ok" && current.kind !== "not_found" && <div><button type="button" className="lp2-button" onClick={reload}>もう一度読み込む</button></div>}
+        </div>
+      ) : <p className="lp2-notice" data-testid="again-note">「{prefill!.draft.title}」と同じ明細を入れています。数量と金額は前回の値で、変えられます。購入日は今日（{formatDate(today)}）です。新しい購入として保存し、前の購入は変わりません。</p>}
+      <NewPurchaseAction key={prefill ? "again" : "empty"} state={state} now={now} back={back} here={here} prefill={prefill} />
     </div>
   );
 }
@@ -45,7 +71,9 @@ export function NewPurchaseView() {
  * Products the saved purchase registered can be chosen) and starts the next purchase with a new action, only after
  * the saved one has settled. Either way the shell shows that it was saved, with a link to the purchase.
  */
-function NewPurchaseAction({ state, now, back, here }: { state: ViewState; now: Date; back: string | null; here: string }) {
+function NewPurchaseAction({ state, now, back, here, prefill = null }: { state: ViewState; now: Date; back: string | null; here: string;
+  /** The first purchase's content and the Products of its lines (#212); the next purchase after 保存して続けて記録 starts empty. */
+  prefill?: { draft: PurchaseDraft; products: readonly ProductChoice[] } | null }) {
   const router = useRouter();
   const { announceSaved } = useShell();
   const command = useCommand();
@@ -65,7 +93,7 @@ function NewPurchaseAction({ state, now, back, here }: { state: ViewState; now: 
   // The emptied form of the next purchase takes the focus, once it is mounted.
   useEffect(() => { if (round > 0) document.getElementById("purchase-title")?.focus(); }, [round]);
   return (
-    <PurchaseRound key={round} state={state} now={now} locked={command.locked || command.phase.kind === "done"} saved={command.phase.kind === "done"}
+    <PurchaseRound key={round} state={state} now={now} prefill={round === 0 ? prefill : null} locked={command.locked || command.phase.kind === "done"} saved={command.phase.kind === "done"}
       refusal={command.phase.kind === "rejected" ? command.phase.code : null} onSubmit={submit}>
       <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} />
     </PurchaseRound>
@@ -73,10 +101,11 @@ function NewPurchaseAction({ state, now, back, here }: { state: ViewState; now: 
 }
 
 /** One purchase's form and the catalog it chooses from; a new round mounts both anew. */
-function PurchaseRound({ state, now, locked, saved, refusal, onSubmit, children }: { state: ViewState; now: Date; locked: boolean; saved: boolean; refusal: string | null; onSubmit(content: PurchaseContent, next: boolean): void; children: ReactNode }) {
+function PurchaseRound({ state, now, prefill, locked, saved, refusal, onSubmit, children }: { state: ViewState; now: Date; prefill: { draft: PurchaseDraft; products: readonly ProductChoice[] } | null; locked: boolean; saved: boolean; refusal: string | null; onSubmit(content: PurchaseContent, next: boolean): void; children: ReactNode }) {
   // Today in the zone under the shown clock is the default date, so passing midnight never resets typed input.
-  const initial = useMemo(() => emptyPurchaseDraft(todayIn(state.tz, now), state.domains), [state.tz, state.domains, now]);
-  const { choices, note } = useProductCatalog(state.tz, now, noProducts);
+  const initial = useMemo(() => prefill?.draft ?? emptyPurchaseDraft(todayIn(state.tz, now), state.domains), [prefill, state.tz, state.domains, now]);
+  // The earlier lines' Products stay choosable even beyond the catalog's first page.
+  const { choices, note } = useProductCatalog(state.tz, now, prefill?.products ?? noProducts);
   return (
     <PurchaseForm id="purchase" initial={initial} catalog={choices} catalogNote={note} newLineDomains={state.domains} submitLabel="購入を保存" continueLabel="保存して続けて記録"
       locked={locked} saved={saved} refusal={refusal} onSubmit={onSubmit}>

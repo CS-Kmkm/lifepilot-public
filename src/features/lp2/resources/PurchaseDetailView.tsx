@@ -16,6 +16,7 @@ import { PurchaseForm, useProductCatalog } from "./PurchaseForm";
 import { PurchaseReconciliation } from "./PurchaseReconciliation";
 import { positionLabels, stockRefusalCodes } from "./purchaseStock";
 import { useReceiptStock } from "./PurchaseStockContext";
+import { againEntryHref } from "../AgainPanel";
 import { activeLines, formatYen, isWorkspaceDomain, productKindLabel, purchaseAbilities, purchaseUrl, quantityText, resourceState, workspaceHref, workspaceTitles, type PurchaseFacts, type PurchaseLineFact } from "./resourceApi";
 import "./resources.css";
 
@@ -200,6 +201,12 @@ function PurchaseBody({ facts, fresh, reload, state, now }: { facts: PurchaseFac
             入庫先の「{receipts.observed.join("」「")}」には残量確認の記録があります（取消済みの確認も含みます）。通常の訂正の代わりに、下の照合から訂正・取消できます。返金も記録できます。
             <Link href={hrefWith("/manage/inventory", state)}>在庫で見る</Link>
           </p>
+        )}
+        {step === "view" && purchase.status === "active" && lines.length > 0 && (
+          <div className="lp2-actions">
+            {/* #212: a new purchase with the same title and lines, dated today; this purchase is not changed. */}
+            <Link className="lp2-button" href={againEntryHref({ type: "purchase", id: purchase.id }, state.tz, hrefWith(`/records/purchase/${purchase.id}`, state))}>同じ内容で記録</Link>
+          </div>
         )}
         {step === "view" && (editable || refundable) && (
           <div className="lp2-stack lp2-stack-tight">

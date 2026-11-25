@@ -2,10 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import type { ActivityView } from "./api";
 import { activityCreatePayload, emptyEntryDraft, entryProtectedOverlapUrl, scheduleCreatePayload, type Content, type RecordEntryDraft } from "./drafts";
 import { CommandStatus, Notices } from "./fields";
-import { useCommand, useView } from "./hooks";
-import { detailHref, domainText, hrefWith, occupancyLabels, protectedOverlapLabel, safeReturn, todayIn, viewIdentity, zoneQuery, type PlanOccupancy, type ViewState } from "./model";
+import { useCommand, useLoad, useView } from "./hooks";
+import { detailHref, domainText, formatDate, hrefWith, isUuid, occupancyLabels, protectedOverlapLabel, safeReturn, todayIn, viewIdentity, zoneQuery, type PlanOccupancy, type ViewState } from "./model";
+import { againEntryDraft, againParam, canAgainActivity } from "./rerecord";
 import { ProtectedOverlapNotice } from "./ProtectedOverlap";
 import { RecordForm } from "./RecordForm";
 import { GuardedLink as Link, useShell } from "./Shell";
@@ -23,6 +25,9 @@ export function NewRecordView() {
   const [choice, setChoice] = useState<{ identity: string; occupancy: PlanOccupancy } | null>(null);
   const occupancy: PlanOccupancy = plan && choice?.identity === identity ? choice.occupancy : "reserved";
   const tab = (asPlan: boolean) => hrefWith("/records/new", state, { mode: asPlan ? "plan" : undefined, return: safe ?? undefined });
+  // 「変えて記録」 (#212): an Activity form filled with an earlier Activity, dated today. Not for a plan.
+  const rawAgain = plan ? null : params.get(againParam);
+  const again = rawAgain && isUuid(rawAgain) ? rawAgain : null;
   return (
     <div className="lp2-stack lp2-stack-loose">
       <p><Link href={returnTo} className="lp2-back">← 戻る</Link></p>
@@ -41,9 +46,30 @@ export function NewRecordView() {
         {/* One action per form identity, not per query text: another URL of the same form (query order,
             defaults spelled out) keeps the input. A different form is reached only by a navigation the
             person accepted, which ends the old action: a late answer never acts on the new form. */}
-        <NewRecordAction key={identity} plan={plan} state={state} now={now} back={safe} here={tab(plan)} occupancy={occupancy}
-          onOccupancy={value => setChoice({ identity, occupancy: value })} />
+        {again ? <AgainAction key={identity} id={again} state={state} now={now} back={safe} here={tab(plan)} />
+          : <NewRecordAction key={identity} plan={plan} state={state} now={now} back={safe} here={tab(plan)} occupancy={occupancy}
+            onOccupancy={value => setChoice({ identity, occupancy: value })} />}
       </section>
+    </div>
+  );
+}
+
+/** The Activity form started from an earlier Activity: read it, then the same form with its content on today. */
+function AgainAction({ id, state, now, back, here }: { id: string; state: ViewState; now: Date; back: string | null; here: string }) {
+  const { current, reload } = useLoad<ActivityView>(`/api/lp2/activities?id=${encodeURIComponent(id)}`);
+  const today = todayIn(state.tz, now);
+  const prefill = useMemo(() => current?.kind === "ok" && canAgainActivity(current.data.activity) ? againEntryDraft(current.data.activity, today, state.tz) : null, [current, today, state.tz]);
+  if (current === null) return <p role="status" className="lp2-loading">元の記録を読み込んでいます…</p>;
+  const problem = current.kind !== "ok" ? (current.kind === "not_found" ? "元の記録が見つかりません。" : "元の記録を読み込めませんでした。") : prefill ? null : "この記録は同じ内容で記録できません（取消済み、または就床区間）。";
+  return (
+    <div className="lp2-stack">
+      {problem ? (
+        <div role="alert" className="lp2-notice lp2-warn" data-testid="again-problem">
+          <p>{problem}空の入力欄から記録できます。</p>
+          {current.kind !== "ok" && current.kind !== "not_found" && <div><button type="button" className="lp2-button" onClick={reload}>もう一度読み込む</button></div>}
+        </div>
+      ) : <p className="lp2-notice" data-testid="again-note">「{prefill!.title}」と同じ内容を入れています。日付は今日（{formatDate(today)}）です。前の記録は変わりません。</p>}
+      <NewRecordAction key={prefill ? "again" : "empty"} plan={false} state={state} now={now} back={back} here={here} occupancy="reserved" onOccupancy={() => {}} prefill={prefill} />
     </div>
   );
 }
@@ -65,7 +91,9 @@ const occupancyHints: Record<PlanOccupancy, string> = {
  * new action (reset), only after the saved one has settled. Either way the shell shows that it was saved, with
  * a link to the record. A save whose outcome is unknown keeps the form locked with its key, as before.
  */
-function NewRecordAction({ plan, state, now, back, here, occupancy, onOccupancy }: { plan: boolean; state: ViewState; now: Date; back: string | null; here: string; occupancy: PlanOccupancy; onOccupancy(value: PlanOccupancy): void }) {
+function NewRecordAction({ plan, state, now, back, here, occupancy, onOccupancy, prefill = null }: { plan: boolean; state: ViewState; now: Date; back: string | null; here: string; occupancy: PlanOccupancy; onOccupancy(value: PlanOccupancy): void;
+  /** The first record's content (#212 「変えて記録」); the next record after 保存して続けて記録 starts empty. */
+  prefill?: RecordEntryDraft | null }) {
   const router = useRouter();
   const { announceSaved } = useShell();
   const command = useCommand();
@@ -77,7 +105,7 @@ function NewRecordAction({ plan, state, now, back, here, occupancy, onOccupancy 
   // A work background or protected slot (#97) reserves no time; its kind is fixed once saved.
   // Today in the zone is the default date, and the Domains of the validated URL are the default Domains.
   // Both are fixed per form, so passing midnight never resets typed input.
-  const initial = useMemo<RecordEntryDraft>(() => ({ title: "", time: emptyEntryDraft(todayIn(state.tz, now), state.tz), domains: [...state.domains] }), [state.tz, state.domains, now]);
+  const initial = useMemo<RecordEntryDraft>(() => round === 0 && prefill ? prefill : ({ title: "", time: emptyEntryDraft(todayIn(state.tz, now), state.tz), domains: [...state.domains] }), [state.tz, state.domains, now, round, prefill]);
   const saved = (id: string, title: string | null, next: boolean) => {
     const leave = !next && back !== null;
     const label = title ? `「${title}」を開く` : "記録を開く";

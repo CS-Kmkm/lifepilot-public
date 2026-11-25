@@ -6,7 +6,8 @@ import { RefreshProblem, StatusBadge, UnconfirmedBadge } from "../detail";
 import { describeTime } from "../drafts";
 import { Field, Notices } from "../fields";
 import { useCommand, useLoad, useView } from "../hooks";
-import { isUuid, statuses, todayIn, viewIdentity, type Status } from "../model";
+import { formatDate, isUuid, statuses, todayIn, viewIdentity, type Status } from "../model";
+import { againLearningDraft, againParam, againWorkDraft } from "../rerecord";
 import { ListState, StateBadge } from "../planning/parts";
 import { GuardedLink as Link, useUnsaved } from "../Shell";
 import { focusInvalid, LearningFieldsEditor, SourceFields, WorkFieldsEditor } from "./forms";
@@ -14,9 +15,9 @@ import { MaterialsSection } from "./MaterialsSection";
 import { focusLater, FreshPicksNotice, freshBlocked, Pager, SelectField, SessionStatus, useFreshPicks, usePages } from "./parts";
 import {
   adoptPicks, buildLearningFields, buildSource, buildWorkFields, checkSessionFilter, contextsHref, emptyCreate, emptyLearningFields, emptyWorkFields,
-  familyNames, lastDays, learningCreatePayload, listLimit, orderedDomainText, pickActivity, progressBasis, progressText, recordOf, relatedText, sessionFilterText, sessionHref, sessionListUrl, sessionStatusLabels,
+  familyNames, lastDays, learningCreatePayload, listLimit, orderedDomainText, pickActivity, progressBasis, progressText, recordOf, relatedText, sessionFilterText, sessionHref, sessionListUrl, sessionStatusLabels, sessionUrl,
   workCreatePayload, workspaceHref, sessionDisplayTitle, newActivityDisplayName, type AnyView, type BuiltSource, type CreateDraft, type Family, type LearningContent, type LearningFields, type Page, type Picked, type PickedActivity,
-  type SessionErrors, type SessionFilter, type SessionResult, type SessionScope, type WorkContent, type WorkFields,
+  type SessionErrors, type SessionFilter, type SessionResult, type SessionScope, type WorkContent, type WorkFields, type LearningView, type WorkView,
 } from "./sessions";
 import "../planning/planning.css";
 import "./work-learning.css";
@@ -45,6 +46,9 @@ function SessionWorkspaceBody({ family, view }: { family: Family; view: ReturnTy
   const self = workspaceHref(family, state.tz);
   const rawAttach = params.get("attach");
   const attachId = rawAttach && isUuid(rawAttach) ? rawAttach : null;
+  // 「変えて記録」 (#212): the form starts from an earlier session of this family (?again=<id>), dated today.
+  const rawAgain = params.get(againParam);
+  const againId = rawAgain && isUuid(rawAgain) ? rawAgain : null;
   const [filter, setFilter] = useState<SessionFilter>(() => ({ status: state.status, from: state.from, to: state.to, tz: state.tz }));
   const url = sessionListUrl(family, filter);
   const load = useLoad<Page<AnyView>>(url);
@@ -66,7 +70,8 @@ function SessionWorkspaceBody({ family, view }: { family: Family; view: ReturnTy
       <div className="lp2-plan-layout">
         <section className="lp2-card lp2-stack lp2-plan-create" aria-labelledby={`${family}-create-title`}>
           <h2 id={`${family}-create-title`}>{name}を記録</h2>
-          <SessionCreate family={family} tz={state.tz} today={today} attachId={attachId} returnTo={self} onCreated={load.reload} />
+          {againId ? <AgainSession family={family} id={againId} tz={state.tz} today={today} returnTo={self} onCreated={load.reload} />
+            : <SessionCreate family={family} tz={state.tz} today={today} attachId={attachId} returnTo={self} onCreated={load.reload} />}
         </section>
         <section className="lp2-card lp2-stack lp2-plan-list" aria-labelledby={`${family}-list-title`}>
           <SessionList family={family} filter={filter} onFilter={setFilter} url={url} load={load} returnTo={self} />
@@ -93,8 +98,30 @@ const learningSpec: Spec<LearningFields, LearningContent> = {
   editor: props => <LearningFieldsEditor {...props} basis={progressBasis(props.fields, null)} />,
 };
 
+/** The create form started from an earlier session: read it, then the form with its content and links, dated today. */
+function AgainSession({ family, id, tz, today, returnTo, onCreated }: { family: Family; id: string; tz: string; today: string; returnTo: string; onCreated(): void }) {
+  const { current, reload } = useLoad<AnyView>(sessionUrl(family, id));
+  const view = current?.kind === "ok" && recordOf(current.data).status === "active" ? current.data : null;
+  const prefill = useMemo(() => view ? (family === "work" ? againWorkDraft(view as WorkView, today, tz) : againLearningDraft(view as LearningView, today, tz)) : null, [view, family, today, tz]);
+  if (current === null) return <p role="status" className="lp2-loading">元の記録を読み込んでいます…</p>;
+  const problem = current.kind !== "ok" ? (current.kind === "not_found" ? "元の記録が見つかりません。" : "元の記録を読み込めませんでした。") : prefill ? null : "取消した記録は同じ内容で記録できません。";
+  return (
+    <div className="lp2-stack">
+      {problem ? (
+        <div role="alert" className="lp2-notice lp2-warn" data-testid="again-problem">
+          <p>{problem}空の入力欄から記録できます。</p>
+          {current.kind !== "ok" && current.kind !== "not_found" && <div><button type="button" className="lp2-button" onClick={reload}>もう一度読み込む</button></div>}
+        </div>
+      ) : <p className="lp2-notice" data-testid="again-note">前回と同じ内容と関連先を入れています。結果・理解のメモと進捗は空にしています。日付は今日（{formatDate(today)}）です。前の記録は変わりません。</p>}
+      <SessionCreate key={prefill ? "again" : "empty"} family={family} tz={tz} today={today} attachId={null} returnTo={returnTo} onCreated={onCreated} prefill={prefill} />
+    </div>
+  );
+}
+
 /** A saved session is final: the form stays locked with links to it until the person starts the next one. */
-function SessionCreate({ family, tz, today, attachId, returnTo, onCreated }: { family: Family; tz: string; today: string; attachId: string | null; returnTo: string; onCreated(): void }) {
+function SessionCreate({ family, tz, today, attachId, returnTo, onCreated, prefill = null }: { family: Family; tz: string; today: string; attachId: string | null; returnTo: string; onCreated(): void;
+  /** The first form's content (#212 「変えて記録」); 続けて記録する starts the next one empty. */
+  prefill?: CreateDraft<WorkFields> | CreateDraft<LearningFields> | null }) {
   const command = useCommand();
   const [round, setRound] = useState(0);
   const [created, setCreated] = useState<{ id: string; activityId: string; attached: boolean } | null>(null);
@@ -116,13 +143,15 @@ function SessionCreate({ family, tz, today, attachId, returnTo, onCreated }: { f
     </>
   );
   const props = { family, tz, today, attachId, command, onDone: done, success };
-  return family === "work" ? <CreateForm key={round} {...props} spec={workSpec} /> : <CreateForm key={round} {...props} spec={learningSpec} />;
+  const first = round === 0 ? prefill : null;
+  return family === "work" ? <CreateForm key={round} {...props} spec={workSpec} prefill={first as CreateDraft<WorkFields> | null} /> : <CreateForm key={round} {...props} spec={learningSpec} prefill={first as CreateDraft<LearningFields> | null} />;
 }
 
-function CreateForm<F extends object, C>({ family, tz, today, attachId, command, onDone, success, spec }: {
+function CreateForm<F extends object, C>({ family, tz, today, attachId, command, onDone, success, spec, prefill }: {
   family: Family; tz: string; today: string; attachId: string | null; command: ReturnType<typeof useCommand>; onDone(result: CommandResult, attached: boolean): void; success: ReactNode; spec: Spec<F, C>;
+  prefill: CreateDraft<F> | null;
 }) {
-  const initial = useMemo(() => emptyCreate(spec.empty(), today, tz, family), [spec, today, tz, family]);
+  const initial = useMemo(() => prefill ?? emptyCreate(spec.empty(), today, tz, family), [prefill, spec, today, tz, family]);
   const [draft, setDraft] = useState<CreateDraft<F>>(initial);
   const [errors, setErrors] = useState<SessionErrors>({});
   const form = useRef<HTMLFormElement>(null);
