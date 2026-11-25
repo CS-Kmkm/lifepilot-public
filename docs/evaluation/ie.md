@@ -120,7 +120,7 @@ A03 の dev / validation / test に加えて、A05 で `challenge` を作った�
 
 - 既定の実行は dev と validation だけを採点し、文書ごとの誤り（`ie/details-<課題>-<システム>.jsonl`）を書く。改善はこれを見て行う。
 - `--final` は test と challenge だけを採点し、報告には集計だけを残す。正解・予測・文書ごとの誤りは一時ディレクトリに書き、採点のあと消す（`oracle` の予測は正解そのものなので、これも残さない）。
-- ただし、最終評価の独立性は主張しない（`ie-report.json` の `independence.claimed: false`）。生成器と文の型、公開データの正解は、改善する Agent が読める同じリポジトリと同じキャッシュにあり、アクセスを分けられないため。
+- ただし、最終評価の独立性は主張しない（`ie-report.json` の `independence.claimed: false`）。この扱いのまま進めることは本人の判断（2026-11-25）。改善する Agent から正解を切り離す仕組みは作らない。生成器と文の型、公開データの正解は、改善する Agent が読める同じリポジトリと同じキャッシュにあり、アクセスを分けられないため。
 - 公開データの test が学習に混ざった可能性を `contamination` に記録する（MASSIVE は2022年から test を含めて公開、JaWildText と ATUS も公開）。
 
 ## 公開データ

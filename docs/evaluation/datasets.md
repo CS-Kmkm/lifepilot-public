@@ -54,7 +54,7 @@ pnpm eval:smoke --python                       # runner の試験と Python の�
 | `atus-2025` | 公開（米国の時間調査） | UI の fixture、半合成の日記（A03） | BLS の調査コード | TUCASEID 単位で 60/20/20（seed 229） | 下記 |
 | `jawildtext-receipt-kie` | 公開（日本語の実レシート画像） | レシート IE の gold 評価（画像を推論に渡すのは Phase 4） | 人手の公式注釈 | 公式の `train` を評価用にそのまま使う | 下記 |
 | `massive-ja-jp` | 公開（発話の slot） | 日時・数量などの代理評価。日記での性能とは書かない | 公式 annot_utt | 公式の train/validation/test | 下記 |
-| `happydb` | 公開（英語の文） | 頑健性（gold なし） | なし | 作業者単位 | 利用不可：リポジトリにライセンスの記載がない。条件を確認できるまで取得しない |
+| `happydb` | 公開（英語の文） | 頑健性（gold なし） | なし | 作業者単位 | 対象外（本人の判断、2026-11-25）：ライセンスの記載がなく、英語で LifePilot の正解もないため。取得しない。登録は経緯として残す |
 
 どのデータも、外部の推論へ送ることは未承認（`external_inference: not-approved`）。取得の許可とは別に管理する。
 
@@ -68,7 +68,7 @@ pnpm eval:smoke --python                       # runner の試験と Python の�
 | `jawildtext-receipt-kie` | 成功（`partial`：shard 0 の先頭50件） | 50件（明細169行） | 不明（`null`）の数：店の住所22、税5、レシート番号1、時刻1、店名・日付・合計0。全1,151件は `--full` で取得できる（未実施） |
 | `jawildtext-receipt-kie`（全件、2026-11-24） | 成功（`--full`。キャッシュは別の場所 `.ai/eval-data-full`。run `20261124T093638Z-029826b-00fe` で取得、id を直したあと run `20261124T094525Z-029826b-53f6` で `--offline` の変換と検証） | 1,151件（明細3,579行）。変換の失敗0 | 公式の `image_id` が一意でない（3つの id がそれぞれ別の2枚のレシートを指す：3057、3145、3192）。その6件は id を `<image_id>:<ファイル名>` にし、公式の id を `official_image_id` に残す（manifest の `notes.duplicate_image_ids`）。固定サンプル50件には含まれないので、sample.jsonl の sha256 は部分取得のときと同じ（`b5aafe9f…`）。`verify` は id の重複を誤りとして検出する（直す前の変換は検証で失敗する）。重複の判定は変換した記録の中で行うので、2枚のうち1枚だけを含む部分の変換では、その1枚は公式の id のまま（先頭50件の固定サンプルでは起きない）。表の run の commit は 029826b と書かれているが、実行したのは作業ツリーのコードで、のちに 76a7290（id の修正）と 0b7971a（価格の印）として commit したもの。#240 のブランチの先頭でも同じ数になる |
 | `massive-ja-jp` | 成功 | 16,521件（train 11,514 / validation 2,033 / test 2,974。各分割の先頭300件が固定サンプル） | 解析の失敗0。slot 16,052件のうち評価対象外 11,964件（多い順に place_name 1,573、event_name 1,414、person 1,213） |
-| `happydb` | `blocked` | — | ライセンス未確認のため取得しない |
+| `happydb` | `blocked`（対象外） | — | 本人の判断で対象から外した（2026-11-25）。取得しない |
 
 スコアの計算は A05 の `pnpm eval:ie`（[情報抽出の評価](ie.md#公開データ)）。
 
