@@ -119,7 +119,7 @@ A03 の dev / validation / test に加えて、A05 で `challenge` を作った�
 
 | データ | 公式（`official` / `official_style`） | LP（`lp`） |
 | --- | --- | --- |
-| JaWildText receipt KIE（固定サンプル50件、公式の `train`） | [llm-jp-eval-mm](https://github.com/llm-jp/llm-jp-eval-mm) の `jawildtext_receipt_kie_scorer.py`（commit `9f450a580cc1b7c3e7ce1e0a75a2299a9affab5a`、Apache-2.0）の移植：JSON の取り出し、NFKC・小文字・`¥`・`,` の除去、見出しと明細の値のトークンの F1 をレシートごとに出して平均（解析できないものは0）、解析できたレシートでの項目ごとの正答率。違い（どちらも元のコードは例外になる）：解析した値が object でないときは解析の失敗、`line_items` が配列でないときは明細なしとして数える | 明細を購入の明細に写す（品名 → item、価格 → amount（円）、数量 → quantity）。価格の印（先頭の `*`・`※`＝軽減税率、末尾の `内`＝内税）と数量の `コ`・`個`・`点` は除く。写せない値は `unmapped_gold`（予測は `unmapped_predicted`）に数え、黙って捨てない。見出しの項目（店名・日付・合計）は Phase 1 では写さない（未評価） |
+| JaWildText receipt KIE（固定サンプル50件、公式の `train`） | [llm-jp-eval-mm](https://github.com/llm-jp/llm-jp-eval-mm) の `jawildtext_receipt_kie_scorer.py`（commit `9f450a580cc1b7c3e7ce1e0a75a2299a9affab5a`、Apache-2.0）の移植：JSON の取り出し、NFKC・小文字・`¥`・`,` の除去、見出しと明細の値のトークンの F1 をレシートごとに出して平均（解析できないものは0）、解析できたレシートでの項目ごとの正答率。違い（どちらも元のコードは例外になる）：解析した値が object でないときは解析の失敗、`line_items` が配列でないときは明細なしとして数える | 明細を購入の明細に写す（品名 → item、価格 → amount（円）、数量 → quantity）。価格の印（先頭の `特`・`*`・`※`、末尾の `軽`＝軽減税率・`外`＝外税・`内`/`込`＝内税・`C`・`*`・`※`・`↓`）と数量の `コ`・`個`・`点`・`枚` は除き、先頭の `ー` は値引き（負の金額）とする。単価（`@100`）・小数・容量（`0.5L`）は写さない。写せない値は `unmapped_gold`（予測は `unmapped_predicted`）に数え、黙って捨てない。見出しの項目（店名・日付・合計）は Phase 1 では写さない（未評価） |
 | MASSIVE ja-JP（各分割の先頭300件。既定は validation、`--final` は test） | 公式に倣った slot の F1：発話ごとに（型、NFKC の値）の多重集合を比べる micro P/R/F1 と、発話の完全一致率。公式は seqeval（トークン単位）なので「公式に倣った」と書く。文字の位置ではなく値で比べる（文のシステムは位置を返さないことが多いため）ので、同じ値を別の言及から取っても正しいと数える。形の不正な slot は誤り（`_invalid`）で、完全一致にもならない。intent は LP のシステムが出さないので未評価 | 日時・数量に当たる型（date、time、timeofday、change_amount）だけ。それ以外の型の正解は `unsupported_gold` に数える。代理の課題で、日記での性能とは書かない |
 
 レシートは画像で、A05 ではどのシステムにも画像を渡さない（Phase 4）。レシートの点数は oracle・empty・replay だけで、採点器の確認である。
@@ -145,7 +145,9 @@ A03 の dev / validation / test に加えて、A05 で `challenge` を作った�
 | レシート public/train | 50件、明細169行 | 公式 F1 1.000、LP 1.000 | 0.000 | — |
 | MASSIVE public/validation | 300発話、slot 272（LP の対象85、対象外187） | 公式に倣った F1 1.000、LP 1.000 | 0.000 | — |
 
-レシートの LP の写像で写せなかった正解の値は、価格7件（印を除いても円の数にならないもの）。
+レシートの LP の写像で写せなかった正解の値は、固定サンプル50件では0件（run `20261124T094705Z-029826b-9a0e`。価格の印の扱いを広げる前は7件）。
+
+全1,151件（`--full` で変換したもの。明細3,579行）でも採点器を通した：oracle は公式 F1 1.000・LP の明細 F1 1.000、empty は 0.000、解析の失敗0。写せなかった正解の値は価格30件（単価 `@100`、小数などの、行の金額でないもの）と数量38件（`0.5L` などの容量・重さ）。数値の出所は `.ai/eval-runs/receipt-full-20261124/score-*.json`（Git 対象外。`uv run --project evaluation lpeval ie score --task receipt --gold <records.jsonl> --predictions <oracle の予測>` で再計算できる）。
 
 `pnpm eval:ie --final`（run `20261124T070028Z-c73dcbe-1662`）：test（synthetic 33文書・114イベント、semi-synthetic 40文書・240イベント）と challenge（12文書・21イベント、別の人の文6）で oracle 1.000、empty 0.000、rule 0.000。MASSIVE test 300発話（slot 265、LP の対象72）。実行ディレクトリには `ie-report.json`、`run.json`、採点器の出力 `ie.log`（失敗のときだけ中身がある）だけが残る。中断したときも、一時ディレクトリは実行の片付けで消す。
 
