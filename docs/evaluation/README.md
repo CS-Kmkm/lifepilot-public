@@ -89,8 +89,8 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | 環境 | 状態 |
 | --- | --- |
 | Windows 11 x64、PowerShell、Node 22.18.0、pnpm 10.33.0 | 確認済み（2026-11-24） |
-| Linux x64（GitHub Actions ubuntu-24.04） | `eval:smoke` を CI で実行。`eval:ui` は未確認 |
-| macOS | 未確認（`embedded-postgres` は darwin 用バイナリを持つ） |
+| Linux x64 | 対象外（本人の判断、2026-11-25）。CI の `Checks` には `eval:smoke` と評価の pytest が入っているが、当面 CI は流さない（非公開リポジトリで Actions が課金されるため） |
+| macOS | 対象外（本人の判断、2026-11-25） |
 
 root 権限では PostgreSQL が起動しない（`embedded-postgres` の制約）。Docker などでは一般ユーザーで実行する。
 

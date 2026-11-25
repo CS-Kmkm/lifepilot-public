@@ -99,7 +99,7 @@
       },
       "license": { "id": null, "url": null, "verified": false, "notes": "No license is stated in the repository (GitHub reports none; the README asks only for citation), checked 2026-11-24. Usage stays blocked until the terms are confirmed." },
       "label_provenance": "Crowd-written English happy moments. No LifePilot attribute gold; pseudo-labels must never be mixed with human gold.",
-      "usage": { "allowed": false, "purposes": ["robustness-unlabelled"], "external_inference": "not-approved", "blocked_reason": "license not confirmed" },
+      "usage": { "allowed": false, "purposes": ["robustness-unlabelled"], "external_inference": "not-approved", "blocked_reason": "excluded by the owner (2026-11-25): no license stated, English text without LifePilot gold; not fetched" },
       "acquisition": "Not fetched while usage.allowed is false.",
       "splits": { "official": null, "rule": "by worker id with a fixed seed when enabled" },
       "adapter": { "name": "happydb", "version": "1" },
