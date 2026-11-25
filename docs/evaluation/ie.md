@@ -29,7 +29,7 @@ DB とアプリは使わない。流れ：doctor（uv）→ 日記の生成（A0
 | runner と予測 | `scripts/eval/ie/`（Node） | 課題の入力、システムの実行、予測のファイル、報告 |
 | 採点 | `evaluation/src/lpeval/ie/`（Python） | LP の採点（日記・レシートの写像・MASSIVE の代理）と公式の採点（JaWildText）・公式に倣った採点（MASSIVE） |
 
-やりとりは JSONL：正解はそのまま（`lifepilot.eval.diary-gold/v1`、`receipt-gold/v1`、`slot-gold/v1`）、予測は `lifepilot.eval.ie-prediction/v1`。
+やりとりは JSONL：正解はそのまま（`lifepilot.eval.diary-gold/v2`（v1 も読む）、`receipt-gold/v1`、`slot-gold/v1`）、予測は `lifepilot.eval.ie-prediction/v1`。
 
 ## 予測の形式（`lifepilot.eval.ie-prediction/v1`）
 
@@ -48,14 +48,16 @@ DB とアプリは使わない。流れ：doctor（uv）→ 日記の生成（A0
 
 システムが見るのは `{task, doc_id, text}` だけ。`oracle` だけが正解を受け取る（採点器が満点を出すことの確認で、モデルではない）。
 
-## 日記の出力（`lifepilot.eval.ie-output/v1`）と採点
+## 日記の出力（`lifepilot.eval.ie-output/v2`）と採点
 
 ```json
 {"events": [{"type": "activity", "status": "actual",
   "attributes": {"title": "掃除", "local_date": "2101-04-01", "start": "10:00", "end": "11:00"},
-  "evidence": {"title": [{"start": 21, "end": 23}]}, "mentions": [{"start": 21, "end": 23}]}]}
+  "evidence": {"title": [{"start": 21, "end": 23}]}, "mentions": [{"start": 21, "end": 23}]}],
+ "relations": [{"type": "uses", "head": 0, "tail": 1}]}
 ```
 
+- v2（#240）は v1 に任意の `relations` を足したもので、`relations` のない出力（v1）はこれまでと同じに採点する。`relations`：`{type, head, tail}` で、`head`・`tail` は予測した `events` の配列の位置（0 始まり）。
 - 解析：文字列全体が JSON か、最初の ```` ```json ```` の中身。JSON でない → `parse_failure`。`events` の配列を持つ object でない → `schema_failure`。どちらもその文書の予測は0件として採点する（正解はすべて見落とし）。
 - 型・状態が不正、`attributes` が object でない出来事 → `invalid_event`（誤った出来事として数える）。
 - 型ごとに使える属性：活動（title、local_date、start、end、end_local_date、duration_minutes）、睡眠（local_date、start、end、end_local_date）、購入の明細（item、quantity、unit、amount、local_date）。それ以外 → `unknown_attributes`（誤りとして数える）。値の `null` は「出していない」と同じ。
@@ -68,7 +70,7 @@ DB とアプリは使わない。流れ：doctor（uv）→ 日記の生成（A0
 - 対応づけてよい組：型が同じで、手がかりがあるもの。手がかりは、名前が同じ（活動の title、購入の item）、予測の言及・根拠の位置が正解と重なる、または（睡眠）属性の1つが同じ。
 - 重み：手がかりの名前 1000、状態が同じ 100、同じ属性1つにつき 10、位置の重なり（最大9）。
 - 正解に名前がない出来事（睡眠、品名のないレシートの明細）は、属性の1つが同じなら組める。
-- 対応しなかった予測：すでに対応した正解とも組めたもの → `duplicates`（重複）、challenge の「別の人」の文と重なる・名前が同じもの → `other_person`、それ以外 → `hallucinated`。
+- 対応しなかった予測：すでに対応した正解とも組めたもの → `duplicates`（重複）、「別の人」の文（`distractors`）と重なる・名前が同じもの → `other_person`、それ以外 → `hallucinated`。
 
 ### 指標
 
@@ -82,16 +84,24 @@ DB とアプリは使わない。流れ：doctor（uv）→ 日記の生成（A0
 | `attributes` | 属性の P/R/F1（micro と属性ごとの macro）。違う値は誤り1つと見落とし1つ。対応しなかった出来事の属性も数える |
 | `evidence` | 根拠の位置：正解の属性ごとに、予測の位置が正解の位置と重なれば正しい。文の外の位置は誤りとして数える |
 | `status` | 対応した出来事の状態の正答率と混同（`negated->actual` など） |
-| `counts` | 不正な出来事・値・位置、未知の属性、重複、幻覚、別の人、`unsupported_inference`（文にない属性を出した。うち生成器が知っていて書かなかったもの `unsupported_unobservable`）、訂正前の値を使った数 `superseded_value_used`、空の出力 |
+| `counts` | 不正な出来事・値・位置・関係の参照（`invalid_relations`）、未知の属性、重複、幻覚、別の人、`unsupported_inference`（文にない属性を出した。うち生成器が知っていて書かなかったもの `unsupported_unobservable`）、訂正前の値を使った数 `superseded_value_used`、空の出力 |
 | `coverage` | 解析できた文書の割合、正解の属性のうち予測があった割合 |
 | `latency_ms`、`cost_usd` | p50・p95（nearest rank、値のある文書だけ。ない数も残す）。費用はすべての文書で分かるときだけ合計し、それ以外は `null` |
 | `severity` | 誤りの重さ：高（金額・数量・単位・日付の誤りや推測、否定・予定を実績にした、別の人の出来事）、中（見落とし・幻覚・重複・そのほかの値の誤り・解析の失敗）、低（根拠の位置だけ） |
 | `high_risk` | 金額（amount）、在庫（quantity・unit）、否定→実績、別の人、日付（local_date・end_local_date）。正解の件数と、誤りの種類（wrong・missing・unsupported）ごとの数。率は wrong と missing を正解の件数で割る（別の人は1つの文につき1回まで）。正解が0件の系列は `null` と「not covered」 |
+| `relations` | 関係の P/R/F1（micro）、正解の関係の数、予測した関係の数、不正な参照の数。関係の正解がない系列は `micro` が `null` で「not covered」 |
 | `phenomena` | 現象（basic、negation、cross-midnight など）ごとの P/R/F1 |
 
 P・R・F1 は分母が0のとき `null`（0 でも 1 でもない）。正解も予測もない文書は F1 に影響しない。
 
-関係（linking・relations）は diary-gold/v1 に正解がないので未評価。
+### 関係（#240）
+
+- 正解は合成の現象 linked の `relations`（`uses`：活動 → 購入の明細）だけ。dev 6・validation 3・test 3。challenge・ATUS・レシートには関係の正解がない。
+- 予測の関係は、型が同じで、`head` と `tail` の出来事が、出来事の一対一の対応づけでそれぞれ正解の `head`・`tail` に対応していれば正しい（TP）。正解の関係1つには1つの予測だけが対応し、同じ関係を2回出すと2つめは誤り。端の出来事が正解に対応していない（幻覚の出来事を指す）関係、型・向きが違う関係は誤り（FP）で、正解の関係は見落とし（FN）になる。
+- `head`・`tail` が予測の出来事の位置でない（範囲の外、整数でない）、`type` が文字列でない、要素が object でない、`relations` が配列でない（1件と数える）ものは `invalid_relations` に数え、誤り（FP）とする。出来事の採点には影響しない。`null` は「出していない」。
+- 端は出来事の一対一の対応づけで決めるので、重複した予測の出来事（`duplicates`）を端にした関係は、型と向きが正しくても誤り（FP）で、正解の関係は見落とし（FN）になる。
+- 正解の関係の根拠（`evidence`）は採点しない（予測の関係は位置を持たない）。関係の正解がある系列の `unevaluated` にそう書く。
+- 系列の `unevaluated` から linking/relations を外すのは、関係の正解がある系列だけ。報告全体の `unevaluated` には、正解のない関係の種類・分割と、根拠を採点しないことを書く。
 
 ## challenge 分割
 
@@ -104,7 +114,7 @@ A03 の dev / validation / test に加えて、A05 で `challenge` を作った�
 | `other-person-purchase` | 家族が買ってきた物（正解にしない）と自分の購入 |
 | `purchase-negation` | 買わなかった物（`negated` の購入）と買った物 |
 
-別の人の文は文書の `distractors[]`（`kind: other-person`、`type`、`anchor`、文の位置 `span`）に入れる。diary-gold/v1 に足した任意のキーで、ない文書では何も変わらない。
+別の人の文は文書の `distractors[]`（`kind: other-person`、`type`、`anchor`、文の位置 `span`）に入れる。A05 では diary-gold/v1 に足した任意のキーで、#240 で `diary-gold/v2` の任意のキーとして定めた。ない文書では何も変わらない。#240 で dev・validation・test にも現象 other-person（分割ごとの別の文の型）を足した（[合成生活シナリオ](scenarios.md)）。
 
 ## 分割と独立性
 
@@ -119,8 +129,21 @@ A03 の dev / validation / test に加えて、A05 で `challenge` を作った�
 
 | データ | 公式（`official` / `official_style`） | LP（`lp`） |
 | --- | --- | --- |
-| JaWildText receipt KIE（固定サンプル50件、公式の `train`） | [llm-jp-eval-mm](https://github.com/llm-jp/llm-jp-eval-mm) の `jawildtext_receipt_kie_scorer.py`（commit `9f450a580cc1b7c3e7ce1e0a75a2299a9affab5a`、Apache-2.0）の移植：JSON の取り出し、NFKC・小文字・`¥`・`,` の除去、見出しと明細の値のトークンの F1 をレシートごとに出して平均（解析できないものは0）、解析できたレシートでの項目ごとの正答率。違い（どちらも元のコードは例外になる）：解析した値が object でないときは解析の失敗、`line_items` が配列でないときは明細なしとして数える | 明細を購入の明細に写す（品名 → item、価格 → amount（円）、数量 → quantity）。価格の印（先頭の `特`・`*`・`※`、末尾の `軽`＝軽減税率・`外`＝外税・`内`/`込`＝内税・`C`・`*`・`※`・`↓`）と数量の `コ`・`個`・`点`・`枚` は除き、先頭の `ー` は値引き（負の金額）とする。単価（`@100`）・小数・容量（`0.5L`）は写さない。写せない値は `unmapped_gold`（予測は `unmapped_predicted`）に数え、黙って捨てない。見出しの項目（店名・日付・合計）は Phase 1 では写さない（未評価） |
+| JaWildText receipt KIE（固定サンプル50件、公式の `train`） | [llm-jp-eval-mm](https://github.com/llm-jp/llm-jp-eval-mm) の `jawildtext_receipt_kie_scorer.py`（commit `9f450a580cc1b7c3e7ce1e0a75a2299a9affab5a`、Apache-2.0）の移植：JSON の取り出し、NFKC・小文字・`¥`・`,` の除去、見出しと明細の値のトークンの F1 をレシートごとに出して平均（解析できないものは0）、解析できたレシートでの項目ごとの正答率。違い（どちらも元のコードは例外になる）：解析した値が object でないときは解析の失敗、`line_items` が配列でないときは明細なしとして数える | 明細を購入の明細に写す（品名 → item、価格 → amount（円）、数量 → quantity）。価格の印（先頭の `特`・`*`・`※`、末尾の `軽`＝軽減税率・`外`＝外税・`内`/`込`＝内税・`C`・`*`・`※`・`↓`）と数量の `コ`・`個`・`点`・`枚`・`通`・`皿` は除き、先頭の `ー` は値引き（負の金額）とする。単価（`@100`）・小数・容量（`0.5L`）は写さない。写せない値は `unmapped_gold`（予測は `unmapped_predicted`）に数え、黙って捨てない。見出し（#240）は `lp.header` に別に出す（下記） |
 | MASSIVE ja-JP（各分割の先頭300件。既定は validation、`--final` は test） | 公式に倣った slot の F1：発話ごとに（型、NFKC の値）の多重集合を比べる micro P/R/F1 と、発話の完全一致率。公式は seqeval（トークン単位）なので「公式に倣った」と書く。文字の位置ではなく値で比べる（文のシステムは位置を返さないことが多いため）ので、同じ値を別の言及から取っても正しいと数える。形の不正な slot は誤り（`_invalid`）で、完全一致にもならない。intent は LP のシステムが出さないので未評価 | 日時・数量に当たる型（date、time、timeofday、change_amount）だけ。それ以外の型の正解は `unsupported_gold` に数える。代理の課題で、日記での性能とは書かない |
+
+レシートの見出しの写像（#240、`lp.header`）：レシートごとに1つの LP の記録を作り、属性ごとに正規化した値の完全一致で採点する（属性ごとと micro の P/R/F1）。
+
+| 公式の項目 | LP の属性 | 写し方 |
+| --- | --- | --- |
+| `store_name` | `store` | NFKC・前後の空白を除く・空白をまとめる |
+| `date` | `local_date` | YYYY-MM-DD。「2025年11月21日(金)」「2025/11/21」「2025-11-21」「2025.11.21」（曜日の括弧は除く）、和暦（令和・平成、元年）。2桁の年は、西暦の省略を示す `'` があるとき（`'25.04.27` → 2025-04-27）だけ。「25/04/27」「25年11月21日」は年が決まらないので写さない |
+| `time` | `time` | HH:MM。「19:25」「17:06:21」「17時06分21秒」（秒は捨てる）「22時18分」「午後1時5分」 |
+| `total_amount`、`tax_amount` | `total`、`tax` | 円の整数。明細の価格と同じ規則（`¥`・`円`・`,` を除き、印の `軽`・`外`・`内`・`込`・`C`・`*`・`※`・`↓`・`特` を除き、先頭の `ー` は負の金額）に、先頭の `金`（「金2,200円」）と末尾の `-`（「¥990-」）を足す。空白で区切るのは数字と数字の間だけ（「1,200 円」「¥398 軽」「¥ 1,200」「金 1,000円」は1つの金額）。合計は、同じ金額を2回書いたもの（「¥2,176 ¥2,176」）を1つにする。税は金額が1つのときだけ写す（「¥50 ¥50」のように同じ金額が並んでも、税率ごとの税が等しいだけで合計が別のことがあるので写さない）。違う金額が2つ以上ある（「177 135」「¥19 ¥107」）もの、`.` を桁の区切りにしたもの（「¥1.414」。小数と区別できない）は写さない |
+
+- 正解の `null` は属性ごと入れない（予測があれば誤り）。写せない値は項目ごとに `unmapped_gold`・`unmapped_predicted` に数え、採点には入れない（写せない予測は答えなしと同じで、正解があれば見落とし）。
+- 正解の値が写せない属性は、そのレシートでは予測の側も採点しない（写せた予測を誤りにしない）。そうした予測は項目ごとに `skipped_predicted` に数える。
+- 店の住所・レシート番号は LP の属性がないので写さない（未評価）。公式の採点（移植）は変えていない。
 
 レシートは画像で、A05 ではどのシステムにも画像を渡さない（Phase 4）。レシートの点数は oracle・empty・replay だけで、採点器の確認である。
 
@@ -145,9 +168,9 @@ A03 の dev / validation / test に加えて、A05 で `challenge` を作った�
 | レシート public/train | 50件、明細169行 | 公式 F1 1.000、LP 1.000 | 0.000 | — |
 | MASSIVE public/validation | 300発話、slot 272（LP の対象85、対象外187） | 公式に倣った F1 1.000、LP 1.000 | 0.000 | — |
 
-レシートの LP の写像で写せなかった正解の値は、固定サンプル50件では0件（run `20261124T094705Z-029826b-9a0e`。価格の印の扱いを広げる前は7件）。
+レシートの LP の写像で写せなかった正解の値は、固定サンプル50件では0件（run `20261124T094705Z-029826b-9a0e`。価格の印の扱いを広げる前は7件）。この run の commit は 029826b と書かれているが、実行したのは作業ツリーのコードで、のちに 76a7290・0b7971a として commit したもの。#240 のブランチの先頭（commit d0afa7a、run `20261124T100937Z-d0afa7a-4d7f`）でも同じ数になる。
 
-全1,151件（`--full` で変換したもの。明細3,579行）でも採点器を通した：oracle は公式 F1 1.000・LP の明細 F1 1.000、empty は 0.000、解析の失敗0。写せなかった正解の値は価格30件（単価 `@100`、小数などの、行の金額でないもの）と数量38件（`0.5L` などの容量・重さ）。数値の出所は `.ai/eval-runs/receipt-full-20261124/score-*.json`（Git 対象外。`uv run --project evaluation lpeval ie score --task receipt --gold <records.jsonl> --predictions <oracle の予測>` で再計算できる）。
+全1,151件（`--full` で変換したもの。明細3,579行）でも採点器を通した：oracle は公式 F1 1.000・LP の明細 F1 1.000、empty は 0.000、解析の失敗0。写せなかった正解の値は価格30件（単価 `@100`、小数などの、行の金額でないもの）と数量34件（`14.30L`・`198g` などの容量・重さが多いが、ほかに「一点」「0.5点」「2コX単79」「1,364」「(1)」「1,518x1」なども。`通`・`皿` を数の単位に足す前は38件）。見出し（`lp.header`）は oracle が micro F1 1.000（5,504値：店名1,151・日付1,122・時刻1,125・合計1,120・税986）、empty は 0.000（見落とし5,504）。写せなかった正解の値は日付29（「25年12月01日」「25/11/24」のような2桁の年、「13/12/2025」、「12月22日(月)」のような年なし、日付を2つ書いたもの、前後に別の文字があるもの）、時刻7（「29:00」「9:13 AM」「5:00 午後」、時刻でないもの）、合計29（27件は `.` を桁の区切りにしたもの、ほかに「#1,820」「3点¥4,260」）、税110（ほとんどは税率ごとの金額が2つ以上あるもの。同じ金額が並ぶ34件を含む。ほかに「(¥440)」「#484」「税205 税69」「¥1.000」など）。店名は0。`null` の正解は税55・時刻19・合計2。数値の出所は `.ai/eval-runs/receipt-full-20261125/`（Git 対象外。`score-receipt-{oracle,empty}.json` と `summary.json`。oracle の予測は `receipt.official_reference` から作り、`uv run --project evaluation lpeval ie score --task receipt --gold <records.jsonl> --predictions <予測>` で採点した）。
 
 `pnpm eval:ie --final`（run `20261124T070028Z-c73dcbe-1662`）：test（synthetic 33文書・114イベント、semi-synthetic 40文書・240イベント）と challenge（12文書・21イベント、別の人の文6）で oracle 1.000、empty 0.000、rule 0.000。MASSIVE test 300発話（slot 265、LP の対象72）。実行ディレクトリには `ie-report.json`、`run.json`、採点器の出力 `ie.log`（失敗のときだけ中身がある）だけが残る。中断したときも、一時ディレクトリは実行の片付けで消す。
 
@@ -155,9 +178,27 @@ replay の確認（run `20261124T070046Z-c73dcbe-942c`）：rule の dev の予�
 
 数値の出所：`.ai/eval-runs/<run-id>/ie-report.json`（Git 対象外）。同じ seed とデータで `pnpm eval:ie` を実行すれば同じ数になる（遅延の値だけは変わる）。
 
+### #240 の後
+
+2026-11-24、commit d0afa7a（ブランチ `feat/240-ie-gold`。このあとの commit は文書だけ）。seed 229、データは上と同じ固定サンプル。
+
+`pnpm eval:ie`（run `20261124T100937Z-d0afa7a-4d7f`）：
+
+| 課題・系列 | 件数 | oracle | empty | rule |
+| --- | --- | --- | --- | --- |
+| 日記 synthetic/dev | 78文書、252イベント、関係6、別の人の文12 | events・attributes・exact・relations F1 1.000、別の人の誤り0 | events・relations F1 0.000 | events F1 0.988、attributes 0.988、exact 0.965、relations 0.000（関係を出さない。「その牛乳で料理」を活動名にした値の誤り6、前置きの文の幻覚6。別の人の文は拾わない：誤り0/12） |
+| 日記 synthetic/validation | 39文書、126イベント、関係3、別の人の文6 | 1.000 | 0.000 | 0.000 |
+| 日記 semi-synthetic/dev・validation | 120・40文書（変わらない） | 1.000（relations は not covered） | 0.000 | 1.000・0.000 |
+| レシート public/train | 50件 | 公式 1.000、明細 1.000、見出し 1.000（239値：店名50・日付50・時刻49・合計49・税41） | 見出し 0.000（見落とし239） | — |
+
+レシートの見出しで写せなかった正解の値は5件（合計1：「¥3.890」、税4：「177 135」「¥19 ¥107」「¥8) ¥18)」「¥329)」）。`null` の正解は時刻1・税5。
+
+`pnpm eval:ie --final`（run `20261124T100943Z-d0afa7a-a945`）：synthetic/test（39文書・126イベント・関係3・別の人の文6）で oracle 1.000（relations 1.000）、empty 0.000、rule 0.000。semi-synthetic/test（40文書・240イベント）と challenge（12文書・21イベント）は前と同じ数で、関係は not covered。レシートの見出しは dev と同じ（oracle 1.000、empty 0.000）。
+
 ## 限界
 
 - 実際のモデルの評価はしていない（adapter は A06 で用意したが、承認された接続先がない）。rule は dev の文の型から書いた基準で、製品の機能ではない。
 - 日記は合成と半合成（ATUS の時刻に合成の文）だけで、本人の生活を日本語で書いた日記の正解はない。公開データの代わりにもならない。
-- 「別の人」の正解は challenge の6文書だけで、dev・validation・test にはない（その系列の `high_risk.other_person` は not covered）。
-- レシートの画像を読むシステムはまだない。見出しの項目の LP への写像はしていない。
+- 「別の人」と関係の正解は合成の文の型から作ったもので、言い方の幅は狭い（別の人は分割ごとに2つの型と2つの語、関係は `uses` の1種類で、品物と活動の組は5つ）。半合成（ATUS）の系列と challenge には関係の正解がない。
+- rule は #240 の文の型に合わせて直していない（関係は出さない）。プロンプト `diary/v2` は関係を求めるが、モデルではまだ評価していない。関係の根拠の位置は採点しない。
+- レシートの画像を読むシステムはまだない。見出しの写像は採点の確認（oracle・empty）だけで、店名は表記の揺れ（支店名の有無など）を同じとはみなさない。

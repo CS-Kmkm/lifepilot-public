@@ -37,9 +37,14 @@ export const tokensSchema = z.strictObject({ input: z.number().int().nonnegative
 /** The adapter-side answer of one call: text output and usage. */
 const callResultSchema = z.object({ raw: z.string(), tokens: tokensSchema.optional().default(null) });
 
-/** Structured output of the diary task (lifepilot.eval.ie-output/v1): validated loosely, the scorer does the rest. */
+const diaryEvents = z.array(z.object({ type: z.string(), status: z.string(), attributes: z.record(z.string(), z.unknown()).optional() }));
+/**
+ * Structured outputs, validated loosely (the scorer does the rest). Diary: ie-output/v1 (events) and v2 (#240: plus the
+ * optional `relations` [{type, head, tail}], head/tail = indexes into `events`). Both stay accepted.
+ */
 export const OUTPUT_SCHEMAS = {
-  "lifepilot.eval.ie-output/v1": z.object({ events: z.array(z.object({ type: z.string(), status: z.string(), attributes: z.record(z.string(), z.unknown()).optional() })) }),
+  "lifepilot.eval.ie-output/v1": z.object({ events: diaryEvents }),
+  "lifepilot.eval.ie-output/v2": z.object({ events: diaryEvents, relations: z.array(z.object({ type: z.string(), head: z.number().int().nonnegative(), tail: z.number().int().nonnegative() })).nullable().optional() }),
   "lifepilot.eval.slot-output/v1": z.object({ slots: z.array(z.object({ type: z.string(), value: z.unknown() })) }),
 };
 

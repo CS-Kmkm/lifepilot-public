@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CHALLENGE_PERSONAS, CHALLENGE_PHENOMENA, CHALLENGE_POOL, challengeDocs } from "./ie/challenge.mjs";
+import { CHALLENGE_PEOPLE, CHALLENGE_PERSONAS, CHALLENGE_PHENOMENA, CHALLENGE_POOL, challengeDocs } from "./ie/challenge.mjs";
 import { extract } from "./ie/rule.mjs";
 import { DEV_SPLITS, FINAL_SPLITS, resolveSplits, runIe } from "./ie/run.mjs";
 import { PREDICTION_SCHEMA, SYSTEMS, goldOutput, predictAll, readReplay, visibleInput } from "./ie/systems.mjs";
@@ -36,6 +36,8 @@ test("the challenge wording shares no frame with the dev/validation/test pools",
   const shared = frames(CHALLENGE_POOL).filter(part => others.has(part));
   assert.deepEqual(shared, []);
   for (const sentence of CHALLENGE_POOL.filler) assert.ok(!POOLS.some(pool => pool.filler.includes(sentence)));
+  // The other-person wording of the splits (#240) names no person the challenge split uses.
+  assert.deepEqual(POOLS.flatMap(pool => pool.people).filter(person => CHALLENGE_PEOPLE.includes(person)), []);
 });
 
 test("A03 docs are unchanged by the challenge split (no challenge doc in generate)", () => {
@@ -112,7 +114,7 @@ test("runIe scores dev+validation with details, reports unavailable public data 
     assert.equal(report.independence.claimed, false);
     assert.deepEqual(report.unavailable.map(u => u.task), ["receipt", "massive"]);
     assert.deepEqual(calls.map(call => call.predictions[0].system.name), ["oracle", "empty", "rule"]);
-    assert.equal(calls[0].golds, 99); // 6 dev + 3 validation personas x 11 phenomena; no ATUS here
+    assert.equal(calls[0].golds, 117); // 6 dev + 3 validation personas x 13 phenomena; no ATUS here
     assert.ok(calls.every(call => call.details && call.gold.startsWith(join(dir, "ie"))));
     assert.ok(existsSync(join(dir, "ie-report.json")));
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -126,7 +128,7 @@ test("a final run scores test+challenge and leaves no gold, predictions or detai
     const report = await runIe({ dir, seed: 229, atus: noAtus, dataDir: join(dir, "no-data"), final: true, tasks: ["diary"], systems: ["empty"], scorer: fakeScorer(calls), registerCleanup: cleanup => cleanups.push(cleanup) });
     assert.equal(cleanups.length, 1, "an interrupted final run still removes its temporary gold");
     assert.deepEqual(report.splits, FINAL_SPLITS);
-    assert.equal(calls[0].golds, 33 + 12);
+    assert.equal(calls[0].golds, 39 + 12);
     assert.equal(calls[0].details, null);
     assert.ok(!existsSync(calls[0].gold), "the final gold is removed after scoring");
     assert.deepEqual(readdirSync(dir), ["ie-report.json"]);
@@ -140,7 +142,7 @@ test("a replay named like a mock does not overwrite the mock's files", async () 
     const calls = [];
     const replay = { diary: [{ schema: PREDICTION_SCHEMA, task: "diary", doc_id: "syn-P01-basic", system: { name: "oracle", version: "x" }, raw: "{}" }], path: "r.jsonl" };
     const report = await runIe({ dir, seed: 229, atus: noAtus, dataDir: dir, tasks: ["diary"], systems: ["oracle"], replay, scorer: fakeScorer(calls) });
-    assert.deepEqual(calls.map(call => call.predictions.length), [99, 1]);
+    assert.deepEqual(calls.map(call => call.predictions.length), [117, 1]);
     assert.ok(existsSync(join(dir, "ie", "predictions-diary-oracle.jsonl")) && existsSync(join(dir, "ie", "predictions-diary-replay-oracle.jsonl")));
     assert.equal(report.results[1].system.kind, "replay");
   } finally { rmSync(dir, { recursive: true, force: true }); }

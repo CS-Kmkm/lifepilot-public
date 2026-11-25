@@ -1,5 +1,5 @@
-// The `challenge` split of the IE diary corpus (#229 A05), schema lifepilot.eval.diary-gold/v1 plus the optional
-// doc-level `distractors` key. Own personas (C01-C03), own wording pool (shared with no other split) and own PRNG
+// The `challenge` split of the IE diary corpus (#229 A05), schema lifepilot.eval.diary-gold/v2 (with the optional
+// doc-level `distractors` key). Own personas (C01-C03), own wording pool (shared with no other split) and own PRNG
 // streams, so the A03 docs stay byte-identical. Each doc combines cases the other splits keep apart: several statuses in
 // one doc, a relative date two days ahead, another person's activity or purchase (no gold event: an event predicted for
 // it is an other-person error) and a negated purchase.
@@ -23,7 +23,7 @@ export const CHALLENGE_POOL = {
 
 const ACTIVITIES = [["ジョギング", "exercise"], ["掃除", "household"], ["洗濯", "household"], ["料理", "food"], ["読書", "learning"], ["会議", "work"], ["ヨガ", "exercise"]];
 const ITEMS = [["牛乳", "本"], ["卵", "パック"], ["食パン", "袋"], ["りんご", "個"], ["米", "袋"]];
-const PEOPLE = ["夫", "妻", "母", "兄", "同僚"];
+export const CHALLENGE_PEOPLE = ["夫", "妻", "母", "兄", "同僚"];
 
 const pickTimes = rng => { const start = rng.int(14, 36) * 30, length = rng.int(2, 8) * 15; return [timeOf(start), timeOf(Math.min(start + length, 23 * 60 + 45))]; };
 
@@ -51,12 +51,12 @@ function challengeDoc(phenomenon, rng, date) {
       break;
     }
     case "other-person":
-      distractors.push(distractor(w, pool.other, { person: rng.pick(PEOPLE), title: first[0] }, "activity", first[0]));
+      distractors.push(distractor(w, pool.other, { person: rng.pick(CHALLENGE_PEOPLE), title: first[0] }, "activity", first[0]));
       w.interval(second, ...pickTimes(rng));
       break;
     case "other-person-purchase": {
       const [mine, theirs] = rng.sample(ITEMS, 2);
-      distractors.push(distractor(w, pool.other_purchase, { person: rng.pick(PEOPLE), item: theirs[0] }, "purchase_item", theirs[0]));
+      distractors.push(distractor(w, pool.other_purchase, { person: rng.pick(CHALLENGE_PEOPLE), item: theirs[0] }, "purchase_item", theirs[0]));
       w.purchase(mine, rng.int(1, 3), rng.int(10, 60) * 10);
       break;
     }
