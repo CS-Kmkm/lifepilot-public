@@ -85,6 +85,20 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 - ポートは実行ごとにOSが空きを選ぶ。選んでから使うまでに他のプロセスが取った場合は、その段階が失敗として記録される（再試行はしない）。
 - DB の停止は、PostgreSQL がすでに終了していれば待たず、停止要求に15秒応じなければ強制終了する。停止の登録は起動前に行い、initdb・起動の途中の中断ではその段階が終わるのを待ってから止めて消す。2回目の Ctrl+C は片付けを待たずに終了する（その場合は `run.json` が `running` のまま残り、DB のファイルが残ることがある）。
 
+## 現在の基準値（Phase 1 の終わり、2026-11-25、main 5d7772c）
+
+Phase 2 以降の改善はこの実行と比べる（UI は `pnpm eval:ui --suite capture --compare 20261125T125723Z-5d7772c-2f12`）。どの実行も作業ツリーに変更なし（`git.dirty` false）、外部送信なし。
+
+| コマンド | run | 結果 |
+| --- | --- | --- |
+| `pnpm eval:ui --suite capture` | `20261125T125723Z-5d7772c-2f12` | 試験43件すべて passed、撮影217（未評価・失敗0）、指摘62。シナリオ14件すべて投入・確認 passed（`SC-ATUS-DAYS` は睡眠を睡眠の記録として投入、#252） |
+| `pnpm eval:ui`（#210） | `20261125T131459Z-5d7772c-b6b1` | 13件すべて passed。場面ごとの数（入力・選択・確定・画面移動・操作）24組と密度10画面は A04 の run `20261124T045149Z-98f74dc-882b` と同じ（所要時間・乱数の名前と日付を除く） |
+| `pnpm eval:ie` | `20261125T131713Z-5d7772c-2fcb` | oracle 1.000・empty 0.000（日記・レシート・MASSIVE）。rule は synthetic/dev 出来事 F1 0.988・関係 1.000、semi-synthetic/dev 1.000（正解は生成器の版3：ATUS の睡眠は `sleep`） |
+| `pnpm eval:ie --final` | `20261125T131726Z-5d7772c-7ec3` | test・challenge・MASSIVE test で oracle 1.000・empty 0.000、rule 0.000（dev の文の型しか知らない） |
+| `pnpm eval:datasets verify --offline` | `20261125T131734Z-5d7772c-9096` | ATUS・JaWildText・MASSIVE は ok、HappyDB は blocked（対象外） |
+
+実モデル（Claude Sonnet 5.5・GPT-5.6 terra）の基準値は [モデルの adapter](adapters.md)。契約枠での残りは Phase 3（#231）で続ける。
+
 ## 対応範囲
 
 | 環境 | 状態 |
