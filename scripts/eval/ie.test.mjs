@@ -63,6 +63,17 @@ test("the rule baseline reads dev wording and does not guess unknown sentences",
   assert.deepEqual(sleep.attributes, { start: "23:00", end: "06:30", local_date: "2101-04-01", end_local_date: "2101-04-02" });
 });
 
+test("#248: the rule baseline skips another person's actions, links uses, and returns ATUS sleep as sleep", () => {
+  const other = extract("2107年10月1日\n姉が英語の勉強をやっていた。15時半から17時15分まで読書をした。父が納豆を買って帰ってきた。");
+  assert.deepEqual(other.events.map(event => event.attributes.title ?? event.attributes.item), ["読書"]);
+  const linked = extract("2107年10月4日\n牛乳を1本買って290円だった。少し眠い。その牛乳で料理をした。");
+  assert.deepEqual(linked.events.map(event => [event.type, event.attributes.title ?? event.attributes.item]), [["purchase_item", "牛乳"], ["activity", "料理"]]);
+  assert.deepEqual(linked.relations, [{ type: "uses", head: 1, tail: 0 }]);
+  const sleep = extract("2025年1月31日\n22時半から7時10分まで睡眠をした。").events[0];
+  assert.equal(sleep.type, "sleep");
+  assert.deepEqual(sleep.attributes, { start: "22:30", end: "07:10", local_date: "2025-01-31" });
+});
+
 test("systems see no gold except the oracle, and a throwing system yields a typed error line", async () => {
   const item = { doc_id: "d1", text: "x", gold: { events: [] } };
   assert.equal(visibleInput(SYSTEMS.rule, item).gold, undefined);

@@ -1,9 +1,11 @@
 // A rule-based diary extractor (#229 A05): a reference baseline, not a product feature. It knows only the wording of
 // the `dev` pool (written by reading dev docs), so its validation/test/challenge scores show how much a wording shift
-// costs. Output: lifepilot.eval.ie-output/v2 (events with evidence spans, no relations).
+// costs. Output: lifepilot.eval.ie-output/v2 (events with evidence spans, and `uses` relations). v2 (#248) knows the
+// #240 dev wording (another person's actions are skipped; "その<item>で<activity>をした" links to the purchase) and
+// returns ATUS sleep ("…睡眠をした") as a sleep event.
 import { addDays } from "../scenarios/util.mjs";
 
-export const RULE_VERSION = "1";
+export const RULE_VERSION = "2";
 const TIME = String.raw`(\d{1,2})時(?:(半)|(\d{1,2})分)?`;
 const toTime = (h, half, m) => `${String(Number(h)).padStart(2, "0")}:${half ? "30" : String(Number(m ?? 0)).padStart(2, "0")}`;
 
@@ -20,6 +22,11 @@ const PATTERNS = [
     attributes: { item: m[1], quantity: Number(m[2]), unit: m[3], amount: Number(m[4]), ...(ctx.date ? { local_date: ctx.date } : {}) },
     evidence: { item: [ctx.span(m, 1)], quantity: [ctx.join(m, 2, 3)], unit: [ctx.join(m, 2, 3)], amount: [ctx.join(m, 4, 4, 1)], ...(ctx.date ? { local_date: [ctx.header] } : {}) }, mentions: [ctx.span(m, 1)] }] },
   { re: /^さっきの(.+?)は/d, build: () => [] }, // a second mention of an earlier event: not a new event
+  // Another person's activity or purchase (dev wording of #240): not the narrator's event.
+  { re: /^(.+?)が(.+?)をやっていた$/d, build: () => [] },
+  { re: /^(.+?)が(.+?)を買って帰ってきた$/d, build: () => [] },
+  // "その牛乳で料理をした": an activity that uses the earlier purchase of that item (relation added in extract).
+  { re: /^その(.+?)で(.+?)をした$/d, build: (m, ctx) => [{ ...ctx.activity(m, 2, "actual", {}), uses: m[1] }] },
   { re: /^(.+?)をした$/d, build: (m, ctx) => [ctx.activity(m, 1, "actual", {})] },
 ];
 
@@ -57,5 +64,20 @@ export function extract(text) {
       break;
     }
   }
-  return { events };
+  // ATUS sleep is LifePilot's sleep record: an interval titled 睡眠 becomes a sleep event (times, date; no title).
+  for (const event of events) {
+    if (event.type !== "activity" || event.attributes.title !== "睡眠" || !event.attributes.start) continue;
+    event.type = "sleep";
+    delete event.attributes.title;
+    delete event.evidence.title;
+  }
+  // `uses`: the activity refers back to the latest earlier purchase of the named item.
+  const relations = [];
+  events.forEach((event, index) => {
+    if (!event.uses) return;
+    const tail = events.slice(0, index).map((other, at) => ({ other, at })).filter(({ other }) => other.type === "purchase_item" && other.attributes.item === event.uses).at(-1);
+    if (tail) relations.push({ type: "uses", head: index, tail: tail.at });
+    delete event.uses;
+  });
+  return { events, relations };
 }
