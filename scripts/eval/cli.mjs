@@ -13,7 +13,7 @@
 //   pnpm eval:smoke [--python]  network-free checks of the evaluation tooling (CI runs it without --python)
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { doctor, format } from "./doctor.mjs";
 import { RUN_SCHEMA, createRunDirectory, freePort, gitInfo, isolatedEnv, localEnvFiles, makeRunId, parseArgs, repoRoot, run, stopAll, strippedEnvNames, waitFor, writeJson } from "./lib.mjs";
 import { startDisposablePostgres } from "./postgres.mjs";
@@ -366,7 +366,7 @@ async function commandVision(options) {
     const { dir, record } = context;
     record.fixed = { timezone: null, seed: null, viewports: selection.widths, note: `vision review of ${options.from}; auxiliary, never a gate` };
     context.cleanups.push(async () => { const left = await stopCliChildren(); if (left.length) throw new Error(`CLI folders left after stopping: ${left.join(", ")}`); });
-    const vision = await context.step("vision", () => reviewCaptures(sourceReport, models.systems[0].adapter, { selection, limits, runId: context.runId, log: line => console.log(line) }));
+    const vision = await context.step("vision", () => reviewCaptures(sourceReport, models.systems[0].adapter, { selection, limits, runId: context.runId, log: line => console.log(line), baseDir: dirname(source) }));
     writeJson(join(dir, "vision-report.json"), vision);
     record.results = { source_run: options.from, system: vision.system, totals: vision.totals, mean_scores: vision.mean_scores, limits: vision.limits };
     console.log(`vision: ${vision.totals.reviewed}/${vision.totals.selected} reviewed, ${vision.totals.findings} findings -> ${join(dir, "vision-report.json")}`);

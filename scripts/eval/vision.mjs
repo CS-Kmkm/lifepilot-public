@@ -4,7 +4,8 @@
 // The default selection sends synthetic captures only; ATUS-derived (semi-synthetic / mixed) screenshots may be sent
 // since the owner approved external inference for ATUS (#248), but are not selected by default.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { VISION_RUBRIC, invoke } from "./adapters/contract.mjs";
 import { externalInference } from "./ie/run.mjs";
 
@@ -44,6 +45,18 @@ export function selectCaptures(report, selection = DEFAULT_SELECTION) {
     && selection.routes.includes(capture.route) && selection.states.includes(capture.state) && selection.widths.includes(capture.width) && selection.dataKinds.includes(capture.data_kind));
 }
 
+/**
+ * The screenshot file of a capture: the path the capture run recorded, or, when the run directory was moved (e.g. out
+ * of a removed worktree), the same file name under `<baseDir>/captures/`. The sha256 check still decides whether it is
+ * the recorded image.
+ */
+export function screenshotPath(capture, baseDir = null) {
+  const recorded = capture.screenshot.file;
+  if (existsSync(recorded) || !baseDir) return recorded;
+  const moved = join(baseDir, "captures", basename(recorded.replaceAll("\\", "/")));
+  return existsSync(moved) ? moved : recorded;
+}
+
 /** Findings whose box lies outside the image are kept but marked, so a model's wrong coordinates are visible. */
 export function checkFindings(findings, size) {
   return findings.map(finding => ({ ...finding, box_in_image: size ? finding.box.x + finding.box.width <= size.width + 1 && finding.box.y + finding.box.height <= size.height + 1 : null }));
@@ -53,19 +66,20 @@ export function checkFindings(findings, size) {
  * Reviews the selected captures with `adapter` (contract.mjs). Failures are recorded per capture (typed), never
  * dropped; `limits` (contract budget) stops the run with `cancelled` entries. Returns the vision report.
  */
-export async function reviewCaptures(report, adapter, { selection = DEFAULT_SELECTION, limits = null, runId = null, log = () => {}, permissions = externalInference() } = {}) {
+export async function reviewCaptures(report, adapter, { selection = DEFAULT_SELECTION, limits = null, runId = null, log = () => {}, permissions = externalInference(), baseDir = null } = {}) {
   const chosen = selectCaptures(report, selection);
   const reviews = [];
   for (const capture of chosen) {
     const entry = { route: capture.route, path: capture.path, state: capture.state, width: capture.width, data_kind: capture.data_kind, image_sha256: capture.screenshot.sha256, image_size: null };
     // The image sent must be the one the capture run recorded: a missing or changed file is this capture's failure.
     let bytes;
-    try { bytes = readFileSync(capture.screenshot.file); }
+    const file = screenshotPath(capture, baseDir);
+    try { bytes = readFileSync(file); }
     catch (error) { reviews.push({ ...entry, status: "failed", error: { kind: "unavailable", message: `screenshot unreadable: ${error.code ?? error.message}` } }); continue; }
     if (createHash("sha256").update(bytes).digest("hex") !== capture.screenshot.sha256) { reviews.push({ ...entry, status: "failed", error: { kind: "stale", message: "the screenshot no longer matches the sha256 the capture run recorded" } }); continue; }
     const size = entry.image_size = pngSize(bytes);
     const request = { task: "vision", input: capture.screenshot.sha256, prompt_version: VISION_PROMPT_VERSION, system: VISION_SYSTEM,
-      prompt: `画面: ${capture.path}（${capture.state}、幅 ${capture.width}px）。画像の大きさ: ${size ? `${size.width}×${size.height}` : "不明"}。`, images: [capture.screenshot.file],
+      prompt: `画面: ${capture.path}（${capture.state}、幅 ${capture.width}px）。画像の大きさ: ${size ? `${size.width}×${size.height}` : "不明"}。`, images: [file],
       output_schema: "lifepilot.eval.vision-output/v1", external_inference: visionPermission(capture.data_kind, permissions) };
     try {
       limits?.check();

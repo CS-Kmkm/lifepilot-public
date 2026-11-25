@@ -57,7 +57,10 @@ def read_predictions(path: Path, task: str) -> tuple[dict[str, dict], dict]:
     return predictions, {"path": str(path), "sha256": sha, "lines": len(lines), "system": json.loads(next(iter(systems))) if systems else None}
 
 
-def score_files(task: str, gold_path: Path, predictions_path: Path) -> tuple[dict, list[dict]]:
+def score_files(task: str, gold_path: Path, predictions_path: Path, answered_only: bool = False) -> tuple[dict, list[dict]]:
+    """`answered_only` scores only the documents whose prediction line exists and carries no error (a run cut short by
+    a usage limit): the report says so and counts the documents left out. The default keeps every failure in the
+    denominator."""
     if task not in TASKS:
         raise InputError(f"unknown task {task!r}; known: {', '.join(TASKS)}")
     schemas, id_key, scorer, kind = TASKS[task]
@@ -71,6 +74,11 @@ def score_files(task: str, gold_path: Path, predictions_path: Path) -> tuple[dic
     if len(ids) != len(records):
         raise InputError(f"{gold_path}: record ids are not unique; a duplicated id cannot be scored one-to-one")
     predictions, prediction_info = read_predictions(predictions_path, task)
+    left_out = 0
+    if answered_only:
+        kept = [record for record in records if record[id_key] in predictions and not predictions[record[id_key]].get("error")]
+        left_out = len(records) - len(kept)
+        records = kept
     groups = defaultdict(list)
     for record in records:
         groups[f"{kind or record['data_kind']}/{record['split']}"].append(record)
@@ -83,5 +91,6 @@ def score_files(task: str, gold_path: Path, predictions_path: Path) -> tuple[dic
         "schema": SCORE_SCHEMA, "task": task, "gold": {"path": str(gold_path), "sha256": gold_sha, "records": len(records), "record_schema": sorted({record.get("schema", schemas[0]) for record in records}) if task == "diary" else schemas[0]},
         "predictions": {**prediction_info, "unknown_doc_ids": sorted(set(predictions) - ids)[:50], "unknown_count": len(set(predictions) - ids)},
         "series": series,
+        "answered_only": {"applied": answered_only, "left_out": left_out},
     }
     return report, details

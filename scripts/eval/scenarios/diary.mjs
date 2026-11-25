@@ -271,6 +271,14 @@ export function atusDocs(seed, days) {
       const last = w.events.at(-1);
       last.source_activity = { seq: item.seq, code: item.code };
       if (end <= start) { crossing++; last.unobservable = [...last.unobservable, "end_local_date"].sort(); }
+      // ATUS sleep is LifePilot's sleep record (#248): the text stays "…睡眠をした", the gold event is `sleep` with its
+      // times and date; the word 睡眠 remains its mention, and `title`/`domain` are not attributes of a sleep event.
+      if (item.area === "sleep") {
+        last.type = "sleep";
+        delete last.attributes.title;
+        delete last.evidence.title;
+        last.unobservable = last.unobservable.filter(key => ["local_date", "start", "end", "end_local_date"].includes(key));
+      }
     }
     return { schema: DIARY_SCHEMA, doc_id: `atus-${record.id}`, data_kind: "semi-synthetic", split: record.split, group: { kind: "atus-respondent-day", id: record.id }, template_pool: record.split,
       phenomena: ["atus-day", ...(crossing ? ["cross-midnight"] : []), ...(chosen.length === 0 ? ["empty"] : [])],

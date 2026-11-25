@@ -500,6 +500,19 @@ def test_diary_gold_v1_and_v2_are_accepted_other_schemas_are_not(tmp_path):
         ie.score_files("diary", other, preds)
 
 
+def test_answered_only_scores_error_free_predictions_and_reports_the_rest(tmp_path):
+    docs = [DOC, {**DOC, "doc_id": "d2"}, {**DOC, "doc_id": "d3"}]
+    gold = write_jsonl(tmp_path / "gold.jsonl", docs)
+    preds = write_jsonl(tmp_path / "p.jsonl", [pred(oracle_output()), {**pred(None, error={"kind": "rate_limited", "message": "limit"}), "doc_id": "d2"}])
+    full, _ = ie.score_files("diary", gold, preds)
+    assert full["series"]["synthetic/dev"]["outcomes"] == {"missing_prediction": 1, "ok": 1, "system_error": 1}
+    answered, _ = ie.score_files("diary", gold, preds, answered_only=True)
+    assert answered["series"]["synthetic/dev"]["outcomes"] == {"ok": 1}
+    assert answered["series"]["synthetic/dev"]["events"]["micro"]["f1"] == 1.0
+    assert answered["answered_only"] == {"applied": True, "left_out": 2}
+    assert full["answered_only"] == {"applied": False, "left_out": 0}
+
+
 def test_cli_scores_series_separately_and_rejects_bad_prediction_files(tmp_path):
     docs = [DOC, {**DOC, "doc_id": "d2", "split": "validation"}, {**DOC, "doc_id": "d3", "data_kind": "semi-synthetic"}]
     gold = write_jsonl(tmp_path / "gold.jsonl", docs)

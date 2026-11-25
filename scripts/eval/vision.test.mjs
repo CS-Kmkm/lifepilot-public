@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { mockAdapter } from "./adapters/adapters.mjs";
 import { budget } from "./adapters/contract.mjs";
-import { RUBRIC, checkFindings, pngSize, reviewCaptures, selectCaptures, visionPermission } from "./vision.mjs";
+import { RUBRIC, checkFindings, pngSize, reviewCaptures, screenshotPath, selectCaptures, visionPermission } from "./vision.mjs";
 
 /** A minimal PNG header (signature + IHDR) of the given size: enough for pngSize. */
 function pngHeader(width, height) {
@@ -32,6 +32,23 @@ test("screenshot permission follows the registry: ATUS-derived screens only whil
   assert.equal(visionPermission("semi-synthetic", { "atus-2025": "not-approved" }), "not-approved");
   assert.equal(visionPermission("public", { "atus-2025": "allowed" }), "not-approved");
   assert.equal(visionPermission("semi-synthetic"), "allowed", "the registry approves ATUS (#248)");
+});
+
+test("#248: a moved capture run still finds its screenshots under <run>/captures (sha256 still checked)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vision-moved-"));
+  try {
+    const report = fixture(dir);
+    const capture = report.captures[0];
+    mkdirSync(join(dir, "run", "captures"), { recursive: true });
+    const moved = join(dir, "run", "captures", "home-normal-390-synthetic.png");
+    writeFileSync(moved, pngHeader(390, 2000));
+    rmSync(capture.screenshot.file);
+    capture.screenshot.file = "C:\\gone\\worktree\\captures\\home-normal-390-synthetic.png";
+    assert.equal(screenshotPath(capture, join(dir, "run")), moved);
+    assert.equal(screenshotPath(capture, null), capture.screenshot.file);
+    const result = await reviewCaptures({ run_id: "R", captures: [capture] }, mockAdapter("m", () => answer([]), { output_schema: "lifepilot.eval.vision-output/v1" }), { baseDir: join(dir, "run") });
+    assert.equal(result.reviews[0].status, "reviewed");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("only synthetic captures of the selected routes, states and widths are chosen", () => {
