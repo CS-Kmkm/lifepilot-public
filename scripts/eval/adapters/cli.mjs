@@ -48,18 +48,30 @@ export function cliEnv(env = process.env, extra = {}) {
 
 /** Running CLI children and their folders, stopped and removed by the run's cleanup (an interrupt skips `finally`). */
 const active = new Map();
-export function stopCliChildren() {
-  for (const [child, folder] of active) {
-    try { killTree(child); } catch { /* already gone */ }
-    if (folder) rmSync(folder, { recursive: true, force: true });
-  }
+/**
+ * Kills every running CLI child (waiting for the kills), then removes their folders. One failure never stops the rest;
+ * folders that stay locked are returned so the caller can report them.
+ */
+export async function stopCliChildren() {
+  const entries = [...active];
   active.clear();
+  await Promise.all(entries.map(([child]) => killTree(child).catch(() => {})));
+  const left = [];
+  for (const [, folder] of entries) {
+    if (!folder) continue;
+    try { rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { left.push(folder); }
+  }
+  return left;
 }
 
+/** Kills a child and its descendants; resolves when the kill command has finished (Windows) or was sent (POSIX). */
 function killTree(child) {
-  if (!child.pid) return;
-  if (process.platform === "win32") spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-  else { try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } }
+  if (!child.pid || child.exitCode !== null) return Promise.resolve();
+  if (process.platform === "win32") {
+    return new Promise(resolve => { const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }); killer.on("close", resolve); killer.on("error", resolve); });
+  }
+  try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+  return Promise.resolve();
 }
 
 /** Runs a command with stdin text; resolves {code, stdout, stderr}. An abort kills the process tree. */
@@ -69,7 +81,7 @@ export function runCli({ command, args, input, cwd, env, signal }) {
     const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
     active.set(child, cwd);
     let stdout = "", stderr = "", settled = false;
-    const onAbort = () => { killTree(child); };
+    const onAbort = () => { killTree(child).catch(() => {}); };
     signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
     child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });

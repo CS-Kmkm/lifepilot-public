@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { claudeCliAdapter, cliEnv, cliFailure, codexCliAdapter } from "./adapters/cli.mjs";
+import { claudeCliAdapter, cliEnv, cliFailure, codexCliAdapter, runCli, stopCliChildren } from "./adapters/cli.mjs";
 import { invoke } from "./adapters/contract.mjs";
 import { PROMPTS } from "./adapters/prompts.mjs";
 import { modelSystems } from "./ie/models.mjs";
@@ -101,6 +101,35 @@ test("codex exec: only a dedicated evaluation CODEX_HOME without instruction fil
     const failed = async () => ({ code: 1, stdout: JSON.stringify({ type: "turn.failed", error: { message: "You've hit your usage limit. try again at 11:11 AM." } }), stderr: "" });
     assert.equal(await kindOf(invoke(codexCliAdapter({ model: "m", codexHome: home, env, run: failed }), request)), "rate_limited");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("audit r2: error classification reads only the error text; a completed codex turn wins over notices", async () => {
+  const { dir, env } = fakeCliEnv();
+  try {
+    // claude -p: a failed body without a result is classified by its subtype, never by numbers in the JSON.
+    const failedBody = async () => ({ code: 1, stdout: JSON.stringify({ is_error: true, subtype: "error_during_execution", duration_ms: 429 }), stderr: "" });
+    assert.equal(await kindOf(invoke(claudeCliAdapter({ model: "m", env, run: failedBody }), request)), "unavailable");
+    const home = join(dir, "codex-home");
+    mkdirSync(home);
+    writeFileSync(join(home, "auth.json"), "{}");
+    const notice = async call => {
+      writeFileSync(call.args[call.args.indexOf("-o") + 1], EVENTS);
+      return { code: 0, stdout: [{ type: "error", message: "stream reconnected" }, { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }].map(e => JSON.stringify(e)).join("\n"), stderr: "" };
+    };
+    assert.equal((await invoke(codexCliAdapter({ model: "m", codexHome: home, env, run: notice }), request)).raw, EVENTS);
+    assert.equal(cliFailure("model 'claude-x' not found").kind, "unconfigured");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("audit r2: stopCliChildren kills running children and removes their folders", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "lp-eval-stop-"));
+  const running = runCli({ command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"], input: "", cwd: folder, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot } });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const left = await stopCliChildren();
+  const result = await running;
+  assert.deepEqual(left, []);
+  assert.notEqual(result.code, 0);
+  assert.ok(!existsSync(folder));
 });
 
 test("subscription CLI systems need --allow-external and refuse a cost limit; failures and env are typed", () => {

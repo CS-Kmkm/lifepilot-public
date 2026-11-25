@@ -326,7 +326,7 @@ ${error.message}`); return 2; }
     const log = join(dir, "ie.log");
     const scorer = ({ task, gold, predictions, out, details }) => run(uvCommand, ["run", "--project", "evaluation", "--frozen", "lpeval", "ie", "score", "--task", task, "--gold", gold, "--predictions", predictions, "--out", out, ...(details ? ["--details", details] : [])], { env: isolatedEnv(), log });
     // The --record store is written as a cleanup, so the calls already paid for survive a failed or interrupted run.
-    context.cleanups.push(() => stopCliChildren());
+    context.cleanups.push(async () => { const left = await stopCliChildren(); if (left.length) throw new Error(`CLI folders left after stopping: ${left.join(", ")}`); });
     context.cleanups.push(() => { const stored = models.finish(); if (stored) console.log(`replay store: ${stored.entries} recordings -> ${stored.path}`); });
     const report = await step("ie", () => runIe({ dir, runId: context.runId, seed, atus: loadAtus(dataDir), dataDir, final: Boolean(options.final), split: options.split ?? null, dataKinds, systems: systems.filter(name => SYSTEMS[name]), extraSystems: models.systems, unevaluatedSystems: models.unevaluated, limits, replay, tasks, scorer, log: line => console.log(line), registerCleanup: cleanup => context.cleanups.push(async () => { await stopAll(); cleanup(); }) }));
     record.results = { final: report.final, splits: report.splits, unavailable: report.unavailable, systems_unevaluated: report.systems_unevaluated, limits: report.limits, results: report.results.map(result => ({ task: result.task, system: result.system.name, kind: result.system.kind, series: Object.fromEntries(Object.entries(result.series).map(([key, value]) => [key, value.headline])) })) };
@@ -365,7 +365,7 @@ async function commandVision(options) {
   return withRun("vision", options, async context => {
     const { dir, record } = context;
     record.fixed = { timezone: null, seed: null, viewports: selection.widths, note: `vision review of ${options.from}; auxiliary, never a gate` };
-    context.cleanups.push(() => stopCliChildren());
+    context.cleanups.push(async () => { const left = await stopCliChildren(); if (left.length) throw new Error(`CLI folders left after stopping: ${left.join(", ")}`); });
     const vision = await context.step("vision", () => reviewCaptures(sourceReport, models.systems[0].adapter, { selection, limits, runId: context.runId, log: line => console.log(line) }));
     writeJson(join(dir, "vision-report.json"), vision);
     record.results = { source_run: options.from, system: vision.system, totals: vision.totals, mean_scores: vision.mean_scores, limits: vision.limits };
