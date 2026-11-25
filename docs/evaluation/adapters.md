@@ -49,7 +49,7 @@ adapter は `{descriptor, call(request, {signal}) -> {raw, tokens}}`。
 | --- | --- |
 | mock | 決まった関数の答え。何も送らない |
 | replay | 記録（`lifepilot.eval.replay/v1`）から答える。何も送らない。記録の鍵は、adapter の id・版・モデル・課題・プロンプトの版、プロンプトの本文と出力の形の sha256、入力の sha256（プロンプトを書き換えれば、版を上げ忘れても古い答えは返さない）。記録には答えの sha256 も持つ。記録がない → `unavailable`、記録した adapter の版がいまの版と違う、または答えの書き換え → `stale` |
-| OpenAI 互換 | 設定がなければ `unconfigured`（実行は「未評価」として記録）。ループバック以外の接続先は `--allow-external` が必要。さらに、登録簿で外部の推論が未承認のデータ（ATUS・JaWildText・MASSIVE。`external_inference: not-approved`）は、外部の接続先には送らない（`refused`）。外部に送れるのは生成した合成の日記だけ。HTTP 401・403 → `refused`、404 → `unconfigured`（接続先やモデル名の誤り）、429 → `rate_limited`、408 → `timeout`、5xx・通信の失敗 → `unavailable`、ほかの 4xx（要求を受け付けない）→ `refused`、モデルの拒否（`refusal`、`content_filter`）→ `refused`。転送（3xx）はたどらず `refused`（この端末の接続先がデータを外へ転送しないように。転送する代理サーバーを置くのは運用者の責任） |
+| OpenAI 互換 | 設定がなければ `unconfigured`（実行は「未評価」として記録）。ループバック以外の接続先は `--allow-external` が必要。さらに、登録簿で外部の推論が未承認のデータ（`external_inference: not-approved`。いまは対象外の HappyDB だけ。ATUS・JaWildText・MASSIVE は #248 で承認済み）は、外部の接続先には送らない（`refused`）。HTTP 401・403 → `refused`、404 → `unconfigured`（接続先やモデル名の誤り）、429 → `rate_limited`、408 → `timeout`、5xx・通信の失敗 → `unavailable`、ほかの 4xx（要求を受け付けない）→ `refused`、モデルの拒否（`refusal`、`content_filter`）→ `refused`。転送（3xx）はたどらず `refused`（この端末の接続先がデータを外へ転送しないように。転送する代理サーバーを置くのは運用者の責任） |
 
 プロンプト（`scripts/eval/adapters/prompts.mjs`）は課題ごとに版（`diary/v2`、`massive/v1`）を持ち、その版は replay の鍵に入る。`diary/v2`（#240）は ie-output/v2 を求め、関係（`{type: "uses", head, tail}`、出来事の位置）を出すことと、書き手以外の人がしたこと・買ったことは出来事にしないことを書いた。`diary/v1` で記録した replay は、版が違うので使われない。プロンプトには、正解も、分割ごとの言い回しも入れない。モデルには `{task, doc_id, text}` から作った文だけを渡し、正解は渡さない（試験で確かめる）。
 
@@ -65,8 +65,8 @@ adapter は `{descriptor, call(request, {signal}) -> {raw, tokens}}`。
 - 呼び出しごとに空の一時フォルダーで動かし、終わったら消す（中断したときも実行の片付けで子プロセスを止めて消す）。プロジェクトや本人の指示ファイル・設定・MCP は読まない（Claude：`--tools ""`・`--system-prompt`・`--setting-sources ""`・`--strict-mcp-config`。Codex：`--ignore-user-config`・`--ephemeral`・`--ignore-rules`）。プロンプトは標準入力で渡す。
 - ツール：Claude はなし（画像のときは Read だけ）。Codex はシェルを外せない（`codex exec` は常にシェルを持つ）ので、読み取り専用の sandbox と、シェルに環境変数を渡さない設定（`shell_environment_policy.inherit=none`）で狭める。読み取り専用でも端末のファイルは読めるので、Codex の経路は Claude ほど閉じていない（`codex-cli` はまだ実際には動かしていない）。
 - 子プロセスの環境：runner の `isolatedEnv`（`DATABASE_URL`・`LIFEPILOT_*`・`LP2_*`・`PG*`・`POSTGRES*`・`SUPABASE*`・`VERCEL*`・`NODE_OPTIONS` を除き、手元の `.env*` のキーを空にする）から、さらに `ANTHROPIC_*`・`OPENAI_*`・`CODEX_*`・`CLAUDE_CODE_*`・`AWS_*` などと、名前に TOKEN・SECRET・PASSWORD・API_KEY・PRIVATE_KEY を含むものを除く。API の課金に切り替わらず、本番・DB・秘密の値は渡らない。
-- Codex は、ふだん使う `~/.codex` に本人の AGENTS.md とスキルがあり、すべてのプロンプトに入ってしまう（1回の問い合わせで入力が約2万 token）。そのため評価専用のホームを使う：`$env:CODEX_HOME = "<評価用のフォルダー>"; codex login` を一度行い、そのフォルダーを `LIFEPILOT_EVAL_CODEX_HOME` にする。指示ファイル（AGENTS.md・skills・rules）がそのフォルダーにあれば `unconfigured`。
-- 外部の推論が未承認のデータ（ATUS・JaWildText・MASSIVE、半合成の日記）は送らない（`refused`、送る前に止めるので回数に数えない）。日記を合成だけにするには `--data-kind synthetic`。
+- Codex は、ふだん使う `~/.codex` に本人の AGENTS.md とスキルがあり、すべてのプロンプトに入ってしまう（1回の問い合わせで入力が約2万 token）。そのため評価専用のホームを使う：`$env:CODEX_HOME = "<評価用のフォルダー>"; codex login` を一度行い、そのフォルダーを `LIFEPILOT_EVAL_CODEX_HOME` にする。指示ファイル（AGENTS.md・skills・rules）がそのフォルダーにあれば `unconfigured`。 Codex は初めて使ったときにホームに自分のシステムスキル（`skills/.system`：imagegen・openai-docs など）を置く。これは Codex の既定の一部なので許し、それ以外のスキル・AGENTS.md・rules があれば止める。評価専用のホームでも、Codex 自体の指示とツールの定義で1件の入力は約1.4万 token になる。
+- 外部の推論が未承認のデータは送らない（`refused`、送る前に止めるので回数に数えない）。ATUS・JaWildText・MASSIVE は本人の承認（2026-11-25、#248）で承認済み、HappyDB は対象外。日記を合成だけにするには `--data-kind synthetic`。
 - 使用量の上限に当たったら（`rate_limited`）、その実行の残りは CLI を起動せずに `rate_limited` とする（上限は数時間続くので、繰り返し叩かない）。誤りの分類は CLI の誤りの文（`result`・`error`・標準エラー）だけで行い、出力の JSON 全体の数字（`duration_ms: 429` など）では判断しない。モデル名の誤りは `unconfigured`。
 - 契約枠の呼び出しには価格がないので、費用は `null`。`--max-cost-usd` は使えない（終了コード2）。回数と時間の上限を使う。
 - 画像（Vision レビュー）：Claude は画像を空のフォルダーに写して Read で開かせ、Codex は `-i` で渡す。
@@ -126,9 +126,31 @@ adapter は `{descriptor, call(request, {signal}) -> {raw, tokens}}`。
 - 入力は1件あたり約1,200 token（1,140〜1,735。指示ファイルを読まないため）、費用は契約枠なので `null`。
 - 合成の日記は文の型から作るので、実際の日記より易しい。この点は実際の日記での性能ではない。
 
+### GPT-5.6 terra と公開データ（#248、2026-11-25）
+
+本人の判断：Claude の契約枠では Claude のモデルを使ってよい。公開データ（ATUS・JaWildText・MASSIVE）も外部の推論へ送ってよい。
+
+**GPT-5.6 terra（`codex-cli`、評価専用の Codex のホーム）**：run `20261125T061818Z-6bd9dc9-3506`（合成の日記の dev・validation）は、18件を答えたところで Codex の契約枠の上限に当たり、残り99件は `rate_limited`（上限は数時間続くので、残りは CLI を起動せずに止めた）。1件の入力が約1.4万 token なので、5時間の枠で20件前後しか処理できない。全件は数日に分けて流す必要がある（#248）。答えた18件（すべて dev）で、同じ文書の Claude Sonnet 5.5 の答え（run `20261125T045704Z-bce5c6c-d907`）と並べた：
+
+| モデル | 出来事 F1 | 属性 F1 | 完全一致 F1 | 根拠 F1 | 関係 F1 | 日付の誤り | 遅延 p50 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| GPT-5.6 terra | 0.971 | 0.959 | 0.857 | 0.662 | 1.000 | 7 | 18.6秒 |
+| Claude Sonnet 5.5 | 0.990 | 0.990 | 0.971 | 0.959 | 1.000 | 1 | 9.4秒 |
+
+18件だけの比較なので、差は参考。数値の出所は `.ai/eval-runs/paired-terra-sonnet-20261125/summary.json`（記録した2つの予測を同じ正解の部分集合で採点し直したもの）。
+
+**Claude Sonnet 5.5 の公開データ**：run `20261125T061730Z-103765a-4605`（ATUS 由来の日記 dev・validation と MASSIVE validation）は、ATUS の dev 100件を答えたところで Claude の契約枠の5時間の上限に当たり、残り（ATUS dev 20・validation 40、MASSIVE 300）は `rate_limited`。この評価はこのセッションと同じ契約枠を使うので、大きな実行は作業の合間に分けて流す。答えた100件だけで採点すると：
+
+| 系列 | 文書 | 出来事 F1 | 属性 F1 | 完全一致 F1 | 根拠 F1 | 遅延 p50 |
+| --- | --- | --- | --- | --- | --- | --- |
+| semi-synthetic/dev（答えた分） | 100 | 0.916 | 0.918 | 0.901 | 0.913 | 16.1秒 |
+
+- 誤りはほぼすべて、ATUS の睡眠の扱いの違い：正解は ATUS の文を「22時から6時まで睡眠をした」という活動（`activity`、名前「睡眠」）にしているが、モデルは睡眠（`sleep`）として取り出した。1件につき見落とし1つと余計な出来事1つになり、これが50組（日付の誤り141もこれに付いたもの）。正解の型の決め方の問題で、モデルの誤りとは言いにくい（#248 に記録）。ほかに、文にない終わりの日付を補ったもの9（推測）。
+- 数値の出所は `.ai/eval-runs/answered-claude-atus-dev-20261125/score.json`。
+
 ## 未評価
 
-- 実際のモデルの baseline：Claude Sonnet 5.5（契約枠）で、合成の日記の dev・validation を取った（下記）。GPT-5.6 terra（`codex-cli`）は、評価専用の Codex のホームへの本人のログインを待っている。半合成・公開データは外部の推論が未承認なので、実モデルでは評価していない。test・challenge（`--final`）は、改善を始める前の今は使っていない。
+- 実際のモデルの baseline：Claude Sonnet 5.5 は合成の日記の dev・validation を全件、ATUS 由来の日記 dev を100件。GPT-5.6 terra は合成の日記 dev の18件。残り（GPT-5.6 terra の全件、ATUS の残りと MASSIVE）は契約枠の上限のため未実行（#248）。test・challenge（`--final`）は、改善を始める前の今は使っていない。
 - 画像（レシート）と音声の adapter：Phase 4 以降。
 - アプリの API・画面で失敗の種類を返す処理：約束（`src/contracts/lp2-inference.ts`）だけで、呼び出す処理はまだない。
 - 用途ごとの queue：評価は worker を通らないので足していない。
