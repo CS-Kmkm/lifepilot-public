@@ -119,8 +119,9 @@ test("more background plans than a page never push a reserved plan off Home's or
   expect(mixed.items.every(item => item.occupancy === "background")).toBe(true);
   expect(mixed.has_more).toBe(true);
 
-  // Home: the meeting first, background plans labelled in the remaining 3 of 4 slots, and a continuation.
-  await page.goto(`/home?${view(next)}`);
+  // Home over a period (the week): the meeting first, background plans labelled in the remaining 3 of 4 slots, and a continuation.
+  const week = new Date(Date.parse(`${next}T00:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10);
+  await page.goto(`/home?from=${next}&to=${week}&tz=${encodeURIComponent(zone)}`);
   const home = page.locator(".lp2-next li");
   await expect(home).toHaveCount(4);
   await expect(home.first()).toContainText(meeting);
@@ -130,6 +131,12 @@ test("more background plans than a page never push a reserved plan off Home's or
   await expect(home.nth(1)).toContainText(`勤務 ${tag} 00`);
   await expect(page.getByTestId("home-plans-hint")).toBeVisible();
   await expect(page.locator(".lp2-hero-plans").getByRole("link", { name: "予定の一覧で続きを見る" })).toBeVisible();
+  // Home on the day itself (#213): 「この日にやること」 lists the reserved meeting and no background plan.
+  await page.goto(`/home?${view(next)}`);
+  const today = page.getByTestId("home-today");
+  await expect(today.getByRole("link", { name: meeting, exact: true })).toHaveAttribute("href", new RegExp(`/records/schedule/${created.schedule_id}\?`));
+  await expect(today.getByTestId("today-schedule")).toHaveCount(1);
+  await expect(today).not.toContainText(`勤務 ${tag}`);
 
   // Review: the next period's 20 slots start with the meeting, then 19 labelled background plans, and offer the rest.
   await page.goto(`/review?anchor=${anchor}&period=week&tz=${encodeURIComponent(zone)}`);

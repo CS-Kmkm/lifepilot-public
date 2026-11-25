@@ -222,6 +222,13 @@
   border: 1px solid var(--lp2-amber-line); color: var(--lp2-warn); font-weight: 700; text-decoration: none; }
 .lp2 .lp2-attention a:hover { background: var(--lp2-paper); text-decoration: underline; }
 .lp2 .lp2-attention a::before { content: ""; flex: none; width: 8px; height: 8px; margin-top: .6em; border-radius: 50%; background: var(--lp2-amber); }
+/* Home's 「今日やること」 (#213): one list of rows, each with its actions beside it (below it on a narrow screen). */
+.lp2-today-row { align-items: center; flex-wrap: wrap; }
+.lp2-today-row .lp2-row-main { flex: 1 1 16em; }
+.lp2-today-actions { flex: 0 0 auto; justify-content: flex-end; }
+.lp2-today-done .lp2-row-title a { color: var(--lp2-muted, #566357); }
+.lp2-today-note { color: var(--lp2-muted, #566357); font-size: .9rem; }
+.lp2-hero-figures { padding: 18px 20px; }
 .lp2-domains { display: flex; flex-direction: column; gap: 12px; padding-top: 22px; border-top: 1px solid var(--lp2-line); }
 .lp2-domain-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; }
 .lp2 .lp2-domain { display: flex; flex-direction: column; gap: 2px; min-height: 76px; height: 100%; padding: 14px 16px; border-radius: var(--lp2-radius); border: 1px solid var(--lp2-line);

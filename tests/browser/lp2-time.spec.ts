@@ -1452,7 +1452,8 @@ test("Home -> plan -> linked actual -> related plan returns to Home with its fil
   const homeUrl = `/home?${view(day, "&domains=exercise")}`;
   await page.goto(homeUrl);
   const homeHref = new URL(homeUrl, page.url()).href;
-  await page.getByTestId(`plans-date-${day}`).getByRole("link", { name: title, exact: true }).click();
+  // One day on Home is 「この日にやること」 (#213): the plan's row links its detail with this Home as the return.
+  await page.getByTestId("home-today").getByRole("link", { name: title, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/records/schedule/${plan.schedule_id}\\?`));
   const actuals = page.getByRole("region", { name: "この予定の実績" });
   await expect(actuals.getByRole("listitem")).toHaveCount(1);
@@ -1575,8 +1576,9 @@ test("display fixture (not a database check): DTOs of an active, estimated plan 
   await expect(page.getByTestId("completeness")).toContainText("全体の取得範囲は不明");
   await expect(page.getByTestId("completeness")).toContainText("何もしなかったという意味ではありません");
 
+  // Home's day layout (#213) has no time card: the excluded record is listed under 確かめたいこと.
   await page.goto(`/home?${view(day)}`);
-  await expect(page.getByTestId("home-excluded")).toHaveText("本人の確認がない記録1件（推定・観測・確かさ不明）は数えていません。");
+  await expect(page.getByTestId("home-attention-confirm")).toHaveText("本人の確認がない記録 1件（集計外）");
 });
 
 test.describe("at 360px with the keyboard", () => {
