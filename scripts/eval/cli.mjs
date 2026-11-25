@@ -22,9 +22,11 @@ import { generate, loadAtus, writeScenarioSet } from "./scenarios/generate.mjs";
 import { seedScenarios, session } from "./scenarios/seed.mjs";
 import { buildUiReport, renderUiReportHtml } from "./report.mjs";
 import { DEFAULT_SEED } from "./scenarios/util.mjs";
-import { resolveSplits, runIe } from "./ie/run.mjs";
+import { DATA_KINDS, resolveSplits, runIe } from "./ie/run.mjs";
 import { SYSTEMS, TASKS, readReplay } from "./ie/systems.mjs";
 import { MODEL_SYSTEMS, limitsOf, modelSystems } from "./ie/models.mjs";
+import { DEFAULT_SELECTION, reviewCaptures, selectCaptures } from "./vision.mjs";
+import { stopCliChildren } from "./adapters/cli.mjs";
 
 const node = process.execPath;
 const uvCommand = process.platform === "win32" ? "uv.exe" : "uv";
@@ -292,7 +294,7 @@ async function commandScenarios(options, rest) {
  * Fails only on harness errors, never because a score is low. An unconfigured model is reported unevaluated.
  */
 async function commandIe(options) {
-  const usage = "usage: pnpm eval:ie [--final] [--split s,...] [--task diary,receipt,massive] [--system oracle,empty,rule,openai,replay-store] [--predictions file.jsonl] [--record store.jsonl] [--replay-store store.jsonl] [--allow-external] [--max-requests n] [--max-cost-usd x] [--time-limit-s s] [--seed n] [--data-dir dir]";
+  const usage = "usage: pnpm eval:ie [--final] [--split s,...] [--task diary,receipt,massive] [--data-kind synthetic,semi-synthetic] [--system oracle,empty,rule,openai,claude-cli,codex-cli,replay-store] [--predictions file.jsonl] [--record store.jsonl] [--replay-store store.jsonl] [--allow-external] [--max-requests n] [--max-cost-usd x] [--time-limit-s s] [--seed n] [--data-dir dir]";
   const list = value => [value].flat().flatMap(item => String(item).split(",")).filter(Boolean);
   if (options.seed !== undefined && !(typeof options.seed === "string" && /^\d{1,15}$/.test(options.seed))) { console.error("--seed needs a non-negative integer"); return 2; }
   const tasks = options.task === undefined ? TASKS : list(options.task);
@@ -305,6 +307,8 @@ async function commandIe(options) {
   }
   // A held-out split without --final is a usage error, refused before a run directory exists.
   try { resolveSplits({ final: Boolean(options.final), split: options.split ?? null }); } catch (error) { console.error(error.message); return 2; }
+  const dataKinds = options["data-kind"] === undefined ? DATA_KINDS : list(options["data-kind"]);
+  if (!dataKinds.length || dataKinds.some(kind => !DATA_KINDS.includes(kind))) { console.error(`--data-kind: one or more of ${DATA_KINDS.join(", ")}`); return 2; }
   const seed = options.seed === undefined ? DEFAULT_SEED : Number(options.seed);
   let limits, models;
   try {
@@ -322,10 +326,50 @@ ${error.message}`); return 2; }
     const log = join(dir, "ie.log");
     const scorer = ({ task, gold, predictions, out, details }) => run(uvCommand, ["run", "--project", "evaluation", "--frozen", "lpeval", "ie", "score", "--task", task, "--gold", gold, "--predictions", predictions, "--out", out, ...(details ? ["--details", details] : [])], { env: isolatedEnv(), log });
     // The --record store is written as a cleanup, so the calls already paid for survive a failed or interrupted run.
+    context.cleanups.push(() => stopCliChildren());
     context.cleanups.push(() => { const stored = models.finish(); if (stored) console.log(`replay store: ${stored.entries} recordings -> ${stored.path}`); });
-    const report = await step("ie", () => runIe({ dir, runId: context.runId, seed, atus: loadAtus(dataDir), dataDir, final: Boolean(options.final), split: options.split ?? null, systems: systems.filter(name => SYSTEMS[name]), extraSystems: models.systems, unevaluatedSystems: models.unevaluated, limits, replay, tasks, scorer, log: line => console.log(line), registerCleanup: cleanup => context.cleanups.push(async () => { await stopAll(); cleanup(); }) }));
+    const report = await step("ie", () => runIe({ dir, runId: context.runId, seed, atus: loadAtus(dataDir), dataDir, final: Boolean(options.final), split: options.split ?? null, dataKinds, systems: systems.filter(name => SYSTEMS[name]), extraSystems: models.systems, unevaluatedSystems: models.unevaluated, limits, replay, tasks, scorer, log: line => console.log(line), registerCleanup: cleanup => context.cleanups.push(async () => { await stopAll(); cleanup(); }) }));
     record.results = { final: report.final, splits: report.splits, unavailable: report.unavailable, systems_unevaluated: report.systems_unevaluated, limits: report.limits, results: report.results.map(result => ({ task: result.task, system: result.system.name, kind: result.system.kind, series: Object.fromEntries(Object.entries(result.series).map(([key, value]) => [key, value.headline])) })) };
     console.log(`ie report: ${join(dir, "ie-report.json")}`);
+    return 0;
+  });
+}
+
+/**
+ * Vision review (#240): screenshots of an earlier capture run (`--from <run-id>`, its ui-report.json) reviewed by an
+ * approved model through a subscription CLI. Needs --allow-external; only synthetic captures are sent. Auxiliary:
+ * the run fails only on harness errors, never because of a score.
+ */
+async function commandVision(options) {
+  const usage = "usage: pnpm eval:vision --from <capture run-id> --system claude-cli|codex-cli --allow-external [--route r,...] [--width w,...] [--max-requests n] [--time-limit-s s]";
+  const list = value => [value].flat().flatMap(item => String(item).split(",")).filter(Boolean);
+  if (typeof options.from !== "string" || !/^[0-9A-Za-z-]+$/.test(options.from)) { console.error(usage); return 2; }
+  const source = join(repoRoot, ".ai", "eval-runs", options.from, "ui-report.json");
+  if (!existsSync(source)) { console.error(`--from ${options.from}: no ui-report.json (run pnpm eval:ui --suite capture first)`); return 2; }
+  const system = options.system;
+  if (!["claude-cli", "codex-cli"].includes(system)) { console.error(`${usage}\n--system is required: claude-cli or codex-cli`); return 2; }
+  if (options.record !== undefined || options["replay-store"] !== undefined) { console.error(`${usage}\n--record / --replay-store are not supported by eval:vision`); return 2; }
+  const widths = options.width ? list(options.width).map(Number) : null;
+  if (widths?.some(width => !Number.isInteger(width) || width <= 0)) { console.error(`${usage}\n--width needs positive integers`); return 2; }
+  const selection = { ...DEFAULT_SELECTION, ...(options.route ? { routes: list(options.route) } : {}), ...(widths ? { widths } : {}) };
+  const sourceReport = JSON.parse(readFileSync(source, "utf8"));
+  const chosen = selectCaptures(sourceReport, selection);
+  if (!chosen.length) { console.error(`no synthetic capture of ${options.from} matches routes ${selection.routes.join(",")}, states ${selection.states.join(",")}, widths ${selection.widths.join(",")}`); return 2; }
+  let limits, models;
+  try {
+    if (options["max-cost-usd"] !== undefined) throw new Error("--max-cost-usd cannot limit a subscription CLI; use --max-requests or --time-limit-s");
+    limits = limitsOf(options);
+    models = modelSystems([system], options, { limits: null });
+  } catch (error) { console.error(`${usage}\n${error.message}`); return 2; }
+  if (!models.systems.length) { console.error(`${system}: ${models.unevaluated[0]?.reason}`); return 2; }
+  return withRun("vision", options, async context => {
+    const { dir, record } = context;
+    record.fixed = { timezone: null, seed: null, viewports: selection.widths, note: `vision review of ${options.from}; auxiliary, never a gate` };
+    context.cleanups.push(() => stopCliChildren());
+    const vision = await context.step("vision", () => reviewCaptures(sourceReport, models.systems[0].adapter, { selection, limits, runId: context.runId, log: line => console.log(line) }));
+    writeJson(join(dir, "vision-report.json"), vision);
+    record.results = { source_run: options.from, system: vision.system, totals: vision.totals, mean_scores: vision.mean_scores, limits: vision.limits };
+    console.log(`vision: ${vision.totals.reviewed}/${vision.totals.selected} reviewed, ${vision.totals.findings} findings -> ${join(dir, "vision-report.json")}`);
     return 0;
   });
 }
@@ -355,7 +399,7 @@ async function commandSetup() {
 
 const { options, positional } = parseArgs(process.argv.slice(2));
 const [name, ...rest] = positional;
-const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), ie: () => commandIe(options), scenarios: () => commandScenarios(options, rest), smoke: () => commandSmoke(options) };
+const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), ie: () => commandIe(options), vision: () => commandVision(options), scenarios: () => commandScenarios(options, rest), smoke: () => commandSmoke(options) };
 if (!commands[name]) { console.error(`usage: node scripts/eval/cli.mjs <${Object.keys(commands).join("|")}> [options]`); process.exit(2); }
 // Explicit exit: a dependency's exit hook must not replace the run's exit code.
 process.exit(await commands[name]());

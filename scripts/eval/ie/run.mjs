@@ -65,10 +65,13 @@ export function loadPublic(dataDir, id) {
 }
 
 /** Task inputs: `gold` records (written for the scorer) and `items` ({doc_id, text, gold}) for the systems. */
-export function buildTasks({ seed, atus, dataDir, splits, final, tasks = TASKS, permissions = externalInference() }) {
+export const DATA_KINDS = ["synthetic", "semi-synthetic"];
+
+export function buildTasks({ seed, atus, dataDir, splits, final, tasks = TASKS, permissions = externalInference(), dataKinds = DATA_KINDS }) {
   const built = {};
   if (tasks.includes("diary")) {
-    const docs = [...generate({ seed, atus }).docs, ...challengeDocs(seed)].filter(doc => splits.includes(doc.split));
+    // --data-kind narrows the diary corpus (e.g. synthetic only when a model may receive only synthetic text).
+    const docs = [...generate({ seed, atus }).docs, ...challengeDocs(seed)].filter(doc => splits.includes(doc.split) && dataKinds.includes(doc.data_kind));
     built.diary = { available: true, reason: null, gold: docs, items: docs.map(doc => ({ doc_id: doc.doc_id, text: doc.text, gold: doc, external_inference: permissions[doc.data_kind === "synthetic" ? "synthetic" : doc.source?.dataset] ?? "not-approved" })), source: { seed, atus: atus.available ? { sample_sha256: atus.sample_sha256 } : { unavailable: atus.reason } } };
   }
   if (tasks.includes("receipt")) {
@@ -101,9 +104,9 @@ export function headline(task, series) {
  * Runs every (task, system) pair and scores it. `scorer({task, gold, predictions, out, details})` returns an exit code
  * (the CLI passes `uv run lpeval ie score`). A scorer exit != 0 is a harness failure and fails the run.
  */
-export async function runIe({ dir, runId = null, seed, atus, dataDir, final = false, split = null, systems = ["oracle", "empty", "rule"], extraSystems = [], unevaluatedSystems = [], limits = null, replay = null, tasks = TASKS, scorer, log = () => {}, registerCleanup = () => {} }) {
+export async function runIe({ dir, runId = null, seed, atus, dataDir, final = false, split = null, systems = ["oracle", "empty", "rule"], extraSystems = [], unevaluatedSystems = [], limits = null, replay = null, tasks = TASKS, dataKinds = DATA_KINDS, scorer, log = () => {}, registerCleanup = () => {} }) {
   const splits = resolveSplits({ final, split });
-  const built = buildTasks({ seed, atus, dataDir, splits, final, tasks });
+  const built = buildTasks({ seed, atus, dataDir, splits, final, tasks, dataKinds });
   // Final runs keep gold, predictions and details out of the run directory (removed after scoring).
   const work = final ? mkdtempSync(join(tmpdir(), "lp-ie-final-")) : join(dir, "ie");
   mkdirSync(work, { recursive: true });
@@ -139,7 +142,7 @@ export async function runIe({ dir, runId = null, seed, atus, dataDir, final = fa
     if (final) rmSync(work, { recursive: true, force: true });
   }
   const report = {
-    schema: IE_REPORT_SCHEMA, run_id: runId, seed, final, splits, massive_splits: MASSIVE_SPLITS[final ? "final" : "dev"],
+    schema: IE_REPORT_SCHEMA, run_id: runId, seed, final, splits, data_kinds: dataKinds, massive_splits: MASSIVE_SPLITS[final ? "final" : "dev"],
     details: final ? "omitted: final run (test/challenge details are not kept)" : "ie/details-<task>-<system>.jsonl",
     independence: INDEPENDENCE, contamination: CONTAMINATION,
     data: Object.fromEntries(Object.entries(built).map(([task, input]) => [task, { available: input.available, reason: input.reason, docs: input.gold.length, ...input.source }])),

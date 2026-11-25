@@ -37,6 +37,10 @@ export const tokensSchema = z.strictObject({ input: z.number().int().nonnegative
 /** The adapter-side answer of one call: text output and usage. */
 const callResultSchema = z.object({ raw: z.string(), tokens: tokensSchema.optional().default(null) });
 
+/** Vision review rubric (A04): the score keys and finding criteria a vision output must use. */
+export const VISION_RUBRIC = ["主操作の明瞭さ", "視覚階層", "整列", "余白", "文字の可読性", "状態・根拠の表示", "一貫性"];
+
+/** Structured outputs, validated loosely: the scorer decides what an output is worth. */
 const diaryEvents = z.array(z.object({ type: z.string(), status: z.string(), attributes: z.record(z.string(), z.unknown()).optional() }));
 /**
  * Structured outputs, validated loosely (the scorer does the rest). Diary: ie-output/v1 (events) and v2 (#240: plus the
@@ -46,6 +50,12 @@ export const OUTPUT_SCHEMAS = {
   "lifepilot.eval.ie-output/v1": z.object({ events: diaryEvents }),
   "lifepilot.eval.ie-output/v2": z.object({ events: diaryEvents, relations: z.array(z.object({ type: z.string(), head: z.number().int().nonnegative(), tail: z.number().int().nonnegative() })).nullable().optional() }),
   "lifepilot.eval.slot-output/v1": z.object({ slots: z.array(z.object({ type: z.string(), value: z.unknown() })) }),
+  // Vision review of one screenshot (#240): a 1-5 score per rubric item and findings with a box in image pixels.
+  "lifepilot.eval.vision-output/v1": z.object({
+    // Exactly the rubric items (src: scripts/eval/vision.mjs RUBRIC): a missing or renamed item is a schema error.
+    scores: z.strictObject(Object.fromEntries(VISION_RUBRIC.map(item => [item, z.number().int().min(1).max(5)]))),
+    findings: z.array(z.object({ criterion: z.enum(VISION_RUBRIC), severity: z.enum(["high", "medium", "low"]), box: z.object({ x: z.number().nonnegative(), y: z.number().nonnegative(), width: z.number().positive(), height: z.number().positive() }), evidence: z.string().min(1) })),
+  }),
 };
 
 /** JSON of a text output: the whole text or the first fenced ```json block (as the scorers parse it). */
