@@ -81,6 +81,32 @@ test("plans are well formed: own date windows, earlier references only, unique o
   assert.equal(full.fixtures.find(fixture => fixture.id === "SC-MANY-ITEM-PURCHASE").steps[0].payload.lines.length, 60);
 });
 
+test("#248: ATUS sleeps of every shape become valid sleep records (nap, night, after midnight)", () => {
+  const shapes = (id, split) => ({ id, split, diary_date: "20250131", diary_day: 6, provenance: { dataset: "atus-2025" }, activities: [
+    { seq: 1, code: "010101", area: "sleep", start: "04:00:00", stop: "06:00:00", duration_min: 120 },
+    { seq: 2, code: "050101", area: "work", start: "06:00:00", stop: "12:00:00", duration_min: 360 },
+    { seq: 3, code: "010101", area: "sleep", start: "12:30:00", stop: "13:10:00", duration_min: 40 },
+    { seq: 4, code: "010101", area: "sleep", start: "23:00:00", stop: "02:00:00", duration_min: 180 },
+    { seq: 5, code: "010101", area: "sleep", start: "02:30:00", stop: "03:45:00", duration_min: 75 },
+  ] });
+  const generated = generate({ seed: 229, atus: { available: true, reason: null, sample_sha256: "y".repeat(64), days: [shapes("a", "dev"), shapes("b", "dev"), shapes("c", "dev")] } });
+  const fixture = generated.fixtures.find(item => item.id === "SC-ATUS-DAYS");
+  const sleeps = fixture.steps.filter(step => step.kind === "sleep.create");
+  assert.equal(sleeps.length, 9, "nap, night and after-midnight sleep per day (the first, boundary sleep is skipped)");
+  for (const step of sleeps) {
+    const minutes = (Date.parse(step.payload.bed.end) - Date.parse(step.payload.bed.start)) / 60_000;
+    assert.equal(step.payload.sleep_minutes, minutes);
+    assert.ok(minutes > 0 && minutes <= 1440);
+    assert.equal(step.payload.sleep_date, step.payload.bed.end.slice(0, 10), "waking date, also after midnight");
+  }
+  const [nap, night, late] = sleeps.slice(0, 3).map(step => step.payload);
+  assert.deepEqual([nap.sleep_minutes, night.sleep_minutes, late.sleep_minutes], [40, 180, 75]);
+  assert.equal(nap.sleep_date, nap.bed.start.slice(0, 10), "a nap ends on its own day");
+  assert.notEqual(late.bed.start.slice(0, 10), nap.bed.start.slice(0, 10), "an after-midnight sleep starts on the next day");
+  const sleepChecks = fixture.checks.filter(check => check.path.startsWith("/api/lp2/sleep"));
+  assert.deepEqual(sleepChecks.map(check => check.count), [3, 3, 3]);
+});
+
 test("ATUS days: data codes are not seeded, a sleep past midnight ends on the next day, missing data is reported", () => {
   const fixture = full.fixtures.find(item => item.id === "SC-ATUS-DAYS");
   assert.deepEqual(fixture.provenance.record_ids, ["1", "2", "3"], "UI fixtures take dev days only");
@@ -98,6 +124,14 @@ test("ATUS days: data codes are not seeded, a sleep past midnight ends on the ne
     assert.equal(step.payload.quality, null);
   }
   assert.ok(!fixture.steps.some(step => step.kind === "activity.create" && step.payload.title === "睡眠"));
+  // The generated checks: the sleep view counts the day's sleeps; the timeline still counts the untitled bed interval but
+  // does not look for 睡眠 by title.
+  const sleepChecks = fixture.checks.filter(check => check.path.startsWith("/api/lp2/sleep"));
+  assert.equal(sleepChecks.length, 3);
+  for (const check of sleepChecks) { assert.equal(check.count, 1); assert.match(check.path, /from=(\d{4}-\d{2}-\d{2})&to=\1/); }
+  const timelineChecks = fixture.checks.filter(check => check.path.startsWith("/api/lp2/timeline"));
+  assert.ok(timelineChecks.every(check => !check.titles.includes("睡眠")));
+  assert.ok(timelineChecks.some(check => check.count === 4), "the day's three activities plus the bed interval of the night sleep");
   assert.ok(new Set(dates.map(date => date.slice(0, 7))).size >= 3, "each respondent-day in its own month");
   const docs = full.docs.filter(doc => doc.data_kind === "semi-synthetic");
   assert.ok(docs.every(doc => doc.events.every(event => event.attributes.start !== "04:00")), "the 04:00 diary boundary is not written as a start");

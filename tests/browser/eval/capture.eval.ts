@@ -17,16 +17,16 @@ const scenariosDir = process.env.LIFEPILOT_EVAL_SCENARIOS_DIR;
 const password = process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local";
 const zone = "Asia/Tokyo";
 
-type Fixture = { id: string; status: string; data_kind: DataKind; window: { from: string } | null; steps: { kind?: string; payload?: { title?: string; time?: { start?: string } } }[]; checks: { titles?: string[] }[] };
+type Fixture = { id: string; status: string; data_kind: DataKind; window: { from: string } | null; steps: { kind?: string; payload?: { title?: string; time?: { start?: string }; bed?: { start?: string } | null } }[]; checks: { titles?: string[] }[] };
 const fixtures = new Map<string, Fixture>();
 if (scenariosDir) for (const file of readdirSync(join(scenariosDir, "fixtures"))) { const fixture = JSON.parse(readFileSync(join(scenariosDir, "fixtures", file), "utf8")) as Fixture; fixtures.set(fixture.id, fixture); }
 
 const addDays = (date: string, days: number) => { const value = new Date(`${date}T00:00:00Z`); value.setUTCDate(value.getUTCDate() + days); return value.toISOString().slice(0, 10); };
-/** First day of a scenario: its window, or (ATUS) the date of its first seeded activity. */
+/** First day of a scenario: its window, or (ATUS) the date of its first seeded activity or sleep (a sleep carries `bed`). */
 function scenarioDay(id: string): string | null {
   const fixture = fixtures.get(id);
   if (!fixture || fixture.status !== "ready") return null;
-  return fixture.window?.from && id !== "SC-ATUS-DAYS" ? fixture.window.from : fixture.steps.find(step => step.payload?.time?.start)?.payload?.time?.start?.slice(0, 10) ?? null;
+  return fixture.window?.from && id !== "SC-ATUS-DAYS" ? fixture.window.from : (fixture.steps.map(step => step.payload?.time?.start ?? step.payload?.bed?.start).find(Boolean)?.slice(0, 10) ?? null);
 }
 const withRange = (path: string, from: string, to: string) => `${path}${path.includes("?") ? "&" : "?"}from=${from}&to=${to}&tz=${encodeURIComponent(zone)}`;
 
