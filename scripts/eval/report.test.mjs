@@ -58,3 +58,28 @@ test("the capture suite has its own config and never the #210 one", () => {
   assert.equal(SUITES.baseline.config, "playwright.config.ts");
   assert.equal(SUITES.capture.fixed.seed, 229);
 });
+
+test("#240 states: text enlargement, contrast, offline, conflict and touch become issues; observations are kept apart", () => {
+  const setting = capture({ state: "text-200-setting", width: 1440, text_scale: { median_ratio: 1, scaled_share: 0.1 }, text_clipping: { clipped_text: 2, clipped_text_examples: [{ selector: "span.chip" }] } });
+  const approximation = capture({ state: "text-200", text_scale: { median_ratio: 1 }, text_clipping: { clipped_text: 0, clipped_text_examples: [] } });
+  const contrast = { kind: "contrast", route: "record-new", path: "/records/new", state: "normal", width: 1440, data_kind: "mixed", status: "captured", minimum: 3, totals: { controls: 3 },
+    failures: [{ selector: "input#a", kind: "field", has_text: false, check: "boundary", ratio: 1.4 }, { selector: "input#b", kind: "field", has_text: false, check: "boundary", ratio: 2.1 },
+      { selector: "button.x", kind: "button", has_text: true, check: "boundary", ratio: 1.2 }, { selector: "a.y", kind: "link", has_text: true, check: "focus", ratio: 2 }] };
+  const offline = { kind: "offline", route: "record-new", path: "/records/new", state: "offline", width: 390, data_kind: "synthetic", status: "captured", error_shown: true, input_kept: false, retry_available: true, retry_saved: false, alert_texts: ["保存できたか確認できません"] };
+  const conflict = { kind: "conflict", route: "detail-task", path: "/records/task/1", state: "conflict", width: 1440, data_kind: "synthetic", scenario: "SC-CONFLICT", status: "captured", explained: true, input_kept: true, reload_available: false };
+  const touch = { kind: "flow", flow: "F-NEW-ACTIVITY-TOUCH", width: 390, input: "touch", data_kind: "synthetic", completed: false, failure: "intercepts pointer events", counts: null, extras: null, target: null, target_met: null };
+  const report = buildUiReport(results([setting, approximation, contrast, offline, conflict, touch]));
+  const targets = report.issues.map(issue => `${issue.route}:${issue.target}:${issue.severity}`).sort();
+  assert.deepEqual(targets, [
+    "F-NEW-ACTIVITY-TOUCH:flow_completed:high", "detail-task:conflict_reload_available:medium",
+    "home:text_clipped:medium", "home:text_setting_not_followed:medium",
+    "record-new:non_text_contrast_button:medium", "record-new:non_text_contrast_field:high", "record-new:non_text_contrast_focus:high",
+    "record-new:offline_input_kept:high", "record-new:offline_retry_saved:medium",
+  ]);
+  const fields = report.issues.find(issue => issue.target === "non_text_contrast_field");
+  assert.equal(fields.actual, 2); assert.equal(fields.min_ratio, 1.4);
+  assert.equal(report.offline.length, 1); assert.equal(report.conflict.length, 1); assert.equal(report.contrast.length, 1);
+  assert.ok(!report.unevaluated.some(item => item.item === "non-text contrast 3:1"), "measured now");
+  const html = renderUiReportHtml(report, "/run");
+  assert.match(html, /通信断/); assert.match(html, /F-NEW-ACTIVITY-TOUCH/);
+});

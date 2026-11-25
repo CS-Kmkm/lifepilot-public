@@ -12,14 +12,17 @@ export const TARGETS = Object.freeze({
 /** Unevaluated in this phase, with the reason (also printed in the report). */
 export const UNEVALUATED = Object.freeze([
   { item: "dark theme", reason: "the app has a light theme only (no prefers-color-scheme or theme setting); captured in light" },
-  { item: "browser text zoom 200%", reason: "not emulatable in Playwright; approximated by root font-size 200% (state text-200)" },
-  { item: "offline / conflict screens", reason: "the conflict is seeded and checked through the API (A03 SC-CONFLICT); browser offline and the conflict UI are not captured in Phase 1" },
-  { item: "non-text contrast 3:1", reason: "axe checks text contrast (4.5:1 / 3:1) only; UI component contrast is not measured" },
-  { item: "touch input", reason: "target size (24 CSS px) is measured; touch gestures are not driven" },
+  { item: "page zoom and OS text scaling", reason: "text enlargement is measured two ways (text-200: root font-size 200% approximation; text-200-setting: Chromium's text-size setting via CDP Page.setFontSizes); browser page zoom (Ctrl +) and OS/mobile font scaling are not emulated" },
+  { item: "offline / conflict beyond the observed flows", reason: "offline is observed on the activity and purchase forms, the conflict on the SC-CONFLICT task correction; other screens' save flows are not driven" },
+  { item: "non-text contrast of native controls and graphics", reason: "boundaries and focus indicators of CSS-drawn controls are measured (1.4.11); checkbox/radio drawn by the browser, background images/gradients, opacity and icons/SVG are not" },
+  { item: "touch gestures on real devices", reason: "taps in Chromium's touch emulation (hasTouch, isMobile) are driven; swipe, long press, pinch and real devices are not" },
   { item: "Vision review", reason: "no approved vision model; the rubric is recorded and the review is not a gate" },
   { item: "Lighthouse", reason: "not added (dependency weight); Performance API lab values are recorded instead" },
   { item: "field INP", reason: "only a lab proxy (longest Event Timing entry) in flows; field INP needs real users" },
 ]);
+
+/** text-200-setting: the median text should grow at least this much when the default font size is doubled. */
+export const TEXT_SETTING_MIN_RATIO = 1.5;
 
 export const VISION_RUBRIC = Object.freeze(["主操作の明瞭さ", "視覚階層", "整列", "余白", "文字の可読性", "状態・根拠の表示", "一貫性"]);
 
@@ -36,6 +39,11 @@ const findings = capture => {
   if (capture.cross_check?.missing?.length) add("cross_check_missing", capture.cross_check.missing.length, capture.cross_check.missing);
   if (capture.state === "error" && capture.error_shown === false) out.push({ target: "error_shown", expected: true, actual: false, evidence: [`${capture.injected_responses ?? 0} API reads answered 500`] });
   if (capture.errors?.length) out.push({ target: "no_page_errors", expected: 0, actual: capture.errors.length, evidence: capture.errors.slice(0, 3) });
+  // Text enlargement (#240): text cut by its box, and (browser text-size setting) text that does not follow the setting.
+  if (capture.text_clipping?.clipped_text > 0) out.push({ target: "text_clipped", expected: 0, actual: capture.text_clipping.clipped_text, evidence: capture.text_clipping.clipped_text_examples ?? [] });
+  const ratio = capture.text_scale?.median_ratio;
+  if (capture.state === "text-200-setting" && typeof ratio === "number" && ratio < TEXT_SETTING_MIN_RATIO)
+    out.push({ target: "text_setting_not_followed", expected: `median >= ${TEXT_SETTING_MIN_RATIO}`, actual: ratio, evidence: [capture.text_scale] });
   return out;
 };
 const severity = target => (["axe_serious_or_critical", "occluded_controls", "error_shown", "cross_check_missing", "no_page_errors"].includes(target) ? "high" : "medium");
@@ -53,6 +61,41 @@ export function buildUiReport(results, { runId = null, seed = null } = {}) {
     if (pass.without_indicator > 0) issues.push({ ...base, severity: "high", target: "keyboard_focus_indicator", expected: 0, actual: pass.without_indicator, evidence: pass.steps.filter(step => !step.indicator && step.selector !== "body" && !native(step)).slice(0, 5) });
     if (pass.reached_main_at === null && pass.skip_link_moves_focus_into_main !== true) issues.push({ ...base, severity: "high", target: "keyboard_reaches_main", expected: true, actual: false, evidence: [`${pass.tabs} Tab presses; skip link ${pass.skip_link ?? "none"}`] });
   }
+  // Non-text contrast (#240): failures grouped per route, check and kind of control; the failing selectors are evidence.
+  for (const pass of values.filter(value => value.kind === "contrast" && value.status === "captured")) {
+    const groups = new Map();
+    for (const failure of pass.failures ?? []) {
+      const key = `${failure.check}|${failure.kind}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(failure);
+    }
+    for (const [key, failures] of groups) {
+      const [check, kind] = key.split("|");
+      // A button or link with text is identified by its text (Understanding 1.4.11), so its boundary is a medium issue.
+      const textual = check === "boundary" && kind !== "field" && failures.every(failure => failure.has_text);
+      issues.push({ route: pass.route, state: check === "focus" ? "focus" : "default", width: pass.width, data_kind: pass.data_kind, scenario: null, path: pass.path, screenshot: null, severity: textual ? "medium" : "high",
+        target: check === "focus" ? "non_text_contrast_focus" : `non_text_contrast_${kind}`, expected: `>= ${pass.minimum ?? 3}:1`, actual: failures.length, min_ratio: Math.min(...failures.map(failure => failure.ratio)),
+        evidence: failures.slice(0, 10).map(({ selector, text, ratio, basis, color, background }) => ({ selector, text, ratio, basis, color, background })),
+        note: textual ? "the text identifies the control; 1.4.11 does not require its boundary when the text is enough" : null });
+    }
+  }
+  // Offline and conflict (#240): a missing explanation or lost input is high; no retry/reload offered is medium.
+  const stateIssue = (value, target, severity, actual) => issues.push({ route: value.route, state: value.state, width: value.width, data_kind: value.data_kind, scenario: value.scenario ?? null, path: value.path,
+    screenshot: value.screenshot?.file ?? null, severity, target, expected: true, actual: actual ?? null, evidence: value.alert_texts ?? [] });
+  for (const value of values.filter(item => item.kind === "offline" && item.status === "captured")) {
+    if (value.error_shown !== true) stateIssue(value, "offline_error_shown", "high", value.error_shown);
+    if (value.input_kept !== true) stateIssue(value, "offline_input_kept", "high", value.input_kept);
+    if (value.retry_available !== true) stateIssue(value, "offline_retry_available", "medium", value.retry_available);
+    else if (value.retry_saved !== true) stateIssue(value, "offline_retry_saved", "medium", value.retry_saved);
+  }
+  for (const value of values.filter(item => item.kind === "conflict" && item.status === "captured")) {
+    if (value.explained !== true) stateIssue(value, "conflict_explained", "high", value.explained);
+    if (value.input_kept !== true) stateIssue(value, "conflict_input_kept", "high", value.input_kept);
+    if (value.reload_available !== true) stateIssue(value, "conflict_reload_available", "medium", value.reload_available);
+  }
+  // Touch flows (#240) report whether they completed; one that cannot be completed by taps is an issue.
+  for (const flow of values.filter(value => value.kind === "flow" && value.completed === false)) issues.push({ route: flow.flow, state: "flow", width: flow.width, data_kind: flow.data_kind, scenario: null, path: null, screenshot: null,
+    severity: "high", target: "flow_completed", expected: true, actual: false, evidence: [flow.failure] });
   // Flows: each target of the revision that is missed (fields, confirmations, screen moves) is an issue.
   for (const flow of values.filter(value => value.kind === "flow" && value.target_met)) {
     for (const [target, met] of Object.entries(flow.target_met)) if (met === false) issues.push({ route: flow.flow, state: "flow", width: flow.width, data_kind: flow.data_kind, scenario: null, path: null, screenshot: null, severity: "medium", target: `flow_${target}`,
@@ -76,6 +119,8 @@ export function buildUiReport(results, { runId = null, seed = null } = {}) {
     series, axe_rules: rules, issues,
     unevaluated_captures: captures.filter(value => value.status !== "captured").map(({ route, state, width, status, reason }) => ({ route, state, width, status, reason })),
     keyboard: values.filter(value => value.kind === "keyboard"), flows: values.filter(value => value.kind === "flow"), navigation: values.filter(value => value.kind === "navigation"),
+    // #240 (additive): offline and conflict observations, and the non-text contrast passes.
+    offline: values.filter(value => value.kind === "offline"), conflict: values.filter(value => value.kind === "conflict"), contrast: values.filter(value => value.kind === "contrast"),
     captures: captured.map(({ test: _test, status: _status, ...capture }) => capture),
     unevaluated: UNEVALUATED, vision_review: { status: "unevaluated", rubric: VISION_RUBRIC, note: "a vision review is auxiliary and never a single gate; findings would name screen, coordinates and reason" },
   };
@@ -96,11 +141,14 @@ export function renderUiReportHtml(report, runDir) {
 <h2>データの種類ごと</h2>${table(series, [["種類", s => escape(s.kind)], ["撮影", s => s.captures], ["指摘のある撮影", s => s.with_issues], ["axe serious/critical", s => s.axe_serious_or_critical], ["横はみ出しの撮影", s => s.overflow], ["遮蔽", s => s.occluded], ["24px未満", s => s.small_targets]])}
 <h2>指摘</h2>${table(report.issues, [["重さ", i => `<span class="${i.severity}">${escape(i.severity)}</span>`], ["画面", i => escape(i.route)], ["状態", i => escape(i.state)], ["幅", i => i.width], ["種類", i => escape(i.data_kind)], ["目標", i => escape(i.target)], ["値", i => escape(i.actual)], ["証拠", i => escape(JSON.stringify(i.evidence).slice(0, 300))], ["画像", i => (i.screenshot ? `<a href="${escape(relative(i.screenshot))}">png</a>` : "")]])}
 <h2>axe の規則</h2>${table(Object.entries(report.axe_rules).map(([id, value]) => ({ id, ...value })), [["規則", r => escape(r.id)], ["影響", r => escape(r.impact)], ["撮影数", r => r.captures], ["要素数", r => r.nodes]])}
-<h2>操作の流れ（新しい基準値。#210 の S1〜S6 とは別）</h2>${table(report.flows, [["流れ", f => escape(f.flow)], ["幅", f => f.width], ["入力", f => f.counts.input_fields], ["選択", f => f.counts.choice_fields], ["確定", f => f.counts.confirmations], ["画面移動", f => f.counts.page_transitions], ["入力文字数", f => escape(f.extras.typed_chars)], ["訂正した既定値", f => escape(f.extras.corrected_prefilled_fields)], ["Command待ち ms", f => f.extras.command_wait_ms], ["INP代理 ms（ラボ）", f => escape(f.extras.inp_proxy_ms)], ["目標", f => escape(JSON.stringify(f.target_met))]])}
+<h2>操作の流れ（新しい基準値。#210 の S1〜S6 とは別）</h2>${table(report.flows, [["流れ", f => escape(f.flow)], ["幅", f => f.width], ["入力方法", f => escape(f.input ?? "pointer")], ["完了", f => escape(f.completed ?? true)], ["入力", f => escape(f.counts?.input_fields)], ["選択", f => escape(f.counts?.choice_fields)], ["確定", f => escape(f.counts?.confirmations)], ["画面移動", f => escape(f.counts?.page_transitions)], ["入力文字数", f => escape(f.extras?.typed_chars)], ["訂正した既定値", f => escape(f.extras?.corrected_prefilled_fields)], ["Command待ち ms", f => escape(f.extras?.command_wait_ms)], ["INP代理 ms（ラボ）", f => escape(f.extras?.inp_proxy_ms)], ["ポインター", f => escape(JSON.stringify(f.extras?.pointer_types ?? null))], ["目標", f => escape(JSON.stringify(f.target_met))]])}
+<h2>通信断</h2>${table(report.offline ?? [], [["画面", o => escape(o.route)], ["幅", o => o.width], ["エラーの表示", o => escape(o.error_shown)], ["入力が残る", o => escape(o.input_kept)], ["入力の固定", o => escape(o.input_locked)], ["再試行", o => escape(o.retry_available)], ["復帰後の再試行で保存", o => escape(o.retry_saved)], ["表示", o => escape((o.alert_texts ?? []).join(" / ").slice(0, 200))], ["画像", o => (o.screenshot ? `<a href="${escape(relative(o.screenshot.file))}">png</a>` : "")]])}
+<h2>競合</h2>${table(report.conflict ?? [], [["画面", c => escape(c.route)], ["幅", c => c.width], ["保存前に気づく", c => escape(c.noticed_before_save)], ["Command の応答", c => escape(c.command_status)], ["説明", c => escape(c.explained)], ["入力が残る", c => escape(c.input_kept)], ["読み込み直し", c => escape(c.reload_available)], ["読み込み後", c => escape(JSON.stringify(c.after_reload))], ["画像", c => (c.screenshot ? `<a href="${escape(relative(c.screenshot.file))}">png</a>` : "")]])}
+<h2>UI 部品のコントラスト（3:1）</h2>${table(report.contrast ?? [], [["画面", c => escape(c.route)], ["幅", c => c.width], ["部品", c => escape(c.totals?.controls)], ["境界", c => escape(JSON.stringify(c.totals?.boundary ?? null))], ["フォーカス", c => escape(JSON.stringify(c.totals?.focus ?? null))], ["最小の比", c => escape(JSON.stringify(c.totals?.min_ratio ?? null))], ["3:1 未満", c => escape((c.failures ?? []).length)]])}
 <h2>キーボード</h2>${table(report.keyboard, [["画面", k => escape(k.route)], ["スキップリンク", k => escape(k.skip_link)], ["スキップで main へ", k => escape(k.skip_link_moves_focus_into_main)], ["Tab", k => escape(k.tabs)], ["表示のないフォーカス", k => escape(k.without_indicator)], ["main に入った回", k => escape(k.reached_main_at)]])}
 <h2>戻る・再読込・未保存</h2><pre>${escape(JSON.stringify(report.navigation, null, 2))}</pre>
 <h2>未評価</h2>${table([...report.unevaluated, ...report.unevaluated_captures.map(item => ({ item: `${item.route} ${item.state} ${item.width}`, reason: item.reason }))], [["項目", u => escape(u.item)], ["理由", u => escape(u.reason)]])}
-<h2>撮影</h2>${table(report.captures, [["画面", c => escape(c.route)], ["状態", c => escape(c.state)], ["幅", c => c.width], ["種類", c => escape(c.data_kind)], ["横はみ出し px", c => escape(c.layout?.page_overflow_px)], ["遮蔽", c => escape(c.layout?.occluded_controls)], ["24px未満", c => escape(c.layout?.small_targets)], ["axe", c => escape(c.axe ? JSON.stringify(c.axe.by_impact) : "-")], ["LCP ms", c => escape(c.performance?.lcp_ms)], ["CLS", c => escape(c.performance?.cls)], ["差分", c => escape(c.screenshot?.diff ? c.screenshot.diff.changed_ratio : "比較なし")], ["画像", c => `<a href="${escape(relative(c.screenshot?.file))}">png</a>`]])}
+<h2>撮影</h2>${table(report.captures, [["画面", c => escape(c.route)], ["状態", c => escape(c.state)], ["幅", c => c.width], ["種類", c => escape(c.data_kind)], ["横はみ出し px", c => escape(c.layout?.page_overflow_px)], ["遮蔽", c => escape(c.layout?.occluded_controls)], ["24px未満", c => escape(c.layout?.small_targets)], ["axe", c => escape(c.axe ? JSON.stringify(c.axe.by_impact) : "-")], ["文字の拡大", c => escape(c.text_scale ? `${c.text_scale.median_ratio}倍（切れ ${c.text_clipping?.clipped_text ?? "-"}）` : "")], ["LCP ms", c => escape(c.performance?.lcp_ms)], ["CLS", c => escape(c.performance?.cls)], ["差分", c => escape(c.screenshot?.diff ? c.screenshot.diff.changed_ratio : "比較なし")], ["画像", c => `<a href="${escape(relative(c.screenshot?.file))}">png</a>`]])}
 <h2>Vision レビュー</h2><p>${escape(report.vision_review.status)}：${escape(report.vision_review.rubric.join("、"))}。${escape(report.vision_review.note)}</p>
 </body></html>
 `;

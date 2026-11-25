@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
+import type { ControlSample } from "../../../scripts/eval/contrast.mjs";
 
 export const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
@@ -211,4 +212,134 @@ export async function screenshot(page: Page, name: string) {
     }
   }
   return { file: path, sha256, diff };
+}
+
+/**
+ * Text size of the shown text (#240): `textSizes(page, "before")` remembers the computed font size of every shown element
+ * that holds text of its own; `textSizes(page, "after")` compares the same elements after the enlargement was applied.
+ * Returns the root font size, the median ratio and the shares of elements that grew at least 1.9x and that did not grow
+ * (< 1.05x), so a page whose text keeps fixed px sizes shows as not following the setting.
+ */
+export async function textSizes(page: Page, phase: "before" | "after") {
+  return page.evaluate(phase => {
+    const scope = window as unknown as { __lp2TextSizes?: Map<Element, number>; __lp2RootBefore?: number };
+    const own = (element: Element) => [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "");
+    const shown = (element: Element) => { const box = element.getBoundingClientRect(); return box.width > 2 && box.height > 2 && element.checkVisibility({ visibilityProperty: true }); };
+    const size = (element: Element) => Number.parseFloat(getComputedStyle(element).fontSize);
+    const root = size(document.documentElement);
+    if (phase === "before") {
+      scope.__lp2TextSizes = new Map([...document.body.querySelectorAll("*")].filter(element => own(element) && shown(element)).map(element => [element, size(element)]));
+      scope.__lp2RootBefore = root;
+      return { root_px_before: root, root_px_after: null, elements: scope.__lp2TextSizes.size, median_ratio: null, scaled_share: null, unchanged_share: null };
+    }
+    const ratios = [...(scope.__lp2TextSizes ?? new Map<Element, number>()).entries()].filter(([element]) => element.isConnected).map(([element, before]) => size(element) / before).sort((x, y) => x - y);
+    const median = ratios.length ? ratios[Math.floor(ratios.length / 2)] : null;
+    const share = (test: (ratio: number) => boolean) => (ratios.length ? Math.round((ratios.filter(test).length / ratios.length) * 1000) / 1000 : null);
+    return { root_px_before: scope.__lp2RootBefore ?? null, root_px_after: root, elements: ratios.length, median_ratio: median === null ? null : Math.round(median * 100) / 100,
+      scaled_share: share(ratio => ratio >= 1.9), unchanged_share: share(ratio => ratio < 1.05) };
+  }, phase);
+}
+
+/**
+ * Clipped text (#240, text enlargement): shown elements with text whose own overflow is hidden/clip (or a line clamp) and
+ * whose content is larger than their box by more than 2 px on a clipped axis: text that is cut or ellipsised. Form
+ * controls (their text scrolls) and visually hidden boxes (2 px or less) are left out. Only the innermost clipping
+ * element of nested ones is counted.
+ */
+export async function textClipping(page: Page) {
+  return page.evaluate(() => {
+    const hides = (value: string) => value === "hidden" || value === "clip";
+    const found: { element: Element; axis: string; ellipsis: boolean }[] = [];
+    for (const element of document.body.querySelectorAll("*")) {
+      if (element.matches("input, select, textarea, option, svg, svg *, img, video, canvas, iframe")) continue;
+      const box = element.getBoundingClientRect();
+      if (!(box.width > 2 && box.height > 2) || !element.checkVisibility({ visibilityProperty: true })) continue;
+      const style = getComputedStyle(element);
+      const clamp = style.getPropertyValue("-webkit-line-clamp");
+      const x = hides(style.overflowX) && element.scrollWidth > element.clientWidth + 2;
+      const y = (hides(style.overflowY) || (clamp !== "" && clamp !== "none")) && element.scrollHeight > element.clientHeight + 2;
+      if (!(x || y) || !((element as HTMLElement).innerText ?? "").trim()) continue;
+      found.push({ element, axis: x && y ? "both" : x ? "x" : "y", ellipsis: style.textOverflow === "ellipsis" });
+    }
+    const innermost = found.filter(item => !found.some(other => other !== item && item.element.contains(other.element)));
+    const selector = (element: Element) => `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : ""}${[...element.classList].slice(0, 2).map(name => `.${name}`).join("")}`;
+    return {
+      clipped_text: innermost.length,
+      clipped_text_examples: innermost.slice(0, 5).map(({ element, axis, ellipsis }) => { const box = element.getBoundingClientRect(); return { selector: selector(element), text: ((element as HTMLElement).innerText ?? "").trim().slice(0, 40), axis, ellipsis, box: [Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)] }; }),
+      method: "own overflow hidden/clip or line clamp, content larger than the box by > 2 px; innermost element only",
+    };
+  });
+}
+
+/**
+ * Raw samples for the non-text contrast check (#240, WCAG 1.4.11; ratios are computed by scripts/eval/contrast.mjs).
+ * Controls: shown, enabled inputs (not hidden), selects, textareas, buttons, [role=button|tab|checkbox|switch], summaries,
+ * and links (a link without border or fill is a text link and only its focus indicator is measured). For each: the
+ * control's own background and borders, the background layers around it (ancestors nearest first, until an opaque one,
+ * with whether a background image/gradient is in the way), and, after focusing it with focus-visible, the outline and
+ * box-shadow of the control, its wrapping label and its parent, focused and unfocused. A Tab press first puts the page in
+ * keyboard modality. Scrolls back to the top at the end.
+ */
+export async function controlSamples(page: Page): Promise<ControlSample[]> {
+  await page.keyboard.press("Tab");
+  return page.evaluate(() => {
+    const controls = 'input:not([type="hidden" i]), select, textarea, button, a[href], summary, [role="button"], [role="tab"], [role="checkbox"], [role="switch"]';
+    const shown = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      if (!(box.width > 0 && box.height > 0) || !element.checkVisibility({ visibilityProperty: true })) return false;
+      for (let closed = element.parentElement?.closest("details:not([open])"); closed; closed = closed.parentElement?.closest("details:not([open])")) {
+        const summary = closed.querySelector(":scope > summary");
+        if (!summary || !summary.contains(element)) return false;
+      }
+      return true;
+    };
+    const disabled = (element: Element) => element.matches(":disabled") || !!element.closest('[aria-disabled="true"]');
+    const opaque = (colour: string) => colour.startsWith("rgb(") || /^rgba\(.*,\s*1\)$/.test(colour);
+    /** Background colours from `start` upwards, nearest first, until an opaque one; whether an image is in the way. */
+    const layers = (start: Element | null) => {
+      const list: string[] = [];
+      let image = false;
+      for (let node = start; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.backgroundImage !== "none") image = true;
+        list.push(style.backgroundColor);
+        if (opaque(style.backgroundColor)) break;
+      }
+      return { list, image };
+    };
+    const selector = (element: Element) => `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : ""}${element instanceof HTMLInputElement ? `[type=${element.type}]` : ""}${[...element.classList].slice(0, 2).map(name => `.${name}`).join("")}`;
+    const look = (node: HTMLElement) => { const style = getComputedStyle(node); return { outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`, shadow: style.boxShadow }; };
+    const samples = [];
+    for (const element of [...document.querySelectorAll(controls)] as HTMLElement[]) {
+      if (!shown(element) || disabled(element)) continue;
+      const style = getComputedStyle(element);
+      const tag = element.tagName.toLowerCase(), type = element instanceof HTMLInputElement ? element.type : undefined;
+      const buttonLike = tag === "button" || tag === "summary" || (tag === "input" && ["button", "submit", "reset"].includes(type ?? "")) || element.matches('[role="button"], [role="tab"]');
+      const kind: "field" | "button" | "link" = tag === "a" && !buttonLike ? "link" : buttonLike ? "button" : "field";
+      const text = (element.innerText || (element as HTMLInputElement).value || element.getAttribute("aria-label") || "").trim();
+      const sides = ["top", "right", "bottom", "left"].map(side => ({ width: Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0, style: style.getPropertyValue(`border-${side}-style`), color: style.getPropertyValue(`border-${side}-color`) }));
+      const around = layers(element.parentElement);
+      const nodes = ([["self", element], ["label", element.closest("label")], ["parent", element.parentElement]] as [string, HTMLElement | null][])
+        .filter((entry): entry is [string, HTMLElement] => !!entry[1] && (entry[0] === "self" || entry[1] !== element));
+      element.blur();
+      const unfocused = nodes.map(([, node]) => look(node));
+      element.focus({ focusVisible: true, preventScroll: true } as FocusOptions);
+      let focus: ControlSample["focus"] = null;
+      if (document.activeElement === element) {
+        focus = {
+          focus_visible: element.matches(":focus-visible"),
+          nodes: nodes.map(([which, node], index) => {
+            const now = look(node), nodeStyle = getComputedStyle(node), inside = layers(node), outside = layers(node.parentElement);
+            return { which, outline: now.outline, outline_unfocused: unfocused[index].outline, outline_style: nodeStyle.outlineStyle, outline_width: Number.parseFloat(nodeStyle.outlineWidth) || 0, outline_color: nodeStyle.outlineColor,
+              outline_offset: Number.parseFloat(nodeStyle.outlineOffset) || 0, shadow: now.shadow, shadow_unfocused: unfocused[index].shadow, layers_inside: inside.list, layers_outside: outside.list, image: inside.image || outside.image };
+          }),
+        };
+        element.blur();
+      }
+      samples.push({ selector: selector(element), text: text.slice(0, 30), kind, tag, type, has_text: text !== "", appearance: style.appearance,
+        own: { background: style.backgroundColor, image: style.backgroundImage !== "none" }, borders: sides, adjacent: { layers: around.list, image: around.image }, focus });
+    }
+    window.scrollTo(0, 0);
+    return samples;
+  });
 }

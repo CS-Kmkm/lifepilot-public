@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, request, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { density } from "../burden";
-import { accessibility, layout, observePerformance, performance, screenshot, settled } from "./inspect";
+import { evaluateContrast } from "../../../scripts/eval/contrast.mjs";
+import { accessibility, controlSamples, layout, observePerformance, performance, screenshot, settled, textClipping, textSizes } from "./inspect";
 import { DETAILS, MANY_SCENARIO, ROUTES, STATE_SCENARIO, viewportsOf, type DataKind, type Route, type State, type Viewport } from "./manifest";
 
 // #229 A04 capture suite: every route of the manifest in each of its states and viewports, on two servers the runner
@@ -105,7 +106,22 @@ async function capture(browser: Browser, route: Route, state: State, viewport: V
       observed.error_shown = await page.waitForFunction(() => [...document.querySelectorAll("[role=alert]")].some(element => { const box = element.getBoundingClientRect(); return box.width > 1 && box.height > 1 && (element.textContent ?? "").trim() !== ""; }), undefined, { timeout: 15_000 }).then(() => true, () => false);
       observed.injected_responses = injected;
     } else await settled(page);
-    if (state === "text-200") { await page.addStyleTag({ content: "html { font-size: 200% !important; }" }); await page.waitForTimeout(300); observed.text_zoom = "approximation: root font-size 200% (browser text zoom cannot be emulated)"; }
+    if (state === "text-200" || state === "text-200-setting") {
+      // Both enlargements are applied to the settled screen, so text_scale compares the same elements before and after.
+      await textSizes(page, "before");
+      if (state === "text-200") { await page.addStyleTag({ content: "html { font-size: 200% !important; }" }); observed.text_zoom = "approximation: root font-size 200% (browser text zoom cannot be emulated)"; }
+      else {
+        // The browser's text-size setting (chrome://settings/appearance "Font size"): Chromium's default font sizes,
+        // standard 16 px and fixed 13 px, doubled. Page zoom stays 100%; text set in px does not follow this setting.
+        const cdp = await page.context().newCDPSession(page);
+        // The session stays attached until the context closes, so the setting holds for every measurement below.
+        await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+        observed.text_zoom = "browser text-size setting: CDP Page.setFontSizes standard 32 px / fixed 26 px (Chromium defaults 16 / 13 doubled); page zoom 100%";
+      }
+      await page.waitForTimeout(300);
+      observed.text_scale = await textSizes(page, "after");
+      observed.text_clipping = await textClipping(page);
+    }
     // Lab values first: layout() and density() scroll, which would add entries to LCP and layout shifts.
     const perf = state === "normal" || state === "empty" ? await performance(page) : null;
     const shot = await screenshot(page, `${route.id}--${state}--${viewport.width}`);
@@ -227,6 +243,29 @@ test("keyboard pass on main routes", async ({ browser }) => {
       const native = (step: { selector: string }) => /\[type=(date|time|datetime-local|month|week)\]$/.test(step.selector);
       await report(`keyboard:${route.id}`, { kind: "keyboard", route: route.id, path: where.path, status: "captured", skip_link: skip.text || null, skip_link_moves_focus_into_main: skipWorks, tabs: steps.length,
         without_indicator: steps.filter(step => !step.indicator && step.selector !== "body" && !native(step)).length, native_segment_focus: steps.filter(step => !step.indicator && native(step)).length, reached_main_at: steps.findIndex(step => step.in_main) + 1 || null, steps });
+    } finally { await context.close(); }
+  }
+});
+
+/**
+ * Non-text contrast (#240, WCAG 1.4.11, 3:1) on the main routes at 1440 (normal state): the boundary of each shown,
+ * enabled control against the background around it, and its focus indicator against the background it is drawn on.
+ * The browser collects computed colours (controlSamples); scripts/eval/contrast.mjs computes the ratios. Disabled
+ * controls are left out; native checkbox/radio drawing, images/gradients and opacity are counted apart, not measured.
+ */
+test("non-text contrast on main routes", async ({ browser }) => {
+  for (const route of ROUTES.filter(item => item.main)) {
+    const where = target(route, "normal");
+    if ("unevaluated" in where) { await report(`contrast:${route.id}`, { kind: "contrast", route: route.id, state: "normal", width: 1440, status: "unevaluated", reason: where.unevaluated }); continue; }
+    const { context, page } = await open(browser, where.origin, { width: 1440, height: 900 });
+    try {
+      await page.goto(where.path);
+      await settled(page);
+      const samples = await controlSamples(page);
+      const { totals, failures } = evaluateContrast(samples);
+      await report(`contrast:${route.id}`, { kind: "contrast", route: route.id, path: where.path, state: "normal", width: 1440, data_kind: where.data_kind, status: "captured", minimum: 3, totals, failures,
+        method: "computed colours composited onto the nearest opaque background; boundary = the stronger of a visible border (over the control's fill) and the fill, against the background around the control; focus = outline / new box-shadow of the control, its label or parent, against the background it is drawn on",
+        limits: "no background images or gradients (unmeasurable), no opacity/filters/blend modes, native checkbox/radio/range/color/file drawing not measured, icons and SVG graphics not measured" });
     } finally { await context.close(); }
   }
 });

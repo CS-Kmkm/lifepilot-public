@@ -1,7 +1,9 @@
 // Route / state / viewport manifest of the UI capture suite (#229 A04). Routes are the screens of
 // docs/refactoring/screen-inventory-20261103.md (sections 2.1-2.3) plus record details opened from seeded records.
 
-export type State = "empty" | "normal" | "many" | "semi-synthetic" | "loading" | "error" | "text-200";
+// text-200: approximation (root font-size 200%). text-200-setting (#240): the browser's text-size setting, Chromium's
+// default font sizes doubled through CDP Page.setFontSizes. Both are kept and labelled apart.
+export type State = "empty" | "normal" | "many" | "semi-synthetic" | "loading" | "error" | "text-200" | "text-200-setting";
 export type DataKind = "synthetic" | "semi-synthetic";
 // Captures of routes without a date range on the seeded server show every scenario at once: series "mixed".
 export type Viewport = { width: number; height: number };
@@ -22,18 +24,18 @@ export type Route = {
 };
 
 export const ROUTES: Route[] = [
-  { id: "home", path: "/home", title: "今日", main: true, dated: true, states: ["many", "semi-synthetic", "loading", "error", "text-200"] },
-  { id: "record-new", path: "/records/new", title: "活動を記録", main: true, states: ["text-200"] },
+  { id: "home", path: "/home", title: "今日", main: true, dated: true, states: ["many", "semi-synthetic", "loading", "error", "text-200", "text-200-setting"] },
+  { id: "record-new", path: "/records/new", title: "活動を記録", main: true, states: ["text-200", "text-200-setting"] },
   { id: "plan-new", path: "/records/new?mode=plan", title: "予定を作る" },
-  { id: "purchase-new", path: "/records/purchase/new", title: "購入を記録", main: true, states: ["text-200"] },
-  { id: "records", path: "/records", title: "記録の履歴", main: true, dated: true, states: ["many", "error", "text-200"] },
+  { id: "purchase-new", path: "/records/purchase/new", title: "購入を記録", main: true, states: ["text-200", "text-200-setting"] },
+  { id: "records", path: "/records", title: "記録の履歴", main: true, dated: true, states: ["many", "error", "text-200", "text-200-setting"] },
   { id: "review-queue", path: "/records/review", title: "確認待ち" },
   { id: "capture", path: "/capture", title: "取り込み" },
   { id: "settings", path: "/settings", title: "設定" },
   { id: "connections", path: "/settings/connections", title: "取得元と許可" },
   { id: "search", path: "/search", title: "検索" },
   { id: "review", path: "/review", title: "振り返り", dated: true },
-  { id: "calendar", path: "/manage/calendar", title: "予定と記録", main: true, dated: true, states: ["many", "semi-synthetic", "error", "text-200"] },
+  { id: "calendar", path: "/manage/calendar", title: "予定と記録", main: true, dated: true, states: ["many", "semi-synthetic", "error", "text-200", "text-200-setting"] },
   { id: "time", path: "/manage/time", title: "時間", dated: true, states: ["many"] },
   { id: "money", path: "/manage/money", title: "お金", dated: true },
   { id: "inventory", path: "/manage/inventory", title: "在庫" },
@@ -43,7 +45,7 @@ export const ROUTES: Route[] = [
   { id: "goals", path: "/manage/goals", title: "目標" },
   { id: "procedures", path: "/manage/procedures", title: "手続き" },
   { id: "contexts", path: "/manage/contexts", title: "文脈" },
-  { id: "food", path: "/domains/food", title: "食事", main: true, dated: true, states: ["error", "text-200"] },
+  { id: "food", path: "/domains/food", title: "食事", main: true, dated: true, states: ["error", "text-200", "text-200-setting"] },
   { id: "sleep", path: "/domains/sleep", title: "睡眠", dated: true },
   { id: "exercise", path: "/domains/exercise", title: "運動", dated: true },
   { id: "work", path: "/domains/work", title: "仕事", dated: true },
@@ -61,7 +63,7 @@ export const DETAILS = ["activity", "purchase", "task", "sleep"] as const;
  * the run), so a change of the catalog moves the captures with it.
  */
 export const STATE_SCENARIO: Partial<Record<State, string>> = {
-  normal: "SC-DAY-ALL-AREAS", "text-200": "SC-DAY-ALL-AREAS", loading: "SC-DAY-ALL-AREAS", error: "SC-DAY-ALL-AREAS",
+  normal: "SC-DAY-ALL-AREAS", "text-200": "SC-DAY-ALL-AREAS", "text-200-setting": "SC-DAY-ALL-AREAS", loading: "SC-DAY-ALL-AREAS", error: "SC-DAY-ALL-AREAS",
   "semi-synthetic": "SC-ATUS-DAYS",
 };
 /**
@@ -75,6 +77,7 @@ export const MANY_SCENARIO: Record<string, { scenario: string; days: number }> =
 
 export const viewportsOf = (route: Route, state: State): Viewport[] => {
   if (state === "text-200") return [size(360)];
+  if (state === "text-200-setting") return [size(360), size(1440)];
   if (state === "loading" || state === "error") return [size(360), size(1440)];
   return route.main ? MAIN_VIEWPORTS : OTHER_VIEWPORTS;
 };
