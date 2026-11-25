@@ -57,6 +57,7 @@ def convert(entry: dict, files: dict[str, Path], args) -> dict:
         "failures": conversion.failures[:200], "failure_count": len(conversion.failures),
         "converted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "partial": entry["adapter"]["name"] == "jawildtext_receipt" and not args.full,
+        "notes": conversion.notes,
     }
     manifest["records_sha256"] = _write_jsonl(out / "records.jsonl", conversion.records)
     manifest["sample_sha256"] = _write_jsonl(out / "sample.jsonl", picked)
@@ -79,14 +80,20 @@ def verify(entry: dict, args) -> dict:
         if hashlib.sha256((out / file).read_bytes()).hexdigest() != manifest[key]:
             problems.append(f"{file} changed since conversion")
     bad = 0
+    seen: dict[str, int] = {}
     for line in (out / "records.jsonl").read_text(encoding="utf-8").splitlines():
-        found = schemas.check(manifest["record_schema"], json.loads(line))
+        record = json.loads(line)
+        seen[record.get("id")] = seen.get(record.get("id"), 0) + 1
+        found = schemas.check(manifest["record_schema"], record)
         if found:
             bad += 1
             if bad <= 5:
                 problems.append("; ".join(found))
     if bad:
         problems.append(f"{bad} records fail the {manifest['record_schema']} checks")
+    duplicates = sorted(str(key) for key, count in seen.items() if count > 1)
+    if duplicates:
+        problems.append(f"{len(duplicates)} record ids are not unique (e.g. {', '.join(duplicates[:5])}): convert again")
     return {"problems": problems, "records": manifest["counts"]["records"]}
 
 

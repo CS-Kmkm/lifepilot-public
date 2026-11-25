@@ -236,6 +236,93 @@ def test_assignment_is_optimal_not_greedy():
     assert common.assign([[1], [5], [2]]) == [(1, 0)]
 
 
+# --- diary relations (#240) --------------------------------------------------------------------------------------------
+REL_TEXT = "2101年4月1日\n牛乳を2本買って350円だった。その牛乳で料理をした。"
+
+
+def rel_span(fragment: str, nth: int = 0) -> dict:
+    start = -1
+    for _ in range(nth + 1):
+        start = REL_TEXT.index(fragment, start + 1)
+    return {"start": start, "end": start + len(fragment)}
+
+
+REL_EVENTS = [
+    {"event_id": "e1", "type": "purchase_item", "status": "actual", "attributes": {"item": "牛乳", "quantity": 2, "unit": "本", "amount": 350},
+     "evidence": {"item": [rel_span("牛乳")], "quantity": [rel_span("2本")], "unit": [rel_span("2本")], "amount": [rel_span("350円")]}, "mentions": [rel_span("牛乳"), rel_span("牛乳", 1)], "unobservable": []},
+    {"event_id": "e2", "type": "activity", "status": "actual", "attributes": {"title": "料理"}, "evidence": {"title": [rel_span("料理")]}, "mentions": [rel_span("料理")], "unobservable": ["domain"]},
+]
+REL_DOC = {**DOC, "doc_id": "d1", "phenomena": ["linked"], "text": REL_TEXT, "events": REL_EVENTS,
+           "relations": [{"relation_id": "r1", "type": "uses", "head": "e2", "tail": "e1", "evidence": [rel_span("その牛乳")]}]}
+
+
+def rel_output(relations, events=REL_EVENTS) -> str:
+    value = json.loads(oracle_output(events))
+    if relations is not ...:
+        value["relations"] = relations
+    return json.dumps(value, ensure_ascii=False)
+
+
+def test_relation_correct_including_reordered_events():
+    r = run(rel_output([{"type": "uses", "head": 1, "tail": 0}]), doc=REL_DOC)
+    assert r["relations"]["micro"] == {"tp": 1, "fp": 0, "fn": 0, "precision": 1.0, "recall": 1.0, "f1": 1.0}
+    assert r["relations"]["gold_relations"] == 1 and r["relations"]["note"] is None
+    assert not any(item.startswith("linking") for item in r["unevaluated"])
+    assert any(item.startswith("relation evidence") for item in r["unevaluated"])
+    # Indexes point into the predicted events; the endpoints are resolved through the one-to-one event assignment.
+    r = run(rel_output([{"type": "uses", "head": 0, "tail": 1}], events=REL_EVENTS[::-1]), doc=REL_DOC)
+    assert r["relations"]["micro"]["f1"] == 1.0
+
+
+def test_relation_partial_missing_and_duplicate():
+    r = run(rel_output(...), doc=REL_DOC)
+    assert r["events"]["micro"]["f1"] == 1.0
+    assert (r["relations"]["micro"]["tp"], r["relations"]["micro"]["fn"], r["relations"]["micro"]["recall"], r["relations"]["micro"]["precision"]) == (0, 1, 0.0, None)
+    twice = [{"type": "uses", "head": 1, "tail": 0}] * 2
+    r = run(rel_output(twice), doc=REL_DOC)
+    assert (r["relations"]["micro"]["tp"], r["relations"]["micro"]["fp"]) == (1, 1)
+
+
+def test_relation_wrong_direction_type_or_unmatched_endpoint():
+    for relations in ([{"type": "uses", "head": 0, "tail": 1}], [{"type": "bought_for", "head": 1, "tail": 0}]):
+        r = run(rel_output(relations), doc=REL_DOC)
+        assert (r["relations"]["micro"]["tp"], r["relations"]["micro"]["fp"], r["relations"]["micro"]["fn"]) == (0, 1, 1)
+    # The head is an event that matches no gold event (hallucinated): the relation is wrong even with the right type.
+    events = [*REL_EVENTS, {**REL_EVENTS[1], "attributes": {"title": "散歩"}, "evidence": {}, "mentions": []}]
+    r = run(rel_output([{"type": "uses", "head": 2, "tail": 0}], events=events), doc=REL_DOC)
+    assert (r["relations"]["micro"]["tp"], r["relations"]["micro"]["fp"]) == (0, 1)
+    assert r["counts"]["hallucinated"] == 1
+
+
+def test_relation_invalid_references_are_counted_and_wrong():
+    bad = [{"type": "uses", "head": 5, "tail": 0}, {"type": "uses", "head": "1", "tail": 0}, {"type": "uses", "head": True, "tail": 0}, {"type": 3, "head": 1, "tail": 0}, "uses", {"type": "uses", "head": -1, "tail": 0}]
+    r = run(rel_output(bad), doc=REL_DOC)
+    assert r["counts"]["invalid_relations"] == 6 and r["relations"]["invalid_references"] == 6
+    assert (r["relations"]["micro"]["tp"], r["relations"]["micro"]["fp"], r["relations"]["micro"]["fn"]) == (0, 6, 1)
+    assert r["events"]["micro"]["f1"] == 1.0, "invalid relations do not invalidate the events"
+    r = run(rel_output({"type": "uses"}), doc=REL_DOC)
+    assert r["counts"]["invalid_relations"] == 1 and r["outcomes"] == {"ok": 1}
+    assert run(rel_output(None), doc=REL_DOC)["counts"]["invalid_relations"] == 0  # null = no relations predicted
+
+
+def test_relation_empty_output_and_failures_miss_the_gold():
+    for raw in ('{"events": []}', "not json"):
+        r = run(raw, doc=REL_DOC)
+        assert (r["relations"]["micro"]["fn"], r["relations"]["micro"]["recall"]) == (1, 0.0)
+    result, _ = diary.score([REL_DOC], {})
+    assert result["relations"]["micro"]["fn"] == 1 and result["outcomes"] == {"missing_prediction": 1}
+
+
+def test_relation_not_covered_without_relation_gold():
+    r = run(oracle_output())
+    assert r["relations"] == {"gold_relations": 0, "predicted_relations": 0, "invalid_references": 0, "micro": None, "note": "not covered: no relation gold in this series"}
+    assert any(item.startswith("linking/relations") for item in r["unevaluated"])
+    value = json.loads(oracle_output())
+    value["relations"] = [{"type": "uses", "head": 0, "tail": 1}, {"type": "uses", "head": 9, "tail": 1}]
+    r = run(json.dumps(value, ensure_ascii=False))
+    assert r["relations"]["micro"] is None and r["relations"]["predicted_relations"] == 2 and r["relations"]["invalid_references"] == 1
+
+
 # --- receipt (official port + LP mapping) ------------------------------------------------------------------------------
 def receipt_record(rid="r1", **header) -> dict:
     values = {"store_name": "テスト商店", "store_address": None, "receipt_id": "0001", "date": "2101年4月1日", "time": "10:00", "total_amount": "¥1,200", "tax_amount": "¥109"} | header
@@ -295,7 +382,83 @@ def test_receipt_lp_mapping_counts_unmapped_gold():
     assert r["lp"]["unmapped_gold"] == {"amount": 1}
     assert r["lp"]["events"]["micro"]["fn"] == 2
     assert receipt._yen("*95") == 95 and receipt._yen("¥110内") == 110 and receipt._yen("@100") is None
-    assert receipt._quantity("2コ") == 2
+    assert receipt._quantity("2コ") == 2 and receipt._quantity("3枚") == 3 and receipt._quantity("1通") == 1 and receipt._quantity("2皿") == 2 and receipt._quantity("0.5L") is None
+    for raw, amount in (("¥398軽", 398), ("¥1,280外", 1280), ("298*", 298), ("98※↓", 98), ("特  ¥198外", 198), ("¥500込", 500), ("¥300C", 300), ("ー50", -50)):
+        assert receipt._yen(raw) == amount, raw
+
+
+# --- receipt header LP mapping (#240) ----------------------------------------------------------------------------------
+@pytest.mark.parametrize("value, expected", [
+    ("2025年11月21日(金)", "2025-11-21"), ("2025年06月21日(土)", "2025-06-21"), ("2025/12/09(火)", "2025-12-09"), ("2025-12-02", "2025-12-02"),
+    ("２０２５年１１月２１日（金）", "2025-11-21"), ("2025.11.3", "2025-11-03"), ("'25.04.27", "2025-04-27"), ("令和7年11月21日", "2025-11-21"),
+    ("令和元年5月1日", "2019-05-01"), ("25/04/27", None), ("25年11月21日", None), ("2025/02/30", None), ("2025年11月21日 19:25", None),
+    ("2025/11-21", None), ("", None), (20251121, None),
+])
+def test_receipt_header_dates(value, expected):
+    assert receipt._header_date(value) == expected
+
+
+def test_receipt_header_times_and_amounts():
+    for value, expected in (("19:25", "19:25"), ("17:06:21", "17:06"), ("22時18分", "22:18"), ("7:26", "07:26"), ("19時", "19:00"), ("17時06分21秒", "17:06"), ("午後1時5分", "13:05"), ("午前12時", "00:00"), ("25:00", None), ("午後13時", None), ("夜", None)):
+        assert receipt._header_time(value) == expected, value
+    for value, expected in (("¥2,320", 2320), ("2,000円", 2000), ("金2,200円", 2200), ("800", 800), ("¥ 1,200", 1200), ("¥990-", 990), ("¥2,176 ¥2,176", 2176), ("金 1,000円 金 1,000円", 1000), ("¥3.890", None), ("¥1.414", None), ("177 135", None), ("¥19 ¥107", None), ("¥329)", None), ("990--", None)):
+        assert receipt._header_total(value) == expected, value
+    # Audit r2: a unit or mark after a space stays with its amount; several tax amounts (even equal) do not map.
+    for value, expected in (("1,200 円", 1200), ("¥1,200 内", 1200), ("¥398 軽", 398), ("特 ¥298外", 298)):
+        assert receipt._header_total(value) == expected, value
+    for value, expected in (("¥107", 107), ("¥ 80", 80), ("¥50 ¥50", None), ("107 ¥107", None)):
+        assert receipt._header_tax(value) == expected, value
+    assert receipt._header_time("17時06分99秒") is None and receipt._header_time("17:06:61") is None
+
+
+def header_of(result):
+    return result["lp"]["header"]
+
+
+def test_receipt_header_correct_partial_and_wrong():
+    record = receipt_record()
+    reference = receipt.official_reference(record)
+    h = header_of(receipt.score([record], receipt_pred(json.dumps(reference, ensure_ascii=False)))[0])
+    assert h["micro"]["f1"] == 1.0 and h["micro"]["tp"] == 5
+    assert all(h["by_class"][key]["f1"] == 1.0 for key in ("store", "local_date", "time", "total", "tax"))
+    assert h["unmapped_gold"] == {"store": 0, "local_date": 0, "time": 0, "total": 0, "tax": 0}
+    # Other surface forms of the same values are equal after normalization.
+    other_forms = {"store_name": "テスト商店 ", "date": "2101/04/01", "time": "10時00分"}
+    h = header_of(receipt.score([record], receipt_pred(json.dumps(other_forms, ensure_ascii=False)))[0])
+    assert (h["micro"]["tp"], h["micro"]["fp"], h["micro"]["fn"]) == (3, 0, 2)
+    wrong = {**reference, "total_amount": "¥1,300", "date": "2101年4月2日"}
+    r, details = receipt.score([record], receipt_pred(json.dumps(wrong, ensure_ascii=False)))
+    h = header_of(r)
+    assert h["by_class"]["total"] == {"tp": 0, "fp": 1, "fn": 1, "precision": 0.0, "recall": 0.0, "f1": 0.0}
+    assert (h["micro"]["tp"], h["micro"]["fp"], h["micro"]["fn"]) == (3, 2, 2)
+    assert {e["attribute"] for e in details[0]["lp_header_errors"]} == {"total", "local_date"}
+
+
+def test_receipt_header_unmapped_values_are_counted_not_dropped():
+    record = receipt_record(total_amount="¥3.890")
+    pred = {**receipt.official_reference(record), "total_amount": "¥3,890", "tax_amount": "¥19 ¥90"}
+    h = header_of(receipt.score([record], receipt_pred(json.dumps(pred, ensure_ascii=False)))[0])
+    assert h["unmapped_gold"]["total"] == 1 and h["unmapped_predicted"]["tax"] == 1
+    # An unmapped gold value is skipped on both sides: the mappable prediction is counted, not scored as a false positive.
+    assert h["by_class"]["total"] == {"tp": 0, "fp": 0, "fn": 0, "precision": None, "recall": None, "f1": None}
+    assert h["skipped_predicted"]["total"] == 1 and h["skipped_predicted"]["tax"] == 0
+    assert h["by_class"]["tax"]["fn"] == 1  # an unmapped prediction is no answer
+    h = header_of(receipt.score([record], receipt_pred(json.dumps({**pred, "total_amount": None}, ensure_ascii=False)))[0])
+    assert h["skipped_predicted"]["total"] == 0 and h["by_class"]["total"]["f1"] is None
+
+
+def test_receipt_header_null_gold_stays_absent_and_failures_miss_every_field():
+    record = receipt_record(tax_amount=None, time=None)
+    reference = receipt.official_reference(record)
+    h = header_of(receipt.score([record], receipt_pred(json.dumps(reference, ensure_ascii=False)))[0])
+    assert h["micro"]["f1"] == 1.0 and h["micro"]["tp"] == 3 and h["by_class"]["tax"]["f1"] is None
+    h = header_of(receipt.score([record], receipt_pred(json.dumps({**reference, "tax_amount": "¥109"}, ensure_ascii=False)))[0])
+    assert h["by_class"]["tax"]["fp"] == 1
+    for raw in ("no json here", "{}"):
+        h = header_of(receipt.score([record], receipt_pred(raw))[0])
+        assert (h["micro"]["tp"], h["micro"]["fn"], h["micro"]["precision"], h["micro"]["recall"]) == (0, 3, None, 0.0)
+    h = header_of(receipt.score([record], {})[0])
+    assert h["micro"]["fn"] == 3
 
 
 # --- MASSIVE -----------------------------------------------------------------------------------------------------------
@@ -325,6 +488,18 @@ def write_jsonl(path, records):
     return path
 
 
+def test_diary_gold_v1_and_v2_are_accepted_other_schemas_are_not(tmp_path):
+    docs = [DOC, {**REL_DOC, "doc_id": "d2", "schema": "lifepilot.eval.diary-gold/v2"}]
+    gold = write_jsonl(tmp_path / "gold.jsonl", docs)
+    preds = write_jsonl(tmp_path / "p.jsonl", [pred(oracle_output()), {**pred(rel_output([{"type": "uses", "head": 1, "tail": 0}])), "doc_id": "d2"}])
+    report, _ = ie.score_files("diary", gold, preds)
+    assert report["gold"]["record_schema"] == ["lifepilot.eval.diary-gold/v1", "lifepilot.eval.diary-gold/v2"]
+    assert report["series"]["synthetic/dev"]["relations"]["micro"]["f1"] == 1.0
+    other = write_jsonl(tmp_path / "other.jsonl", [{**DOC, "schema": "lifepilot.eval.diary-gold/v3"}])
+    with pytest.raises(ie.InputError):
+        ie.score_files("diary", other, preds)
+
+
 def test_cli_scores_series_separately_and_rejects_bad_prediction_files(tmp_path):
     docs = [DOC, {**DOC, "doc_id": "d2", "split": "validation"}, {**DOC, "doc_id": "d3", "data_kind": "semi-synthetic"}]
     gold = write_jsonl(tmp_path / "gold.jsonl", docs)
@@ -339,6 +514,9 @@ def test_cli_scores_series_separately_and_rejects_bad_prediction_files(tmp_path)
     assert len(details.read_text(encoding="utf-8").splitlines()) == 3
     twice = write_jsonl(tmp_path / "twice.jsonl", [pred("{}"), pred("{}")])
     assert cli.main(["ie", "score", "--task", "diary", "--gold", str(gold), "--predictions", str(twice), "--out", str(out)]) == 2
+    duplicated = write_jsonl(tmp_path / "dup.jsonl", [DOC, DOC])
+    with pytest.raises(ie.InputError, match="not unique"):
+        ie.score_files("diary", duplicated, preds)
     other_task = write_jsonl(tmp_path / "task.jsonl", [{**pred("{}"), "task": "receipt"}])
     with pytest.raises(ie.InputError):
         ie.score_files("diary", gold, other_task)

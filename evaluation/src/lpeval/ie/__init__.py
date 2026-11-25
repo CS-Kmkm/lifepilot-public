@@ -14,10 +14,11 @@ from . import diary, massive, receipt
 from .common import DETAIL_SCHEMA, PREDICTION_SCHEMA, SCORE_SCHEMA
 
 TASKS = {
-    # task: (gold record schema, id key, scorer, data kind of the series key or None to use the doc's own)
-    "diary": ("lifepilot.eval.diary-gold/v1", "doc_id", diary.score, None),
-    "receipt": ("lifepilot.eval.receipt-gold/v1", "id", receipt.score, "public"),
-    "massive": ("lifepilot.eval.slot-gold/v1", "id", massive.score, "public"),
+    # task: (accepted gold record schemas, id key, scorer, data kind of the series key or None to use the doc's own).
+    # diary-gold/v2 adds the optional `distractors[]` and `relations[]` to v1 (#240): v1 files are still valid input.
+    "diary": (("lifepilot.eval.diary-gold/v1", "lifepilot.eval.diary-gold/v2"), "doc_id", diary.score, None),
+    "receipt": (("lifepilot.eval.receipt-gold/v1",), "id", receipt.score, "public"),
+    "massive": (("lifepilot.eval.slot-gold/v1",), "id", massive.score, "public"),
 }
 
 
@@ -59,15 +60,17 @@ def read_predictions(path: Path, task: str) -> tuple[dict[str, dict], dict]:
 def score_files(task: str, gold_path: Path, predictions_path: Path) -> tuple[dict, list[dict]]:
     if task not in TASKS:
         raise InputError(f"unknown task {task!r}; known: {', '.join(TASKS)}")
-    schema, id_key, scorer, kind = TASKS[task]
+    schemas, id_key, scorer, kind = TASKS[task]
     records, gold_sha = _read_jsonl(gold_path)
     for record in records:
-        if task == "diary" and record.get("schema") != schema:
-            raise InputError(f"{gold_path}: a record is not {schema}")
+        if task == "diary" and record.get("schema") not in schemas:
+            raise InputError(f"{gold_path}: a record is not {' or '.join(schemas)}")
         if not isinstance(record.get(id_key), str):
             raise InputError(f"{gold_path}: a record has no {id_key}")
-    predictions, prediction_info = read_predictions(predictions_path, task)
     ids = {record[id_key] for record in records}
+    if len(ids) != len(records):
+        raise InputError(f"{gold_path}: record ids are not unique; a duplicated id cannot be scored one-to-one")
+    predictions, prediction_info = read_predictions(predictions_path, task)
     groups = defaultdict(list)
     for record in records:
         groups[f"{kind or record['data_kind']}/{record['split']}"].append(record)
@@ -77,7 +80,7 @@ def score_files(task: str, gold_path: Path, predictions_path: Path) -> tuple[dic
         series[key] = result
         details.extend({"schema": DETAIL_SCHEMA, "task": task, "series": key, **item} for item in group_details)
     report = {
-        "schema": SCORE_SCHEMA, "task": task, "gold": {"path": str(gold_path), "sha256": gold_sha, "records": len(records), "record_schema": schema},
+        "schema": SCORE_SCHEMA, "task": task, "gold": {"path": str(gold_path), "sha256": gold_sha, "records": len(records), "record_schema": sorted({record.get("schema", schemas[0]) for record in records}) if task == "diary" else schemas[0]},
         "predictions": {**prediction_info, "unknown_doc_ids": sorted(set(predictions) - ids)[:50], "unknown_count": len(set(predictions) - ids)},
         "series": series,
     }

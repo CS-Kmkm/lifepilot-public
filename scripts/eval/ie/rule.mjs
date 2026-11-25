@@ -1,6 +1,6 @@
 // A rule-based diary extractor (#229 A05): a reference baseline, not a product feature. It knows only the wording of
 // the `dev` pool (written by reading dev docs), so its validation/test/challenge scores show how much a wording shift
-// costs. Output: lifepilot.eval.ie-output/v1 with evidence spans.
+// costs. Output: lifepilot.eval.ie-output/v2 (events with evidence spans, no relations).
 import { addDays } from "../scenarios/util.mjs";
 
 export const RULE_VERSION = "1";
