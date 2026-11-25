@@ -4,7 +4,7 @@ export type FocusNode = {
   shadow: string; shadow_unfocused: string; layers_inside: string[]; layers_outside: string[]; image: boolean;
 };
 export type ControlSample = {
-  selector: string; text?: string; kind: "field" | "button" | "link" | "choice"; tag: string; type?: string; has_text?: boolean; aria_label?: string | null; appearance?: string; offscreen?: boolean; checked?: boolean;
+  selector: string; text?: string; kind: "field" | "button" | "link" | "choice"; tag: string; type?: string; has_text?: boolean; aria_label?: string | null; appearance?: string; offscreen?: boolean; checked?: boolean; in_choice?: boolean;
   own: { background: string; image: boolean };
   borders: { width: number; style: string; color: string }[];
   adjacent: { layers: string[]; image: boolean; basis?: "ancestors" | "painted"; positioned?: boolean };

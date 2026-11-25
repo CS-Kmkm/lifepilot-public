@@ -398,6 +398,7 @@ export async function controlSamples(page: Page): Promise<ControlSample[]> {
         element.blur();
       }
       samples.push({ selector: selector(element), text: text.slice(0, 30), kind, tag, type, has_text: text !== "", aria_label: ariaLabel, appearance: style.appearance, offscreen: offscreenNow,
+        in_choice: Boolean(element.parentElement?.matches(choices)),
         own: { background: style.backgroundColor, image: style.backgroundImage !== "none" }, borders: sides, adjacent: { layers: around.list, image: around.image, basis: around.basis, positioned: around.positioned }, focus });
     }
     window.scrollTo(0, 0);

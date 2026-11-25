@@ -91,10 +91,24 @@ test("offscreen controls, icon-only controls and choices: classified apart, with
     sample({ selector: "button.icon", kind: "button", tag: "button", has_text: false, aria_label: "閉じる", own: { background: "transparent", image: false }, borders: [] }),
     sample({ selector: "button.text", kind: "button", tag: "button", has_text: true, own: { background: "transparent", image: false }, borders: [] }),
     sample({ selector: "label.lp2-chip", kind: "choice", tag: "label", has_text: true, checked: false, borders: [side("rgb(198, 207, 191)")] }),
-    sample({ type: "radio" }),
+    sample({ type: "radio", in_choice: false }),
   ]);
   assert.equal(result.totals.boundary.offscreen, 1);
   assert.deepEqual(result.observations.map(item => [item.selector, item.status, item.aria_label]), [["button.icon", "unmeasured_graphic", "閉じる"], ["button.text", "no_boundary", null]]);
   assert.deepEqual(result.failures.map(item => [item.selector, item.kind, item.checked]), [["label.lp2-chip", "choice", false]]);
   assert.equal(result.totals.unmeasured_share, 0.25, "1 native of the 4 samples that are not offscreen");
+});
+
+test("audit r2: a choice label's focus is measured via its input, and wrapped natives do not count as unmeasured", () => {
+  const choice = { kind: "choice", tag: "label", has_text: true, focus: null, boundary: null };
+  assert.equal(focusContrast(choice).status, "via_input");
+  assert.equal(focusContrast({ kind: "button", focus: null }).status, "not_focusable");
+  const native = { kind: "field", tag: "input", type: "radio", appearance: "auto", focus: null };
+  // Old runs (no in_choice flag): as many natives as choice labels are left out.
+  const { totals } = evaluateContrast([native, native, choice, choice]);
+  assert.equal(totals.boundary.native, 2);
+  assert.equal(totals.unmeasured_share, 0);
+  // New runs: only flagged natives are left out.
+  const flagged = evaluateContrast([{ ...native, in_choice: true }, { ...native, in_choice: false }, choice]).totals;
+  assert.equal(flagged.unmeasured_share, 0.33, "1 unflagged native of 3 samples");
 });

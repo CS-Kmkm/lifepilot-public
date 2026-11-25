@@ -140,7 +140,8 @@ export function focusParts(focus) {
  */
 export function focusContrast(sample) {
   const focus = sample.focus;
-  if (!focus) return { status: "not_focusable" };
+  // A choice label is not focused itself: its focus ring is measured on the input it wraps (a sample of its own).
+  if (!focus) return { status: sample.kind === "choice" ? "via_input" : "not_focusable" };
   const parts = focusParts(focus);
   if (!parts.length) return { status: "no_indicator" };
   const results = [];
@@ -164,6 +165,9 @@ export const UNMEASURED_SHARE_MAX = 0.2;
  * and observations that are not failures: buttons/links without a boundary (identified by their text), and icon-only
  * controls without visible text or boundary ("unmeasured_graphic": the icon itself is a graphic this check cannot read).
  * unmeasured_share: boundary samples that are unmeasurable or native, over all boundary samples except offscreen ones.
+ * A native radio/checkbox wrapped by a sampled choice label (`in_choice: true`, set by the capture) is measured through
+ * that label and not counted as unmeasured. Samples from runs before that flag existed carry no `in_choice`; then as
+ * many natives as there are choice samples are left out (each choice label wraps exactly one input).
  */
 export function evaluateContrast(samples) {
   // min_ratio: the lowest measured ratio per check and kind of control (null when none was measured).
@@ -185,6 +189,9 @@ export function evaluateContrast(samples) {
     if (focus.status === "measured" && !focus.pass) failures.push({ ...where, check: "focus", ratio: focus.ratio, basis: focus.basis, color: focus.color, background: focus.background });
   }
   const counted = samples.length - (totals.boundary.offscreen ?? 0);
-  totals.unmeasured_share = counted ? round(((totals.boundary.unmeasurable ?? 0) + (totals.boundary.native ?? 0)) / counted) : null;
+  const flagged = samples.some(sample => "in_choice" in sample);
+  const wrapped = flagged ? samples.filter(sample => sample.in_choice && boundaryContrast(sample).status === "native").length : samples.filter(sample => sample.kind === "choice").length;
+  const natives = Math.max(0, (totals.boundary.native ?? 0) - wrapped);
+  totals.unmeasured_share = counted ? round(((totals.boundary.unmeasurable ?? 0) + natives) / counted) : null;
   return { totals, failures, observations };
 }

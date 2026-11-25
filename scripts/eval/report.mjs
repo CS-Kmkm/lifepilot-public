@@ -131,7 +131,7 @@ export function buildUiReport(results, { runId = null, seed = null } = {}) {
   for (const capture of captured) for (const rule of capture.axe?.rules ?? []) { const entry = (rules[rule.id] ??= { impact: rule.impact, captures: 0, nodes: 0 }); entry.captures++; entry.nodes += rule.nodes; }
   return {
     schema: UI_REPORT_SCHEMA, run_id: runId, seed, targets: TARGETS,
-    totals: { captures: captures.length, captured: captured.length, unevaluated: captures.length - captured.length, issues: issues.length, tests: results.totals },
+    totals: { captures: captures.length, captured: captured.length, unevaluated: captures.length - captured.length, unevaluated_states: values.filter(value => ["offline", "conflict", "contrast"].includes(value.kind) && value.status !== "captured").length, issues: issues.length, tests: results.totals },
     series, axe_rules: rules, issues,
     // Captures and the #240 state records (offline, conflict, contrast) that could not be evaluated, with their reason.
     unevaluated_captures: values.filter(value => ["capture", "offline", "conflict", "contrast"].includes(value.kind) && value.status !== "captured")
@@ -155,7 +155,7 @@ export function renderUiReportHtml(report, runDir) {
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>UI評価 ${escape(report.run_id)}</title>
 <style>body{font-family:system-ui,sans-serif;margin:16px;color:#111;background:#fff}table{border-collapse:collapse;margin:8px 0 24px;font-size:13px}th,td{border:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f3f3f3}h2{margin-top:28px}.high{color:#a40000;font-weight:600}.low{color:#555}</style></head><body>
 <h1>UI評価 ${escape(report.run_id)}</h1>
-<p>撮影 ${report.totals.captured} / 未評価・失敗 ${report.totals.unevaluated} / 指摘 ${report.totals.issues}。データの種類ごとに分けて集計する（合成と半合成を混ぜない。日付の範囲を持たない画面は投入したすべてを映すので mixed として別に数える）。目標値：${escape(JSON.stringify(report.targets))}</p>
+<p>撮影 ${report.totals.captured} / 未評価・失敗 ${report.totals.unevaluated}（状態の記録 ${report.totals.unevaluated_states ?? 0}）/ 指摘 ${report.totals.issues}。データの種類ごとに分けて集計する（合成と半合成を混ぜない。日付の範囲を持たない画面は投入したすべてを映すので mixed として別に数える）。目標値：${escape(JSON.stringify(report.targets))}</p>
 <h2>データの種類ごと</h2>${table(series, [["種類", s => escape(s.kind)], ["撮影", s => s.captures], ["指摘のある撮影", s => s.with_issues], ["axe serious/critical", s => s.axe_serious_or_critical], ["横はみ出しの撮影", s => s.overflow], ["遮蔽", s => s.occluded], ["24px未満", s => s.small_targets]])}
 <h2>指摘</h2>${table(report.issues, [["重さ", i => `<span class="${i.severity}">${escape(i.severity)}</span>`], ["画面", i => escape(i.route)], ["状態", i => escape(i.state)], ["幅", i => i.width], ["種類", i => escape(i.data_kind)], ["目標", i => escape(i.target)], ["値", i => escape(i.actual)], ["証拠", i => escape(JSON.stringify(i.evidence).slice(0, 300))], ["画像", i => (i.screenshot ? `<a href="${escape(relative(i.screenshot))}">png</a>` : "")]])}
 <h2>axe の規則</h2>${table(Object.entries(report.axe_rules).map(([id, value]) => ({ id, ...value })), [["規則", r => escape(r.id)], ["影響", r => escape(r.impact)], ["撮影数", r => r.captures], ["要素数", r => r.nodes]])}
