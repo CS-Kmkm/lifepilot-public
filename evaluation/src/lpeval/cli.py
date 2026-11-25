@@ -147,7 +147,7 @@ def _ie_score(args) -> int:
     from . import ie
 
     try:
-        report, details = ie.score_files(args.task, args.gold, args.predictions)
+        report, details = ie.score_files(args.task, args.gold, args.predictions, answered_only=args.answered_only)
     except (ie.InputError, OSError) as error:
         print(f"lpeval ie score: {error}", file=sys.stderr)
         return 2
@@ -176,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     ie_score.add_argument("--predictions", type=Path, required=True)
     ie_score.add_argument("--out", type=Path, required=True)
     ie_score.add_argument("--details", type=Path, help="per-doc errors (JSONL); omit for final (test/challenge) runs")
+    ie_score.add_argument("--answered-only", action="store_true", help="score only documents with an error-free prediction (runs cut short by a usage limit); the report records how many were left out")
     args = parser.parse_args(argv)
     if args.group == "ie":
         return _ie_score(args)

@@ -45,7 +45,6 @@ export function selectCaptures(report, selection = DEFAULT_SELECTION) {
     && selection.routes.includes(capture.route) && selection.states.includes(capture.state) && selection.widths.includes(capture.width) && selection.dataKinds.includes(capture.data_kind));
 }
 
-/** Findings whose box lies outside the image are kept but marked, so a model's wrong coordinates are visible. */
 /**
  * The screenshot file of a capture: the path the capture run recorded, or, when the run directory was moved (e.g. out
  * of a removed worktree), the same file name under `<baseDir>/captures/`. The sha256 check still decides whether it is
@@ -58,6 +57,7 @@ export function screenshotPath(capture, baseDir = null) {
   return existsSync(moved) ? moved : recorded;
 }
 
+/** Findings whose box lies outside the image are kept but marked, so a model's wrong coordinates are visible. */
 export function checkFindings(findings, size) {
   return findings.map(finding => ({ ...finding, box_in_image: size ? finding.box.x + finding.box.width <= size.width + 1 && finding.box.y + finding.box.height <= size.height + 1 : null }));
 }

@@ -190,6 +190,9 @@ test("#240 phenomena are appended: docs of the A03 phenomena are unchanged in co
   // The ATUS look-alike docs changed on purpose in #248 (sleep typed `sleep`); their synthetic part is the seed-229 hash
   // above, and the semi-synthetic texts are pinned in the next test.
   assert.equal(hash(full.docs.filter(doc => doc.data_kind === "synthetic")), "4949622631a044367acad486133d3b6b004125588c2a16585ec3929f3c293349");
+  // The whole look-alike set at generator version 3 (#248), semi-synthetic gold included: any later change to the ATUS
+  // gold events must update this on purpose.
+  assert.equal(hash(full.docs), "ee6934b5a783bbf6f75358298e5859ab3bc185088e5dbafd78ad060299d66520", "full set at generator v3");
   for (const doc of full.docs.filter(doc => doc.data_kind === "semi-synthetic" || a03.includes(doc.phenomena[0]))) assert.ok(!("distractors" in doc) && !("relations" in doc), doc.doc_id);
 });
 

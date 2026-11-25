@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { mockAdapter } from "./adapters/adapters.mjs";
 import { budget } from "./adapters/contract.mjs";
 import { RUBRIC, checkFindings, pngSize, reviewCaptures, screenshotPath, selectCaptures, visionPermission } from "./vision.mjs";
-import { mkdirSync } from "node:fs";
 
 /** A minimal PNG header (signature + IHDR) of the given size: enough for pngSize. */
 function pngHeader(width, height) {
