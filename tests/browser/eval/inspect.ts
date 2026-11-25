@@ -293,6 +293,9 @@ export async function controlSamples(page: Page): Promise<ControlSample[]> {
   return page.evaluate(() => {
     const controls = 'input:not([type="hidden" i]), select, textarea, button, a[href], summary, [role="button"], [role="tab"], [role="checkbox"], [role="switch"]';
     const choices = 'label:has(> input[type="radio"]), label:has(> input[type="checkbox"])';
+    // The Tab press above focused the first control (the skip link, which then moves into the page): unfocus it so every
+    // control is sampled in its resting place and an offscreen skip link is seen as offscreen.
+    (document.activeElement as HTMLElement | null)?.blur?.();
     const shown = (element: Element) => {
       const box = element.getBoundingClientRect();
       if (!(box.width > 0 && box.height > 0) || !element.checkVisibility({ visibilityProperty: true })) return false;
