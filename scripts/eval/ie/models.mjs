@@ -60,7 +60,7 @@ export function modelSystems(names, options, { env = process.env, limits = null,
       systems.push(adapterSystem({ name, adapter, limits, note: `OpenAI-compatible endpoint (${adapter.descriptor.destination}); model ${config.model}` }));
     } else if (name === "claude-cli" || name === "codex-cli") {
       // Subscription CLIs send the input to the vendor: they need --allow-external like any external endpoint.
-      if (!options["allow-external"]) { unevaluated.push({ name, reason: "sends the input to the vendor: pass --allow-external (owner approval 2026-11-25 covers synthetic data only)" }); continue; }
+      if (!options["allow-external"]) { unevaluated.push({ name, reason: "sends the input to the vendor: pass --allow-external (owner approval 2026-11-25 covers synthetic data and, since #248, ATUS, JaWildText and MASSIVE; never HappyDB)" }); continue; }
       if (limits?.state.max_cost_usd !== null && limits?.state.max_cost_usd !== undefined) throw new Error(`--max-cost-usd cannot limit ${name}: a subscription call has no price; use --max-requests or --time-limit-s`);
       const model = (name === "claude-cli" ? env.LIFEPILOT_EVAL_CLAUDE_MODEL : env.LIFEPILOT_EVAL_CODEX_MODEL)?.trim() || DEFAULT_CLI_MODELS[name];
       let adapter = name === "claude-cli" ? claudeCliAdapter({ model, env }) : codexCliAdapter({ model, codexHome: env.LIFEPILOT_EVAL_CODEX_HOME?.trim() || null, env });

@@ -1,6 +1,6 @@
 # モデルの adapter（#229 A06）
 
-IE の評価（[情報抽出の評価](ie.md)）で、モデルに文を渡して答えをもらう部分の約束である。A06 では、約束（型・失敗の種類・上限）と、mock・replay・OpenAI 互換の接続先の3つの adapter を作った。既定では何も外部に送らない。実際のモデルでの評価はまだしていない（承認された接続先がない）。
+IE の評価（[情報抽出の評価](ie.md)）で、モデルに文を渡して答えをもらう部分の約束である。A06 では、約束（型・失敗の種類・上限）と、mock・replay・OpenAI 互換の接続先の3つの adapter を作った。既定では何も外部に送らない。#240・#248 で契約枠の CLI（`claude-cli`・`codex-cli`）を足し、実際のモデル（Claude Sonnet 5.5、GPT-5.6 terra）でも評価した（下記）。
 
 ## コマンド
 
@@ -63,9 +63,9 @@ adapter は `{descriptor, call(request, {signal}) -> {raw, tokens}}`。
 | `codex-cli` | `codex exec` | `gpt-5.6-terra`（`LIFEPILOT_EVAL_CODEX_MODEL`） | `--allow-external` と、評価専用の Codex のホーム `LIFEPILOT_EVAL_CODEX_HOME` |
 
 - 呼び出しごとに空の一時フォルダーで動かし、終わったら消す（中断したときも実行の片付けで子プロセスを止めて消す）。プロジェクトや本人の指示ファイル・設定・MCP は読まない（Claude：`--tools ""`・`--system-prompt`・`--setting-sources ""`・`--strict-mcp-config`。Codex：`--ignore-user-config`・`--ephemeral`・`--ignore-rules`）。プロンプトは標準入力で渡す。
-- ツール：Claude はなし（画像のときは Read だけ）。Codex はシェルを外せない（`codex exec` は常にシェルを持つ）ので、読み取り専用の sandbox と、シェルに環境変数を渡さない設定（`shell_environment_policy.inherit=none`）で狭める。読み取り専用でも端末のファイルは読めるので、Codex の経路は Claude ほど閉じていない（`codex-cli` はまだ実際には動かしていない）。
+- ツール：Claude はなし（画像のときは Read だけ）。Codex はシェルを外せない（`codex exec` は常にシェルを持つ）ので、読み取り専用の sandbox と、シェルに環境変数を渡さない設定（`shell_environment_policy.inherit=none`）で狭める。読み取り専用でも端末のファイルは読めるので、Codex の経路は Claude ほど閉じていない（`codex-cli` は #248 で実際に動かした。シェルに環境変数を渡さない設定の効き目は確かめていない）。
 - 子プロセスの環境：runner の `isolatedEnv`（`DATABASE_URL`・`LIFEPILOT_*`・`LP2_*`・`PG*`・`POSTGRES*`・`SUPABASE*`・`VERCEL*`・`NODE_OPTIONS` を除き、手元の `.env*` のキーを空にする）から、さらに `ANTHROPIC_*`・`OPENAI_*`・`CODEX_*`・`CLAUDE_CODE_*`・`AWS_*` などと、名前に TOKEN・SECRET・PASSWORD・API_KEY・PRIVATE_KEY を含むものを除く。API の課金に切り替わらず、本番・DB・秘密の値は渡らない。
-- Codex は、ふだん使う `~/.codex` に本人の AGENTS.md とスキルがあり、すべてのプロンプトに入ってしまう（1回の問い合わせで入力が約2万 token）。そのため評価専用のホームを使う：`$env:CODEX_HOME = "<評価用のフォルダー>"; codex login` を一度行い、そのフォルダーを `LIFEPILOT_EVAL_CODEX_HOME` にする。指示ファイル（AGENTS.md・skills・rules）がそのフォルダーにあれば `unconfigured`。 Codex は初めて使ったときにホームに自分のシステムスキル（`skills/.system`：imagegen・openai-docs など）を置く。これは Codex の既定の一部なので許し、それ以外のスキル・AGENTS.md・rules があれば止める。評価専用のホームでも、Codex 自体の指示とツールの定義で1件の入力は約1.4万 token になる。
+- Codex は、ふだん使う `~/.codex` に本人の AGENTS.md とスキルがあり、すべてのプロンプトに入ってしまう。そのため評価専用のホームを使う：`$env:CODEX_HOME = "<評価用のフォルダー>"; codex login` を一度行い、そのフォルダーを `LIFEPILOT_EVAL_CODEX_HOME` にする。指示ファイル（AGENTS.md・skills・rules）がそのフォルダーにあれば `unconfigured`。 Codex は初めて使ったときにホームに自分のシステムスキル（`skills/.system`：imagegen・openai-docs など）を置く。これは Codex の既定の一部なので許し、それ以外のスキル・AGENTS.md・rules があれば止める。評価専用のホームでも、Codex 自体の指示・ツールの定義・システムスキルで、1件の入力は約1.9万 token（run `20261125T061818Z-6bd9dc9-3506` の18件で19,051〜19,527）になり、ふだんのホームとほとんど変わらない。評価専用のホームを使う理由は token ではなく、本人の指示が評価のプロンプトに混ざらないこと。
 - 外部の推論が未承認のデータは送らない（`refused`、送る前に止めるので回数に数えない）。ATUS・JaWildText・MASSIVE は本人の承認（2026-11-25、#248）で承認済み、HappyDB は対象外。日記を合成だけにするには `--data-kind synthetic`。
 - 使用量の上限に当たったら（`rate_limited`）、その実行の残りは CLI を起動せずに `rate_limited` とする（上限は数時間続くので、繰り返し叩かない）。誤りの分類は CLI の誤りの文（`result`・`error`・標準エラー）だけで行い、出力の JSON 全体の数字（`duration_ms: 429` など）では判断しない。モデル名の誤りは `unconfigured`。
 - 契約枠の呼び出しには価格がないので、費用は `null`。`--max-cost-usd` は使えない（終了コード2）。回数と時間の上限を使う。
@@ -130,7 +130,7 @@ adapter は `{descriptor, call(request, {signal}) -> {raw, tokens}}`。
 
 本人の判断：Claude の契約枠では Claude のモデルを使ってよい。公開データ（ATUS・JaWildText・MASSIVE）も外部の推論へ送ってよい。
 
-**GPT-5.6 terra（`codex-cli`、評価専用の Codex のホーム）**：run `20261125T061818Z-6bd9dc9-3506`（合成の日記の dev・validation）は、18件を答えたところで Codex の契約枠の上限に当たり、残り99件は `rate_limited`（上限は数時間続くので、残りは CLI を起動せずに止めた）。1件の入力が約1.4万 token なので、5時間の枠で20件前後しか処理できない。全件は数日に分けて流す必要がある（#248）。答えた18件（すべて dev）で、同じ文書の Claude Sonnet 5.5 の答え（run `20261125T045704Z-bce5c6c-d907`）と並べた：
+**GPT-5.6 terra（`codex-cli`、評価専用の Codex のホーム）**：run `20261125T061818Z-6bd9dc9-3506`（合成の日記の dev・validation）は、18件を答えたところで Codex の契約枠の上限に当たり、残り99件は `rate_limited`（上限は数時間続くので、残りは CLI を起動せずに止めた）。1件の入力が約1.9万 token（19,051〜19,527）で、5時間の枠で18件を処理したところで上限に当たった。全件は数日に分けて流す必要がある（#248）。答えた18件（すべて dev）で、同じ文書の Claude Sonnet 5.5 の答え（run `20261125T045704Z-bce5c6c-d907`）と並べた：
 
 | モデル | 出来事 F1 | 属性 F1 | 完全一致 F1 | 根拠 F1 | 関係 F1 | 日付の誤り | 遅延 p50 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -145,7 +145,7 @@ adapter は `{descriptor, call(request, {signal}) -> {raw, tokens}}`。
 | --- | --- | --- | --- | --- | --- | --- |
 | semi-synthetic/dev（答えた分） | 100 | 0.916 | 0.918 | 0.901 | 0.913 | 16.1秒 |
 
-- 誤りはほぼすべて、ATUS の睡眠の扱いの違い：正解は ATUS の文を「22時から6時まで睡眠をした」という活動（`activity`、名前「睡眠」）にしているが、モデルは睡眠（`sleep`）として取り出した。1件につき見落とし1つと余計な出来事1つになり、これが50組（日付の誤り141もこれに付いたもの）。正解の型の決め方の問題で、モデルの誤りとは言いにくい（#248 に記録）。ほかに、文にない終わりの日付を補ったもの9（推測）。
+- 誤りはほぼすべて、ATUS の睡眠の扱いの違い：正解は ATUS の文を「22時から6時まで睡眠をした」という活動（`activity`、名前「睡眠」）にしているが、モデルは睡眠（`sleep`）として取り出した。1件につき見落とし1つと余計な出来事1つになり、これが50組。日付の誤り141のうち132もこの組に付いたもの（見落とした活動「睡眠」の日付50、モデルの `sleep` の日付50と終わりの日付32）で、残り9は文にない終わりの日付を補ったもの（推測）。正解の型の決め方の問題で、モデルの誤りとは言いにくい（#248 に記録）。
 - 数値の出所は `.ai/eval-runs/answered-claude-atus-dev-20261125/score.json`。
 
 ## 未評価

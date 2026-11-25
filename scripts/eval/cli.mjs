@@ -337,7 +337,7 @@ ${error.message}`); return 2; }
 
 /**
  * Vision review (#240): screenshots of an earlier capture run (`--from <run-id>`, its ui-report.json) reviewed by an
- * approved model through a subscription CLI. Needs --allow-external; only synthetic captures are sent. Auxiliary:
+ * approved model through a subscription CLI. Needs --allow-external; the default selection is synthetic captures only. Auxiliary:
  * the run fails only on harness errors, never because of a score.
  */
 async function commandVision(options) {
@@ -354,7 +354,7 @@ async function commandVision(options) {
   const selection = { ...DEFAULT_SELECTION, ...(options.route ? { routes: list(options.route) } : {}), ...(widths ? { widths } : {}) };
   const sourceReport = JSON.parse(readFileSync(source, "utf8"));
   const chosen = selectCaptures(sourceReport, selection);
-  if (!chosen.length) { console.error(`no synthetic capture of ${options.from} matches routes ${selection.routes.join(",")}, states ${selection.states.join(",")}, widths ${selection.widths.join(",")}`); return 2; }
+  if (!chosen.length) { console.error(`no capture of the default data kinds (${selection.dataKinds.join(",")}) in ${options.from} matches routes ${selection.routes.join(",")}, states ${selection.states.join(",")}, widths ${selection.widths.join(",")}`); return 2; }
   let limits, models;
   try {
     if (options["max-cost-usd"] !== undefined) throw new Error("--max-cost-usd cannot limit a subscription CLI; use --max-requests or --time-limit-s");
