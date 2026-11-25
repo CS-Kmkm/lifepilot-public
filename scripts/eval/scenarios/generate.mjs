@@ -7,7 +7,7 @@ import { SCENARIOS, buildPlan } from "./catalog.mjs";
 import { atusDocs, syntheticDocs } from "./diary.mjs";
 import { DEFAULT_SEED, canonicalJson, sha256, stream } from "./util.mjs";
 
-export const GENERATOR_VERSION = "2";
+export const GENERATOR_VERSION = "3";
 export const SET_SCHEMA = "lifepilot.eval.scenario-set/v1";
 export const FIXTURE_SCHEMA = "lifepilot.eval.scenario-fixture/v1";
 /** ATUS respondent-days seeded into SC-ATUS-DAYS (from the fixed sample, dev split only: UI fixtures are not test data). */

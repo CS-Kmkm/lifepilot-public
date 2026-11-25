@@ -187,8 +187,26 @@ test("#240 phenomena are appended: docs of the A03 phenomena are unchanged in co
   const hash = docs => sha256(canonicalJson(docs.filter(doc => doc.data_kind === "semi-synthetic" || a03.includes(doc.phenomena[0])).map(doc => ({ ...doc, schema: "lifepilot.eval.diary-gold/v1" }))));
   assert.equal(hash(generate({ seed: 229 }).docs), "4949622631a044367acad486133d3b6b004125588c2a16585ec3929f3c293349");
   assert.equal(hash(generate({ seed: 7 }).docs), "4d4f0a0537b3215cb042de5857b4e63ba29104943ca8513dadb57baee50ebe42");
-  assert.equal(hash(full.docs), "53a39d3c9c2be08b1855f0094de04d3c54ad45e837f5646a6b6bbf4cb8cb5dd8", "with the ATUS look-alike");
+  // The ATUS look-alike docs changed on purpose in #248 (sleep typed `sleep`); their synthetic part is the seed-229 hash
+  // above, and the semi-synthetic texts are pinned in the next test.
+  assert.equal(hash(full.docs.filter(doc => doc.data_kind === "synthetic")), "4949622631a044367acad486133d3b6b004125588c2a16585ec3929f3c293349");
   for (const doc of full.docs.filter(doc => doc.data_kind === "semi-synthetic" || a03.includes(doc.phenomena[0]))) assert.ok(!("distractors" in doc) && !("relations" in doc), doc.doc_id);
+});
+
+test("#248: ATUS sleep is a sleep event; the semi-synthetic texts are unchanged", () => {
+  const atusDocs = full.docs.filter(doc => doc.data_kind === "semi-synthetic");
+  // sha256 of the texts generated before #248 (main 31b5847): only the gold changed.
+  assert.equal(sha256(JSON.stringify(atusDocs.map(doc => doc.text))), "07440cba99b50ff10801c4f7475d078d055140b352158665b9b941dbf9b6ebf8");
+  const sleep = atusDocs.flatMap(doc => doc.events.filter(event => event.source_activity?.code?.startsWith("0101")).map(event => ({ doc, event })));
+  assert.equal(sleep.length, 5);
+  for (const { doc, event } of sleep) {
+    assert.equal(event.type, "sleep");
+    assert.ok(!("title" in event.attributes) && !("title" in event.evidence));
+    assert.deepEqual(Object.keys(event.attributes).sort(), ["end", "local_date", "start"]);
+    assert.equal(doc.text.slice(event.mentions[0].start, event.mentions[0].end), "睡眠");
+    assert.ok(event.unobservable.every(key => ["local_date", "start", "end", "end_local_date"].includes(key)));
+  }
+  assert.ok(!atusDocs.some(doc => doc.events.some(event => event.attributes.title === "睡眠")));
 });
 
 test("other-person: gold is the narrator's events only; the other person's activity and purchase are distractors", () => {
