@@ -14,3 +14,8 @@ coverage/
 .data/
 .ai/eval-runs/
 .ai/eval-data/
+.ai/eval-data-full/
+
+# Claude Code local state (project skills under .claude/skills are tracked)
+.claude/scheduled_tasks.lock
+.claude/worktrees/
