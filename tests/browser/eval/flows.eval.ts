@@ -21,8 +21,10 @@ async function command<T>(page: Page, kind: string, payload: object): Promise<T>
 /** Input instrumentation besides measure(): characters inserted, prefilled fields that were changed, Command timing. */
 async function extras(page: Page, action: () => Promise<void>) {
   await page.evaluate(() => {
-    const scope = window as unknown as { __lp2Extras: { typed: number; corrected: Set<EventTarget> } };
-    scope.__lp2Extras = { typed: 0, corrected: new Set() };
+    const scope = window as unknown as { __lp2Extras: { typed: number; corrected: Set<EventTarget>; pointers: Record<string, number> } };
+    scope.__lp2Extras = { typed: 0, corrected: new Set(), pointers: {} };
+    // Which pointer pressed the controls (mouse, or touch in the -TOUCH flows): evidence that taps were touch input.
+    document.addEventListener("pointerdown", event => { const pointers = scope.__lp2Extras.pointers; pointers[event.pointerType] = (pointers[event.pointerType] ?? 0) + 1; }, true);
     const prefilled = new WeakMap<EventTarget, boolean>();
     document.addEventListener("focusin", event => { const target = event.target as HTMLInputElement; if (target && "value" in target && !prefilled.has(target)) prefilled.set(target, String(target.value ?? "") !== ""); }, true);
     document.addEventListener("input", event => {
@@ -42,12 +44,12 @@ async function extras(page: Page, action: () => Promise<void>) {
   page.on("requestfinished", finished);
   try { await action(); } finally { page.off("requestfinished", finished); }
   const inPage = await page.evaluate(() => {
-    const scope = window as unknown as { __lp2Extras?: { typed: number; corrected: Set<EventTarget> }; __lp2Perf?: { max_event_ms: number; events: number } };
-    return { typed: scope.__lp2Extras?.typed ?? null, corrected: scope.__lp2Extras?.corrected.size ?? null, inp: scope.__lp2Perf?.events ? Math.round(scope.__lp2Perf.max_event_ms) : null };
-  }).catch(() => ({ typed: null, corrected: null, inp: null }));
+    const scope = window as unknown as { __lp2Extras?: { typed: number; corrected: Set<EventTarget>; pointers: Record<string, number> }; __lp2Perf?: { max_event_ms: number; events: number } };
+    return { typed: scope.__lp2Extras?.typed ?? null, corrected: scope.__lp2Extras?.corrected.size ?? null, pointers: scope.__lp2Extras?.pointers ?? null, inp: scope.__lp2Perf?.events ? Math.round(scope.__lp2Perf.max_event_ms) : null };
+  }).catch(() => ({ typed: null, corrected: null, pointers: null, inp: null }));
   return {
     // A full page load in the flow resets the in-page counters; such values are reported as null, not as 0.
-    typed_chars: inPage.typed, corrected_prefilled_fields: inPage.corrected,
+    typed_chars: inPage.typed, corrected_prefilled_fields: inPage.corrected, pointer_types: inPage.pointers,
     command_wait_ms: commands.reduce((sum, item) => sum + item.wait_ms, 0), failed_commands: commands.filter(item => item.status >= 400).length, commands,
     inp_proxy_ms: inPage.inp, inp_proxy_note: "longest Event Timing entry >= 16 ms during the flow; a lab proxy, not field INP",
   };
@@ -97,6 +99,58 @@ for (const [index, size] of widths.entries()) {
     });
   });
 }
+
+/**
+ * Touch (#240): F-NEW-ACTIVITY and F-PLAN-TO-ACTUAL at 390 in a touch context (hasTouch, isMobile), every press a tap
+ * (locator.tap: a touch press, then the click the browser derives from it) and every field tapped before it is typed
+ * into. Separate flow ids (-TOUCH), separate baselines; never the #210 scenes. Whether the flow completes is recorded:
+ * a flow that cannot be completed by touch is an issue in the report, not a failure of the suite.
+ */
+test.describe("touch flows at 390px", () => {
+  const touch = { width: 390, height: 800 };
+  test.use({ viewport: touch, hasTouch: true, isMobile: true });
+  test.beforeEach(async ({ page, context }) => { await observePerformance(context); await apiLogin(page, origin()); });
+
+  /** Runs a touch flow and reports it whether or not it completes. */
+  async function touchFlow(page: Page, flow: string, kinds: string[], target: typeof TARGET | null, action: () => Promise<void>) {
+    let counts: Awaited<ReturnType<typeof measure>> | null = null, failure: string | null = null;
+    const more = await extras(page, async () => {
+      try { counts = await measure(page, `${flow}-${touch.width}-counts.json`, kinds, action); }
+      catch (error) { failure = String((error as Error)?.message ?? error).split("\n")[0].slice(0, 300); }
+    });
+    const done = counts as Awaited<ReturnType<typeof measure>> | null;
+    await report(`flow:${flow}:${touch.width}`, { kind: "flow", flow, width: touch.width, input: "touch", data_kind: "synthetic", completed: failure === null, failure,
+      counts: done ? { ...done, activations: done.activations.length, activation_texts: done.activations } : null, extras: more, target,
+      target_met: done && target ? { fields: done.input_fields + done.choice_fields <= target.max_fields, confirmations: done.confirmations === target.confirmations, page_transitions: done.page_transitions === target.page_transitions } : null });
+  }
+
+  test("F-PLAN-TO-ACTUAL-TOUCH a known plan recorded as planned, by taps (390px)", async ({ page }) => {
+    const tag = crypto.randomUUID().slice(0, 8), day = freeDay(2), title = `F1T-${tag}`;
+    await command(page, "schedule.create", { title, time: { kind: "date", local_date: day, estimated_minutes: 30 }, domains: ["household"] });
+    await page.goto(`/home?from=${day}&to=${day}&tz=${encodeURIComponent(zone)}`);
+    const start = page.locator(".lp2-hero-plans").getByRole("link", { name: title, exact: true });
+    await expect(start).toBeVisible();
+    await touchFlow(page, "F-PLAN-TO-ACTUAL-TOUCH", ["activity.record_from_schedule"], TARGET, async () => {
+      await start.tap();
+      await page.getByRole("button", { name: "予定どおり記録", exact: true }).tap();
+      await page.getByRole("region", { name: "予定どおり記録しますか？" }).getByRole("button", { name: "記録する", exact: true }).tap();
+      await expect(page.getByText("予定どおりの実績を記録しました。", { exact: false })).toBeVisible();
+    });
+  });
+
+  test("F-NEW-ACTIVITY-TOUCH a duration-only activity from the record form, by taps (390px)", async ({ page }) => {
+    const title = `F2T-${crypto.randomUUID().slice(0, 8)}`;
+    await page.goto("/records/new");
+    await expect(page.getByLabel("内容", { exact: true })).toBeVisible();
+    await touchFlow(page, "F-NEW-ACTIVITY-TOUCH", ["activity.create"], null, async () => {
+      const name = page.getByLabel("内容", { exact: true }), minutes = page.getByLabel("長さ（分）", { exact: true });
+      await name.tap(); await name.fill(title);
+      await minutes.tap(); await minutes.fill("30");
+      await page.getByRole("button", { name: "記録を保存", exact: true }).tap();
+      await expect(page.getByTestId("lp2-saved").getByRole("link", { name: `「${title}」を開く`, exact: true })).toBeVisible();
+    });
+  });
+});
 
 /**
  * Back / Reload / unsaved input, observed (not gated): after Back the previous screen shows again; after Reload the same
