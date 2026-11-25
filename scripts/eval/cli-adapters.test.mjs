@@ -73,6 +73,11 @@ test("codex exec: only a dedicated evaluation CODEX_HOME without instruction fil
     writeFileSync(join(home, "AGENTS.md"), "personal instructions");
     assert.equal(await kindOf(invoke(codexCliAdapter({ model: "gpt-5.6-terra", codexHome: home, env, run: never }), request)), "unconfigured", "instruction file refused");
     rmSync(join(home, "AGENTS.md"));
+    // Codex's own system skills (skills/.system) are allowed; a skill the owner installed is not.
+    mkdirSync(join(home, "skills", "my-skill"), { recursive: true });
+    assert.equal(await kindOf(invoke(codexCliAdapter({ model: "gpt-5.6-terra", codexHome: home, env, run: never }), request)), "unconfigured", "user skill refused");
+    rmSync(join(home, "skills", "my-skill"), { recursive: true });
+    mkdirSync(join(home, "skills", ".system"), { recursive: true });
     const calls = [];
     const run = async call => {
       calls.push(call);

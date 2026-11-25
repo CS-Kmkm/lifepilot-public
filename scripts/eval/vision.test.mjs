@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { mockAdapter } from "./adapters/adapters.mjs";
 import { budget } from "./adapters/contract.mjs";
-import { RUBRIC, checkFindings, pngSize, reviewCaptures, selectCaptures } from "./vision.mjs";
+import { RUBRIC, checkFindings, pngSize, reviewCaptures, selectCaptures, visionPermission } from "./vision.mjs";
 
 /** A minimal PNG header (signature + IHDR) of the given size: enough for pngSize. */
 function pngHeader(width, height) {
@@ -24,6 +24,15 @@ function fixture(dir) {
 }
 
 const answer = findings => JSON.stringify({ scores: Object.fromEntries(RUBRIC.map(item => [item, 4])), findings });
+
+test("screenshot permission follows the registry: ATUS-derived screens only while ATUS is approved", () => {
+  assert.equal(visionPermission("synthetic", {}), "allowed");
+  assert.equal(visionPermission("semi-synthetic", { "atus-2025": "allowed" }), "allowed");
+  assert.equal(visionPermission("mixed", { "atus-2025": "allowed" }), "allowed");
+  assert.equal(visionPermission("semi-synthetic", { "atus-2025": "not-approved" }), "not-approved");
+  assert.equal(visionPermission("public", { "atus-2025": "allowed" }), "not-approved");
+  assert.equal(visionPermission("semi-synthetic"), "allowed", "the registry approves ATUS (#248)");
+});
 
 test("only synthetic captures of the selected routes, states and widths are chosen", () => {
   const dir = mkdtempSync(join(tmpdir(), "vision-"));

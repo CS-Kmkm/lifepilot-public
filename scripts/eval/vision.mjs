@@ -1,15 +1,25 @@
 // Vision review of UI captures (#229 A04 rubric, #240 owner decision 2026-11-25): screenshots of a capture run are sent
 // to an approved model (claude-cli / codex-cli, external) with the rubric; it returns a 1-5 score per rubric item and
 // findings with a box in image pixels. Auxiliary only: never a pass/fail gate, never mixed with the measured results.
-// Only captures whose data kind is synthetic are sent (semi-synthetic / mixed captures show ATUS-derived records, which
-// are not approved for external inference).
+// The default selection sends synthetic captures only; ATUS-derived (semi-synthetic / mixed) screenshots may be sent
+// since the owner approved external inference for ATUS (#248), but are not selected by default.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { VISION_RUBRIC, invoke } from "./adapters/contract.mjs";
+import { externalInference } from "./ie/run.mjs";
 
 export const VISION_SCHEMA = "lifepilot.eval.vision-report/v1";
 export const VISION_PROMPT_VERSION = "vision/v1";
 export const RUBRIC = VISION_RUBRIC;
+/**
+ * Whether a capture of `dataKind` may go to external inference, from the dataset registry like the IE runner: synthetic
+ * screens always; semi-synthetic and mixed screens show ATUS-derived records, so they follow the registry's ATUS entry.
+ */
+export function visionPermission(dataKind, permissions = externalInference()) {
+  if (dataKind === "synthetic") return "allowed";
+  if (dataKind === "semi-synthetic" || dataKind === "mixed") return permissions["atus-2025"] === "allowed" ? "allowed" : "not-approved";
+  return "not-approved";
+}
 /** Default selection: the main routes whose normal capture shows synthetic data only, at a phone and a desktop width. */
 export const DEFAULT_SELECTION = { routes: ["home", "records", "calendar", "food"], states: ["normal"], widths: [390, 1440], dataKinds: ["synthetic"] };
 
@@ -43,7 +53,7 @@ export function checkFindings(findings, size) {
  * Reviews the selected captures with `adapter` (contract.mjs). Failures are recorded per capture (typed), never
  * dropped; `limits` (contract budget) stops the run with `cancelled` entries. Returns the vision report.
  */
-export async function reviewCaptures(report, adapter, { selection = DEFAULT_SELECTION, limits = null, runId = null, log = () => {} } = {}) {
+export async function reviewCaptures(report, adapter, { selection = DEFAULT_SELECTION, limits = null, runId = null, log = () => {}, permissions = externalInference() } = {}) {
   const chosen = selectCaptures(report, selection);
   const reviews = [];
   for (const capture of chosen) {
@@ -56,7 +66,7 @@ export async function reviewCaptures(report, adapter, { selection = DEFAULT_SELE
     const size = entry.image_size = pngSize(bytes);
     const request = { task: "vision", input: capture.screenshot.sha256, prompt_version: VISION_PROMPT_VERSION, system: VISION_SYSTEM,
       prompt: `画面: ${capture.path}（${capture.state}、幅 ${capture.width}px）。画像の大きさ: ${size ? `${size.width}×${size.height}` : "不明"}。`, images: [capture.screenshot.file],
-      output_schema: "lifepilot.eval.vision-output/v1", external_inference: capture.data_kind === "synthetic" ? "allowed" : "not-approved" };
+      output_schema: "lifepilot.eval.vision-output/v1", external_inference: visionPermission(capture.data_kind, permissions) };
     try {
       limits?.check();
       const result = await invoke(adapter, request);
