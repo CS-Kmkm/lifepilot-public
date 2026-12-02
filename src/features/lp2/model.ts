@@ -225,8 +225,12 @@ export function viewIdentity(url: URL, now: Date = new Date()): string {
   if (url.pathname === "/manage/calendar") return safeReturn(url.pathname + url.search, now) ?? `${url.pathname}?invalid=${encodeURIComponent(url.search)}`;
   const mode = url.pathname === "/records/new" && get("mode") === "plan" ? "plan" : undefined;
   const tab = url.pathname === "/manage/tasks" && get("tab") === "routines" ? "routines" : undefined;
-  return hrefWith(url.pathname, state, { mode, tab, return: safeReturn(get("return"), now) ?? undefined });
+  // An entry screen started from an earlier record (#212) is another form than the empty one, and than one started from another record.
+  const again = againPaths.has(url.pathname) && isUuid(get("again") ?? "") ? get("again")!.toLowerCase() : undefined;
+  return hrefWith(url.pathname, state, { mode, tab, again, return: safeReturn(get("return"), now) ?? undefined });
 }
+/** The entry screens that can start from an earlier record (?again=<id>, #212). */
+const againPaths = new Set(["/records/new", "/records/purchase/new", "/domains/work", "/domains/learning"]);
 
 /**
  * The moment whose date fills the defaults of a shown page (a bare URL opens on "today"), with the

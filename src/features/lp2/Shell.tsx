@@ -8,6 +8,7 @@ import { createContext, Suspense, useCallback, useContext, useEffect, useId, use
 import type { Area } from "@/contracts/lp2-settings";
 import { getJson, postJson } from "./api";
 import { Icon, type IconName } from "./Icon";
+import { QuickAdd, type QuickEntry } from "./QuickAdd";
 import { areaLabels, clockFor, destinationLabel, hrefWith, opensOnMonth, readPageState, viewIdentity, zoneQuery, type ShownClock, type ViewState } from "./model";
 
 type Auth = "checking" | "in" | "out" | "expired" | "unavailable";
@@ -100,6 +101,9 @@ export function useGuardedNavigate() {
   }, [router, confirmLeave, sameView, beginMove]);
 }
 
+/** Whether href is another URL of the shown view: following it keeps the page (and moves nowhere). */
+export function useSameView() { return useContext(NavigationContext).sameView; }
+
 /** next/link that asks before a client navigation would drop unsaved input. Used for every LP2 link. */
 export function GuardedLink({ onNavigate, ...props }: Omit<ComponentProps<typeof Link>, "href"> & { href: string }) {
   const { confirmLeave } = useShell();
@@ -127,10 +131,6 @@ const records: NavItem = { path: "/records", label: "記録", icon: "records", c
   match: p => p === "/records" || p.startsWith("/records/activity/") || (p.startsWith("/records/purchase/") && p !== "/records/purchase/new") };
 const reviewQueue: NavItem = { path: "/records/review", label: "確認待ち", icon: "inbox", carry: "none", match: p => p === "/records/review" };
 const calendar: NavItem = { path: "/manage/calendar", label: "予定", icon: "calendar", carry: "view", match: p => p === "/manage/calendar" || p.startsWith("/records/schedule/") };
-const quickItems: NavItem[] = [
-  { path: "/records/new", label: "活動を記録", icon: "plus", carry: "view", match: p => p === "/records/new" },
-  { path: "/records/purchase/new", label: "購入を記録", icon: "bag", carry: "filters", match: p => p === "/records/purchase/new" },
-];
 /** A 生活領域 entry: one navigation area of the display settings, named as in areaLabels. */
 const area = (key: Area, icon: IconName, match: (pathname: string) => boolean): NavItem => ({ path: `/domains/${key}`, label: areaLabels[key], icon, carry: "period", match });
 // Whole-life screens are split by what they are for: looking back and across (見る), planning (計画), and bringing
@@ -211,9 +211,7 @@ function MenuList({ pathname, state, onPick }: { pathname: string; state: ViewSt
   const pinned = settings.pinned_domains.flatMap(area => groups.flatMap(g=>g.items).filter(item=>item.path===`/domains/${area}`));
   return (
     <>
-      <ul className="lp2-quick">
-        {quickItems.map(item => <li key={item.path}><NavEntry item={item} pathname={pathname} state={state} onPick={onPick} /></li>)}
-      </ul>
+      {/* Recording starts from 「＋」 (#212); the menu lists places. */}
       {pinned.length > 0 && <div className="lp2-nav-group"><p className="lp2-nav-heading">固定した領域</p><ul>{pinned.map(item=><li key={item.path}><NavEntry item={item} pathname={pathname} state={state} onPick={onPick}/></li>)}</ul></div>}
       {displayGroups.map(group => (
         <div className="lp2-nav-group" key={group.label ?? "main"}>
@@ -228,13 +226,35 @@ function CarriedMenu({ onPick }: { onPick(): void }) {
   const { pathname, state } = useCarried();
   return <MenuList pathname={pathname} state={state} onPick={onPick} />;
 }
-function TabList({ pathname, state, onPick }: { pathname: string; state: ViewState | null; onPick?: () => void }) {
-  return <>{tabItems.map(item => <NavEntry key={item.path} item={item} pathname={pathname} state={state} onPick={onPick} className="lp2-tab" />)}</>;
+/** The bottom bar: ホーム・記録・＋・予定 (and メニュー after them); add is 「＋」, placed after the first two. */
+function TabList({ pathname, state, onPick, add }: { pathname: string; state: ViewState | null; onPick?: () => void; add: ReactNode }) {
+  const tab = (item: NavItem) => <NavEntry key={item.path} item={item} pathname={pathname} state={state} onPick={onPick} className="lp2-tab" />;
+  return <>{tabItems.slice(0, 2).map(tab)}{add}{tabItems.slice(2).map(tab)}</>;
 }
-function CarriedTabs({ onPick }: { onPick(): void }) {
+function CarriedTabs({ onPick, add }: { onPick(): void; add: ReactNode }) {
   const { pathname, state } = useCarried();
-  return <TabList pathname={pathname} state={state} onPick={onPick} />;
+  return <TabList pathname={pathname} state={state} onPick={onPick} add={add} />;
 }
+
+/**
+ * 「記録を追加」 with its entry screens (#212): 活動 and 購入 carry what the menu's entries for them carried before (the
+ * period and filters), and 食事 and 睡眠・体調 are offered only while those areas are shown in the menu.
+ */
+function CarriedQuickAdd({ suspended, onClose }: { suspended: boolean; onClose(): void }) {
+  const { state } = useCarried();
+  const settings = useDisplaySettings();
+  const entry = (item: NavItem, label: string): QuickEntry => ({ href: hrefFor(item, state), label, icon: item.icon });
+  const areas = groups.flatMap(group => group.items).filter(item => item.path === "/domains/food" || item.path === "/domains/sleep")
+    .filter(item => settings.visible_domains.some(area => `/domains/${area}` === item.path));
+  return <QuickAdd onClose={onClose} suspended={suspended} entries={[
+    { ...entry(newActivity, "活動"), returnHere: true },
+    { ...entry(newPurchase, "購入"), returnHere: true },
+    ...areas.map(item => entry(item, item.label)),
+    { href: "/capture", label: "メモ・日記", icon: "inbox" },
+  ]} />;
+}
+const newActivity: NavItem = { path: "/records/new", label: "活動", icon: "time", carry: "view", match: p => p === "/records/new" };
+const newPurchase: NavItem = { path: "/records/purchase/new", label: "購入", icon: "bag", carry: "filters", match: p => p === "/records/purchase/new" };
 
 /** Where the shown page sits in the menu, for the top bar. */
 function Crumb() {
@@ -429,6 +449,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
     return clock.now;
   }, []);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
   // The saved notice and the view it belongs to (null: the next view the router shows). A ref beside the state, so
   // the location watch reads the current one synchronously.
   const [saved, setSavedState] = useState<{ notice: SavedNotice; on: string | null } | null>(null);
@@ -445,6 +466,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
     // The router shows another view: the accepted move is over, whichever way it ended there.
     if (move.current && move.current.from !== clock.identity) setMove(null);
     setMenuOpen(false);
+    setQuickOpen(false);
   }, [setMove, setSaved]);
   const navigation = useMemo<Navigation>(() => ({
     sameView: href => {
@@ -455,6 +477,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
       const url = toUrl(href);
       setMove({ href: pathAndQuery(url), label: destinationLabel(url.pathname), traversal, from: shown.current?.identity ?? null });
       setMenuOpen(false);
+      setQuickOpen(false);
     },
   }), [setMove]);
   useHistoryGuard(leaveText, left, navigation);
@@ -505,6 +528,15 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const toggleQuick = (opener: HTMLButtonElement) => {
+    opener.focus();
+    setMenuOpen(false);
+    setQuickOpen(true);
+  };
+  const closeQuick = useCallback(() => setQuickOpen(false), []);
+  const addTab = <button type="button" className="lp2-tab lp2-tab-add" aria-label="記録を追加" aria-haspopup="dialog" aria-expanded={quickOpen} onClick={event => toggleQuick(event.currentTarget)}>
+    <span className="lp2-tab-add-mark"><Icon name="plus" size={24} /></span>
+  </button>;
   useEffect(() => { if (menuOpen) panel.current?.querySelector<HTMLElement>("a")?.focus(); }, [menuOpen]);
   const escape = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || !menuOpen) return;
@@ -535,6 +567,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
             <header className="lp2-topbar">
               <span className="lp2-brand lp2-topbar-brand"><Icon name="leaf" size={20} />LifePilot</span>
               {signed && <Crumb />}
+              {signed && <button type="button" className="lp2-button lp2-primary lp2-topbar-add" aria-label="記録を追加" aria-haspopup="dialog" aria-expanded={quickOpen} onClick={event => toggleQuick(event.currentTarget)}><Icon name="plus" /><span>記録</span></button>}
               {signed && <GuardedLink href="/search" className="lp2-button lp2-quiet lp2-topbar-search"><Icon name="search" /><span>検索</span></GuardedLink>}
               {signed && <button type="button" className="lp2-button lp2-quiet lp2-logout" onClick={logout} disabled={logoutState === "busy"}>{logoutState === "busy" ? "ログアウトしています…" : "ログアウト"}</button>}
             </header>
@@ -556,10 +589,11 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
               {signed && <Suspense fallback={null}><PageArea move={moving} blocked={auth === "expired"} onStay={stay} saved={saved}><RecordProvenance />{children}</PageArea></Suspense>}
             </main>
           </div>
+          {signed && quickOpen && <Suspense fallback={null}><CarriedQuickAdd suspended={auth === "expired"} onClose={closeQuick} /></Suspense>}
           {signed && (
             <nav className="lp2-tabbar" aria-label="主な移動先">
-              <Suspense fallback={<TabList pathname="" state={null} />}><CarriedTabs onPick={closeMenu} /></Suspense>
-              <button type="button" ref={toggle} className="lp2-tab" aria-expanded={menuOpen} aria-controls="lp2-menu-panel" onClick={() => setMenuOpen(open => !open)}>
+              <Suspense fallback={<TabList pathname="" state={null} add={addTab} />}><CarriedTabs onPick={closeMenu} add={addTab} /></Suspense>
+              <button type="button" ref={toggle} className="lp2-tab" aria-expanded={menuOpen} aria-controls="lp2-menu-panel" onClick={() => { setQuickOpen(false); setMenuOpen(open => !open); }}>
                 <Icon name={menuOpen ? "close" : "menu"} /><span>メニュー</span>
               </button>
             </nav>
