@@ -122,12 +122,18 @@ export function validateDiaryExtraction(
 }
 
 type Event = z.infer<typeof event>;
+/** The same kind of event; two unsupported events are the same kind only under the same label. */
+function sameClassification(event: Event, target: Event): boolean {
+  const [a, b] = [event.classification, target.classification];
+  if (a.type === "unsupported" || b.type === "unsupported") return a.type === "unsupported" && b.type === "unsupported" && a.label === b.label;
+  return a.type === b.type;
+}
 function compatibleRelation(type: z.infer<typeof relation>["type"], event: Event, target: Event): boolean {
   switch (type) {
     case "uses": return ["activity", "meal"].includes(event.classification.type) && target.classification.type === "purchase";
     case "paid_for": return event.classification.type === "payment" && target.classification.type === "purchase";
     case "stock_from": return event.classification.type === "stock_change" && target.classification.type === "purchase";
-    case "fulfills": return event.classification.type === target.classification.type && event.factuality === "occurred" && target.factuality === "planned";
+    case "fulfills": return sameClassification(event, target) && event.factuality === "occurred" && target.factuality === "planned";
     case "corrects": return event.qualifiers.includes("corrected") && !event.qualifiers.includes("superseded") && target.qualifiers.includes("superseded");
   }
 }

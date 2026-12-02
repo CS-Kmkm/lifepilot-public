@@ -77,6 +77,27 @@ describe("diary extraction contract", () => {
     expect(validate(result).success).toBe(false);
   });
 
+  it("accepts a span that is exactly one supplementary code point and rejects an empty span", () => {
+    const result = fixture();
+    result.output.events[0].evidence.push({ start: 0, end: 1, quote: "🧹" });
+    expect(validate(result).success).toBe(true);
+    result.output.events[0].evidence[1] = { start: 1, end: 1, quote: "" };
+    expect(validate(result).success).toBe(false);
+  });
+
+  it("links a planned and an actual unsupported event only under the same label", () => {
+    const result = fixture();
+    const [planned, done] = [result.output.events[0], result.output.events[3]];
+    planned.factuality = "planned";
+    done.factuality = "occurred";
+    planned.classification = { type: "unsupported", label: "掃除", reason: "no domain" };
+    done.classification = { type: "unsupported", label: "掃除", reason: "no domain" };
+    done.relations = [{ type: "fulfills", target_id: planned.id, evidence: [span("走らなかった。")] }];
+    expect(validate(result).success).toBe(true);
+    done.classification = { type: "unsupported", label: "ランニング", reason: "no domain" };
+    expect(validate(result).success).toBe(false);
+  });
+
   it("requires an evidenced correction before treating a mention as superseded", () => {
     const result = fixture();
     const [earlier, , , replacement] = result.output.events;
