@@ -6,7 +6,10 @@
 .lp2-food-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .lp2-food-nutrition { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .7rem; margin: 0; }
 .lp2-food-nutrition dt { font-size: .85rem; }
-.lp2-food-nutrition dd { font-size: 1.1rem; margin: .35rem 0; }
+.lp2-food-nutrition dd { margin: .35rem 0; }
+.lp2-food-nutrition dd:not(.lp2-hint) { font-size: 1.1rem; }
+.lp2-food-nutrition dd.lp2-hint { margin: 0; }
+.lp2 .lp2-food-plan-link { display: inline-block; min-height: 24px; }
 @media (max-width: 560px) { .lp2-food-item { padding: .7rem; } .lp2-food-fieldset .lp2-row { display: grid; grid-template-columns: minmax(0, 1fr); } }
 .lp2-consult-steps { margin: 0; padding-inline-start: 1.4rem; }
 .lp2-consult-steps > li::marker { font-weight: 700; }

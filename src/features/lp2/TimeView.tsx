@@ -20,9 +20,9 @@ export const summaryUrl = (state: ViewState) => {
 export function ActualNumbers({ totals, compact = false }: { totals: Totals; compact?: boolean }) {
   return (
     <dl className="lp2-numbers">
-      <div><dt>時刻のある記録</dt><dd data-testid="actual-interval">{formatMinutes(totals.interval_union_minutes)}</dd>{!compact && <p className="lp2-hint">重なった時間は1回だけ数えます。</p>}</div>
-      <div><dt>時間だけの記録</dt><dd data-testid="actual-duration">{formatMinutes(totals.duration_only_minutes)}</dd>{!compact && <p className="lp2-hint">時刻が分からないため、上と合計しません。</p>}</div>
-      <div><dt>時間不明の記録</dt><dd data-testid="actual-unknown">{totals.unknown_time_count}件</dd>{!compact && <p className="lp2-hint">分数には数えません。</p>}</div>
+      <div><dt>時刻のある記録</dt><dd data-testid="actual-interval">{formatMinutes(totals.interval_union_minutes)}</dd>{!compact && <dd className="lp2-hint">重なった時間は1回だけ数えます。</dd>}</div>
+      <div><dt>時間だけの記録</dt><dd data-testid="actual-duration">{formatMinutes(totals.duration_only_minutes)}</dd>{!compact && <dd className="lp2-hint">時刻が分からないため、上と合計しません。</dd>}</div>
+      <div><dt>時間不明の記録</dt><dd data-testid="actual-unknown">{totals.unknown_time_count}件</dd>{!compact && <dd className="lp2-hint">分数には数えません。</dd>}</div>
     </dl>
   );
 }
@@ -42,9 +42,9 @@ function DomainTable({ totals, caption, testPrefix }: { totals: Totals; caption:
   const unclassified = totals.interval_unclassified_minutes || totals.duration_only_unclassified_minutes || totals.unknown_time_unclassified_count;
   if (!rows.length && !unclassified) return null;
   return (
-    <div className="lp2-table-wrap">
+    <div className="lp2-table-wrap" tabIndex={0} role="region" aria-labelledby={`${testPrefix}-caption`}>
       <table className="lp2-table">
-        <caption>{caption}</caption>
+        <caption id={`${testPrefix}-caption`}>{caption}</caption>
         <thead><tr><th scope="col">領域</th><th scope="col">時刻のある記録</th><th scope="col">時間だけ</th><th scope="col">時間不明</th></tr></thead>
         <tbody>
           {rows.map(domain => (
@@ -111,9 +111,9 @@ export function TimeView() {
             {summary.days.length > 1 && (
               <section className="lp2-card lp2-stack" aria-labelledby="lp2-days">
                 <h2 id="lp2-days">日ごと</h2>
-                <div className="lp2-table-wrap">
+                <div className="lp2-table-wrap" tabIndex={0} role="region" aria-labelledby="lp2-days-caption">
                   <table className="lp2-table">
-                    <caption className="lp2-visually-hidden">日ごとの実績と予定</caption>
+                    <caption id="lp2-days-caption" className="lp2-visually-hidden">日ごとの実績と予定</caption>
                     <thead><tr><th scope="col">日付</th><th scope="col">実績・時刻あり</th><th scope="col">実績・時間だけ</th><th scope="col">実績・時間不明</th><th scope="col">予定・時間帯</th><th scope="col">予定・見積</th></tr></thead>
                     <tbody>
                       {summary.days.map((day, index) => (
