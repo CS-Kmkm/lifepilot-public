@@ -59,6 +59,10 @@ function ActivityBody({ view, reload, stateTz, state, today, here, planHref, foo
   const initial: RecordEntryDraft = { title: target.title ?? "", time: entryDraftFromTime(target.time, stateTz), domains: target.domains };
   const open = (next: Step) => { command.reset(); setMessage(""); setBase(view); setStep(next); };
   const close = () => { setStep("view"); setBase(null); setProposed(null); };
+  // The again step replaces the button that opened it: move focus to its heading, and back to the button when it closes.
+  const focusSoon = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
+  const openAgain = () => { open("again"); focusSoon("lp2-again-title"); };
+  const closeAgain = () => { close(); focusSoon("lp2-again-open"); };
   const rows = proposed ? diffRows(target, proposed) : [];
   const confirmCorrection = () => {
     if (!proposed || !base) return;
@@ -125,16 +129,16 @@ function ActivityBody({ view, reload, stateTz, state, today, here, planHref, foo
         {activity.status === "active" && step === "view" && (
           <div className="lp2-actions">
             <button type="button" className="lp2-button" onClick={() => open("correct")}>訂正する</button>
-            {canAgainActivity(activity) && <button type="button" className="lp2-button" onClick={() => open("again")}>同じ内容で記録</button>}
+            {canAgainActivity(activity) && <button type="button" className="lp2-button" id="lp2-again-open" onClick={openAgain}>同じ内容で記録</button>}
             <button type="button" className="lp2-button lp2-danger" onClick={() => open("cancel")}>取消する</button>
           </div>
         )}
       </article>
       {step === "again" && (
         <section className="lp2-card lp2-stack" aria-labelledby="lp2-again-title">
-          <h2 id="lp2-again-title">同じ内容で記録</h2>
+          <h2 id="lp2-again-title" tabIndex={-1}>同じ内容で記録</h2>
           <p className="lp2-muted">今日の日付で活動を記録します。関連する仕事・学習・食事などは複製しません。</p>
-          <RerecordPanel source={againFromActivity(activity)} today={today} state={state} here={here} idPrefix="activity-again" onSaved={close} onCancel={close} />
+          <RerecordPanel source={againFromActivity(activity)} today={today} state={state} here={here} idPrefix="activity-again" onSaved={closeAgain} onCancel={closeAgain} />
         </section>
       )}
       {(step === "correct" || step === "confirm") && (

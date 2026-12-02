@@ -40,7 +40,7 @@ export function SessionDetailView({ family, id }: { family: Family; id: string }
         {/* Keyed by the record only: a refetch or a new login never remounts the open action or its Command. */}
         {view => <SessionBody key={recordOf(view).id} family={family} view={view} fresh={outcome?.kind === "ok"} refreshKey={dataKey ?? ""} reload={reload} tz={state.tz}
           again={close => <RerecordPanel source={family === "work" ? againFromWork(view as WorkView) : againFromLearning(view as LearningView)} today={todayIn(state.tz, now)} state={state}
-            here={selfHref(`/records/${family}/${recordOf(view).id}`, state.tz)} idPrefix={`${family}-again`} onSaved={close} onCancel={close} />} />}
+            here={selfHref(`/records/${family}/${recordOf(view).id}`, state.tz)} idPrefix={`${family}-again`} onSaved={() => { close(); reload(); }} onCancel={close} />} />}
       </LoadState>
     </div>
   );
