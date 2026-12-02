@@ -241,9 +241,11 @@ export function DiffTable({ rows, caption }: { rows: DiffRow[]; caption: string 
   );
 }
 
+const conflictAdvice = "ほかの操作でこの記録が変わっています。入力は残しています。最新の内容を読み込み、確認してからもう一度保存してください。";
 const conflictCodes = new Set(["food_conflict", "finance_conflict", "household_consumption_conflict", "household_conflict", "wardrobe_conflict", "outfit_selection_conflict", "health_conflict", "exercise_conflict", "planning_conflict", "revision_conflict", "activity_conflict", "schedule_conflict"]);
 /** The state of the last Command and the next action it allows. */
-export function CommandStatus({ phase, onRetry, onResolve, onReload, success }: { phase: Phase; onRetry(): void; onResolve(): void; onReload?: () => void; success?: ReactNode }) {
+/** conflictFirst leads a conflict with the change itself (task recovery); elsewhere the server reason, which may be a refusal, comes first. */
+export function CommandStatus({ phase, onRetry, onResolve, onReload, success, conflictFirst = false }: { phase: Phase; onRetry(): void; onResolve(): void; onReload?: () => void; success?: ReactNode; conflictFirst?: boolean }) {
   switch (phase.kind) {
     case "idle": return null;
     case "sending": return <p role="status" className="lp2-notice">保存しています…</p>;
@@ -251,8 +253,13 @@ export function CommandStatus({ phase, onRetry, onResolve, onReload, success }: 
     case "auth": return <p role="alert" className="lp2-notice lp2-warn">ログインの有効期限が切れたため、保存していません。入力はそのまま残っています。ログイン後に、同じボタンでもう一度保存してください。</p>;
     case "rejected": return (
       <div role="alert" className="lp2-notice lp2-warn">
-        <p>{conflictCodes.has(phase.code) ? "ほかの操作でこの記録が変わっています。入力は残しています。最新の内容を読み込み、確認してからもう一度保存してください。" : phase.message}</p>
-        {conflictCodes.has(phase.code) && phase.code !== "revision_conflict" && <p>{phase.message}</p>}
+        {conflictFirst && conflictCodes.has(phase.code) ? <>
+          <p>{conflictAdvice}</p>
+          {phase.code !== "revision_conflict" && <p>{phase.message}</p>}
+        </> : <>
+          <p>{phase.message}</p>
+          {conflictCodes.has(phase.code) && <p>{conflictAdvice}</p>}
+        </>}
         {phase.code === "not_found" && <p>対象の記録が見つかりません。一覧から開き直してください。</p>}
         {conflictCodes.has(phase.code) && onReload && <button type="button" className="lp2-button" onClick={onReload}>最新の内容を読み込む</button>}
       </div>

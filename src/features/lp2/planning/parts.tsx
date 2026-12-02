@@ -30,11 +30,11 @@ const planningAdvice: Record<string, string> = {
   invalid_routine: "この基準日では次の候補がありません。基準日や繰返しの設定を確認してください。",
 };
 /** CommandStatus with the planning refusals explained; a reload is offered wherever newer facts may resolve it. */
-export function PlanningStatus({ phase, onRetry, onResolve, onReload, success }: { phase: Phase; onRetry(): void; onResolve(): void; onReload?: () => void; success?: ReactNode }) {
+export function PlanningStatus({ phase, onRetry, onResolve, onReload, success, conflictFirst }: { phase: Phase; onRetry(): void; onResolve(): void; onReload?: () => void; success?: ReactNode; conflictFirst?: boolean }) {
   const advice = phase.kind === "rejected" ? planningAdvice[phase.code] : undefined;
   return (
     <>
-      <CommandStatus phase={phase} onRetry={onRetry} onResolve={onResolve} onReload={onReload} success={success} />
+      <CommandStatus phase={phase} onRetry={onRetry} onResolve={onResolve} onReload={onReload} success={success} conflictFirst={conflictFirst} />
       {advice && (
         <div className="lp2-notice" data-testid="planning-advice">
           <p>{advice}</p>
