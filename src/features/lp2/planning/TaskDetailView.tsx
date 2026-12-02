@@ -83,7 +83,8 @@ function TaskBody({ detail, refreshKey, fresh, reload, state, today }: { detail:
   const finished = (text: ReactNode) => () => { close(); setMessage(text); reload(); };
   const rebase = () => { if (command.locked) return; command.reset(); setBase(detail); };
   const refs = (): RecordRef[] => base?.refs ?? [];
-  const status = <PlanningStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} onReload={reload} />;
+  const conflictCompared = moved && command.phase.kind === "rejected" && ["revision_conflict", "planning_conflict"].includes(command.phase.code);
+  const status = !conflictCompared && <PlanningStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} onReload={reload} />;
   const movedOn = drifted && <MovedOn noun="タスク" phase={command.phase} onRebase={rebase} />;
   const needDate = (value: string, label: string) => { const error = isLocalDate(value) ? "" : `${label}を入力してください。`; setDateError(error); return !error; };
 

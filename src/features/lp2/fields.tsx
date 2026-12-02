@@ -251,8 +251,8 @@ export function CommandStatus({ phase, onRetry, onResolve, onReload, success }: 
     case "auth": return <p role="alert" className="lp2-notice lp2-warn">ログインの有効期限が切れたため、保存していません。入力はそのまま残っています。ログイン後に、同じボタンでもう一度保存してください。</p>;
     case "rejected": return (
       <div role="alert" className="lp2-notice lp2-warn">
-        <p>{phase.message}</p>
-        {conflictCodes.has(phase.code) && <p>ほかの操作でこの記録が変わっています。入力は残しています。最新の内容を読み込み、確認してからもう一度保存してください。</p>}
+        <p>{conflictCodes.has(phase.code) ? "ほかの操作でこの記録が変わっています。入力は残しています。最新の内容を読み込み、確認してからもう一度保存してください。" : phase.message}</p>
+        {conflictCodes.has(phase.code) && phase.code !== "revision_conflict" && <p>{phase.message}</p>}
         {phase.code === "not_found" && <p>対象の記録が見つかりません。一覧から開き直してください。</p>}
         {conflictCodes.has(phase.code) && onReload && <button type="button" className="lp2-button" onClick={onReload}>最新の内容を読み込む</button>}
       </div>
