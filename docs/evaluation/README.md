@@ -107,6 +107,8 @@ Phase 2 以降の改善はこの実行と比べる（UI は `pnpm eval:ui --suit
 | Linux x64 | 対象外（本人の判断、2026-11-25）。CI の `Checks` には `eval:smoke` と評価の pytest が入っているが、当面 CI は流さない（非公開リポジトリで Actions が課金されるため） |
 | macOS | 対象外（本人の判断、2026-11-25） |
 
+Windows で Codex の制限付き実行を使うと、インストール済みの Chromium が `eval:doctor` から見えないことがあります。`pnpm eval:doctor '--needs=app,browser,postgres'` を制限のないローカル実行で再確認してください。2026-11-26 の環境では、同じ Chromium 153.0.8010.12 を起動できました。`pnpm lint` の `evaluation/.pytest_cache` の読み取りエラーや、Vitest の設定読み込み時の親ディレクトリへのアクセス拒否も、同じ環境で制限のない実行に切り替えると解消しました。
+
 root 権限では PostgreSQL が起動しない（`embedded-postgres` の制約）。Docker などでは一般ユーザーで実行する。
 
 ## 未評価・未実装
