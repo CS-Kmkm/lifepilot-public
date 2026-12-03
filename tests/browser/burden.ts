@@ -92,6 +92,22 @@ export async function activate(target: Locator, keyboard: boolean) { if (keyboar
 export type Density = { visible_hints: number; visible_chars: number; first_view_controls: number; first_view_controls_all: number };
 
 /**
+ * The text of every `.lp2-hint` that density() counts as shown, in document order, whitespace collapsed. Evidence for
+ * which hints remain (#230 B03); it does not change any density() value.
+ */
+export async function visibleHintTexts(page: Page): Promise<string[]> {
+  return page.evaluate(() => [...document.querySelectorAll(".lp2-hint")].filter(element => {
+    const box = element.getBoundingClientRect();
+    if (!(box.width > 0 && box.height > 0) || getComputedStyle(element).visibility !== "visible") return false;
+    for (let closed = element.parentElement?.closest("details:not([open])"); closed; closed = closed.parentElement?.closest("details:not([open])")) {
+      const summary = closed.querySelector(":scope > summary");
+      if (!summary || !summary.contains(element)) return false;
+    }
+    return true;
+  }).map(element => (element as HTMLElement).innerText.replace(/\s+/g, " ").trim()));
+}
+
+/**
  * Information volume of the page as shown now (#210; rules fixed in docs/refactoring/operation-baseline-20261113.md).
  * Call it after the page has finished loading its data. It scrolls to the top first.
  * - visible_hints: `.lp2-hint` elements anywhere on the page (not only in the viewport) that are shown.
