@@ -13,6 +13,7 @@ import { useCommand, useLoad, useView } from "../hooks";
 import { detailHref, hrefWith, safeReturn } from "../model";
 import { ResourceFilters } from "../resources/ResourceParts";
 import { GuardedLink as Link, useShell, useUnsaved } from "../Shell";
+import { HeadingHelp } from "../HeadingHelp";
 import { FoodConsult } from "./FoodConsult";
 import { foodFilterQuery } from "./filter";
 import { ProductBasis } from "./ProductBasis";
@@ -87,7 +88,7 @@ function NutritionSummary({ from, to, version }: { from: string; to: string; ver
 function Summary({ from, to }: { from: string; to: string }) {
   const load = useLoad<{ recorded_intakes: number; nutrients: Record<keyof typeof nutrientLabels, NutrientTotal> }>(`/api/lp2/food?summary=nutrition&from=${from}&to=${to}`);
   const result = load.current?.kind === "ok" ? load.current.data : null;
-  return <section className="lp2-card lp2-stack" aria-label="食事の栄養集計"><h2>記録した栄養</h2><p>{from}〜{to}の摂取記録に含まれる既知分です。</p>{result ? <><p>摂取記録 {result.recorded_intakes}件</p><dl className="lp2-food-nutrition">{Object.entries(nutrientLabels).map(([key, label]) => { const value = result.nutrients[key as keyof typeof nutrientLabels]; return <div key={key}><dt>{label}</dt><dd>{value.known_count ? value.known_sum : "不明"}</dd><dd className="lp2-hint">既知 {value.known_count}件 ／ 不明・換算できない記録 {value.unknown_count}件</dd></div>; })}</dl></> : <p role="status">{load.current === null ? "集計を読み込んでいます…" : "集計を読み込めませんでした。"}</p>}{load.problem && <p role="alert">最新の集計を取得できませんでした。表示は前回の値です。</p>}<button type="button" className="lp2-button lp2-quiet" onClick={load.reload}>栄養集計を再読込</button></section>;
+  return <section className="lp2-card lp2-stack" aria-label="食事の栄養集計"><h2>記録した栄養</h2><p>{from}〜{to}の摂取記録に含まれる既知分です。</p>{result ? <><p>摂取記録 {result.recorded_intakes}件</p><dl className="lp2-food-nutrition">{Object.entries(nutrientLabels).map(([key, label]) => { const value = result.nutrients[key as keyof typeof nutrientLabels]; return <div key={key}><dt>{label}</dt><dd>{value.known_count ? value.known_sum : value.unknown_count ? "不明" : "記録なし"}</dd>{value.unknown_count > 0 && <dd className="lp2-hint">既知 {value.known_count}件 ／ 不明・換算できない記録 {value.unknown_count}件</dd>}</div>; })}</dl></> : <p role="status">{load.current === null ? "集計を読み込んでいます…" : "集計を読み込めませんでした。"}</p>}{load.problem && <p role="alert">最新の集計を取得できませんでした。表示は前回の値です。</p>}<button type="button" className="lp2-button lp2-quiet" onClick={load.reload}>栄養集計を再読込</button></section>;
 }
 
 const roleLabels = { ingredient: "材料", output: "出来上がり", stock_intake: "摂取", external: "外食・惣菜" } as const;
@@ -113,8 +114,7 @@ const currentText = (line: FoodShoppingProposal["lines"][number]) => line.curren
 function ShoppingProposal({ from, to, here, link }: { from: string; to: string; here: string; link(id: string): string }) {
   const load = useLoad<FoodShoppingProposal>(`/api/lp2/food?summary=shopping&from=${from}&to=${to}`);
   const data = load.current?.kind === "ok" ? load.current.data : null;
-  return <section className="lp2-card lp2-stack" aria-labelledby="food-shopping-heading"><h2 id="food-shopping-heading">買い足しの候補</h2>
-    <p className="lp2-hint">実施をまだ記録していない献立の材料を、今の在庫と比べます。購入は自動で記録しません。</p>
+  return <section className="lp2-card lp2-stack" aria-labelledby="food-shopping-heading"><HeadingHelp id="food-shopping-heading" title="買い足しの候補" name="買い足しの候補" testId="food-shopping-help"><p>実施をまだ記録していない献立の材料を、今の在庫と比べます。購入は自動で記録しません。</p></HeadingHelp>
     {load.current === null && <p role="status">買い足しの候補を計算しています…</p>}
     {load.current && load.current.kind !== "ok" && <p role="alert">買い足しの候補を計算できませんでした。<button type="button" className="lp2-button" onClick={load.reload}>再読込</button></p>}
     {data && !data.lines.length && <p className="lp2-muted">{data.plan_count ? "材料を指定した未実施の献立はありません。" : "この期間に未実施の献立はありません。"}</p>}

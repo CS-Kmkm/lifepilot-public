@@ -256,6 +256,48 @@ test("a Task-less walk+learning interval counts 30 overall and 30 per Domain, a 
   expect((await api<ActivityBody>(page, `/api/lp2/activities?id=${walkId}`)).activity).toMatchObject({ status: "active", revision: 1 });
 });
 
+test("#230 B03: the counting definitions open from the heading's 「？」 by keyboard, and the Domain note shows only when the rows do not add up", async ({ page }) => {
+  const day = dayAt(29);
+  await useSession(page);
+  // Two single-Domain records: the Domain rows add up to the overall figures, so the note stays behind 「？」.
+  await command(page, "activity.create", { title: `朝の運動 ${tag}`, time: { kind: "interval", start: `${day}T08:00:00+09:00`, end: `${day}T08:30:00+09:00`, timezone: zone }, domains: ["exercise"] });
+  await command(page, "activity.create", { title: `学習 ${tag}`, time: { kind: "duration", local_date: day, duration_minutes: 40 }, domains: ["learning"] });
+  await page.goto(`/manage/time?${view(day)}`);
+  await expect(page.getByTestId("actual-interval")).toHaveText("30分");
+  await expect(page.getByTestId("actual-duration")).toHaveText("40分");
+  await expect(page.getByTestId("domain-note")).toHaveCount(0);
+  await expect(page.locator("main .lp2-hint:visible")).toHaveCount(0);
+  const help = page.getByRole("button", { name: "実績の数え方", exact: true });
+  await expect(help).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("actual-help")).toBeHidden();
+  await help.focus();
+  await page.keyboard.press("Enter");
+  await expect(help).toHaveAttribute("aria-expanded", "true");
+  // The panel is labelled by its heading, so it is announced with 実績.
+  const panel = page.getByRole("group", { name: "実績", exact: true });
+  await expect(panel).toContainText("重なった時間は1回だけ数えます");
+  await expect(panel).toContainText("時刻のある記録と合計しません");
+  await expect(panel).toContainText("それぞれの領域に全量を数え");
+  await page.keyboard.press("Space");
+  await expect(help).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("actual-help")).toBeHidden();
+  await page.getByRole("button", { name: "予定の数え方", exact: true }).click();
+  await expect(page.getByRole("group", { name: "予定", exact: true })).toContainText("予定と実績は足し引きしません");
+  await expect(page.getByTestId("plan-domain-note")).toHaveCount(0);
+  // One record in two Domains counts in both rows: the rows exceed the overall figure and the note is shown inline.
+  await command(page, "activity.create", { title: `散歩しながら学習 ${tag}`, time: { kind: "interval", start: `${day}T20:00:00+09:00`, end: `${day}T20:30:00+09:00`, timezone: zone }, domains: ["exercise", "learning"] });
+  await page.reload();
+  await expect(page.getByTestId("actual-interval")).toHaveText("1時間");
+  await expect(page.getByTestId("domain-note")).toBeVisible();
+  // A plan in two Domains does the same for the plan rows; a record with no time keeps the meaning of its count inline.
+  await command(page, "schedule.create", { title: `二つの領域の予定 ${tag}`, time: { kind: "interval", start: `${day}T10:00:00+09:00`, end: `${day}T11:00:00+09:00`, timezone: zone }, domains: ["work", "learning"] });
+  await command(page, "activity.create", { title: `時間不明 ${tag}`, time: { kind: "unknown", local_date: day }, domains: ["exercise"] });
+  await page.reload();
+  await expect(page.getByTestId("plan-domain-note")).toBeVisible();
+  await expect(page.getByTestId("actual-unknown")).toHaveText("1件");
+  await expect(page.getByTestId("actual-unknown-note")).toHaveText("分数には数えません。");
+});
+
 test("URL filters survive detail, back link, browser history and reload; return targets stay inside LP2", async ({ page }) => {
   const day = dayAt(3);
   await useSession(page);

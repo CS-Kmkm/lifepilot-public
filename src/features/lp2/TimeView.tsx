@@ -4,6 +4,7 @@ import type { TimeSummary, Totals } from "./api";
 import { Exclusions, LoadState } from "./detail";
 import { Notices } from "./fields";
 import { FilterBar } from "./FilterBar";
+import { HeadingHelp } from "./HeadingHelp";
 import { useLoad, useView } from "./hooks";
 import { coverageLines, domainLabels, domains, formatDate, formatMinutes, formatPeriod, hrefWith, viewQuery, type Domain, type ViewState } from "./model";
 
@@ -22,7 +23,7 @@ export function ActualNumbers({ totals, compact = false }: { totals: Totals; com
     <dl className="lp2-numbers">
       <div><dt>時刻のある記録</dt><dd data-testid="actual-interval">{formatMinutes(totals.interval_union_minutes)}</dd>{!compact && <dd className="lp2-hint">重なった時間は1回だけ数えます。</dd>}</div>
       <div><dt>時間だけの記録</dt><dd data-testid="actual-duration">{formatMinutes(totals.duration_only_minutes)}</dd>{!compact && <dd className="lp2-hint">時刻が分からないため、上と合計しません。</dd>}</div>
-      <div><dt>時間不明の記録</dt><dd data-testid="actual-unknown">{totals.unknown_time_count}件</dd>{!compact && <dd className="lp2-hint">分数には数えません。</dd>}</div>
+      <div><dt>時間不明の記録</dt><dd data-testid="actual-unknown">{totals.unknown_time_count}件</dd>{(!compact || totals.unknown_time_count > 0) && <dd className="lp2-hint" data-testid="actual-unknown-note">分数には数えません。</dd>}</div>
     </dl>
   );
 }
@@ -34,6 +35,18 @@ export function PlanNumbers({ totals }: { totals: Totals }) {
       <div><dt>見積のない予定</dt><dd data-testid="plan-unknown">{totals.unknown_time_count}件</dd></div>
     </dl>
   );
+}
+/** How the actual figures are counted, behind 実績's 「？」 on /manage/time and Home's period view (#230 B03). ActualNumbers'
+ * own inline notes (non-compact, and 時間不明 whenever there is one) say the same in shorter words. */
+export const actualDefinitions = ["時刻のある記録：重なった時間は1回だけ数えます。", "時間だけの記録：時刻が分からないため、時刻のある記録と合計しません。", "時間不明の記録：件数だけを数え、分数には数えません。"];
+const domainDefinition = "領域ごとの値は、領域ごとに数えます。複数の領域に関わる記録はそれぞれの領域に全量を数え、領域の違う記録どうしの重なりも領域ごとに数えるため、足しても全体にはなりません。";
+/** Whether the Domain rows (with 未分類) add up to the overall figures; when they do not, the reason is shown inline. The
+ * contract's domain_minutes_additive is always false, so this is a UI-only check of the figures on screen (UX-05). */
+function domainsAddUp(totals: Totals): boolean {
+  const sum = (values: Partial<Record<Domain, number>>, rest: number) => Object.values(values).reduce<number>((total, value) => total + (value ?? 0), rest);
+  return sum(totals.interval_domain_minutes, totals.interval_unclassified_minutes) === totals.interval_union_minutes
+    && sum(totals.duration_only_domain_minutes, totals.duration_only_unclassified_minutes) === totals.duration_only_minutes
+    && sum(totals.unknown_time_domain_counts, totals.unknown_time_unclassified_count) === totals.unknown_time_count;
 }
 const involved = (totals: Totals) => domains.filter(domain => totals.interval_domain_minutes[domain] !== undefined || totals.duration_only_domain_minutes[domain] !== undefined || totals.unknown_time_domain_counts[domain] !== undefined);
 
@@ -90,23 +103,29 @@ export function TimeView() {
         {summary => (
           <>
             <section className="lp2-card lp2-stack" aria-labelledby="lp2-actual">
-              <h2 id="lp2-actual">実績（記録した時間）</h2>
+              <HeadingHelp id="lp2-actual" title="実績" name="実績" testId="actual-help">
+                <ul className="lp2-list">{actualDefinitions.map(line => <li key={line}>{line}</li>)}</ul>
+                <p>{domainDefinition}</p>
+              </HeadingHelp>
               <p className="lp2-muted">{formatPeriod(summary.period.from, summary.period.to)}・{summary.period.timezone}・集計に含めた記録 {summary.totals.recorded_count}件（有効で本人が確認したもの）</p>
-              <ActualNumbers totals={summary.totals} />
+              <ActualNumbers totals={summary.totals} compact />
               {summary.totals.bed_interval_minutes > 0 && (
                 <p data-testid="actual-bed">就床区間 {formatMinutes(summary.totals.bed_interval_minutes)}（横になっていた区間です。睡眠量ではありません）</p>
               )}
               <DomainTable totals={summary.totals} caption="領域ごとの関わり（実績）" testPrefix="actual-domain" />
-              <p className="lp2-hint" data-testid="domain-note">複数の領域に関わる記録は、それぞれの領域に全量を数えます。そのため領域ごとの値を足しても全体にはなりません。</p>
+              {!domainsAddUp(summary.totals) && <p className="lp2-hint" data-testid="domain-note">{domainDefinition}</p>}
               {summary.overlaps.length > 0 && <p className="lp2-notice">時間が重なっている記録が{summary.overlaps.length}組あります。重なりは全体では1回だけ数えています（まだ照合していません）。</p>}
               <Exclusions excluded={summary.excluded} noun="記録" testId="actual-excluded" />
             </section>
             <section className="lp2-card lp2-stack" aria-labelledby="lp2-plan">
-              <h2 id="lp2-plan">予定（実績とは別）</h2>
+              <HeadingHelp id="lp2-plan" title="予定" name="予定" testId="plan-help">
+                <p>予定は実績とは別に数えます。予定と実績は足し引きしません。差や達成率は出しません。</p>
+                <p>{domainDefinition}</p>
+              </HeadingHelp>
               <PlanNumbers totals={summary.plan.totals} />
               <DomainTable totals={summary.plan.totals} caption="領域ごとの関わり（予定）" testPrefix="plan-domain" />
+              {!domainsAddUp(summary.plan.totals) && <p className="lp2-hint" data-testid="plan-domain-note">{domainDefinition}</p>}
               <Exclusions excluded={summary.plan.excluded} noun="予定" testId="plan-excluded" />
-              <p className="lp2-hint">予定と実績は足し引きしません。差や達成率は出しません。</p>
             </section>
             {summary.days.length > 1 && (
               <section className="lp2-card lp2-stack" aria-labelledby="lp2-days">

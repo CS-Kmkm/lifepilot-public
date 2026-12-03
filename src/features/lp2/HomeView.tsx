@@ -14,7 +14,8 @@ import { currentStockText, recordedChangeText, resourcesUrl } from "./resources/
 import { ProtectedOverlapMark } from "./ProtectedOverlap";
 import { GuardedLink as Link } from "./Shell";
 import { itemTimeLabel, TimelineDays } from "./Timeline";
-import { ActualNumbers, summaryUrl } from "./TimeView";
+import { ActualNumbers, actualDefinitions, summaryUrl } from "./TimeView";
+import { HeadingHelp } from "./HeadingHelp";
 import { TodayList } from "./TodayList";
 
 const homeLimit = 100;
@@ -112,13 +113,15 @@ function HomeBody() {
             </LoadState>
           </section>
           <section className="lp2-card lp2-stack" aria-labelledby="lp2-today-time">
-            <PanelHead id="lp2-today-time" icon="time" title="記録した時間" link={{ href: hrefWith("/manage/time", state), label: "時間の詳しい内訳を見る" }} />
+            <PanelHead id="lp2-today-time" icon="time" title="記録した時間" link={{ href: hrefWith("/manage/time", state), label: "時間の詳しい内訳を見る" }}
+              help={<><ul className="lp2-list">{actualDefinitions.map(line => <li key={line}>{line}</li>)}</ul><p>3つの値は別々に数え、合計しません。</p></>} />
             <LoadState outcome={summary.outcome} noun="時間の集計" back={here} onReload={summary.reload}>
               {data => (
                 <>
                   <ActualNumbers totals={data.totals} compact />
                   <Exclusions excluded={data.excluded} noun="記録" testId="home-excluded" />
-                  <p className="lp2-hint">3つの値は別々に数え、合計しません。記録のない時間は「記録されていない」だけです。</p>
+                  {/* The acquisition range is always unknown, so this stays inline (UX-05). */}
+                  <p className="lp2-hint">記録のない時間は「記録されていない」だけです。</p>
                 </>
               )}
             </LoadState>
@@ -134,7 +137,8 @@ function HomeBody() {
             </LoadState>
           </section>
           <section className="lp2-panel" aria-labelledby="lp2-home-stock">
-            <PanelHead id="lp2-home-stock" icon="inventory" title="記録した在庫" link={{ href: hrefWith("/manage/inventory", filters), label: "在庫の画面へ" }} />
+            <PanelHead id="lp2-home-stock" icon="inventory" title="記録した在庫（全期間）" link={{ href: hrefWith("/manage/inventory", filters), label: "在庫の画面へ" }}
+              help={<p>期間によらず、全期間の記録から示します。残量確認のない品目は記録上の増減だけで、今の残りは分かりません。</p>} />
             <LoadState outcome={resources.outcome} noun="在庫" back={here} onReload={resources.reload}>
               {view => <Stock items={view.inventory.items} total={view.inventory.total} purchaseHref={purchaseHref} />}
             </LoadState>
@@ -150,7 +154,9 @@ function HomeBody() {
 const valueOf = <T,>(outcome: Outcome<T> | null, pick: (data: T) => string) => outcome === null ? "読込中…" : outcome.kind === "ok" ? pick(outcome.data) : "表示できません";
 const noteOf = <T,>(outcome: Outcome<T> | null, pick: (data: T) => string) => outcome?.kind === "ok" ? pick(outcome.data) : "";
 
-function PanelHead({ id, icon, title, link }: { id: string; icon: IconName; title: string; link?: { href: string; label: string } }) {
+function PanelHead({ id, icon, title, link, help }: { id: string; icon: IconName; title: string; link?: { href: string; label: string }; help?: ReactNode }) {
+  const after = link && <Link href={link.href} className="lp2-panel-link">{link.label}<Icon name="arrow" size={16} /></Link>;
+  if (help) return <HeadingHelp id={id} title={<><Icon name={icon} />{title}</>} name={title} className="lp2-panel-head" after={after}>{help}</HeadingHelp>;
   return (
     <div className="lp2-panel-head">
       <h2 id={id}><Icon name={icon} />{title}</h2>
@@ -299,7 +305,7 @@ function PurchaseRow({ purchase, href }: { purchase: ResourcePurchase; href: str
 function Stock({ items, total, purchaseHref }: { items: ResourceInventory[]; total: number; purchaseHref(id: string): string }) {
   return (
     <div className="lp2-stack lp2-stack-tight">
-      <p className="lp2-hint">期間によらず、全期間の記録から示します。残量確認のない品目は記録上の増減だけで、今の残りは分かりません。</p>
+      {items.some(item => item.stock.current.status !== "exact") && <p className="lp2-hint" data-testid="home-stock-unconfirmed">残量確認のない品目は記録上の増減だけで、今の残りは分かりません。</p>}
       {items.length ? (
         <ul className="lp2-rows">
           {items.map(item => {
