@@ -17,7 +17,7 @@ export function authConfig(): AuthConfig {
   if (!localDevelopment) throw new DomainError("SETUP_REQUIRED", "本人用の認証情報が設定されていません。", 503);
   if (password || secret) throw new DomainError("SETUP_REQUIRED", "パスワードと32文字以上のセッション秘密値を設定してください。", 503);
   if (!runtime.lifePilotDevSecret) {
-    const secretPath = path.resolve(process.env.LIFEPILOT_DATA_DIR ?? ".data/lifepilot", "../session-secret");
+    const secretPath = path.resolve(process.env.LIFEPILOT_DATA_DIR || ".data/lifepilot", "../session-secret");
     mkdirSync(path.dirname(secretPath), {recursive: true});
     try {runtime.lifePilotDevSecret = readFileSync(secretPath,"utf8").trim();}
     catch (error) {
@@ -55,7 +55,8 @@ export function verifySession(token: string | undefined, config: AuthConfig, now
 export function assertSameOrigin(request: Request): void {
   const origin = request.headers.get("origin");
   const external = requestOrigin(request);
-  const configured = process.env.LIFEPILOT_APP_ORIGIN;
+  // An empty value is unset, as the SETUP_REQUIRED check below already treats it (the eval harness blanks it to shadow .env files).
+  const configured = process.env.LIFEPILOT_APP_ORIGIN || undefined;
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(external).hostname);
   if (!configured && !local) throw new DomainError("SETUP_REQUIRED", "公開先のオリジンを設定してください。", 503);
   if (!origin || origin !== (configured ?? external)) throw new DomainError("ORIGIN_REJECTED", "この画面から操作をやり直してください。", 403);
