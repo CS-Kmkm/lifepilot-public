@@ -1,5 +1,5 @@
 "use client";
-import type { SettingsConfig, SettingsView } from "@/contracts/lp2-settings";
+import type { SettingsView } from "@/contracts/lp2-settings";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ResourceInventory, ResourcePurchase, ResourceView } from "@/contracts/lp2-resources";
@@ -9,32 +9,36 @@ import { Exclusions, LoadState, UnconfirmedBadge } from "./detail";
 import { Notices } from "./fields";
 import { useLoad, useRoutineExtend, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
-import { areaLabels, detailHref, occupiesNoTime, planOccupancyLabel, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, planQuery, reservedThenBackground, resourceChecks, todayIn, unresolvedText, type ViewState } from "./model";
+import { detailHref, occupiesNoTime, planOccupancyLabel, domainText, formatDate, formatMinutes, formatPeriod, formatQuantity, formatYen, hasUnresolved, hrefWith, planQuery, reservedThenBackground, resourceChecks, todayIn, unresolvedText, type ViewState } from "./model";
 import { currentStockText, recordedChangeText, resourcesUrl } from "./resources/resourceApi";
 import { ProtectedOverlapMark } from "./ProtectedOverlap";
 import { GuardedLink as Link } from "./Shell";
 import { itemTimeLabel, TimelineDays } from "./Timeline";
 import { ActualNumbers, summaryUrl } from "./TimeView";
+import { TodayList } from "./TodayList";
 
 const homeLimit = 100;
 const resourceLimit = 6;
 const nextPlanCount = 4;
 
 /**
- * /home: the shown period across the axes LP2 records — plans and actuals, time, purchases and
- * money, recorded stock — read from three canonical Queries (timeline, time-summary, resources).
- * They are separate reads, not one snapshot of a whole life: each panel says what it covers, and
- * unknown values stay apart from zero. Nothing here sums, scores or stores anything of its own.
+ * /home. One day (today by default, #213): 「今日やること」 from the today Query first, its rows finished in place, then
+ * the time, spending and stock figures once, and 確かめたいこと only when something needs checking. A longer period: the
+ * overview of plans and actuals, time, purchases and money and recorded stock from three canonical Queries (timeline,
+ * time-summary, resources). They are separate reads, not one snapshot of a whole life: each panel says what it covers,
+ * and unknown values stay apart from zero. Nothing here sums, scores or stores anything of its own.
  */
 export function HomeView() {
   const settings = useLoad<SettingsView>("/api/lp2/settings");
-  return <LoadState outcome={settings.outcome} noun="表示設定" back="/home" onReload={settings.reload}>{view => !view.config.home_health || !view.config.home_work ? <RestrictedHome /> : <HomeBody config={view.config}/>}</LoadState>;
+  return <LoadState outcome={settings.outcome} noun="表示設定" back="/home" onReload={settings.reload}>{view => !view.config.home_health || !view.config.home_work ? <RestrictedHome /> : <HomeBody />}</LoadState>;
 }
-function HomeBody({config}: {config: SettingsConfig}) {
+function HomeBody() {
   const { state, notices, now } = useView();
   const here = hrefWith("/home", state);
-  const today = state.from === state.to && state.from === todayIn(state.tz, now);
-  const timeline = useLoad<TimelineView>(timelineUrl({ ...state, status: "active" }, homeLimit));
+  // One day is read as a day of things to do (#213); a longer period keeps the overview.
+  const day = state.from === state.to ? state.from : null;
+  const today = day !== null && day === todayIn(state.tz, now);
+  const timeline = useLoad<TimelineView>(day === null ? timelineUrl({ ...state, status: "active" }, homeLimit) : null);
   // New Routine occurrences refresh the timeline and the next plans, which load on their own.
   const [extended, setExtended] = useState(0);
   const timelineReload = timeline.reload;
@@ -44,20 +48,46 @@ function HomeBody({config}: {config: SettingsConfig}) {
   const resources = useLoad<ResourceView>(resourcesUrl(state, resourceLimit));
   const filters = { ...state, status: "active" as const };
   const purchaseHref = (id: string) => hrefWith(`/records/purchase/${id}`, filters, { return: here });
+  const glance = (
+    <dl className="lp2-glance" aria-label="この期間の見通し">
+      <Glance href={hrefWith("/manage/time", state)} icon="time" label="記録した時間（時刻あり）" testId="home-glance-time"
+        value={valueOf(summary.outcome, data => formatMinutes(data.totals.interval_union_minutes))}
+        note={noteOf(summary.outcome, data => `時間だけの記録 ${formatMinutes(data.totals.duration_only_minutes)}は別に数えます`)} />
+      <Glance href={hrefWith("/manage/money", filters)} icon="money" label="支出（購入日がこの期間）" testId="home-glance-money"
+        value={valueOf(resources.outcome, data => formatYen(data.money.dated.totals.total))}
+        note={noteOf(resources.outcome, data => data.undated_purchases.total ? `購入日不明の${data.undated_purchases.total}件は含めていません` : "返金を差し引いた金額です")} />
+      <Glance href={hrefWith("/manage/inventory", filters)} icon="inventory" label="記録した在庫" testId="home-glance-stock"
+        value={valueOf(resources.outcome, data => `${data.inventory.total}品目`)}
+        note="期間によらない、記録上の現在の数量です" />
+    </dl>
+  );
+  const attention = <Attention summary={summary.outcome} resources={resources.outcome} state={state} filters={filters} day={day !== null} />;
+  const head = (lede: boolean) => (
+    <header className="lp2-page-head">
+      <div className="lp2-page-title">
+        <p className="lp2-eyebrow" data-testid="home-period">{formatPeriod(state.from, state.to)}・{state.tz}{state.domains.length ? `・${domainText(state.domains)}` : ""}</p>
+        <h1 className="lp2-display">{today ? "今日" : day !== null ? "この日" : "この期間"}</h1>
+        {lede && <p className="lp2-lede">予定と記録、時間、買い物とお金、記録した在庫を、同じ記録から見渡します。</p>}
+      </div>
+      <div className="lp2-actions lp2-head-actions">
+        <Link className="lp2-button lp2-primary" href={hrefWith("/records/new", state, { return: here })}><Icon name="plus" />活動を記録</Link>
+        <Link className="lp2-button" href={hrefWith("/records/new", state, { mode: "plan", return: here })}>予定を作る</Link>
+        <Link className="lp2-button" href={hrefWith("/records/purchase/new", filters, { return: here })}>購入を記録</Link>
+      </div>
+    </header>
+  );
+  if (day !== null) return (
+    <div className="lp2-home">
+      {head(false)}
+      <Notices notices={notices} />
+      <TodayList key={`${day}|${state.tz}`} day={day} today={today} state={state} here={here} title={today ? "今日やること" : "この日にやること"} onChanged={summary.reload} refresh={extended} />
+      <section className="lp2-hero lp2-hero-figures" aria-label="時間・支出・在庫">{glance}</section>
+      {attention}
+    </div>
+  );
   return (
     <div className="lp2-home">
-      <header className="lp2-page-head">
-        <div className="lp2-page-title">
-          <p className="lp2-eyebrow" data-testid="home-period">{formatPeriod(state.from, state.to)}・{state.tz}{state.domains.length ? `・${domainText(state.domains)}` : ""}</p>
-          <h1 className="lp2-display">{today ? "今日" : "この期間"}</h1>
-          <p className="lp2-lede">予定と記録、時間、買い物とお金、記録した在庫を、同じ記録から見渡します。</p>
-        </div>
-        <div className="lp2-actions lp2-head-actions">
-          <Link className="lp2-button lp2-primary" href={hrefWith("/records/new", state, { return: here })}><Icon name="plus" />活動を記録</Link>
-          <Link className="lp2-button" href={hrefWith("/records/new", state, { mode: "plan", return: here })}>予定を作る</Link>
-          <Link className="lp2-button" href={hrefWith("/records/purchase/new", filters, { return: here })}>購入を記録</Link>
-        </div>
-      </header>
+      {head(true)}
       <Notices notices={notices} />
 
       <section className="lp2-hero" aria-labelledby="lp2-next">
@@ -65,17 +95,7 @@ function HomeBody({config}: {config: SettingsConfig}) {
           <h2 id="lp2-next">予定から始める</h2>
           <NextPlans state={state} here={here} today={today} refresh={extended} />
         </div>
-        <dl className="lp2-glance" aria-label="この期間の見通し">
-          <Glance href={hrefWith("/manage/time", state)} icon="time" label="記録した時間（時刻あり）" testId="home-glance-time"
-            value={valueOf(summary.outcome, data => formatMinutes(data.totals.interval_union_minutes))}
-            note={noteOf(summary.outcome, data => `時間だけの記録 ${formatMinutes(data.totals.duration_only_minutes)}は別に数えます`)} />
-          <Glance href={hrefWith("/manage/money", filters)} icon="money" label="支出（購入日がこの期間）" testId="home-glance-money"
-            value={valueOf(resources.outcome, data => formatYen(data.money.dated.totals.total))}
-            note={noteOf(resources.outcome, data => data.undated_purchases.total ? `購入日不明の${data.undated_purchases.total}件は含めていません` : "返金を差し引いた金額です")} />
-          <Glance href={hrefWith("/manage/inventory", filters)} icon="inventory" label="記録した在庫" testId="home-glance-stock"
-            value={valueOf(resources.outcome, data => `${data.inventory.total}品目`)}
-            note="期間によらない、記録上の現在の数量です" />
-        </dl>
+        {glance}
       </section>
 
       <div className="lp2-layout">
@@ -106,10 +126,7 @@ function HomeBody({config}: {config: SettingsConfig}) {
         </div>
 
         <aside className="lp2-layout-aside" aria-label="お金・在庫・確認">
-          <section className="lp2-panel lp2-panel-attention" aria-labelledby="lp2-home-attention">
-            <PanelHead id="lp2-home-attention" icon="alert" title="確かめたいこと" />
-            <Attention summary={summary.outcome} resources={resources.outcome} state={state} filters={filters} />
-          </section>
+          {attention}
           <section className="lp2-panel" aria-labelledby="lp2-home-money">
             <PanelHead id="lp2-home-money" icon="money" title="お金" link={{ href: hrefWith("/manage/money", filters), label: "お金の画面へ" }} />
             <LoadState outcome={resources.outcome} noun="購入とお金" back={here} onReload={resources.reload}>
@@ -125,11 +142,6 @@ function HomeBody({config}: {config: SettingsConfig}) {
         </aside>
       </div>
 
-      <section className="lp2-domains" aria-labelledby="lp2-home-domains">
-        <h2 id="lp2-home-domains">生活領域から始める</h2>
-        <p className="lp2-hint">設定した表示順で、それぞれの専門画面を開きます。</p>
-        <ul className="lp2-domain-grid">{config.domain_order.filter(area=>config.visible_domains.includes(area)).map(area=><li key={area}><Link className="lp2-domain" href={hrefWith(`/domains/${area}`, {...filters,domains:[]})}><span className="lp2-domain-name">{areaLabels[area]}</span><span className="lp2-domain-note">専門画面を開く</span></Link></li>)}</ul>
-      </section>
     </div>
   );
 }
@@ -190,8 +202,12 @@ function NextPlans({ state, here, today, refresh }: { state: ViewState; here: st
   }}</LoadState>;
 }
 
-/** Unknown or unclassified values the canonical reads report, each linked to where it can be checked. Never a score. */
-function Attention({ summary, resources, state, filters }: { summary: Outcome<TimeSummary> | null; resources: Outcome<ResourceView> | null; state: ViewState; filters: ViewState }) {
+/**
+ * Unknown or unclassified values the canonical reads report, each linked to where it can be checked. Never a score.
+ * On one day (#230 B02) the panel is shown only when it has an item or a read failed; a longer period keeps the panel
+ * with its loading line and the note that nothing was found.
+ */
+function Attention({ summary, resources, state, filters, day }: { summary: Outcome<TimeSummary> | null; resources: Outcome<ResourceView> | null; state: ViewState; filters: ViewState; day: boolean }) {
   const items: { key: string; text: ReactNode; href: string }[] = [];
   if (summary?.kind === "ok") {
     const { totals, excluded } = summary.data;
@@ -202,22 +218,27 @@ function Attention({ summary, resources, state, filters }: { summary: Outcome<Ti
     const targets = { money: hrefWith("/manage/money", filters), inventory: hrefWith("/manage/inventory", filters) };
     for (const check of resourceChecks(resources.data)) items.push({ key: check.key, text: check.text, href: targets[check.target] });
   }
-  const pending = summary === null || resources === null;
   const failed = (summary !== null && summary.kind !== "ok") || (resources !== null && resources.kind !== "ok");
+  const pending = summary === null || resources === null;
+  if (day && !items.length && !failed) return null;
   return (
-    <div className="lp2-stack lp2-stack-tight">
-      {items.length ? (
-        <ul className="lp2-attention" data-testid="home-attention">
-          {items.map(item => <li key={item.key} data-testid={`home-attention-${item.key}`}><Link href={item.href}>{item.text}</Link></li>)}
-        </ul>
-      ) : !pending && !failed && (
-        <p data-testid="home-attention-none">
-          確かめた範囲（この期間の時間の記録、{state.domains.length ? "選んだ領域の購入の" : "購入の"}購入日、領域が決まっていない金額、記録した在庫の数量）に、不明な値は見つかりませんでした。記録していないことは、ここには表れません。
-        </p>
-      )}
-      {pending && <p role="status" className="lp2-loading">読み込んでいる項目があります…</p>}
-      {failed && <p className="lp2-hint">読み込めなかった項目は、ここに含まれていません。</p>}
-    </div>
+    <section className="lp2-panel lp2-panel-attention" aria-labelledby="lp2-home-attention">
+      <PanelHead id="lp2-home-attention" icon="alert" title="確かめたいこと" />
+      <div className="lp2-stack lp2-stack-tight">
+        {items.length > 0 && (
+          <ul className="lp2-attention" data-testid="home-attention">
+            {items.map(item => <li key={item.key} data-testid={`home-attention-${item.key}`}><Link href={item.href}>{item.text}</Link></li>)}
+          </ul>
+        )}
+        {!day && !items.length && !pending && !failed && (
+          <p data-testid="home-attention-none">
+            確かめた範囲（この期間の時間の記録、{state.domains.length ? "選んだ領域の購入の" : "購入の"}購入日、領域が決まっていない金額、記録した在庫の数量）に、不明な値は見つかりませんでした。記録していないことは、ここには表れません。
+          </p>
+        )}
+        {!day && pending && <p role="status" className="lp2-loading">読み込んでいる項目があります…</p>}
+        {failed && <p className="lp2-hint">読み込めなかった項目は、ここに含まれていません。</p>}
+      </div>
+    </section>
   );
 }
 
@@ -301,8 +322,18 @@ function Stock({ items, total, purchaseHref }: { items: ResourceInventory[]; tot
   );
 }
 
+/**
+ * Home while health or work information is hidden on it: no totals or counts that could include hidden records. One day
+ * shows 「今日やること」 from the same Query, whose rows pass the same display rule (#213); a longer period lists the
+ * timeline's allowed plans and actuals.
+ */
 function RestrictedHome() {
-  const {state} = useView(), here = hrefWith("/home", state);
-  const timeline = useLoad<TimelineView>(timelineUrl({...state,status:"active"}, homeLimit) + "&surface=home");
-  return <div className="lp2-stack"><h1>ホーム</h1><p>表示設定で健康・仕事情報の一部を非表示にしています。混在する記録も非表示になります。</p><p>合算すると非表示の情報を含むため、ホームの時間・金銭・在庫の集計と確認件数は表示していません。未記録や0を意味しません。</p><section className="lp2-card"><h2>表示を許可した予定と記録</h2><LoadState outcome={timeline.outcome} noun="予定と記録" back={here} onReload={timeline.reload}>{view => <><TimelineDays items={view.items} state={state} returnTo={here}/>{!view.items.length && <p>この期間に表示できる予定と記録はありません。</p>}{view.has_more && <p>表示できる記録はほかにもあります。</p>}</>}</LoadState></section><nav className="lp2-actions" aria-label="専門画面で確認"><Link href={hrefWith("/manage/time",state)}>時間の専門画面</Link><Link href={hrefWith("/manage/money",state)}>金銭の専門画面</Link><Link href={hrefWith("/manage/inventory",state)}>在庫の専門画面</Link><Link href="/settings">表示設定を変える</Link></nav></div>;
+  const { state, now } = useView(), here = hrefWith("/home", state);
+  const day = state.from === state.to ? state.from : null;
+  const timeline = useLoad<TimelineView>(day === null ? timelineUrl({ ...state, status: "active" }, homeLimit) + "&surface=home" : null);
+  const noop = useCallback(() => {}, []);
+  return <div className="lp2-stack"><h1>ホーム</h1><p>表示設定で健康・仕事情報の一部を非表示にしています。混在する記録も非表示になります。</p><p>合算すると非表示の情報を含むため、ホームの時間・金銭・在庫の集計と確認件数は表示していません。未記録や0を意味しません。</p>
+    {day !== null ? <TodayList key={`${day}|${state.tz}`} day={day} today={day === todayIn(state.tz, now)} state={state} here={here} title={day === todayIn(state.tz, now) ? "今日やること" : "この日にやること"} onChanged={noop} refresh={0} />
+      : <section className="lp2-card"><h2>表示を許可した予定と記録</h2><LoadState outcome={timeline.outcome} noun="予定と記録" back={here} onReload={timeline.reload}>{view => <><TimelineDays items={view.items} state={state} returnTo={here}/>{!view.items.length && <p>この期間に表示できる予定と記録はありません。</p>}{view.has_more && <p>表示できる記録はほかにもあります。</p>}</>}</LoadState></section>}
+    <nav className="lp2-actions" aria-label="専門画面で確認"><Link href={hrefWith("/manage/time",state)}>時間の専門画面</Link><Link href={hrefWith("/manage/money",state)}>金銭の専門画面</Link><Link href={hrefWith("/manage/inventory",state)}>在庫の専門画面</Link><Link href="/settings">表示設定を変える</Link></nav></div>;
 }

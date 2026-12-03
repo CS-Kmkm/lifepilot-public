@@ -67,14 +67,13 @@ for (const [index, size] of widths.entries()) {
       const tag = crypto.randomUUID().slice(0, 8), day = freeDay(index), title = `F1-${tag}`;
       await command(page, "schedule.create", { title, time: { kind: "date", local_date: day, estimated_minutes: 30 }, domains: ["household"] });
       await page.goto(`/home?from=${day}&to=${day}&tz=${encodeURIComponent(zone)}`);
-      const start = page.locator(".lp2-hero-plans").getByRole("link", { name: title, exact: true });
+      // #230 B02: the plan's row in Home's 「この日にやること」 records it as planned in place.
+      const start = page.getByTestId("home-today").getByRole("listitem").filter({ hasText: title }).getByRole("button", { name: "予定どおり", exact: true });
       await expect(start).toBeVisible();
       let counts!: Awaited<ReturnType<typeof measure>>;
       const more = await extras(page, async () => {
         counts = await measure(page, `F-PLAN-TO-ACTUAL-${size.width}-counts.json`, ["activity.record_from_schedule"], async () => {
           await start.click();
-          await page.getByRole("button", { name: "予定どおり記録", exact: true }).click();
-          await page.getByRole("region", { name: "予定どおり記録しますか？" }).getByRole("button", { name: "記録する", exact: true }).click();
           await expect(page.getByText("予定どおりの実績を記録しました。", { exact: false })).toBeVisible();
         });
       });
@@ -128,12 +127,10 @@ test.describe("touch flows at 390px", () => {
     const tag = crypto.randomUUID().slice(0, 8), day = freeDay(2), title = `F1T-${tag}`;
     await command(page, "schedule.create", { title, time: { kind: "date", local_date: day, estimated_minutes: 30 }, domains: ["household"] });
     await page.goto(`/home?from=${day}&to=${day}&tz=${encodeURIComponent(zone)}`);
-    const start = page.locator(".lp2-hero-plans").getByRole("link", { name: title, exact: true });
+    const start = page.getByTestId("home-today").getByRole("listitem").filter({ hasText: title }).getByRole("button", { name: "予定どおり", exact: true });
     await expect(start).toBeVisible();
     await touchFlow(page, "F-PLAN-TO-ACTUAL-TOUCH", ["activity.record_from_schedule"], TARGET, async () => {
       await start.tap();
-      await page.getByRole("button", { name: "予定どおり記録", exact: true }).tap();
-      await page.getByRole("region", { name: "予定どおり記録しますか？" }).getByRole("button", { name: "記録する", exact: true }).tap();
       await expect(page.getByText("予定どおりの実績を記録しました。", { exact: false })).toBeVisible();
     });
   });

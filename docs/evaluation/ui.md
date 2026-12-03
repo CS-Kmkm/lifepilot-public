@@ -46,7 +46,7 @@ pnpm eval:ui --suite capture --compare <run-id>  # 前の実行と同じ画面�
 | axe | axe-core 4.14.0（`@axe-core/playwright` 4.14.0）、WCAG 2.0/2.1/2.2 の A・AA の規則。影響度ごとの数と規則 | serious・critical が 0 |
 | 情報量 | `burden.ts` の `density()`（#210 と同じ数え方） | 記録のみ |
 | 性能（ラボ値） | Navigation Timing（TTFB、DOMContentLoaded、load）、LCP、CLS（layout shift の最大のセッション窓：間隔1秒未満・窓5秒以内）。ほかの測定でスクロールする前に読む | 記録のみ。ローカルの自動実行の値で、実利用の値ではない |
-| UI と API の突合 | normal のホーム・記録の履歴・予定と記録で、投入した活動の題名が main に見えるか | 欠け0 |
+| UI と API の突合 | normal の記録の履歴・予定と記録で、投入した活動の題名が main に見えるか。ホームの1日表示は #230 B02 から「今日やること」で、その日の記録の一覧を出さないため、同じ日の `GET /api/lp2/today` の行（予定・タスク・習慣・家事・確認待ちの1行・請求）の題名が main に見えるかを確かめる（`cross_check.source` で区別。それより前の run のホームの突合とは意味が違う） | 欠け0 |
 | エラー | ページの例外と console のエラー | 0 |
 | 文字の拡大（text-200・text-200-setting） | `text_scale`：自分の文字を持つ見えている要素の文字の大きさを拡大の前後で比べ、倍率の中央値、1.9倍以上になった割合、1.05倍未満の割合、ルートの font-size。`text_clipping`：自分の overflow が hidden・clip（または行数の制限）で、中身が箱より2px を超えて大きい、文字のある要素（入れ子では内側だけ。入力欄と2px 以下の視覚的に隠した要素は除く）。横のはみ出し・遮蔽はほかの撮影と同じ | 切れる文字0。text-200-setting は倍率の中央値1.5以上、かつ大きくならない（1.05倍未満）要素の割合が0.25以下（中央値だけでは、大きくならない文字が多いことを見落とすため） |
 

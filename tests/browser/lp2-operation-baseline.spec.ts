@@ -79,11 +79,13 @@ test("density of the five screens at 1440px and 360px", async ({ page }) => {
   await command(page, "schedule.create", { title: `朝の打合せ-${tag}`, time: { kind: "interval", start: at(homeDay, "09:00"), end: at(homeDay, "10:00"), timezone: zone }, domains: ["work"] });
   await command(page, "schedule.create", { title: `夕方の散歩-${tag}`, time: { kind: "interval", start: at(homeDay, "17:00"), end: at(homeDay, "17:30"), timezone: zone }, domains: ["exercise"] });
   await command(page, "activity.create", { title: `読書-${tag}`, time: { kind: "duration", local_date: homeDay, duration_minutes: 30 }, domains: ["learning"] });
+  // #230 B02 (from #213) removed one day's 予定と記録・お金 cards from Home and shows 確かめたいこと only when it has an item,
+  // so the loaded state is read from what replaced them: both plans in 「この日にやること」, the activity in the time
+  // figure's note, and the spending figure (docs/refactoring/operation-baseline-20261113.md, 「#230 B02 の後の値」).
   await measureScreen(page, "home", `/home?from=${homeDay}&to=${homeDay}&tz=Asia%2FTokyo`, p => [
-    p.locator(".lp2-hero-plans").getByRole("link", { name: `朝の打合せ-${tag}`, exact: true }),
-    p.locator(".lp2-hero-plans").getByRole("link", { name: `夕方の散歩-${tag}`, exact: true }),
-    p.locator("main").getByRole("link", { name: `読書-${tag}`, exact: true }).first(),
-    p.getByTestId("home-attention-none"), p.getByTestId("home-money-total"),
+    p.getByTestId("home-today").getByRole("link", { name: `朝の打合せ-${tag}`, exact: true }),
+    p.getByTestId("home-today").getByRole("link", { name: `夕方の散歩-${tag}`, exact: true }),
+    p.getByText("時間だけの記録 30分は別に数えます", { exact: true }), p.getByTestId("home-glance-money"),
   ]);
   // 食事: one day with one meal plan of known products and quantities (the known-meal fixture of lp2-operation-burden).
   const foodDay = await freeDay(page, 2160, { month: 1, day: 2 });
@@ -212,12 +214,11 @@ for (const size of widths) {
       const tag = crypto.randomUUID().slice(0, 8), day = await freeDay(page, 2170), title = `S4-${tag}`;
       const plan = await command<{ schedule_id: string }>(page, "schedule.create", { title, time: { kind: "date", local_date: day, estimated_minutes: 30 }, domains: ["household"] });
       await page.goto(`/home?from=${day}&to=${day}&tz=Asia%2FTokyo`);
-      const start = page.locator(".lp2-hero-plans").getByRole("link", { name: title, exact: true });
+      // #230 B02: the plan's row in 「この日にやること」 records it as planned on Home (same start screen, fixture and API check).
+      const start = page.getByTestId("home-today").getByRole("listitem").filter({ hasText: title }).getByRole("button", { name: "予定どおり", exact: true });
       await expect(start).toBeVisible();
       await scene(page, "S4", width, ["activity.record_from_schedule"], async () => {
         await start.click();
-        await page.getByRole("button", { name: "予定どおり記録", exact: true }).click();
-        await page.getByRole("region", { name: "予定どおり記録しますか？" }).getByRole("button", { name: "記録する", exact: true }).click();
         await expect(page.getByText("予定どおりの実績を記録しました。", { exact: false })).toBeVisible();
       });
       const schedule = await read<{ actual: { activities: { status: string; time: { kind: string; local_date?: string; duration_minutes?: number } }[] } }>(page, `/api/lp2/schedules?id=${plan.schedule_id}`);

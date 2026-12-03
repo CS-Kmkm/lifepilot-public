@@ -59,9 +59,10 @@ test("a corrected and then cancelled plan and Task deadline are followed by Home
   const deadlines = page.getByRole("region", { name: "期限と確保した時間" });
   const deadlineRow = (id: string) => deadlines.locator("li").filter({ has: page.locator(`a[href*="${id}"]`) });
 
-  await open(page, `/home?${period}`, ["/api/lp2/settings", "/api/lp2/timeline"]);
-  await expect(page.locator(".lp2-next li")).toHaveCount(1);
-  await expect(page.locator(".lp2-next li")).toContainText(newPlan); await expect(main).not.toContainText(oldPlan);
+  // One day on Home is 「この日にやること」 (#230 B02), read from the today Query.
+  await open(page, `/home?${period}`, ["/api/lp2/settings", "/api/lp2/today"]);
+  await expect(page.getByTestId("today-schedule")).toHaveCount(1);
+  await expect(page.getByTestId("today-schedule")).toContainText(newPlan); await expect(main).not.toContainText(oldPlan);
   await open(page, `/manage/calendar?from=${day}&to=${next}&tz=${tz}`, ["/api/lp2/timeline", "/api/lp2/deadlines"]);
   await expect(timelineRow).toHaveCount(1);
   await expect(timelineRow).toContainText(newPlan); await expect(timelineRow).toContainText("13:00");
@@ -100,8 +101,8 @@ test("a corrected and then cancelled plan and Task deadline are followed by Home
   await command(page, "task.cancel", { task_id: taskId, expected_revisions: (await read<{ refs: unknown[] }>(page, `/api/lp2/tasks?id=${taskId}`)).refs });
   await showDay();
   await expect(page.getByTestId("task-empty")).toBeVisible();
-  await open(page, `/home?${period}`, ["/api/lp2/settings", "/api/lp2/timeline"]);
-  await expect(page.locator(".lp2-next li")).toHaveCount(0); await expect(main).not.toContainText(newPlan);
+  await open(page, `/home?${period}`, ["/api/lp2/settings", "/api/lp2/today"]);
+  await expect(page.getByTestId("today-schedule")).toHaveCount(0); await expect(main).not.toContainText(newPlan);
   await open(page, `/manage/calendar?from=${day}&to=${next}&tz=${tz}`, ["/api/lp2/timeline", "/api/lp2/deadlines"]);
   await expect(page.getByTestId("calendar-empty")).toBeVisible();
   await expect(deadlineRow(scheduleId)).toHaveCount(0); await expect(deadlineRow(taskId)).toHaveCount(0);

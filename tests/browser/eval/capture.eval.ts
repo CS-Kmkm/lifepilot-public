@@ -70,7 +70,9 @@ function target(route: Route, state: State): Target | { unevaluated: string } {
   if (!day) return { unevaluated: `scenario ${scenario} not seeded (ATUS needs pnpm eval:datasets)` };
   const fixture = fixtures.get(scenario)!;
   // UI-vs-API cross-check: on dated timelines of the normal state, the seeded activity titles must be on the screen.
-  const expected = state === "normal" && ["home", "records", "calendar"].includes(route.id) ? (fixture.checks[0]?.titles ?? []) : [];
+  // Home's one day is 「今日やること」 since #230 B02 (no list of the day's records): it is checked against the today
+  // Query instead (todayTitles), not against the seeded activity titles.
+  const expected = state === "normal" && ["records", "calendar"].includes(route.id) ? (fixture.checks[0]?.titles ?? []) : [];
   // A route without a date range shows every seeded scenario (synthetic and ATUS semi-synthetic): its own series, "mixed".
   if (!route.dated) return { origin: seededOrigin, path: route.path, data_kind: "mixed", scenario: null, expected_titles: [] };
   return { origin: seededOrigin, path: withRange(route.path, day, day), data_kind: fixture.data_kind, scenario, expected_titles: expected };
@@ -129,7 +131,8 @@ async function capture(browser: Browser, route: Route, state: State, viewport: V
       kind: "capture", route: route.id, path: where.path, state, width: viewport.width, height: viewport.height, data_kind: where.data_kind, scenario: where.scenario, status: "captured",
       layout: await layout(page), axe: state === "loading" ? null : await accessibility(page), density: await density(page).catch(error => ({ error: String(error).slice(0, 120) })),
       performance: perf,
-      cross_check: where.expected_titles.length ? await crossCheck(page, where.expected_titles) : null,
+      cross_check: where.expected_titles.length ? await crossCheck(page, where.expected_titles)
+        : route.id === "home" && state === "normal" && where.data_kind !== "mixed" ? await crossCheck(page, await todayTitles(page, where.path), "GET /api/lp2/today (same session) vs. visible text in main") : null,
       // In the error state the injected 500 answers are logged by the browser; they are the test's own doing, not page errors.
       screenshot: shot, errors: (state === "error" ? errors.filter(error => !/status of 500/.test(error)) : errors).slice(0, 10), ...observed,
     };
@@ -137,10 +140,20 @@ async function capture(browser: Browser, route: Route, state: State, viewport: V
   } finally { await context.close(); }
 }
 
-async function crossCheck(page: Page, titles: string[]) {
+async function crossCheck(page: Page, titles: string[], source = "seeded scenario fixture (Commands) vs. visible text in main") {
   const missing: string[] = [];
   for (const title of titles) if (!(await page.locator("main").getByText(title, { exact: true }).first().isVisible().catch(() => false))) missing.push(title);
-  return { source: "seeded scenario fixture (Commands) vs. visible text in main", expected: titles.length, missing };
+  return { source, expected: titles.length, missing };
+}
+/** The row titles Home's 「今日やること」 must show for the shown day (#230 B02): plans, Tasks, habits, chores, the review line and bills. */
+async function todayTitles(page: Page, path: string) {
+  const url = new URL(path, seededOrigin), day = url.searchParams.get("from")!, tz = url.searchParams.get("tz") ?? zone;
+  const response = await page.request.get(`/api/lp2/today?${new URLSearchParams({ date: day, tz })}`);
+  expect(response.status(), "today Query").toBe(200);
+  type Rows<T> = { items: T[] };
+  const view = await response.json() as { schedules: Rows<{ title: string }>; tasks: Rows<{ title: string }>; habits: Rows<{ title: string }>; chores: Rows<{ name: string }>; bills: Rows<{ title: string }>; review: { count: number } | null };
+  return [...view.schedules.items.map(row => row.title), ...view.tasks.items.map(row => row.title), ...view.habits.items.map(row => row.title),
+    ...view.chores.items.map(row => row.name), ...(view.review && view.review.count > 0 ? [`確認待ち ${view.review.count}件`] : []), ...view.bills.items.map(row => row.title)];
 }
 
 test.describe.configure({ mode: "serial" });
