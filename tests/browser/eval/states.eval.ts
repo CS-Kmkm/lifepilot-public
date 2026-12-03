@@ -185,5 +185,16 @@ for (const size of widths) {
       method: "correction filled and confirmed in the UI; the same task corrected through POST /api/lp2/commands (task.correct, current refs) in the same session; noticed_before_save sampled right after that answer; then the UI's last button pressed",
       noticed_before_save: noticedBefore, save_enabled: enabled, command_status: answer, conflict_shown: shown, explained: texts.some(text => /ほかの操作/.test(text)), alert_texts: texts.slice(0, 3),
       input_kept: fieldKept || previewKept, field_value_kept: fieldKept, shown_in_preview: previewKept, reload_available: reloadAvailable, after_reload: afterReload, screenshot: shot });
+    expect(answer).toBe(409);
+    expect(texts[0]).toMatch(/^ほかの操作/);
+    expect(afterReload).toMatchObject({ shows_latest: true, input_kept: true, stale_alert_after_reload: false });
+    await expect(confirm).toBeDisabled();
+    await page.getByRole("button", { name: "最新の内容と比べ直す" }).click();
+    await expect(title).toHaveValue(mine);
+    await expect(confirm).toBeEnabled();
+    const response = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/lp2/commands");
+    await confirm.click();
+    expect((await response).status()).toBe(200);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(mine);
   });
 }

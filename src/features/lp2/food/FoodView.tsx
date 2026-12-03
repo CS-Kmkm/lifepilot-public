@@ -87,7 +87,7 @@ function NutritionSummary({ from, to, version }: { from: string; to: string; ver
 function Summary({ from, to }: { from: string; to: string }) {
   const load = useLoad<{ recorded_intakes: number; nutrients: Record<keyof typeof nutrientLabels, NutrientTotal> }>(`/api/lp2/food?summary=nutrition&from=${from}&to=${to}`);
   const result = load.current?.kind === "ok" ? load.current.data : null;
-  return <section className="lp2-card lp2-stack" aria-label="食事の栄養集計"><h2>記録した栄養</h2><p>{from}〜{to}の摂取記録に含まれる既知分です。</p>{result ? <><p>摂取記録 {result.recorded_intakes}件</p><dl className="lp2-food-nutrition">{Object.entries(nutrientLabels).map(([key, label]) => { const value = result.nutrients[key as keyof typeof nutrientLabels]; return <div key={key}><dt>{label}</dt><dd>{value.known_count ? value.known_sum : "不明"}</dd><p className="lp2-hint">既知 {value.known_count}件 ／ 不明・換算できない記録 {value.unknown_count}件</p></div>; })}</dl></> : <p role="status">{load.current === null ? "集計を読み込んでいます…" : "集計を読み込めませんでした。"}</p>}{load.problem && <p role="alert">最新の集計を取得できませんでした。表示は前回の値です。</p>}<button type="button" className="lp2-button lp2-quiet" onClick={load.reload}>栄養集計を再読込</button></section>;
+  return <section className="lp2-card lp2-stack" aria-label="食事の栄養集計"><h2>記録した栄養</h2><p>{from}〜{to}の摂取記録に含まれる既知分です。</p>{result ? <><p>摂取記録 {result.recorded_intakes}件</p><dl className="lp2-food-nutrition">{Object.entries(nutrientLabels).map(([key, label]) => { const value = result.nutrients[key as keyof typeof nutrientLabels]; return <div key={key}><dt>{label}</dt><dd>{value.known_count ? value.known_sum : "不明"}</dd><dd className="lp2-hint">既知 {value.known_count}件 ／ 不明・換算できない記録 {value.unknown_count}件</dd></div>; })}</dl></> : <p role="status">{load.current === null ? "集計を読み込んでいます…" : "集計を読み込めませんでした。"}</p>}{load.problem && <p role="alert">最新の集計を取得できませんでした。表示は前回の値です。</p>}<button type="button" className="lp2-button lp2-quiet" onClick={load.reload}>栄養集計を再読込</button></section>;
 }
 
 const roleLabels = { ingredient: "材料", output: "出来上がり", stock_intake: "摂取", external: "外食・惣菜" } as const;
@@ -121,7 +121,7 @@ function ShoppingProposal({ from, to, here, link }: { from: string; to: string; 
     {data && data.unplanned_ingredient_plans > 0 && <p className="lp2-hint">材料を指定していない献立 {data.unplanned_ingredient_plans}件は候補に含めていません。</p>}
     {data && data.lines.length > 0 && <ul className="lp2-food-list">{data.lines.map(line => <li key={line.product_id} className="lp2-food-item"><div className="lp2-food-title"><strong>{line.name}</strong><span className="lp2-badge">{line.shortage === null ? "不足は判断できません" : line.shortage === "0" ? "在庫で足ります" : `不足 ${line.shortage}${line.unit}`}</span></div>
       <p>献立で使う量 {line.planned_known}{line.unit}{line.planned_unknown_count ? `＋量が不明な献立 ${line.planned_unknown_count}件` : ""} ／ 今の在庫 {currentText(line)}</p>
-      <p className="lp2-hint">対象の献立：{line.plans.map((plan, i) => <span key={plan.id}>{i ? "、" : ""}<Link href={link(plan.id)}>{plan.title}（{plan.occurred_on ?? "日付不明"}）</Link></span>)}</p>
+      <p className="lp2-hint">対象の献立：{line.plans.map((plan, i) => <span key={plan.id}>{i ? "、" : ""}<Link className="lp2-food-plan-link" href={link(plan.id)}>{plan.title}（{plan.occurred_on ?? "日付不明"}）</Link></span>)}</p>
       <div className="lp2-actions"><Link className="lp2-button" href={`/manage/inventory/${line.product_id}?return=${encodeURIComponent(here)}`}>在庫を確認・残量を記録</Link><Link className="lp2-button" href={`/records/purchase/new?return=${encodeURIComponent(here)}`}>購入を記録</Link></div></li>)}</ul>}
   </section>;
 }
