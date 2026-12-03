@@ -244,7 +244,34 @@ run `20261203T151526Z-18b7444-a4af`（main 18b7444 に C02 の作業ツリーを
 - 評価の文書はすべて1つの部分に収まる（部分の数 = 文書の数）。長い文の分割は単体試験（`tests/lp2/diary-extraction-run.test.ts`）だけで確かめている。
 - 分母は Phase 1 と同じ文書と正解（正解の出来事 synthetic/dev 252・validation 126、semi-synthetic/dev 713・validation 235。食事・支払いなど C01 で増えた型の正解はない）。値の出所は run の `ie-report.json` の `results[].series`（`events.micro`）。
 - `short-text-rule` は日記からは何も取り出せない（「名前 金額円」の1行だけの形式のため）。AI を使わない経路は、短文の手入力の補助として残す。
-- 実モデル（`c02-claude-cli` など）は本人の判断（2026-12-03）でこの run では流していない（`systems_unevaluated`）。単一の LLM と rule の比較、確認経路の目標（P≥0.95・R≥0.70）の達成は未評価で、宣言しない。
+- 実モデルはこの run では流していない（`systems_unevaluated`）。下の「実モデル」を参照。
+
+### 実モデル（Claude Sonnet 5.5、2026-12-03）
+
+本人の判断（2026-12-03）で、合成の日記の dev・validation を流した。`pnpm eval:ie --task diary --data-kind synthetic --system rule,c02-claude-cli --allow-external --record .ai/eval-runs/replay-stores/c02-claude-sonnet-5-5-diary-dev-val-20261204.jsonl --time-limit-s 5400`（run `20261203T152040Z-9a1ec4a-4aab`、commit 9a1ec4a、モデル `claude-sonnet-5-5`、プロンプト `diary-extraction/v1`、seed 229）。117件を記録したので、`--system c02-replay-store --replay-store <その記録>` で送らずに再生できる。
+
+| 系列 | システム | 出来事 P / R / F1 | 属性 P / R / F1 | 完全一致 F1 | 関係 F1 | 失敗 | 遅延 p50 / p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| synthetic/dev（78、正解の出来事252・属性1,026） | c02-claude-cli | 1.000 / 1.000 / 1.000 | 0.991 / 0.985 / 0.988 | 0.905 | 1.000 | 0 | 9.4秒 / 39.2秒 |
+| | rule | 0.977 / 1.000 / 0.988 | 0.988 / 1.000 / 0.994 | 0.988 | 1.000 | 0 | — |
+| synthetic/validation（39、正解の出来事126・属性513） | c02-claude-cli | 0.926 / 1.000 / 0.962 | 0.960 / 0.988 / 0.974 | 0.878 | 1.000 | 0 | 10.4秒 / 34.1秒 |
+| | rule | — / 0.000 / 0.000 | — / 0.000 / 0.000 | 0.000 | 0.000 | 0 | — |
+
+- 比較：Phase 1 の同じモデル・同じ文書のプロンプト `diary/v2`（[モデルの adapter](adapters.md)、run `20261125T045704Z-bce5c6c-d907`）は出来事 F1 dev 0.998・validation 0.977、属性 F1 0.998・0.988。C02 は dev の出来事で上回り、validation と属性で下回る。
+- 確認経路の初期目標（P≥0.95・R≥0.70。出来事と属性の micro で見る）：dev は満たす。validation は出来事の P 0.926 で**満たさない**（属性は P 0.960・R 0.988）。目標に届かないので、自動の反映には使わない。
+- 高リスクの誤り：金額・在庫・否定→実績・別の人は0。日付は dev 15・validation 12（すべて見落としか、下の相対の日付）。
+- 抽出器：117件すべて抽出（失敗0、issue 0）。写像で落としたもの（`c02.dropped`）：購入の `store` 72、`unknown` の属性 34、別の人の出来事 18、未対応の出来事 14、言い直される前の出来事 9（とその `corrects` 9）、睡眠の `duration_minutes` 3。`inferred` の値85は写した。
+
+誤りの分析（`ie/details-diary-c02-claude-cli.jsonl`。dev と validation の合計）：
+
+| 誤り | 件数 | 原因 | 扱い |
+| --- | --- | --- | --- |
+| 文にない長さ（`duration_minutes`、推測） | 14 | 開始と終了の時刻から長さを計算して出した（`inferred`） | プロンプトで計算させない（数値の計算は決定的な処理、C03） |
+| 相対の日付の見落とし（`local_date` 13、`end_local_date` 8） | 21 | 「明日」「翌朝」を、プロンプトの指示どおり `unknown` にした | 意図どおり。C03 で `observed_at` と文の日付から決める |
+| 考えていたこと・まとめの文を活動にした（幻覚・重複） | 7 | 「メールの返事を考えていた」（6）、「まとめて買い出し」（1） | 書き手の行為でない文・見出しの文を出来事にしない指示を検討 |
+| 「またやりたい」を出来事にした（重複） | 3 | 願望を予定として出した | 願望は予定でないとする指示を検討 |
+
+改善は、プロンプトの版を上げて（`diary-extraction/v2`）同じ dev・validation で比べる。dev・validation が前の run より良くならなければ、同じ方向の変更は続けない（[モデルの adapter](adapters.md) の運用）。ATUS 由来の日記・MASSIVE・test と challenge は流していない。
 
 ## 限界
 
