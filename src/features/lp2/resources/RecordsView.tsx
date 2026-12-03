@@ -1,6 +1,8 @@
 "use client";
 
 import type { TimelineView } from "../api";
+import { againEntryHref } from "../AgainPanel";
+import { canAgainActivity } from "../rerecord";
 import { LoadState, RefreshProblem, StatusBadge, UnconfirmedBadge } from "../detail";
 import { Notices } from "../fields";
 import { useLoad, useTimelinePages, useView } from "../hooks";
@@ -39,13 +41,13 @@ export function RecordsView() {
           <>
             <section className="lp2-card lp2-stack" aria-labelledby="records-purchases">
               <h2 id="records-purchases">購入（購入日が期間内）</h2>
-              <PurchaseRows list={view.purchases} state={state} returnTo={here} testId="records-purchases" empty="この期間・条件の購入の記録はありません。" />
+              <PurchaseRows list={view.purchases} state={state} returnTo={here} testId="records-purchases" empty="この期間・条件の購入の記録はありません。" again />
               <p className="lp2-hint">取消した購入は一覧に出ません。取消した購入の内容は、その購入の詳細で確認できます。</p>
             </section>
             <section className="lp2-card lp2-stack" aria-labelledby="records-undated">
               <h2 id="records-undated">購入日が分からない購入</h2>
               <p className="lp2-muted">期間に関係なく、購入日が分からないまま記録した購入です。</p>
-              <PurchaseRows list={view.undated_purchases} state={state} returnTo={here} testId="records-undated" empty="購入日が分からない購入はありません。" />
+              <PurchaseRows list={view.undated_purchases} state={state} returnTo={here} testId="records-undated" empty="購入日が分からない購入はありません。" again />
             </section>
           </>
         )}
@@ -76,6 +78,10 @@ function TimelinePages({ first, state, here }: { first: TimelineView; state: Vie
             {item.status !== "active" && <> <StatusBadge status={item.status} /></>}
             <UnconfirmedBadge record={item} />
             <ProtectedOverlapMark item={item} />
+            {item.type === "activity" && canAgainActivity(item) && item.time.kind !== "date" && (
+              <> <Link className="lp2-again-link" href={againEntryHref({ type: "activity", id: item.id }, state.tz, here)}
+                aria-label={`「${item.title}」と同じ内容で記録`}>同じ内容で記録</Link></>
+            )}
           </li>
         ))}
       </ul>

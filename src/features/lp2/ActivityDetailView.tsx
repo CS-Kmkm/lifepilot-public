@@ -9,16 +9,18 @@ import { CorrectionEvidence } from "./CorrectionEvidence";
 import { AttachExerciseForm } from "./exercise/AttachExerciseForm";
 import { attachPayload } from "./exercise/exerciseApi";
 import { useCommand, useLoad, useView } from "./hooks";
-import { certaintyLabel, certaintyName, detailHref, domainText, hrefWith, inclusionOf, inclusionText, isUuid, safeReturn } from "./model";
+import { certaintyLabel, certaintyName, detailHref, domainText, hrefWith, inclusionOf, inclusionText, isUuid, safeReturn, todayIn, type ViewState } from "./model";
+import { RerecordPanel } from "./AgainPanel";
+import { againFromActivity, canAgainActivity } from "./rerecord";
 import { RecordForm } from "./RecordForm";
 import { GuardedLink as Link } from "./Shell";
 import { splitZoned } from "./zoned";
 
-type Step = "view" | "correct" | "confirm" | "cancel" | "attach";
+type Step = "view" | "correct" | "confirm" | "cancel" | "attach" | "again";
 
 /** /records/activity/[id]: one Activity, its plans, and same-record correction or cancellation. */
 export function ActivityDetailView({ id }: { id: string }) {
-  const { state, notices, params } = useView();
+  const { state, notices, params, now } = useView();
   // Related records carry this same validated list, so 一覧に戻る leads back to where the person started.
   const back = safeReturn(params.get("return")) ?? hrefWith("/manage/calendar", state);
   const valid = isUuid(id);
@@ -30,7 +32,7 @@ export function ActivityDetailView({ id }: { id: string }) {
       <Notices notices={notices} />
       <RefreshProblem problem={problem} noun="活動" onReload={reload} />
       <LoadState outcome={current} noun="活動" back={back} onReload={reload}>
-        {view => <ActivityBody key={view.activity.id} view={view} reload={reload} stateTz={state.tz} planHref={planId => detailHref("schedule", planId, state, back)}
+        {view => <ActivityBody key={view.activity.id} view={view} reload={reload} stateTz={state.tz} state={state} today={todayIn(state.tz, now)} here={hrefWith(`/records/activity/${view.activity.id}`, state, { return: params.get("return") ?? undefined })} planHref={planId => detailHref("schedule", planId, state, back)}
           foodHref={entry => `/domains/food?${new URLSearchParams({ entry, return: hrefWith(`/records/activity/${view.activity.id}`, state, { return: params.get("return") ?? undefined }) })}`}
           exerciseHref={entry => hrefWith(`/records/exercise/${entry}`, state, { return: hrefWith(`/records/activity/${view.activity.id}`, state, { return: params.get("return") ?? undefined }) })} />}
       </LoadState>
@@ -38,7 +40,7 @@ export function ActivityDetailView({ id }: { id: string }) {
   );
 }
 
-function ActivityBody({ view, reload, stateTz, planHref, foodHref, exerciseHref }: { view: ActivityView; reload(): void; stateTz: string; planHref(id: string): string; foodHref(id: string): string; exerciseHref(id: string): string }) {
+function ActivityBody({ view, reload, stateTz, state, today, here, planHref, foodHref, exerciseHref }: { view: ActivityView; reload(): void; stateTz: string; state: ViewState; today: string; here: string; planHref(id: string): string; foodHref(id: string): string; exerciseHref(id: string): string }) {
   const activity = view.activity;
   const command = useCommand();
   const [step, setStep] = useState<Step>("view");
@@ -57,6 +59,10 @@ function ActivityBody({ view, reload, stateTz, planHref, foodHref, exerciseHref 
   const initial: RecordEntryDraft = { title: target.title ?? "", time: entryDraftFromTime(target.time, stateTz), domains: target.domains };
   const open = (next: Step) => { command.reset(); setMessage(""); setBase(view); setStep(next); };
   const close = () => { setStep("view"); setBase(null); setProposed(null); };
+  // The again step replaces the button that opened it: move focus to its heading, and back to the button when it closes.
+  const focusSoon = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
+  const openAgain = () => { open("again"); focusSoon("lp2-again-title"); };
+  const closeAgain = () => { close(); focusSoon("lp2-again-open"); };
   const rows = proposed ? diffRows(target, proposed) : [];
   const confirmCorrection = () => {
     if (!proposed || !base) return;
@@ -123,10 +129,18 @@ function ActivityBody({ view, reload, stateTz, planHref, foodHref, exerciseHref 
         {activity.status === "active" && step === "view" && (
           <div className="lp2-actions">
             <button type="button" className="lp2-button" onClick={() => open("correct")}>訂正する</button>
+            {canAgainActivity(activity) && <button type="button" className="lp2-button" id="lp2-again-open" onClick={openAgain}>同じ内容で記録</button>}
             <button type="button" className="lp2-button lp2-danger" onClick={() => open("cancel")}>取消する</button>
           </div>
         )}
       </article>
+      {step === "again" && (
+        <section className="lp2-card lp2-stack" aria-labelledby="lp2-again-title">
+          <h2 id="lp2-again-title" tabIndex={-1}>同じ内容で記録</h2>
+          <p className="lp2-muted">今日の日付で活動を記録します。関連する仕事・学習・食事などは複製しません。</p>
+          <RerecordPanel source={againFromActivity(activity)} today={today} state={state} here={here} idPrefix="activity-again" onSaved={closeAgain} onCancel={closeAgain} />
+        </section>
+      )}
       {(step === "correct" || step === "confirm") && (
         <section className="lp2-card lp2-stack" aria-labelledby="lp2-correct-title">
           <h2 id="lp2-correct-title">この活動を訂正</h2>

@@ -237,8 +237,8 @@ for (const width of [1440, 390, 360]) {
     await expectNoHorizontalOverflow(page);
 
     await page.goto(`/records?${view(day)}`);
-    await expect(page.getByTestId("records-purchases").getByRole("link", { name: title })).toBeVisible();
-    await expect(page.getByTestId("records-undated").getByRole("link", { name: title })).toHaveCount(0);
+    await expect(page.getByTestId("records-purchases").getByRole("link", { name: title, exact: true })).toBeVisible();
+    await expect(page.getByTestId("records-undated").getByRole("link", { name: title, exact: true })).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
   });
 }
@@ -376,8 +376,8 @@ test("an unknown date and an unknown quantity stay unknown: separate lists, no z
   expect((await inventory(page, productId)).projection).toMatchObject({ current: { status: "not_observed", quantity: null }, recorded: { count: 1, known_delta: "0", unknown_quantity_count: 1 } });
 
   await page.goto(`/records?${view(day, day, "&domains=learning")}`);
-  await expect(page.getByTestId("records-undated").getByRole("link", { name: title })).toBeVisible();
-  await expect(page.getByTestId("records-purchases").getByRole("link", { name: title })).toHaveCount(0);
+  await expect(page.getByTestId("records-undated").getByRole("link", { name: title, exact: true })).toBeVisible();
+  await expect(page.getByTestId("records-purchases").getByRole("link", { name: title, exact: true })).toHaveCount(0);
   await page.goto(`/manage/money?${view(day, day, "&domains=learning")}`);
   await expect(page.getByTestId("money-dated-total")).toHaveText("0円");
   await expect(page.locator(`[data-testid="money-undated-entries"] [data-purchase-id="${id}"]`)).toHaveCount(1);
@@ -493,9 +493,14 @@ test("a bare new purchase open across Tokyo month-end keeps its input, date, per
   await expect(page).toHaveURL(/\/records\/purchase\/new\?tz=Asia%2FTokyo$/);
   // The menu carries the period the bare resource page shows (its month up to the shown day), never the new month or the day alone.
   const recordsTab = page.getByRole("navigation", { name: "メニュー" }).getByRole("link", { name: "記録", exact: true });
-  const purchaseEntry = page.getByRole("navigation", { name: "メニュー" }).getByRole("link", { name: "購入を記録" });
+  // The 購入 entry under 「＋」 (the menu's 購入を記録 until #212) carries the same conditions.
+  const openAdd = () => page.locator(".lp2-topbar").getByRole("button", { name: "記録を追加" }).click();
+  const purchaseEntry = page.getByRole("dialog", { name: "記録を追加" }).getByRole("link", { name: "購入", exact: true });
   await expect(recordsTab).toHaveAttribute("href", october);
+  await openAdd();
   await expect(purchaseEntry).toHaveAttribute("href", octoberForm);
+  await page.keyboard.press("Escape");
+  await expect(purchaseEntry).toHaveCount(0);
   const unchanged = async () => {
     await expect(titleField).toHaveValue(title);
     await expect(first.getByLabel("品名", { exact: true })).toHaveValue(item);
@@ -507,8 +512,10 @@ test("a bare new purchase open across Tokyo month-end keeps its input, date, per
   };
   await unchanged();
 
-  // The menu's explicit October URL of this form is the same view: the link moves without asking, and the form keeps its input.
+  // The explicit October URL of this form is the same view: the link moves without asking, and the form keeps its input.
+  await openAdd();
   await purchaseEntry.click();
+  await expect(purchaseEntry).toHaveCount(0);
   await expect(page).toHaveURL(new URL(octoberForm, page.url()).href);
   await expect(page.getByTestId("lp2-moving")).toHaveCount(0);
   await expect(recordsTab).toHaveAttribute("href", october);

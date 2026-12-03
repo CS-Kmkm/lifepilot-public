@@ -94,8 +94,8 @@ function measured() {
   };
 }
 const record = (name: string, counts: object) => test.info().annotations.push({ type: "interaction-count", description: `${name}: ${JSON.stringify(counts)}` });
-/** The desktop menu, in order: record actions, Home/Records, the Domain workspaces, the whole-life views (plans first). */
-const menuLabels = ["活動を記録", "購入を記録", "ホーム", "記録", "確認待ち", "取得元と許可", "食事", "睡眠・体調", "運動", "仕事", "学習", "日用品", "家事", "衣服・所有物", "取り込み", "品目の整理", "表示と許可", "検索", "振り返り", "予定", "目標", "手続き", "プロジェクト・文脈", "タスク・習慣", "時間", "お金", "在庫"];
+/** The desktop menu: Home/Records, the Domain workspaces, the whole-life views (plans first). Recording starts from 「＋」 (#212). */
+const menuLabels = ["ホーム", "記録", "確認待ち", "取得元と許可", "食事", "睡眠・体調", "運動", "仕事", "学習", "日用品", "家事", "衣服・所有物", "取り込み", "品目の整理", "表示と許可", "検索", "振り返り", "予定", "目標", "手続き", "プロジェクト・文脈", "タスク・習慣", "時間", "お金", "在庫"];
 /** The page area an accepted move leaves: inert, with no recovery control outside it. */
 const pageArea = (page: Page) => page.locator(".lp2-page");
 const movingNotice = (page: Page) => page.getByTestId("lp2-moving");
@@ -114,7 +114,7 @@ test("a direct detail URL asks for the password, stays on that URL and shows a m
   await expect(page).toHaveURL(new URL(target, page.url()).href);
   await expect(page.getByRole("heading", { name: "活動が見つかりません" })).toBeVisible();
   await expect(page.getByRole("link", { name: "← 一覧に戻る" }).first()).toHaveAttribute("href", `/manage/calendar?${view(day, "&domains=exercise")}`);
-  // Only implemented destinations are in the menu: the record actions, then Home/Records, the Domain workspaces and the whole-life views.
+  // Only implemented destinations are in the menu: Home/Records, the Domain workspaces and the whole-life views.
   // Domain order is owner-configurable; every implemented destination must remain reachable.
   await expect.poll(async () => (await page.getByRole("navigation", { name: "メニュー" }).getByRole("link").allTextContents()).sort()).toEqual([...menuLabels].sort());
   await expect(page.getByRole("navigation", { name: "メニュー" }).getByText("生活領域", { exact: true })).toBeVisible();
@@ -810,8 +810,14 @@ async function kept(field: Locator, element: Awaited<ReturnType<Locator["element
   expect(await element!.evaluate(node => node.isConnected)).toBe(true);
 }
 const formTabs = (page: Page) => page.getByRole("navigation", { name: "作るものを選ぶ" });
-/** The menu's link to the Activity form of the shown view ("記録" is the records list now). */
-const menuRecord = (page: Page) => page.getByRole("navigation", { name: "メニュー" }).getByRole("link", { name: "活動を記録", exact: true });
+/**
+ * The link to the Activity form of the shown view, under 「＋」 (記録を追加). It was the menu's 活動を記録 until #212 and carries
+ * the same view. Opens the list first.
+ */
+async function menuRecord(page: Page) {
+  await page.locator(".lp2-topbar").getByRole("button", { name: "記録を追加" }).click();
+  return page.getByRole("dialog", { name: "記録を追加" }).getByRole("link", { name: "活動", exact: true });
+}
 
 test("the bare new-record URL and its spelled-out form are one form: the active tab, Back/Forward and the menu keep the typed input without asking", async ({ page }) => {
   const asked = prompts(page);
@@ -832,7 +838,7 @@ test("the bare new-record URL and its spelled-out form are one form: the active 
   await page.goForward();
   await expect(page).toHaveURL(spelled);
   // The menu now carries the spelled-out view: still this form.
-  await menuRecord(page).click();
+  await (await menuRecord(page)).click();
   await expect(page).toHaveURL(spelled);
   await kept(title, typed, draft);
   expect(asked.messages).toEqual([]);
@@ -867,8 +873,9 @@ test("a bare new-record form opened before midnight stays one form after midnigh
   await expect(page).toHaveURL(spelled);
   await kept(title, typed, draft);
   // The menu carries the spelled-out view of the same shown day.
-  await expect(menuRecord(page)).toHaveAttribute("href", `/records/new?${view(day)}`);
-  await menuRecord(page).click();
+  const entry = await menuRecord(page);
+  await expect(entry).toHaveAttribute("href", `/records/new?${view(day)}`);
+  await entry.click();
   await expect(page).toHaveURL(spelled);
   await kept(title, typed, draft);
   expect(asked.messages).toEqual([]);
@@ -898,7 +905,7 @@ test("a plan URL with mode first and the period reordered is the same form as it
   expect(asked.messages).toEqual([]);
   // The menu's 記録 opens the Activity form of this view: a different form, so it asks, and staying keeps the plan.
   asked.answer(false);
-  await menuRecord(page).click();
+  await (await menuRecord(page)).click();
   await expect.poll(() => asked.messages.length).toBe(1);
   expect(asked.messages[0]).toContain("失われます");
   await expect(page).toHaveURL(planUrl);

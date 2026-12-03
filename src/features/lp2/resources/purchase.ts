@@ -207,6 +207,15 @@ export function draftFromPurchase(facts: PurchaseFacts, fallbackDate: string, po
     paidTotal: paidTotalOf(facts) === null ? "" : String(paidTotalOf(facts)),
   };
 }
+/**
+ * A new purchase with the content of an earlier one (#212): its title, and each active line's Product, unit, kind,
+ * Domains and stock effect, with the earlier quantity and amount to change. Dated today; no line points back at the
+ * earlier lines (origin null) and no receipt placement is carried, so it is saved as a purchase of its own.
+ */
+export function againPurchaseDraft(facts: PurchaseFacts, today: string): PurchaseDraft {
+  const seeded = draftFromPurchase(facts, today);
+  return { ...seeded, dateKnown: true, date: today, lines: seeded.lines.map(line => ({ ...line, origin: null, position: null })) };
+}
 /** The paid total of a purchase when it differs from its active lines (tax, fees, a discount), else null. */
 export function paidTotalOf(facts: PurchaseFacts): number | null {
   const expense = purchaseAbilities(facts).expense, lines = activeLines(facts).reduce((sum, line) => sum + line.amount, 0);
