@@ -7,8 +7,11 @@ import { budget } from "../adapters/contract.mjs";
 import { openAiAdapter, openAiConfig, recordedDescriptor, recording, replayAdapter, writeReplayStore } from "../adapters/adapters.mjs";
 import { CLI_VERSION, claudeCliAdapter, codexCliAdapter } from "../adapters/cli.mjs";
 import { adapterSystem } from "./systems.mjs";
+import { adapterModel, c02System } from "./c02.mjs";
 
-export const MODEL_SYSTEMS = ["openai", "claude-cli", "codex-cli", "replay-store"];
+export const BASE_MODEL_SYSTEMS = ["openai", "claude-cli", "codex-cli", "replay-store"];
+/** `c02-<system>` (#230 C02) runs the app's diary extractor (C01 output, diary only) on the same adapter. */
+export const MODEL_SYSTEMS = [...BASE_MODEL_SYSTEMS, ...BASE_MODEL_SYSTEMS.map(name => `c02-${name}`)];
 /**
  * Default models of the subscription CLIs: GPT-5.6 terra is the owner's named model (2026-11-25); the Claude default is
  * the main session's choice for the Claude subscription route (cheaper than Opus). LIFEPILOT_EVAL_CLAUDE_MODEL /
@@ -50,33 +53,39 @@ export function modelSystems(names, options, { env = process.env, limits = null,
   if (recordPath && existsSync(recordPath)) throw new Error(`--record ${recordPath} exists: recordings are never overwritten, choose a new path`);
   if (recordPath && replayPath && resolve(recordPath) === resolve(replayPath)) throw new Error("--record and --replay-store must differ");
   let recording_ = false;
-  for (const name of names) {
+  // The Phase 1 prompt system or, for c02-<name>, the C02 extractor on the same adapter (diary only, chunked calls).
+  const wrap = (name, adapter, note, kind = "model") => name.startsWith("c02-")
+    ? c02System({ name, version: adapter.descriptor.version, kind, note: `C02 extractor on ${note}`, descriptor: adapter.descriptor, makeModel: (item, usage) => adapterModel(adapter, { limits: kind === "replay" ? null : limits, externalInference: item.external_inference, usage }) })
+    : adapterSystem({ name, adapter, limits: kind === "replay" ? null : limits, kind, note });
+  for (const fullName of names) {
+    const name = fullName.replace(/^c02-/, "");
     if (name === "openai") {
       const config = openAiConfig(env);
-      if (!config.configured) { unevaluated.push({ name, reason: "not configured: set LIFEPILOT_EVAL_OPENAI_BASE_URL and LIFEPILOT_EVAL_OPENAI_MODEL (and _API_KEY if the endpoint needs one)" }); continue; }
+      if (!config.configured) { unevaluated.push({ name: fullName, reason: "not configured: set LIFEPILOT_EVAL_OPENAI_BASE_URL and LIFEPILOT_EVAL_OPENAI_MODEL (and _API_KEY if the endpoint needs one)" }); continue; }
       if (limits?.state.max_cost_usd !== null && limits?.state.max_cost_usd !== undefined && config.cost === null) throw new Error("--max-cost-usd needs LIFEPILOT_EVAL_PRICE_INPUT_PER_MTOK and LIFEPILOT_EVAL_PRICE_OUTPUT_PER_MTOK (the cost of a call is unknown otherwise)");
       let adapter = openAiAdapter(config, { allowExternal: Boolean(options["allow-external"]), fetchImpl });
       if (recordPath) { adapter = recording(adapter, recorded); recording_ = true; }
-      systems.push(adapterSystem({ name, adapter, limits, note: `OpenAI-compatible endpoint (${adapter.descriptor.destination}); model ${config.model}` }));
+      systems.push(wrap(fullName, adapter, `OpenAI-compatible endpoint (${adapter.descriptor.destination}); model ${config.model}`));
     } else if (name === "claude-cli" || name === "codex-cli") {
       // Subscription CLIs send the input to the vendor: they need --allow-external like any external endpoint.
-      if (!options["allow-external"]) { unevaluated.push({ name, reason: "sends the input to the vendor: pass --allow-external (owner approval 2026-11-25 covers synthetic data and, since #248, ATUS, JaWildText and MASSIVE; never HappyDB)" }); continue; }
+      if (!options["allow-external"]) { unevaluated.push({ name: fullName, reason: "sends the input to the vendor: pass --allow-external (owner approval 2026-11-25 covers synthetic data and, since #248, ATUS, JaWildText and MASSIVE; never HappyDB)" }); continue; }
       if (limits?.state.max_cost_usd !== null && limits?.state.max_cost_usd !== undefined) throw new Error(`--max-cost-usd cannot limit ${name}: a subscription call has no price; use --max-requests or --time-limit-s`);
       const model = (name === "claude-cli" ? env.LIFEPILOT_EVAL_CLAUDE_MODEL : env.LIFEPILOT_EVAL_CODEX_MODEL)?.trim() || DEFAULT_CLI_MODELS[name];
       let adapter = name === "claude-cli" ? claudeCliAdapter({ model, env }) : codexCliAdapter({ model, codexHome: env.LIFEPILOT_EVAL_CODEX_HOME?.trim() || null, env });
       if (recordPath) { adapter = recording(adapter, recorded); recording_ = true; }
-      systems.push(adapterSystem({ name, adapter, limits, note: `${name === "claude-cli" ? "Claude Code" : "Codex"} subscription CLI (external); model ${model}` }));
+      systems.push(wrap(fullName, adapter, `${name === "claude-cli" ? "Claude Code" : "Codex"} subscription CLI (external); model ${model}`));
     } else if (name === "replay-store") {
-      if (!replayPath) { unevaluated.push({ name, reason: "--replay-store <file> is required" }); continue; }
+      if (!replayPath) { unevaluated.push({ name: fullName, reason: "--replay-store <file> is required" }); continue; }
       const base = openAiAdapter(openAiConfig({}), {}).descriptor;
       const recordedAs = recordedDescriptor(replayPath, base);
       const adapter = replayAdapter(replayPath, recordedAs, { currentVersion: CURRENT_VERSION[recordedAs.id] ?? base.version });
-      systems.push(adapterSystem({ name, adapter, kind: "replay", note: `replay of ${replayPath} (nothing sent)` }));
-    } else throw new Error(`unknown model system ${name}`);
+      systems.push(wrap(fullName, adapter, `replay of ${replayPath} (nothing sent)`, "replay"));
+    } else throw new Error(`unknown model system ${fullName}`);
   }
   if (recordPath && !recording_) throw new Error("--record needs a live model system (openai, claude-cli or codex-cli) that can run");
-  if (replayPath && !names.includes("replay-store")) warnings.push("--replay-store has no effect without --system replay-store");
-  if (options["allow-external"] && !names.some(name => ["openai", "claude-cli", "codex-cli"].includes(name))) warnings.push("--allow-external has no effect without a live model system");
+  const bases = names.map(name => name.replace(/^c02-/, ""));
+  if (replayPath && !bases.includes("replay-store")) warnings.push("--replay-store has no effect without --system replay-store");
+  if (options["allow-external"] && !bases.some(name => ["openai", "claude-cli", "codex-cli"].includes(name))) warnings.push("--allow-external has no effect without a live model system");
   let written = null;
   return { systems, unevaluated, warnings, finish: () => { if (recordPath && !written) { writeReplayStore(recordPath, recorded); written = { path: recordPath, entries: recorded.length }; } return written; } };
 }

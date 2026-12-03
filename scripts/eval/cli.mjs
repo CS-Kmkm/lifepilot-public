@@ -23,7 +23,7 @@ import { seedScenarios, session } from "./scenarios/seed.mjs";
 import { buildUiReport, renderUiReportHtml } from "./report.mjs";
 import { DEFAULT_SEED } from "./scenarios/util.mjs";
 import { DATA_KINDS, resolveSplits, runIe } from "./ie/run.mjs";
-import { SYSTEMS, TASKS, readReplay } from "./ie/systems.mjs";
+import { DEFAULT_SYSTEMS, SYSTEMS, TASKS, readReplay } from "./ie/systems.mjs";
 import { MODEL_SYSTEMS, limitsOf, modelSystems } from "./ie/models.mjs";
 import { DEFAULT_SELECTION, reviewCaptures, selectCaptures } from "./vision.mjs";
 import { stopCliChildren } from "./adapters/cli.mjs";
@@ -294,11 +294,11 @@ async function commandScenarios(options, rest) {
  * Fails only on harness errors, never because a score is low. An unconfigured model is reported unevaluated.
  */
 async function commandIe(options) {
-  const usage = "usage: pnpm eval:ie [--final] [--split s,...] [--task diary,receipt,massive] [--data-kind synthetic,semi-synthetic] [--system oracle,empty,rule,openai,claude-cli,codex-cli,replay-store] [--predictions file.jsonl] [--record store.jsonl] [--replay-store store.jsonl] [--allow-external] [--max-requests n] [--max-cost-usd x] [--time-limit-s s] [--seed n] [--data-dir dir]";
+  const usage = "usage: pnpm eval:ie [--final] [--split s,...] [--task diary,receipt,massive] [--data-kind synthetic,semi-synthetic] [--system oracle,empty,rule,c02-oracle,c02-rule,short-text-rule,openai,claude-cli,codex-cli,replay-store,c02-<model system>] [--predictions file.jsonl] [--record store.jsonl] [--replay-store store.jsonl] [--allow-external] [--max-requests n] [--max-cost-usd x] [--time-limit-s s] [--seed n] [--data-dir dir]";
   const list = value => [value].flat().flatMap(item => String(item).split(",")).filter(Boolean);
   if (options.seed !== undefined && !(typeof options.seed === "string" && /^\d{1,15}$/.test(options.seed))) { console.error("--seed needs a non-negative integer"); return 2; }
   const tasks = options.task === undefined ? TASKS : list(options.task);
-  const systems = options.system === undefined ? Object.keys(SYSTEMS) : list(options.system);
+  const systems = options.system === undefined ? DEFAULT_SYSTEMS : list(options.system);
   const bad = [...tasks.filter(task => !TASKS.includes(task)), ...systems.filter(name => !SYSTEMS[name] && !MODEL_SYSTEMS.includes(name))];
   if (bad.length || (options.predictions !== undefined && typeof options.predictions !== "string")) { console.error(`${usage}\nunknown:${bad.join(", ") || "--predictions needs a file"}`); return 2; }
   let replay = null;

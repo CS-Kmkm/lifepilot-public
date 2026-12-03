@@ -6,6 +6,7 @@ import { performance } from "node:perf_hooks";
 import { InferenceError, invoke } from "../adapters/contract.mjs";
 import { PROMPTS } from "../adapters/prompts.mjs";
 import { RULE_VERSION, extract } from "./rule.mjs";
+import { C02_MOCK_SYSTEMS, shortTextRule } from "./c02.mjs";
 
 export const PREDICTION_SCHEMA = "lifepilot.eval.ie-prediction/v1";
 export const TASKS = ["diary", "receipt", "massive"];
@@ -34,7 +35,12 @@ export const SYSTEMS = {
   oracle: { name: "oracle", version: "1", kind: "mock", tasks: TASKS, needsGold: true, note: "gold re-serialised: checks that the scorer gives 1.0; not a model", predict: (task, item) => JSON.stringify(goldOutput(task, item)) },
   empty: { name: "empty", version: "1", kind: "mock", tasks: TASKS, note: "always the empty output: the floor every metric must handle", predict: task => JSON.stringify(EMPTY[task]) },
   rule: { name: "rule", version: RULE_VERSION, kind: "mock", tasks: ["diary"], note: "regex baseline written from dev wording only", predict: (task, item) => JSON.stringify(extract(item.text)) },
+  // #230 C02, opt-in (c02.mjs): the app extractor on deterministic answers, and the app's non-AI short-text fallback.
+  ...C02_MOCK_SYSTEMS,
+  "short-text-rule": shortTextRule,
 };
+/** The systems a run uses when --system is not given (opt-in systems run only when named). */
+export const DEFAULT_SYSTEMS = Object.keys(SYSTEMS).filter(name => !SYSTEMS[name].optIn);
 
 /** Input a system may see: never the gold, except for systems that declare `needsGold` (oracle). */
 export const visibleInput = (system, item) => (system.needsGold ? item : { task: item.task, doc_id: item.doc_id, text: item.text ?? null, external_inference: item.external_inference ?? "not-approved" });
@@ -75,12 +81,17 @@ export async function predictAll(system, task, items) {
   const lines = [];
   for (const item of items) {
     const started = performance.now();
-    let raw = null, error = null, tokens = null, cost = null, validation = null;
+    let raw = null, error = null, tokens = null, cost = null, validation = null, c02 = null;
     try {
       const answer = await system.predict(task, visibleInput(system, { ...item, task }));
-      if (answer !== null && typeof answer === "object") ({ raw, tokens = null, cost_usd: cost = null, validation = null } = answer); else raw = answer;
-    } catch (caught) { error = { kind: caught?.kind ?? "system_error", message: String(caught?.message ?? caught) }; }
-    lines.push({ schema: PREDICTION_SCHEMA, doc_id: item.doc_id, task, system: { name: system.name, version: system.version, kind: system.kind }, raw, error, latency_ms: Math.round((performance.now() - started) * 1000) / 1000, cost_usd: cost, tokens, ...(validation ? { validation } : {}) });
+      if (answer !== null && typeof answer === "object") ({ raw, tokens = null, cost_usd: cost = null, validation = null, c02 = null } = answer); else raw = answer;
+    } catch (caught) {
+      error = { kind: caught?.kind ?? "system_error", message: String(caught?.message ?? caught) };
+      // A C02 run that failed after some calls keeps their usage on the line (the limits counted them already).
+      if (caught?.c02) ({ c02, tokens = null, cost_usd: cost = null } = caught);
+    }
+    // `c02` (#230 C02): the extractor's per-document record (status, issues, what the mapping to ie-output dropped).
+    lines.push({ schema: PREDICTION_SCHEMA, doc_id: item.doc_id, task, system: { name: system.name, version: system.version, kind: system.kind }, raw, error, latency_ms: Math.round((performance.now() - started) * 1000) / 1000, cost_usd: cost, tokens, ...(validation ? { validation } : {}), ...(c02 ? { c02 } : {}) });
   }
   return lines;
 }

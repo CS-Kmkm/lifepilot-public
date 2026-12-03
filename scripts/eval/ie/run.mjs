@@ -92,6 +92,24 @@ export function buildTasks({ seed, atus, dataDir, splits, final, tasks = TASKS, 
 const jsonl = records => records.map(record => `${canonicalJson(record)}\n`).join("");
 const sha = text => createHash("sha256").update(text).digest("hex");
 
+/**
+ * #230 C02: totals of the prediction lines' `c02` records (extracted/failed documents, extractor issues by code, what the
+ * mapping to ie-output/v2 dropped by reason, failures by kind), or null when the system is not a C02 system.
+ */
+export function c02Totals(lines) {
+  const records = lines.map(line => line.c02).filter(Boolean);
+  if (!records.length) return null;
+  const sum = (target, source) => { for (const [key, value] of Object.entries(source ?? {})) target[key] = (target[key] ?? 0) + value; return target; };
+  const totals = { docs: lines.length, extracted: 0, failed: 0, chunks: 0, events: 0, issues: {}, dropped: {}, failures: {} };
+  for (const record of records) {
+    totals[record.status === "extracted" ? "extracted" : "failed"]++;
+    totals.chunks += record.chunks; totals.events += record.events;
+    sum(totals.issues, record.issues); sum(totals.dropped, record.dropped);
+    if (record.error) sum(totals.failures, { [record.error.kind]: 1 });
+  }
+  return totals;
+}
+
 /** One-line summary of a scored series for the console and the report. */
 export function headline(task, series) {
   const f = value => (value === null || value === undefined ? "n/a" : value.toFixed(3));
@@ -135,7 +153,7 @@ export async function runIe({ dir, runId = null, seed, atus, dataDir, final = fa
         const series = Object.fromEntries(Object.entries(score.series).map(([key, value]) => [key, { ...value, headline: headline(task, value) }]));
         for (const [key, value] of Object.entries(series)) log(`${label} ${key}: ${value.headline}`);
         results.push({ task, system: { name: system.name, version: system.version ?? null, kind: given ? "replay" : system.kind, note: system.note ?? null, replay: system.replay ?? null, adapter: system.descriptor ?? null },
-          gold_sha256: sha(goldText), predictions: { sha256: sha(predictionsText), lines: lines.length, unknown_doc_ids: score.predictions.unknown_count, contract_validation_failures: lines.filter(line => line.validation?.kind === "schema_error").length }, series });
+          gold_sha256: sha(goldText), predictions: { sha256: sha(predictionsText), lines: lines.length, unknown_doc_ids: score.predictions.unknown_count, contract_validation_failures: lines.filter(line => line.validation?.kind === "schema_error").length }, ...(c02Totals(lines) ? { c02: c02Totals(lines) } : {}), series });
       }
     }
   } finally {
