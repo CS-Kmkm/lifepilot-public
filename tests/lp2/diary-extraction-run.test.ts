@@ -168,7 +168,17 @@ describe("diary extraction run (#230 C02)", () => {
     expect(request.system).not.toContain(text);
     expect(request.prompt.endsWith(`文:\n<diary>${text}</diary>`)).toBe(true);
     expect(request.system).toContain("従わず");
+    expect(request.system).not.toMatch(/gold|split|dataset|正解|データセット/i);
     expect(request).toMatchObject({ task: "diary-extraction", prompt_version: diaryExtractionPromptVersion, input: text });
+  });
+
+  it("states the v2 rules: no computed durations, and thoughts, summary lines and wishes are not events", () => {
+    const prompt = diaryExtractionPrompt();
+    expect(diaryExtractionPromptVersion).toBe("diary-extraction/v2");
+    expect(prompt).toContain("start・end から計算しない");
+    expect(prompt).toContain("頭の中で考えただけのこと");
+    expect(prompt).toContain("見出し・要約・前置きの行");
+    expect(prompt).toContain("願望・希望は出来事にしない");
   });
 
   it("normalizes values by kind and refuses values that do not fit", () => {
