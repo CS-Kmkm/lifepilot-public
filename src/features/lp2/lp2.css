@@ -260,6 +260,14 @@
 /* ---------- Text roles ---------- */
 .lp2-muted { color: var(--lp2-muted); }
 .lp2-hint { color: var(--lp2-muted); font-size: .875rem; line-height: 1.65; }
+/* A heading's 「？」 and the counting definitions it opens (HeadingHelp, #230 B03). */
+.lp2-headed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lp2 .lp2-help-toggle { display: inline-flex; align-items: center; justify-content: center; flex: none; inline-size: 1.75rem; block-size: 1.75rem; min-inline-size: 24px; min-block-size: 24px; padding: 0; border: 1px solid var(--lp2-field); border-radius: 50%; background: var(--lp2-paper); color: var(--lp2-forest); font: inherit; font-size: .875rem; font-weight: 700; line-height: 1; cursor: pointer; }
+.lp2 .lp2-help-toggle[aria-expanded="true"] { background: var(--lp2-forest); border-color: var(--lp2-forest); color: #fff; }
+.lp2-help { color: var(--lp2-text-2); font-size: .875rem; line-height: 1.65; padding: 10px 12px; border-inline-start: 3px solid var(--lp2-line-strong); background: rgba(237, 241, 233, .5); }
+.lp2-help[hidden] { display: none; }
+.lp2-help > * + * { margin-block-start: 6px; }
+.lp2-help p, .lp2-help ul { margin: 0; }
 .lp2-kicker { font-size: .875rem; font-weight: 700; letter-spacing: .1em; color: var(--lp2-forest); }
 .lp2-empty { color: var(--lp2-text-2); padding: 14px 16px; border: 1px dashed var(--lp2-line-strong); border-radius: 12px; background: rgba(237, 241, 233, .5); }
 .lp2 .lp2-back { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; text-decoration: none; }

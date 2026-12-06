@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { DomainPicker, Field } from "../fields";
+import { HeadingHelp } from "../HeadingHelp";
 import { domainText, type Domain } from "../model";
 import { confirmDiscard, useUnsaved } from "../Shell";
 import {
@@ -183,8 +184,10 @@ export function PurchaseForm({ id, initial, catalog, catalogNote, newLineDomains
         ) : <p className="lp2-hint">購入日の分からない購入として、期間ごとの支出とは別に表示します。</p>}
       </fieldset>
       <section className="lp2-stack" aria-labelledby={`${id}-lines-title`}>
-        <h2 id={`${id}-lines-title`}>明細</h2>
-        <p id={`${id}-lines-help`} className="lp2-hint">品目は記録済みの一覧から選ぶか、新しい品目として登録します。名前が同じでも、選ばない限り別の品目です。在庫に入れるかは数量とは別に明細ごとに選びます。</p>
+        {/* The product choice stays described by this text (aria-describedby reads it while the panel is closed). */}
+        <HeadingHelp id={`${id}-lines-title`} title="明細" name="明細" topic="品目の選び方" testId="purchase-lines-help">
+          <p id={`${id}-lines-help`}>品目は記録済みの一覧から選ぶか、新しい品目として登録します。名前が同じでも、選ばない限り別の品目です。在庫に入れるかは数量とは別に明細ごとに選びます。</p>
+        </HeadingHelp>
         {catalogNote}
         {errors.lines && <p role="alert" className="lp2-error">{errors.lines}</p>}
         {draft.lines.map((line, index) => (

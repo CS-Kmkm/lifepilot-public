@@ -73,10 +73,12 @@ export function useProductCatalog(_tz: string, _now: Date, extra: readonly Produ
   if (enabled) note = (
     <div className="lp2-stack lp2-stack-tight" data-testid="product-catalog">
       {first.current === null ? <p role="status" className="lp2-hint">記録した品目を読み込んでいます…</p>
-        : first.current.kind === "ok" && <p className="lp2-hint" data-testid="catalog-note">
-          記録した品目は全{catalog.total}件です。これまで読み込んだ{catalog.items.length}件から選べます。
-          {catalog.cursor ? "探している品目が見つからなければ、続きを読み込んでください。" : "品目の最後まで読み込みました。"}
-        </p>}
+        : first.current.kind === "ok" && (choices.length === 0 && !catalog.cursor
+          // An empty catalog is an empty state: one sentence with the next step (#230 B03, UX-05).
+          ? <p className="lp2-empty" data-testid="catalog-note">記録した品目はまだないため、明細ごとに新しい品目として登録します。</p>
+          : <p className="lp2-hint" data-testid="catalog-note">
+            記録した品目は全{catalog.total}件です。{catalog.cursor ? `これまで読み込んだ${catalog.items.length}件から選べます。探している品目が見つからなければ、続きを読み込んでください。` : "品目の最後まで読み込みました。"}
+          </p>)}
       {problem && <div role="alert" className="lp2-notice lp2-warn">
         <p>品目を読み込めませんでした。選択と入力はそのまま残っています。既存の品目を使う場合は、読み込み直してください。</p>
         <button type="button" className="lp2-button" onClick={first.reload}>品目を読み込み直す</button>

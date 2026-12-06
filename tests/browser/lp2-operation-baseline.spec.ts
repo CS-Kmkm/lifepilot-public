@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { apiLogin } from "./login";
-import { density, measure, type Counts, type Density } from "./burden";
+import { density, measure, visibleHintTexts, type Counts, type Density } from "./burden";
 
 // #210 baseline. Scenes, fixtures, completion conditions and counting rules are fixed in
 // docs/refactoring/operation-baseline-20261113.md; later issues may change only the path (which controls are used).
@@ -63,7 +63,8 @@ async function measureScreen(page: Page, screen: string, url: string, ready: (pa
     await page.goto(url);
     await settled(page, ready(page));
     const value: Density = await density(page);
-    await report(`density-${screen}-${size.width}`, { screen, url, width: size.width, height: size.height, ...value });
+    // hint_texts (#230 B03) lists the hints counted in visible_hints; it is evidence, not a measured value.
+    await report(`density-${screen}-${size.width}`, { screen, url, width: size.width, height: size.height, ...value, hint_texts: await visibleHintTexts(page) });
   }
 }
 
@@ -86,6 +87,11 @@ test("density of the five screens at 1440px and 360px", async ({ page }) => {
     p.getByTestId("home-today").getByRole("link", { name: `朝の打合せ-${tag}`, exact: true }),
     p.getByTestId("home-today").getByRole("link", { name: `夕方の散歩-${tag}`, exact: true }),
     p.getByText("時間だけの記録 30分は別に数えます", { exact: true }), p.getByTestId("home-glance-money"),
+  ]);
+  // 時間 (added by #230 B03, a #215 target screen; it keeps the five-screen test title for run continuity): the same day as
+  // Home, so its plans give the plan figures and its activity the duration-only figure.
+  await measureScreen(page, "time", `/manage/time?from=${homeDay}&to=${homeDay}&tz=Asia%2FTokyo`, p => [
+    p.getByTestId("actual-duration").getByText("30分", { exact: true }), p.getByTestId("plan-interval").getByText("1時間30分", { exact: true }),
   ]);
   // 食事: one day with one meal plan of known products and quantities (the known-meal fixture of lp2-operation-burden).
   const foodDay = await freeDay(page, 2160, { month: 1, day: 2 });
