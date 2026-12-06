@@ -122,7 +122,7 @@ test("a direct detail URL asks for the password, stays on that URL and shows a m
   await expect(page.getByRole("navigation", { name: "メニュー" }).getByText("全体管理", { exact: true })).toHaveCount(0);
   await page.goto("/");
   await expect(page).toHaveURL(/\/home$/);
-  await expect(page.getByRole("heading", { name: "今日" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "今日", exact: true })).toBeVisible();
 });
 
 test("a 30-minute plan becomes a 20-minute actual with one field and one confirmation; as planned needs none", async ({ page }) => {
@@ -752,7 +752,7 @@ test("accepting Back abandons the sent save at once: a 401 delivered while the l
   asked.answer(true, async () => { release(); await fulfilled; });
   await page.goBack();
   await expect(page).toHaveURL(homeHref);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("この期間");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("この日");
   // The accepted Back move ended on Home: it is not left inert or announced as still moving.
   await expect(movingNotice(page)).toHaveCount(0);
   await expect(pageArea(page)).not.toHaveAttribute("inert");
@@ -992,7 +992,7 @@ test("typed input asks before a link or browser Back/Forward leaves it; staying 
   asked.answer(true);
   await page.goBack();
   await expect(page).toHaveURL(new URL(home, form).href);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("この期間");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("この日");
 
   // Nothing unsaved remains, so Forward asks nothing and finds the discarded form empty.
   await page.goForward();
@@ -1459,7 +1459,8 @@ test("Home -> plan -> linked actual -> related plan returns to Home with its fil
   const homeUrl = `/home?${view(day, "&domains=exercise")}`;
   await page.goto(homeUrl);
   const homeHref = new URL(homeUrl, page.url()).href;
-  await page.getByTestId(`plans-date-${day}`).getByRole("link", { name: title, exact: true }).click();
+  // One day on Home is 「この日にやること」 (#230 B02): the plan's row links its detail with this Home as the return.
+  await page.getByTestId("home-today").getByRole("link", { name: title, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/records/schedule/${plan.schedule_id}\\?`));
   const actuals = page.getByRole("region", { name: "この予定の実績" });
   await expect(actuals.getByRole("listitem")).toHaveCount(1);
@@ -1498,7 +1499,7 @@ test("Home -> plan -> linked actual -> related plan returns to Home with its fil
   await page.getByRole("link", { name: "← 一覧に戻る" }).click();
   await expect(page).toHaveURL(homeHref);
   await expect(page.getByTestId("home-period")).toContainText("運動");
-  await expect(page.getByTestId(`plans-date-${day}`).getByRole("link", { name: title, exact: true })).toBeVisible();
+  await expect(page.getByTestId("home-today").getByRole("link", { name: title, exact: true })).toBeVisible();
 
   // The root Time view links to no record; a detail given it as return passes it on the same way.
   const timeUrl = `/manage/time?${view(day, "&domains=exercise")}`;
@@ -1582,8 +1583,9 @@ test("display fixture (not a database check): DTOs of an active, estimated plan 
   await expect(page.getByTestId("completeness")).toContainText("全体の取得範囲は不明");
   await expect(page.getByTestId("completeness")).toContainText("何もしなかったという意味ではありません");
 
+  // Home's day layout (#230 B02) has no time card: the excluded record is listed under 確かめたいこと.
   await page.goto(`/home?${view(day)}`);
-  await expect(page.getByTestId("home-excluded")).toHaveText("本人の確認がない記録1件（推定・観測・確かさ不明）は数えていません。");
+  await expect(page.getByTestId("home-attention-confirm")).toHaveText("本人の確認がない記録 1件（集計外）");
 });
 
 test.describe("at 360px with the keyboard", () => {

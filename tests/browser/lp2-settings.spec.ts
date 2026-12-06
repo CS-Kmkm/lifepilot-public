@@ -37,7 +37,7 @@ for (const width of [1440, 390, 360]) test(`persisted display settings, keyboard
     // Chores (家事) is its own area: pinned and shown while household (日用品) is hidden, and Home opens the chores screen.
     await page.goto('/settings');
     await page.getByLabel('仕事を固定',{exact:true}).uncheck();await page.getByLabel('日用品をメニューに表示',{exact:true}).uncheck();await page.getByLabel('家事を固定',{exact:true}).check();
-    // Home lists the areas only while it shows work information.
+    // Home no longer lists the areas (#230 B02: the menu has them); the menu keeps the order and the chores entry.
     await page.getByLabel('仕事情報をホームに表示',{exact:true}).check();
     await page.getByRole('button',{name:'設定を保存',exact:true}).click();await expect(page.getByText('設定を保存しました。',{exact:true})).toBeVisible();
     expect((await(await page.request.get('/api/lp2/settings')).json()).config).toMatchObject({pinned_domains:['learning','chores'],home_work:true,visible_domains:domainOrder.filter(d=>d!=='sleep'&&d!=='household')});
@@ -47,9 +47,8 @@ for (const width of [1440, 390, 360]) test(`persisted display settings, keyboard
     await expect(pinned.getByRole('link',{name:'家事',exact:true})).toHaveAttribute('href',/^\/domains\/chores(\?|$)/);
     await expect(domains.getByRole('link')).toHaveText(['学習','仕事','衣服・所有物','家事','運動','食事']);
     if(width<768)await page.keyboard.press('Escape');
-    const homeAreas=page.locator('.lp2-domain-grid');
-    await expect(homeAreas.locator('.lp2-domain-name')).toHaveText(['学習','仕事','衣服・所有物','家事','運動','食事']);
-    await expect(homeAreas.getByRole('link',{name:/^家事/})).toHaveAttribute('href',/^\/domains\/chores(\?|$)/);
+    await expect(page.getByRole('heading',{name:'この日にやること',level:2})).toBeVisible();
+    await expect(page.locator('.lp2-domain-grid')).toHaveCount(0);
   } finally { await save(before.config); }
 });
 test("a new-format export shows its period and limits before a restore, which refuses a target with records", async ({ page }) => {

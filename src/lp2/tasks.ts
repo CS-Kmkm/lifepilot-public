@@ -302,6 +302,10 @@ export class Lp2TaskService {
     const input = parse(taskSessionsInput, raw);
     return this.store.read(owner, tx => taskSessionPage(tx, owner, input));
   }
+  /** The decision set of task.complete, task.postpone and task.reopen: the Task, its prerequisites and Routine, as read now. */
+  async taskDecisionRefsInTransaction(tx: SqlConnection, owner: string, taskId: string): Promise<RecordRef[]> {
+    return this.taskRefs(tx, owner, await this.task(tx, owner, taskId));
+  }
   async getTaskInTransaction(tx: SqlConnection, owner: string, rawId: string): Promise<TaskDetailDto> {
     const id = parse(uuid, rawId);
     const task = await this.task(tx, owner, id), dependencies = await this.dependencies(tx, owner, id);

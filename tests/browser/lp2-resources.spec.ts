@@ -447,9 +447,15 @@ test("Home reads the same purchase facts as the resource views", async ({ page }
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const title = `ホーム ${tag}`;
   await useSession(page);
-  const created = await command(page, "purchase.create", { title, purchased_on: today, lines: [line(`卵 ${tag}`, "パック", 1, 260, ["food"])] });
+  await command(page, "purchase.create", { title, purchased_on: today, lines: [line(`卵 ${tag}`, "パック", 1, 260, ["food"])] });
+  // Today's Home (#230 B02) shows the day's spending as one figure, read by the same resources Query as the money view.
+  const answered = page.waitForResponse(response => new URL(response.url()).pathname === "/api/lp2/resources" && response.status() === 200);
   await page.goto(`/home?tz=${encodeURIComponent(zone)}`);
-  await expect(page.locator(`a[href^="/records/purchase/${created.purchase_id}"]`).first()).toBeVisible();
+  const resources = await (await answered).json() as { money: { dated: { totals: { total: string | number } } } };
+  const total = Number(resources.money.dated.totals.total);
+  expect(total).toBeGreaterThanOrEqual(260);
+  await expect(page.getByTestId("home-glance-money")).toContainText(`${total.toLocaleString("ja-JP")}円`);
+  await expect(page.getByTestId("home-glance-money")).toHaveAttribute("href", /^\/manage\/money\?/);
 });
 
 test("a bare new purchase open across Tokyo month-end keeps its input, date, period and identity; an equivalent URL neither asks nor discards", async ({ page }) => {
