@@ -10,8 +10,12 @@ import { adapterSystem } from "./systems.mjs";
 import { adapterModel, c02System } from "./c02.mjs";
 
 export const BASE_MODEL_SYSTEMS = ["openai", "claude-cli", "codex-cli", "replay-store"];
-/** `c02-<system>` (#230 C02) runs the app's diary extractor (C01 output, diary only) on the same adapter. */
-export const MODEL_SYSTEMS = [...BASE_MODEL_SYSTEMS, ...BASE_MODEL_SYSTEMS.map(name => `c02-${name}`)];
+/**
+ * `c02-<system>` (#230 C02) runs the app's diary extractor (C01 output, diary only) on the same adapter; `c03-<system>`
+ * (#230 C03) adds the deterministic resolver after it, with the same calls (a c02 replay store replays as c03).
+ */
+export const MODEL_SYSTEMS = [...BASE_MODEL_SYSTEMS, ...["c02", "c03"].flatMap(stage => BASE_MODEL_SYSTEMS.map(name => `${stage}-${name}`))];
+const STAGE = /^c0[23]-/;
 /**
  * Default models of the subscription CLIs: GPT-5.6 terra is the owner's named model (2026-11-25); the Claude default is
  * the main session's choice for the Claude subscription route (cheaper than Opus). LIFEPILOT_EVAL_CLAUDE_MODEL /
@@ -53,12 +57,13 @@ export function modelSystems(names, options, { env = process.env, limits = null,
   if (recordPath && existsSync(recordPath)) throw new Error(`--record ${recordPath} exists: recordings are never overwritten, choose a new path`);
   if (recordPath && replayPath && resolve(recordPath) === resolve(replayPath)) throw new Error("--record and --replay-store must differ");
   let recording_ = false;
-  // The Phase 1 prompt system or, for c02-<name>, the C02 extractor on the same adapter (diary only, chunked calls).
-  const wrap = (name, adapter, note, kind = "model") => name.startsWith("c02-")
-    ? c02System({ name, version: adapter.descriptor.version, kind, note: `C02 extractor on ${note}`, descriptor: adapter.descriptor, makeModel: (item, usage) => adapterModel(adapter, { limits: kind === "replay" ? null : limits, externalInference: item.external_inference, usage }) })
+  // The Phase 1 prompt system or, for c02-<name> / c03-<name>, the C02 extractor (and the C03 resolver) on the same
+  // adapter (diary only, chunked calls).
+  const wrap = (name, adapter, note, kind = "model") => STAGE.test(name)
+    ? c02System({ name, version: adapter.descriptor.version, kind, stage: name.slice(0, 3), note: `${name.startsWith("c03-") ? "C02 extractor and C03 resolver" : "C02 extractor"} on ${note}`, descriptor: adapter.descriptor, makeModel: (item, usage) => adapterModel(adapter, { limits: kind === "replay" ? null : limits, externalInference: item.external_inference, usage }) })
     : adapterSystem({ name, adapter, limits: kind === "replay" ? null : limits, kind, note });
   for (const fullName of names) {
-    const name = fullName.replace(/^c02-/, "");
+    const name = fullName.replace(STAGE, "");
     if (name === "openai") {
       const config = openAiConfig(env);
       if (!config.configured) { unevaluated.push({ name: fullName, reason: "not configured: set LIFEPILOT_EVAL_OPENAI_BASE_URL and LIFEPILOT_EVAL_OPENAI_MODEL (and _API_KEY if the endpoint needs one)" }); continue; }
@@ -83,7 +88,7 @@ export function modelSystems(names, options, { env = process.env, limits = null,
     } else throw new Error(`unknown model system ${fullName}`);
   }
   if (recordPath && !recording_) throw new Error("--record needs a live model system (openai, claude-cli or codex-cli) that can run");
-  const bases = names.map(name => name.replace(/^c02-/, ""));
+  const bases = names.map(name => name.replace(STAGE, ""));
   if (replayPath && !bases.includes("replay-store")) warnings.push("--replay-store has no effect without --system replay-store");
   if (options["allow-external"] && !bases.some(name => ["openai", "claude-cli", "codex-cli"].includes(name))) warnings.push("--allow-external has no effect without a live model system");
   let written = null;

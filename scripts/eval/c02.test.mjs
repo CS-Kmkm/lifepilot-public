@@ -110,7 +110,7 @@ test("c02-<model>: chunked calls through the adapter are recorded, replayed with
 
 test("the C02 system version carries the app prompt version", async () => {
   assert.equal(C02_PROMPT_VERSION, (await importAppTs("src/lp2/diary-extraction.ts")).diaryExtractionPromptVersion);
-  assert.match(SYSTEMS["c02-rule"].version, /diary-extraction\/v1/);
+  assert.match(SYSTEMS["c02-rule"].version, /diary-extraction\/v2/);
 });
 
 test("each document gets a stable UUID-shaped source", () => {

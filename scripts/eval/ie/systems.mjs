@@ -7,6 +7,7 @@ import { InferenceError, invoke } from "../adapters/contract.mjs";
 import { PROMPTS } from "../adapters/prompts.mjs";
 import { RULE_VERSION, extract } from "./rule.mjs";
 import { C02_MOCK_SYSTEMS, shortTextRule } from "./c02.mjs";
+import { C03_MOCK_SYSTEMS } from "./c03.mjs";
 
 export const PREDICTION_SCHEMA = "lifepilot.eval.ie-prediction/v1";
 export const TASKS = ["diary", "receipt", "massive"];
@@ -38,6 +39,8 @@ export const SYSTEMS = {
   // #230 C02, opt-in (c02.mjs): the app extractor on deterministic answers, and the app's non-AI short-text fallback.
   ...C02_MOCK_SYSTEMS,
   "short-text-rule": shortTextRule,
+  // #230 C03, opt-in (c03.mjs): the deterministic resolver after the extractor, and the masked relative-date pair.
+  ...C03_MOCK_SYSTEMS,
 };
 /** The systems a run uses when --system is not given (opt-in systems run only when named). */
 export const DEFAULT_SYSTEMS = Object.keys(SYSTEMS).filter(name => !SYSTEMS[name].optIn);

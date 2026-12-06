@@ -94,20 +94,28 @@ const sha = text => createHash("sha256").update(text).digest("hex");
 
 /**
  * #230 C02: totals of the prediction lines' `c02` records (extracted/failed documents, extractor issues by code, what the
- * mapping to ie-output/v2 dropped by reason, failures by kind), or null when the system is not a C02 system.
+ * mapping to ie-output/v2 dropped by reason, failures by kind), or null when the system is not a C02 system. #230 C03:
+ * with resolver records (`c02.c03`), `c03` adds their totals (resolved documents, attribute statuses, rules, confirmation
+ * reasons, derived values, event checks); absent otherwise.
  */
 export function c02Totals(lines) {
   const records = lines.map(line => line.c02).filter(Boolean);
   if (!records.length) return null;
   const sum = (target, source) => { for (const [key, value] of Object.entries(source ?? {})) target[key] = (target[key] ?? 0) + value; return target; };
   const totals = { docs: lines.length, extracted: 0, failed: 0, chunks: 0, events: 0, issues: {}, dropped: {}, failures: {} };
+  let c03 = null;
   for (const record of records) {
     totals[record.status === "extracted" ? "extracted" : "failed"]++;
     totals.chunks += record.chunks; totals.events += record.events;
     sum(totals.issues, record.issues); sum(totals.dropped, record.dropped);
     if (record.error) sum(totals.failures, { [record.error.kind]: 1 });
+    if (record.c03) {
+      c03 ??= { version: record.c03.version, resolved: 0, statuses: {}, rules: {}, reasons: {}, derived: {}, checks: {} };
+      c03.resolved++;
+      for (const key of ["statuses", "rules", "reasons", "derived", "checks"]) sum(c03[key], record.c03[key]);
+    }
   }
-  return totals;
+  return c03 ? { ...totals, c03 } : totals;
 }
 
 /** One-line summary of a scored series for the console and the report. */

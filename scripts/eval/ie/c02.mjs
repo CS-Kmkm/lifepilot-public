@@ -6,6 +6,7 @@
 // silently lost. Systems: c02-oracle (gold -> C01 answer: the mapping's upper bound, needs gold), c02-rule (the Phase 1
 // rule baseline's answer -> C01: the pipeline on a deterministic model), short-text-rule (the app's non-AI short-text
 // format, src/features/lp2/ingestion/adapters.ts) and, in models.mjs, c02-<model system> for real or replayed models.
+// `stage: "c03"` adds the C03 resolver after the extractor (c03.mjs: its mock systems and the per-document counts).
 import { createHash } from "node:crypto";
 import { InferenceError, invoke } from "../adapters/contract.mjs";
 import { importAppTs } from "../ts/import.mjs";
@@ -13,11 +14,21 @@ import { extract as ruleExtract, RULE_VERSION } from "./rule.mjs";
 
 export const C02_VERSION = "1";
 /** The prompt version of src/lp2/diary-extraction.ts (a test keeps them equal), part of every C02 system version. */
-export const C02_PROMPT_VERSION = "diary-extraction/v1";
+export const C02_PROMPT_VERSION = "diary-extraction/v2";
+/**
+ * #230 C03 (re-exported by c03.mjs): the stage version and the resolver version of src/lp2/diary-resolution.ts (a test
+ * keeps them equal), part of every C03 system version. Kept here because c03.mjs imports this module.
+ */
+export const C03_VERSION = "1";
+export const C03_RESOLVER_VERSION = "diary-resolution/v1";
 const extractor = () => importAppTs("src/lp2/diary-extraction.ts");
+const c03 = () => import("./c03.mjs");
 const shortText = () => importAppTs("src/features/lp2/ingestion/adapters.ts");
 
-/** Not used by C02 (no relative dates are resolved); fixed so a run is reproducible. */
+/**
+ * Fixed so a run is reproducible. C02 does not use it; C03 anchors relative dates on it only in a document without a
+ * written date, where 00:00 local counts as late night (deictic words such as 「昨日」 then need confirmation).
+ */
 export const EVAL_OBSERVED_AT = "2026-12-03T00:00:00+09:00";
 /** A stable UUID-shaped source id for a document (the eval has no stored source). */
 export function evalSource(docId) {
@@ -145,30 +156,41 @@ function summary(run, dropped) {
 
 /**
  * An eval:ie diary system running the C02 extractor on `makeModel(item, usage)`. A failed run is the prediction's typed
- * error (scored as a failure, in the denominator); its `c02` record stays on the line.
+ * error (scored as a failure, in the denominator); its `c02` record stays on the line. With `stage: "c03"` the extraction
+ * goes through the C03 resolver before the mapping (same model calls, so the same replay store), and the resolver's
+ * counts go to `c02.c03`.
  */
-export function c02System({ name, version, kind, note, needsGold = false, descriptor = null, makeModel, chunkCodePoints }) {
+export function c02System({ name, version, kind, note, needsGold = false, descriptor = null, makeModel, chunkCodePoints, stage = "c02" }) {
   return {
-    name, version: `c02-${C02_VERSION}+${C02_PROMPT_VERSION}+${version}`, kind, tasks: ["diary"], note, needsGold, descriptor,
+    name, version: `${stage === "c03" ? `c03-${C03_VERSION}+${C03_RESOLVER_VERSION}+` : ""}c02-${C02_VERSION}+${C02_PROMPT_VERSION}+${version}`, kind, tasks: ["diary"], note, needsGold, descriptor,
     async predict(task, item) {
       const { runDiaryExtraction, diaryExtractionPromptVersion } = await extractor();
       const usage = usageTotals();
       const run = await runDiaryExtraction({ source: evalSource(item.doc_id), rawText: item.text ?? "" }, makeModel(item, usage), chunkCodePoints ? { chunkCodePoints } : {});
       if (run.status === "failed") throw Object.assign(new InferenceError(run.error.kind, `${run.error.kind}${run.chunk === null ? "" : ` in chunk ${run.chunk}`}: ${run.detail}`), { c02: summary(run), ...usage.value });
-      const { output, dropped } = toIeOutput(run.extraction.output);
-      return { raw: JSON.stringify(output), ...usage.value, c02: { ...summary(run, dropped), prompt_version: diaryExtractionPromptVersion } };
+      if (stage !== "c03") {
+        const { output, dropped } = toIeOutput(run.extraction.output);
+        return { raw: JSON.stringify(output), ...usage.value, c02: { ...summary(run, dropped), prompt_version: diaryExtractionPromptVersion } };
+      }
+      const { resolver, summarizeC03 } = await c03();
+      const { resolveDiaryExtraction, resolvedOutput } = await resolver();
+      let resolution;
+      // A resolver failure (it rejects an extraction its own validation refuses) keeps the C02 record and the usage.
+      try { resolution = resolveDiaryExtraction(run.extraction, item.text ?? ""); } catch (error) { throw Object.assign(error, { kind: "resolver_error", c02: { ...summary(run), prompt_version: diaryExtractionPromptVersion }, ...usage.value }); }
+      const { output, dropped } = toIeOutput(resolvedOutput(resolution));
+      return { raw: JSON.stringify(output), ...usage.value, c02: { ...summary(run, dropped), prompt_version: diaryExtractionPromptVersion, c03: summarizeC03(resolution) } };
     },
   };
 }
 
 /** The diary gold as ie-output/v2 (as systems.mjs goldOutput, kept here so this module does not import systems.mjs). */
-function diaryGoldOutput(doc) {
+export function diaryGoldOutput(doc) {
   const index = id => doc.events.findIndex(event => event.event_id === id);
   return { events: doc.events.map(({ type, status, attributes, evidence, mentions }) => ({ type, status, attributes, evidence, mentions })), relations: (doc.relations ?? []).map(({ type, head, tail }) => ({ type, head: index(head), tail: index(tail) })) };
 }
 
 /** A deterministic C01 "model" answering `answer(item)` (nothing is sent). */
-const fixedModel = (id, answer) => (item, usage) => ({ model: id, model_version: "1", async complete() { usage.add(null, null); return { raw: JSON.stringify(answer(item)), tokens: null }; } });
+export const fixedModel = (id, answer) => (item, usage) => ({ model: id, model_version: "1", async complete() { usage.add(null, null); return { raw: JSON.stringify(answer(item)), tokens: null }; } });
 
 /** Opt-in (`--system c02-oracle,c02-rule,short-text-rule`): a default eval:ie run is unchanged. */
 export const C02_MOCK_SYSTEMS = {
