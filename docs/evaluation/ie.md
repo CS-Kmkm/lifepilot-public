@@ -195,6 +195,99 @@ replay の確認（run `20261124T070046Z-c73dcbe-942c`）：rule の dev の予�
 
 `pnpm eval:ie --final`（run `20261124T100943Z-d0afa7a-a945`）：synthetic/test（39文書・126イベント・関係3・別の人の文6）で oracle 1.000（relations 1.000）、empty 0.000、rule 0.000。semi-synthetic/test（40文書・240イベント）と challenge（12文書・21イベント）は前と同じ数で、関係は not covered。レシートの見出しは dev と同じ（oracle 1.000、empty 0.000）。
 
+## アプリの日記の抽出（#230 C02）
+
+#230 C02 で、アプリの日記の抽出器（`src/lp2/diary-extraction.ts`）を作った。保存した原文の1つの版を受け取り、モデルに1回ずつ（長い文は分けて）構造化出力を求め、C01 の形（`src/contracts/lp2-diary-extraction.ts`）で返す。1つの原文から複数の出来事（C01 の event）を返すが、取り込みの候補（`src/contracts/lp2-ingestion.ts`）への変換、アプリの画面・API からの呼び出し、保存した原文からの再試行の経路（許可・queue・反映）は C05・C06 で作る。C02 は失敗の種類と、試し直す意味があるか（`retryable`）を返すところまで。
+
+| 処理 | 内容 |
+| --- | --- |
+| プロンプト | `diary-extraction/v2`（初版 `v1` から誤り分析を反映）。C01 の JSON Schema を渡す。文は `<diary>` と `</diary>` で囲み、データとして扱い、文の中の命令に従わない。相対・あいまいな日時と量（「昨日」「約」「2〜3」）は値を決めず `unknown` にして根拠だけ残す（解決は C03 の決定的な処理）。日付の値は文に書かれた年月日だけ。`start`・`end` から `duration_minutes` などの数値を計算させず、頭の中で考えただけのこと・見出しや要約の行・願望や希望は出来事にしない |
+| 長い文 | 2,000 文字（コードポイント）ごとに、文の終わり（。．！？!? と改行）で分けて呼ぶ。1文がそれより長ければ上限で切る。分けた部分どうしの関係は出せない（分けた後の部分には先頭の日付が見えない）。境目をまたいで同じ出来事を2回取り出しても1つにまとめない。50,000 文字を超える文は丸ごと断る（`refused`。切り詰めない） |
+| 根拠 | モデルの位置に引用がなければ、引用の一番近い出現に直す。文にない引用（サロゲートの途中で切れたものを含む）の根拠は1つずつ捨てて issue（`ungrounded_span`）を残す。根拠がすべて文にない出来事・値・関係は捨てて issue を残す（`unknown` の値も、示した根拠がすべて文になければ捨てる）。同じ部分で同じ id の出来事は最初の1つだけ残す（`duplicate_event`） |
+| 正規化 | 型ごとの属性名と値の種類（下の表）。表にない名前（`unknown_attribute`）、種類に合わない値（`invalid_value`。真偽値、整数でない金額、存在しない日付など）は捨てて issue を残す。文字列は NFKC・空白をまとめる。未対応の出来事（`unsupported`）は名前と理由ごと残す |
+| 失敗 | 呼び出し側の原文のメタデータ（source）が不正なら例外（モデルの誤りにしない）。1つの部分でも失敗すれば、その run は失敗（途中までの結果は返さない）。種類は `src/contracts/lp2-inference.ts` の8種類で、`retryable` が後で試し直す意味があるか（timeout・rate_limited・unavailable）を示す。取り消した呼び出しは、モデルの側の誤りの形によらず `cancelled`。JSON でない・C01 の形に合わない答えは `schema_error`。全体で見た契約の違反（型の合わない関係、対のない言い直し）は、その関係・qualifier を捨てて issue を残し、ほかの違反は `schema_error` |
+
+| 型 | 属性（値の種類） |
+| --- | --- |
+| activity | title、local_date、start、end、end_local_date、duration_minutes（分の整数） |
+| sleep | local_date、start、end、end_local_date、duration_minutes |
+| meal | title、item、quantity、unit、meal_slot（breakfast/lunch/dinner/snack）、local_date、start |
+| purchase | item、quantity、unit、amount（円の整数）、store、local_date |
+| payment | amount、payee、method、local_date |
+| stock_change | item、quantity、unit、local_date |
+| measurement | metric、value、unit、local_date、start |
+
+### 評価での比べ方
+
+`pnpm eval:ie --task diary --system rule,c02-oracle,c02-rule,short-text-rule` で、同じ dev・validation の文書を、Phase 1 の採点器でそのまま採点する。C02 のシステムは名前を指定したときだけ動き、既定の実行（oracle・empty・rule）は変わらない。アプリの TS は `scripts/eval/ts/`（Node の型の除去による読み込み。ビルドもフラグも要らない）で読む。
+
+| システム | 内容 |
+| --- | --- |
+| `c02-oracle` | 正解を C01 の答えにして、抽出器と写像を通したもの。写像で失うものがないことの確認で、モデルではない |
+| `c02-rule` | Phase 1 の rule の答えを C01 の答えにして同じく通したもの。抽出器が答えを変えないことの確認 |
+| `short-text-rule` | アプリの AI を使わない短文の形式（`src/features/lp2/ingestion/adapters.ts` の「名前 金額円 [数量単位]」）を文全体に当てたもの |
+| `c02-claude-cli`・`c02-codex-cli`・`c02-openai`・`c02-replay-store` | 同じ adapter（[モデルの adapter](adapters.md)）の上で C02 の抽出器を動かす。条件（`--allow-external`、`--record`、`--replay-store`、上限）は Phase 1 と同じ。1つの文書で部分ごとに呼ぶので、回数の上限は部分の数で数える |
+
+C01 から `ie-output/v2` への写像（`scripts/eval/ie/c02.mjs`）は意味を落とす。活動・睡眠・購入（→ `purchase_item`）の、書き手本人の、した・予定・しなかった（→ actual・planned・negated）出来事だけを写し、ほかは予測の行の `c02.dropped` に理由ごとに数える：型（meal・payment・stock_change・measurement・unsupported）、`actor` が本人でない、`uncertain`、qualifier（superseded・conditional・reported）、`unknown` の属性、Phase 1 の採点器にない属性（`store` など）、`uses` 以外の関係。`inferred` の値は写して、数（`inferred_values`）を残す。`ie-report.json` の結果ごとの `c02` に、抽出できた・失敗した文書、部分の数、issue と落としたものの合計、失敗の種類を書く。
+
+### 結果（2026-12-03）
+
+run `20261203T151526Z-18b7444-a4af`（main 18b7444 に C02 の作業ツリーを足した状態、seed 229。独立監査の指摘を直した後。直す前の run `20261203T150610Z-18b7444-ca4c` と同じ値）：
+
+| システム | synthetic/dev（78） | synthetic/validation（39） | semi-synthetic/dev（120） | semi-synthetic/validation（40） |
+| --- | --- | --- | --- | --- |
+| rule | 出来事 F1 0.988、属性 0.994、関係 1.000 | 0.000 | 1.000 | 0.000 |
+| c02-rule | rule と同じ（根拠 F1 0.994 も同じ） | 0.000 | 1.000 | 0.000 |
+| c02-oracle | 1.000（落としたもの0） | 1.000 | 1.000 | 1.000 |
+| short-text-rule | 0.000 | 0.000 | 0.000 | 0.000 |
+
+- 評価の文書はすべて1つの部分に収まる（部分の数 = 文書の数）。長い文の分割は単体試験（`tests/lp2/diary-extraction-run.test.ts`）だけで確かめている。
+- 分母は Phase 1 と同じ文書と正解（正解の出来事 synthetic/dev 252・validation 126、semi-synthetic/dev 713・validation 235。食事・支払いなど C01 で増えた型の正解はない）。値の出所は run の `ie-report.json` の `results[].series`（`events.micro`）。
+- `short-text-rule` は日記からは何も取り出せない（「名前 金額円」の1行だけの形式のため）。AI を使わない経路は、短文の手入力の補助として残す。
+- 実モデルはこの run では流していない（`systems_unevaluated`）。下の「実モデル」を参照。
+
+### 実モデル（Claude Sonnet 5.5、2026-12-03）
+
+本人の判断（2026-12-03）で、合成の日記の dev・validation を流した。`pnpm eval:ie --task diary --data-kind synthetic --system rule,c02-claude-cli --allow-external --record .ai/eval-runs/replay-stores/c02-claude-sonnet-5-5-diary-dev-val-20261204.jsonl --time-limit-s 5400`（run `20261203T152040Z-9a1ec4a-4aab`、commit 9a1ec4a、モデル `claude-sonnet-5-5`、プロンプト `diary-extraction/v1`、seed 229）。117件を記録したので、`--system c02-replay-store --replay-store <その記録>` で送らずに再生できる。
+
+| 系列 | システム | 出来事 P / R / F1 | 属性 P / R / F1 | 完全一致 F1 | 関係 F1 | 失敗 | 遅延 p50 / p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| synthetic/dev（78、正解の出来事252・属性1,026） | c02-claude-cli | 1.000 / 1.000 / 1.000 | 0.991 / 0.985 / 0.988 | 0.905 | 1.000 | 0 | 9.4秒 / 39.2秒 |
+| | rule | 0.977 / 1.000 / 0.988 | 0.988 / 1.000 / 0.994 | 0.988 | 1.000 | 0 | — |
+| synthetic/validation（39、正解の出来事126・属性513） | c02-claude-cli | 0.926 / 1.000 / 0.962 | 0.960 / 0.988 / 0.974 | 0.878 | 1.000 | 0 | 10.4秒 / 34.1秒 |
+| | rule | — / 0.000 / 0.000 | — / 0.000 / 0.000 | 0.000 | 0.000 | 0 | — |
+
+- 比較：Phase 1 の同じモデル・同じ文書のプロンプト `diary/v2`（[モデルの adapter](adapters.md)、run `20261125T045704Z-bce5c6c-d907`）は出来事 F1 dev 0.998・validation 0.977、属性 F1 0.998・0.988。C02 は dev の出来事で上回り、validation と属性で下回る。
+- 確認経路の初期目標（P≥0.95・R≥0.70。出来事と属性の micro で見る）：dev は満たす。validation は出来事の P 0.926 で**満たさない**（属性は P 0.960・R 0.988）。目標に届かないので、自動の反映には使わない。
+- 高リスクの誤り：金額・在庫・否定→実績・別の人は0。日付は dev 15・validation 12（すべて見落としか、下の相対の日付）。
+- 抽出器：117件すべて抽出（失敗0、issue 0）。写像で落としたもの（`c02.dropped`）：購入の `store` 72、`unknown` の属性 34、別の人の出来事 18、未対応の出来事 14、言い直される前の出来事 9（とその `corrects` 9）、睡眠の `duration_minutes` 3。`inferred` の値85は写した。
+
+誤りの分析（`ie/details-diary-c02-claude-cli.jsonl`。dev と validation の合計）：
+
+| 誤り | 件数 | 原因 | 扱い |
+| --- | --- | --- | --- |
+| 文にない長さ（`duration_minutes`、推測） | 14 | 開始と終了の時刻から長さを計算して出した（`inferred`） | プロンプトで計算させない（数値の計算は決定的な処理、C03） |
+| 相対の日付の見落とし（`local_date` 13、`end_local_date` 8） | 21 | 「明日」「翌朝」を、プロンプトの指示どおり `unknown` にした | 意図どおり。C03 で `observed_at` と文の日付から決める |
+| 考えていたこと・まとめの文を活動にした（幻覚・重複） | 7 | 「メールの返事を考えていた」（6）、「まとめて買い出し」（1） | 書き手の行為でない文・見出しの文を出来事にしない指示を検討 |
+| 「またやりたい」を出来事にした（重複） | 3 | 願望を予定として出した | 願望は予定でないとする指示を検討 |
+
+改善は、プロンプトの版を上げて（`diary-extraction/v2`）同じ dev・validation で比べる。dev・validation が前の run より良くならなければ、同じ方向の変更は続けない（[モデルの adapter](adapters.md) の運用）。ATUS 由来の日記・MASSIVE・test と challenge は流していない。
+
+### 実モデル v2 と C03 の解決（2026-12-06）
+
+上の誤り分析を反映した `diary-extraction/v2` で、同じ合成の日記（seed 229、dev 78件・validation 39件）を Claude Sonnet 5.5 で再実行した：`pnpm eval:ie --task diary --data-kind synthetic --system "rule,c02-claude-cli" --allow-external --record .ai/eval-runs/replay-stores/c02-v2-claude-sonnet-5-5-diary-dev-val-20261206.jsonl --time-limit-s 5400`（run `20261206T083600Z-7efa290-409a`、117件、失敗0）。続けて #230 C03 の決定的な解決器（`src/lp2/diary-resolution.ts`、システム `c03-replay-store`）を同じリプレイストアに適用し、外部呼び出し 0 回で比較した（run `20261206T090834Z-7efa290-8d08`）。
+
+| 系列 | システム | 出来事 P / R / F1 | 属性 P / R / F1（FP / FN） | 完全一致 F1 | 関係 F1 | 失敗 |
+| --- | --- | --- | --- | --- | --- | --- |
+| synthetic/dev（78、正解の出来事252・属性1,026） | c02-claude-cli（v2） | 1.000 / 1.000 / 1.000 | 1.000 / 0.978 / 0.989（0 / 23） | 0.909 | 1.000 | 0 |
+| | c03-replay-store（v2+C03） | 1.000 / 1.000 / 1.000 | 1.000 / 0.986 / 0.993（0 / 14） | 0.944 | 1.000 | 0 |
+| synthetic/validation（39、正解の出来事126・属性513） | c02-claude-cli（v2） | 0.992 / 1.000 / 0.996 | 0.996 / 0.984 / 0.990（2 / 8） | 0.933 | 1.000 | 0 |
+| | c03-replay-store（v2+C03） | 0.992 / 1.000 / 0.996 | 0.996 / 0.996 / 0.996（2 / 2） | 0.980 | 1.000 | 0 |
+
+- 確認経路の初期目標（P≥0.95・R≥0.70）：`diary-extraction/v2` で dev・validation とも出来事・属性の両方で目標を満たした（validation 出来事 P 0.926 → 0.992）。
+- C03（`src/lp2/diary-resolution.ts`、`scripts/eval/ie/c03.mjs`）：本文の見出し日付（ないときは `source.observed_at` と `timezone`、深夜 04:00 未満の直示語は確認送り）を基準に相対日付を決定的に解決し、時刻・期間・数量・単位・円整数を根拠と照合する。日跨ぎ終了日・区間長・正規化単位・税区分は元の属性に足さず `derived` に分離するため、Phase 1 採点器の FP を増やさない。v2 リプレイ 117 件では `resolved` 16件（`relative_anaphoric:+1` 8・`relative_deictic:+1` 9）・`verified` 1,172件・`kept` 445件・`needs_confirmation` 5件で、新規 FP 0 件のまま完全一致 F1 が dev 0.909→0.944、validation 0.933→0.980 に向上した。
+- 決定論の確認（run `20261206T090603Z-7efa290-2c45`、`pnpm eval:ie --task diary --system "c02-oracle,c03-oracle,c02-oracle-masked,c03-oracle-masked,c02-rule,c03-rule"`）：`c03-oracle` と相対日付を `unknown` に隠した `c03-oracle-masked` は synthetic・semi-synthetic の全4系列で 1.000（対照の `c02-oracle-masked` は synthetic dev/validation とも完全一致 F1 0.952）、`c03-rule` は `c02-rule` と一致。
+
 ## 限界
 
 - 実際のモデルは、Claude Sonnet 5.5（契約枠の CLI）で合成の日記の dev・validation 全件と ATUS 由来の日記 dev の100件、GPT-5.6 terra で合成の日記 dev の18件を評価した（[モデルの adapter](adapters.md)）。残り（MASSIVE、ATUS の残り、GPT-5.6 terra の全件）は契約枠の上限のため未実行（#248）。ATUS の睡眠は #248 で正解を睡眠（`sleep`）に直した（直す前の正解は活動「睡眠」で、モデルの `sleep` が誤りに数えられていた）。rule は dev の文の型から書いた基準で、製品の機能ではない。
