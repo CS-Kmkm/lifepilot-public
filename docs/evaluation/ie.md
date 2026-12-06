@@ -201,7 +201,7 @@ replay の確認（run `20261124T070046Z-c73dcbe-942c`）：rule の dev の予�
 
 | 処理 | 内容 |
 | --- | --- |
-| プロンプト | `diary-extraction/v1`。C01 の JSON Schema を渡す。文は `<diary>` と `</diary>` で囲み、データとして扱い、文の中の命令に従わない。相対・あいまいな日時と量（「昨日」「約」「2〜3」）は値を決めず `unknown` にして根拠だけ残す（解決は C03 の決定的な処理）。日付の値は文に書かれた年月日だけ |
+| プロンプト | `diary-extraction/v2`（初版 `v1` から誤り分析を反映）。C01 の JSON Schema を渡す。文は `<diary>` と `</diary>` で囲み、データとして扱い、文の中の命令に従わない。相対・あいまいな日時と量（「昨日」「約」「2〜3」）は値を決めず `unknown` にして根拠だけ残す（解決は C03 の決定的な処理）。日付の値は文に書かれた年月日だけ。`start`・`end` から `duration_minutes` などの数値を計算させず、頭の中で考えただけのこと・見出しや要約の行・願望や希望は出来事にしない |
 | 長い文 | 2,000 文字（コードポイント）ごとに、文の終わり（。．！？!? と改行）で分けて呼ぶ。1文がそれより長ければ上限で切る。分けた部分どうしの関係は出せない（分けた後の部分には先頭の日付が見えない）。境目をまたいで同じ出来事を2回取り出しても1つにまとめない。50,000 文字を超える文は丸ごと断る（`refused`。切り詰めない） |
 | 根拠 | モデルの位置に引用がなければ、引用の一番近い出現に直す。文にない引用（サロゲートの途中で切れたものを含む）の根拠は1つずつ捨てて issue（`ungrounded_span`）を残す。根拠がすべて文にない出来事・値・関係は捨てて issue を残す（`unknown` の値も、示した根拠がすべて文になければ捨てる）。同じ部分で同じ id の出来事は最初の1つだけ残す（`duplicate_event`） |
 | 正規化 | 型ごとの属性名と値の種類（下の表）。表にない名前（`unknown_attribute`）、種類に合わない値（`invalid_value`。真偽値、整数でない金額、存在しない日付など）は捨てて issue を残す。文字列は NFKC・空白をまとめる。未対応の出来事（`unsupported`）は名前と理由ごと残す |
@@ -272,6 +272,21 @@ run `20261203T151526Z-18b7444-a4af`（main 18b7444 に C02 の作業ツリーを
 | 「またやりたい」を出来事にした（重複） | 3 | 願望を予定として出した | 願望は予定でないとする指示を検討 |
 
 改善は、プロンプトの版を上げて（`diary-extraction/v2`）同じ dev・validation で比べる。dev・validation が前の run より良くならなければ、同じ方向の変更は続けない（[モデルの adapter](adapters.md) の運用）。ATUS 由来の日記・MASSIVE・test と challenge は流していない。
+
+### 実モデル v2 と C03 の解決（2026-12-06）
+
+上の誤り分析を反映した `diary-extraction/v2` で、同じ合成の日記（seed 229、dev 78件・validation 39件）を Claude Sonnet 5.5 で再実行した：`pnpm eval:ie --task diary --data-kind synthetic --system "rule,c02-claude-cli" --allow-external --record .ai/eval-runs/replay-stores/c02-v2-claude-sonnet-5-5-diary-dev-val-20261206.jsonl --time-limit-s 5400`（run `20261206T083600Z-7efa290-409a`、117件、失敗0）。続けて #230 C03 の決定的な解決器（`src/lp2/diary-resolution.ts`、システム `c03-replay-store`）を同じリプレイストアに適用し、外部呼び出し 0 回で比較した（run `20261206T090834Z-7efa290-8d08`）。
+
+| 系列 | システム | 出来事 P / R / F1 | 属性 P / R / F1（FP / FN） | 完全一致 F1 | 関係 F1 | 失敗 |
+| --- | --- | --- | --- | --- | --- | --- |
+| synthetic/dev（78、正解の出来事252・属性1,026） | c02-claude-cli（v2） | 1.000 / 1.000 / 1.000 | 1.000 / 0.978 / 0.989（0 / 23） | 0.909 | 1.000 | 0 |
+| | c03-replay-store（v2+C03） | 1.000 / 1.000 / 1.000 | 1.000 / 0.986 / 0.993（0 / 14） | 0.944 | 1.000 | 0 |
+| synthetic/validation（39、正解の出来事126・属性513） | c02-claude-cli（v2） | 0.992 / 1.000 / 0.996 | 0.996 / 0.984 / 0.990（2 / 8） | 0.933 | 1.000 | 0 |
+| | c03-replay-store（v2+C03） | 0.992 / 1.000 / 0.996 | 0.996 / 0.996 / 0.996（2 / 2） | 0.980 | 1.000 | 0 |
+
+- 確認経路の初期目標（P≥0.95・R≥0.70）：`diary-extraction/v2` で dev・validation とも出来事・属性の両方で目標を満たした（validation 出来事 P 0.926 → 0.992）。
+- C03（`src/lp2/diary-resolution.ts`、`scripts/eval/ie/c03.mjs`）：本文の見出し日付（ないときは `source.observed_at` と `timezone`、深夜 04:00 未満の直示語は確認送り）を基準に相対日付を決定的に解決し、時刻・期間・数量・単位・円整数を根拠と照合する。日跨ぎ終了日・区間長・正規化単位・税区分は元の属性に足さず `derived` に分離するため、Phase 1 採点器の FP を増やさない。v2 リプレイ 117 件では `resolved` 16件（`relative_anaphoric:+1` 8・`relative_deictic:+1` 9）・`verified` 1,172件・`kept` 445件・`needs_confirmation` 5件で、新規 FP 0 件のまま完全一致 F1 が dev 0.909→0.944、validation 0.933→0.980 に向上した。
+- 決定論の確認（run `20261206T090603Z-7efa290-2c45`、`pnpm eval:ie --task diary --system "c02-oracle,c03-oracle,c02-oracle-masked,c03-oracle-masked,c02-rule,c03-rule"`）：`c03-oracle` と相対日付を `unknown` に隠した `c03-oracle-masked` は synthetic・semi-synthetic の全4系列で 1.000（対照の `c02-oracle-masked` は synthetic dev/validation とも完全一致 F1 0.952）、`c03-rule` は `c02-rule` と一致。
 
 ## 限界
 
