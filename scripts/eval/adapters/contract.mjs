@@ -50,6 +50,8 @@ export const OUTPUT_SCHEMAS = {
   "lifepilot.eval.ie-output/v1": z.object({ events: diaryEvents }),
   "lifepilot.eval.ie-output/v2": z.object({ events: diaryEvents, relations: z.array(z.object({ type: z.string(), head: z.number().int().nonnegative(), tail: z.number().int().nonnegative() })).nullable().optional() }),
   "lifepilot.eval.slot-output/v1": z.object({ slots: z.array(z.object({ type: z.string(), value: z.unknown() })) }),
+  // #230 C02: the app extractor's C01 answer, checked loosely here; src/lp2/diary-extraction.ts applies the strict contract.
+  "lifepilot.diary-extraction-output/v1": z.object({ events: z.array(z.unknown()) }),
   // Vision review of one screenshot (#240): a 1-5 score per rubric item and findings with a box in image pixels.
   "lifepilot.eval.vision-output/v1": z.object({
     // Exactly the rubric items (src: scripts/eval/vision.mjs RUBRIC): a missing or renamed item is a schema error.

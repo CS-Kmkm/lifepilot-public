@@ -83,6 +83,23 @@ export function parseZonedMinute(text: string, timezone: string): number {
   if (offsetAt(instant, timezone) !== offset) invalid("inconsistent_offset", "時差が指定したタイムゾーンと一致しないか、存在しない現地時刻です。");
   return instant;
 }
+/**
+ * The instants whose local wall time in the zone is `date` `time` (HH:MM), ascending: none for a time skipped by a
+ * spring-forward change, two for a time repeated by a fall-back change. Every offset in effect within a day of the
+ * wall time is tried, so any transition that can affect it is seen.
+ */
+export function localWallMinutes(date: string, time: string, timezone: string): number[] {
+  const match = /^(\d{2}):(\d{2})$/.exec(time);
+  if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) return invalid("invalid_time", "時刻はHH:MMの形式で指定してください。");
+  const local = dateToMinute(date) + Number(match[1]) * 60 + Number(match[2]);
+  const offsets = new Set([offsetAt(local - 1440, timezone), offsetAt(local, timezone), offsetAt(local + 1440, timezone)]);
+  const found = new Set<number>();
+  for (const offset of offsets) {
+    const instant = local - offset;
+    if (instant >= minimumInstant && instant <= maximumInstant && offsetAt(instant, timezone) === offset) found.add(instant);
+  }
+  return [...found].sort((a, b) => a - b);
+}
 /** Local wall time of an instant with the zone's actual offset at that instant. */
 export function formatZonedMinute(minute: number, timezone: string): string {
   const offset = offsetAt(minute, timezone);
