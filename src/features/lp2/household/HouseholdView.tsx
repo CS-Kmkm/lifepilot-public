@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { StatusBadge } from "../detail";
 import { Field, Notices } from "../fields";
+import { HeadingHelp } from "../HeadingHelp";
 import { useView } from "../hooks";
 import { formatDate, hrefWith, isLocalDate, statuses, todayIn, type Status, type ViewState } from "../model";
 import { confirmDiscard, GuardedLink as Link } from "../Shell";
@@ -81,7 +82,6 @@ function Workspace({ state, notices, params, now }: { state: ViewState; notices:
       )}
       <ChoreList filter={filter} state={state} asOf={asOf} here={here} version={version} onApply={go} />
       <LocationFacets filter={filter} state={state} version={version} />
-      <p className="lp2-hint">ここで記録するのは家事の実施です。時間は活動の記録として、支払い・在庫は購入とお金・在庫の画面の記録のまま一度だけ数えます。</p>
       <p className="lp2-hint"><Link href={hrefWith("/domains/household", { ...state, from: `${asOf.slice(0, 8)}01`, to: asOf })}>日用品の購入・在庫を見る</Link>（{tz}）</p>
     </div>
   );
@@ -154,7 +154,9 @@ function ChoreList({ filter, state, asOf, here, version, onApply }: { filter: Ch
         {filtered && <p><Link href={workspaceHref(state)}>条件をすべて外す</Link></p>}
       </section>
       <section className="lp2-card lp2-stack" aria-labelledby="chores-title">
-        <h2 id="chores-title">家事の一覧</h2>
+        <HeadingHelp id="chores-title" title="家事の一覧" name="家事の一覧" testId="chores-help">
+          <p>ここで記録するのは家事の実施です。時間は活動の記録として、支払い・在庫は購入とお金・在庫の画面の記録のまま一度だけ数えます。</p>
+        </HeadingHelp>
         <PagedState list={list} noun="家事" />
         {list.items.length > 0 && (
           <ul className="lp2-list" data-testid="chore-list">
@@ -191,8 +193,9 @@ function LocationFacets({ filter, state, version }: { filter: ChoreFilter; state
   useReloadOn(version, list.reload);
   return (
     <section className="lp2-card lp2-stack" aria-labelledby="locations-title" data-testid="household-locations">
-      <h2 id="locations-title">場所から探す</h2>
-      <p className="lp2-hint">使用中の家事に書いた場所です。場所のない家事は数えていません。</p>
+      <HeadingHelp id="locations-title" title="場所から探す" name="場所" testId="household-locations-help">
+        <p>使用中の家事に書いた場所です。場所のない家事は数えていません。</p>
+      </HeadingHelp>
       <details>
         <summary>場所を選んで絞り込む</summary>
         <div className="lp2-stack">

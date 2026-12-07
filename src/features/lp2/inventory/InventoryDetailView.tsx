@@ -4,6 +4,7 @@ import { ProductIdentity } from "../products/ProductIdentity";
 import { useRef, useState } from "react";
 import { BackLink, LoadState, Missing, RefreshProblem, StatusBadge } from "../detail";
 import { Notices } from "../fields";
+import { HeadingHelp } from "../HeadingHelp";
 import { useLoad, useView } from "../hooks";
 import { domainText, isUuid, safeReturn, todayIn, type ViewState } from "../model";
 import { confirmDiscard } from "../Shell";
@@ -109,7 +110,9 @@ function DetailBody({ detail, fresh, reload, state, here, today }: { detail: Inv
       {panel}
 
       <section className="lp2-card lp2-stack" aria-labelledby="stock-basis-title" data-testid="stock-basis">
-        <h2 id="stock-basis-title">今の在庫の根拠</h2>
+        <HeadingHelp id="stock-basis-title" title="今の在庫の根拠" name="今の在庫" testId="stock-basis-help">
+          <p>今の在庫は、最後の残量確認と、その後に記録した入出庫から計算します。残量確認の日付ではなく、確認との前後で数えます。</p>
+        </HeadingHelp>
         <dl className="lp2-facts">
           <div><dt>計算の基準</dt><dd data-testid="stock-base">{baseText(projection, product.unit)}</dd></div>
           <div><dt>基準の後の入出庫</dt><dd data-testid="stock-after-base">{afterBaseText(projection, product.unit)}</dd></div>
@@ -120,7 +123,6 @@ function DetailBody({ detail, fresh, reload, state, here, today }: { detail: Inv
           <div><dt>記録の件数</dt><dd data-testid="stock-counts">入出庫 {detail.movement_count}件（有効 {detail.active_movement_count}件・うち購入から {detail.active_receipt_count}件）・残量確認 {detail.observation_count}件（有効 {detail.active_observation_count}件）</dd></div>
           <div><dt>領域</dt><dd data-testid="stock-domains">{domainText(detail.domains)}</dd></div>
         </dl>
-        <p className="lp2-hint">今の在庫は、最後の残量確認と、その後に記録した入出庫から計算します。残量確認の日付ではなく、確認との前後で数えます。</p>
         {state.domains.length > 0 && <p className="lp2-hint" data-testid="stock-domain-note">表示中の領域（{domainText(state.domains)}）にかかわらず、この品目の在庫はすべての領域の記録から計算しています。</p>}
       </section>
 

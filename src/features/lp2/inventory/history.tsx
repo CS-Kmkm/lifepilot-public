@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { RefreshProblem, StatusBadge } from "../detail";
+import { HeadingHelp } from "../HeadingHelp";
 import { useLoad } from "../hooks";
 import { domainText, type ViewState } from "../model";
 import { GuardedLink as Link } from "../Shell";
@@ -92,8 +93,9 @@ export function MovementHistory({ productId, revision, ...rest }: MovementHistor
   const set = (patch: Partial<MovementFilter>) => setFilter(current => ({ ...current, ...patch }));
   return (
     <section className="lp2-card lp2-stack" aria-labelledby="stock-movements-title" data-testid="movement-history">
-      <h2 id="stock-movements-title">入出庫の履歴</h2>
-      <p className="lp2-hint">記録した順に新しいものから並べています。取消や訂正をした記録、日付が分からない記録も残ります。</p>
+      <HeadingHelp id="stock-movements-title" title="入出庫の履歴" name="入出庫の履歴" topic="並べ方" testId="movement-history-help">
+        <p>記録した順に新しいものから並べています。取消や訂正をした記録、日付が分からない記録も残ります。</p>
+      </HeadingHelp>
       <FilterBox id="movement" filtered={isFiltered(filter)} onReset={() => setFilter(allMovements)}>
         <Select id="movement-filter-status" label="状態" value={filter.status} options={statusOptions} onChange={status => set({ status })} />
         <Select id="movement-filter-kind" label="種類" value={filter.kind} options={kindOptions} onChange={kind => set({ kind })} />
@@ -170,8 +172,9 @@ export function ObservationHistory({ productId, revision, ...rest }: Observation
   const set = (patch: Partial<ObservationFilter>) => setFilter(current => ({ ...current, ...patch }));
   return (
     <section className="lp2-card lp2-stack" aria-labelledby="stock-observations-title" data-testid="observation-history">
-      <h2 id="stock-observations-title">残量確認の履歴</h2>
-      <p className="lp2-hint">確認した順に新しいものから並べています。取消した確認も、入出庫の前後を表す区切りとして残ります。</p>
+      <HeadingHelp id="stock-observations-title" title="残量確認の履歴" name="残量確認の履歴" topic="並べ方" testId="observation-history-help">
+        <p>確認した順に新しいものから並べています。取消した確認も、入出庫の前後を表す区切りとして残ります。</p>
+      </HeadingHelp>
       <FilterBox id="observation" filtered={isFiltered(filter)} onReset={() => setFilter(allObservations)}>
         <Select id="observation-filter-status" label="状態" value={filter.status} options={statusOptions} onChange={status => set({ status })} />
         <Select id="observation-filter-dated" label="確認した日" value={filter.dated} options={datedOptions} onChange={dated => set({ dated })} />
