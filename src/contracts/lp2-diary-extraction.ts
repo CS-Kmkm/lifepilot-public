@@ -60,6 +60,8 @@ const diaryExtraction = z.strictObject({
   output: diaryExtractionOutput,
 });
 export type DiaryExtraction = z.infer<typeof diaryExtraction>;
+/** The issue message of an event that names one qualifier more than once. */
+export const duplicateQualifierMessage = "Duplicate qualifier";
 
 /** Attach trusted source and inference metadata to untrusted model output and validate its references.
  * The caller must read the metadata and raw text from the same stored source revision.
@@ -93,6 +95,8 @@ export function validateDiaryExtraction(
       byId.set(item.id, item);
     });
     output.events.forEach((item, index) => {
+      // Checked here rather than in the output schema, so the JSON Schema sent to the model stays unchanged.
+      if (new Set(item.qualifiers).size !== item.qualifiers.length) issue([index, "qualifiers"], duplicateQualifierMessage);
       checkSpans(item.evidence, [index, "evidence"]);
       const names = new Set<string>();
       item.attributes.forEach(({ name, evidence }, attributeIndex) => {
