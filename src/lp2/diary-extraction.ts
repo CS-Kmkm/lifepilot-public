@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { diaryExtractionOutput, diaryExtractionVersion, diarySource, validateDiaryExtraction, type DiaryExtraction } from "../contracts/lp2-diary-extraction";
+import {
+  diaryExtractionOutput, diaryExtractionVersion, diarySource, duplicateQualifierMessage, validateDiaryExtraction, type DiaryExtraction,
+} from "../contracts/lp2-diary-extraction";
 import { inferenceError, inferenceErrorKinds, type InferenceErrorKind, type InferenceErrorPayload } from "../contracts/lp2-inference";
 
 /**
@@ -142,6 +144,17 @@ export function diaryChunks(codePoints: string[], size = defaultChunkCodePoints)
   return chunks;
 }
 
+/**
+ * The tag that fences a chunk in the prompt: `diary`, unless the chunk itself writes `<diary` or `</diary` (it could
+ * close the fence early), then the first `diary_N` the chunk never mentions. The chunk is sent unchanged either way,
+ * so its code point offsets stay those of the source; a text without the fence keeps the recorded v2 prompt.
+ */
+export function diaryFenceTag(text: string): string {
+  const lower = text.toLowerCase();
+  if (!lower.includes("<diary") && !lower.includes("</diary")) return "diary";
+  for (let n = 1; ; n++) if (!lower.includes(`diary_${n}`)) return `diary_${n}`;
+}
+
 /** JSON of a text answer: the whole text or the first fenced ```json block. */
 function parseJson(raw: string): unknown {
   const text = raw.trim();
@@ -224,7 +237,13 @@ function normalizeChunk(output: Output, chunkText: string, offset: number, chunk
       if (!grounded.length) { issue("ungrounded_relation", relation.type, `no evidence quote of ${relation.type} -> ${relation.target_id} is in the text`); continue; }
       relations.push({ ...relation, evidence: grounded });
     }
-    kept.push({ ...event, evidence, attributes, relations });
+    // A repeated qualifier says nothing more: the first is kept, so one repetition does not fail the run.
+    const qualifiers = event.qualifiers.filter((qualifier, at) => {
+      if (event.qualifiers.indexOf(qualifier) === at) return true;
+      issue("dropped_qualifier", qualifier, "a second mention of the same qualifier");
+      return false;
+    });
+    kept.push({ ...event, qualifiers, evidence, attributes, relations });
   }
   // A relation to an event that was dropped (or never existed in this chunk) cannot be kept.
   const ids = new Set(kept.map(event => event.id));
@@ -262,9 +281,11 @@ export async function runDiaryExtraction(
   for (const [index, range] of ranges.entries()) {
     const text = codePoints.slice(range.start, range.end).join("");
     const part = ranges.length > 1 ? `（全体の ${ranges.length} 分割のうち ${index + 1} 番目。位置はこの部分の中で数える）` : "";
+    const tag = diaryFenceTag(text);
+    const fence = tag === "diary" ? "" : `（この文の囲みは <diary> と </diary> ではなく <${tag}> と </${tag}>。位置は <${tag}> の直後を 0 として数える）`;
     const request: DiaryExtractionRequest = {
       task: "diary-extraction", prompt_version: diaryExtractionPromptVersion, output_schema: diaryExtractionOutputName, system,
-      prompt: `JSON Schema:\n${JSON.stringify(jsonSchema)}\n\n文${part}:\n<diary>${text}</diary>`, input: text, json_schema: jsonSchema,
+      prompt: `JSON Schema:\n${JSON.stringify(jsonSchema)}\n\n文${part}${fence}:\n<${tag}>${text}</${tag}>`, input: text, json_schema: jsonSchema,
     };
     try {
       if (signal?.aborted) throw new ChunkFailure("cancelled", "cancelled before the call");
@@ -295,7 +316,7 @@ export async function runDiaryExtraction(
       const event = events[eventIndex];
       if (field === "relations" && typeof itemIndex === "number") {
         (relationDrops.get(eventIndex) ?? relationDrops.set(eventIndex, new Set()).get(eventIndex)!).add(itemIndex);
-      } else if (field === "qualifiers") {
+      } else if (field === "qualifiers" && problem.message !== duplicateQualifierMessage) {
         const qualifier = problem.message.startsWith("A correction") ? "corrected" : "superseded";
         event.qualifiers = event.qualifiers.filter(value => value !== qualifier);
         issues.push({ code: "dropped_qualifier", chunk: null, event: event.id, name: qualifier, detail: problem.message });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { diaryExtractionOutput, diaryExtractionVersion, validateDiaryExtraction, type DiaryExtraction } from "../../src/contracts/lp2-diary-extraction";
+import { diaryExtractionOutput, diaryExtractionVersion, duplicateQualifierMessage, validateDiaryExtraction, type DiaryExtraction } from "../../src/contracts/lp2-diary-extraction";
 
 const raw = "🧹 掃除した。牛乳を買って飲んだ。走らなかった。";
 const span = (quote: string) => {
@@ -105,6 +105,17 @@ describe("diary extraction contract", () => {
     replacement.qualifiers = ["corrected"];
     expect(validate(result).success).toBe(false);
     replacement.relations = [{ type: "corrects", target_id: earlier.id, evidence: replacement.evidence }];
+    expect(validate(result).success).toBe(true);
+  });
+
+  it("rejects an event that names one qualifier twice", () => {
+    const result = fixture();
+    result.output.events[0].qualifiers = ["conditional", "conditional"];
+    const parsed = validate(result);
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+    expect(parsed.error.issues.map(issue => [issue.path, issue.message])).toEqual([[["output", "events", 0, "qualifiers"], duplicateQualifierMessage]]);
+    result.output.events[0].qualifiers = ["conditional", "reported"];
     expect(validate(result).success).toBe(true);
   });
 
