@@ -16,6 +16,7 @@ import { HealthExportError, healthDataLabels, healthDataTypes, healthExportDate,
 import { addDays, localDateAt, minuteMs } from "@/lp2/time";
 import { AttachExerciseForm } from "../exercise/AttachExerciseForm";
 import { splitZoned } from "../zoned";
+import { DiaryCapturePanel } from "./DiaryCapturePanel";
 import "../resources/resources.css";
 type Connection={id:string;name:string;method:'manual'|'file'|'synthetic';authorized:boolean;auto_apply:boolean;revision:number;pending_count:number;last_received_at:string|null;coverage_state:string;received_count:number;observed_from:string|null;observed_to:string|null};
 const healthMetricNames:Record<string,string>={body_weight:"体重",body_temperature:"体温",resting_heart_rate:"安静時心拍数",condition:"体調",step_count:"歩数"};
@@ -29,6 +30,7 @@ export function CaptureView(){
   const connections=usePaged<IngestionPage<Connection>,Connection>('/api/lp2/ingestion?kind=coverage&limit=30',pageShape,keyOf);
   const rows=connections.items,pending=rows.reduce((n,c)=>n+c.pending_count,0);
   return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">記録の入口</p><h1>取り込み</h1><p>原文と候補を保存します。内容の確認と反映は「確認待ち」で行います。</p><p className="lp2-hint">手入力・ファイル・合成データ専用。外部サービスやAIへの送信はありません。</p><p><Link href="/records/review" data-testid="capture-review-link">確認待ちを開く（{connections.hasMore?`${pending}件以上`:`${pending}件`}）</Link></p></header>
+    <DiaryCapturePanel onChanged={connections.reload}/>
     <section className="lp2-card lp2-stack" aria-labelledby="capture-sources-title"><HeadingHelp id="capture-sources-title" title="取得元の作成と管理" name="取得元" topic="管理の場所" testId="capture-sources-help" className="lp2-panel-head" after={<Link className="lp2-panel-link" href="/settings/connections" data-testid="capture-connections-link">取得元と許可</Link>}><p>取得の許可・停止・自動反映と取得範囲は「取得元と許可」で管理します。新しい取得元はここでも作れます。</p></HeadingHelp><SourceCreateForm done={connections.reload}/>{connections.hasMore&&<button className="lp2-button" disabled={connections.busy} onClick={()=>void connections.more()}>取得元の続きを表示</button>}</section>
     <CaptureForm connections={rows} done={connections.reload}/>
   </div>;
