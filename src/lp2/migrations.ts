@@ -2,6 +2,7 @@ import { aiQueueMigrationSql } from "./ai-context-schema";
 import { postingDetailsSql } from "./finance-schema";
 import { measurementMetricCheck } from "./health-schema";
 import { coverageDetailsSql } from "./ingestion-schema";
+import { diaryIngestionDetailTriggersSql, diaryIngestionSchemaSql } from "./diary-ingestion-schema";
 import { physicalSchemaVersion, rateLimitsTableSql, schemaSql } from "./schema";
 
 /** Oldest physical version that is upgraded in place; older layouts stay refused by schemaSql. */
@@ -29,6 +30,13 @@ UPDATE lp2.owner_settings SET config=config||jsonb_build_object('domain_order',(
  ||CASE WHEN config->'visible_domains' ? 'household' THEN jsonb_build_object('visible_domains',(SELECT jsonb_agg(e ORDER BY n,k) FROM (SELECT e,n,0 AS k FROM jsonb_array_elements(config->'visible_domains') WITH ORDINALITY AS t(e,n)
  UNION ALL SELECT '"chores"'::jsonb,n,1 FROM jsonb_array_elements(config->'visible_domains') WITH ORDINALITY AS t(e,n) WHERE e='"household"'::jsonb) s)) ELSE '{}'::jsonb END;`;
 /**
+ * 35 -> 36 (#230 C05): the diary ingestion tables, their detail type checks, and the record types they register. The record
+ * type list is frozen as it ships: a later record type is a new step that replaces this constraint again.
+ */
+const diaryIngestionMigrationV36 = `${diaryIngestionSchemaSql}
+${diaryIngestionDetailTriggersSql}
+ALTER TABLE lp2.records DROP CONSTRAINT records_record_type_check, ADD CONSTRAINT records_record_type_check CHECK(record_type IN ('owner_settings','ai_permission','ai_context','product','purchase','purchase_line','stock_movement','account','transaction','allocation','source_connection','source_item','coverage','activity','schedule','context','routine','task','goal','goal_progress','goal_milestone','procedure','procedure_step','sleep_observation','health_measurement','exercise_menu','exercise_entry','work_session','learning_material','learning_session','owned_item','outfit','wear','care','household_chore','inventory_state','stock_observation','food_entry','household_consumption','account_posting','transaction_domain_allocation','finance_budget','finance_contract','finance_bill','bill_match','source_rule','diary_ingestion_permission','diary_ingestion_source','diary_ingestion_job'));`;
+/**
  * schemaMigrations[v] upgrades a database at physical version v to v + 1 inside the initialization
  * transaction. Raising physicalSchemaVersion requires the step from the previous version: the tests
  * apply every step to the frozen version-30 DDL and compare the result with a fresh schemaSql database.
@@ -45,6 +53,8 @@ export const schemaMigrations: Readonly<Record<number, string>> = {
 ALTER TABLE lp2.coverage ${coverageDetailsSql.split(", ").map(column => `ADD COLUMN ${column}`).join(",")};`,
   // 35: chores becomes its own navigation area in the display settings (#214); stored settings get it after household.
   34: settingsAreasMigrationV35,
+  // 36: the permissioned diary ingestion bridge (#230 C05), separate from the food_planning AI permission. No rows change.
+  35: diaryIngestionMigrationV36,
 };
 /** Transaction-scoped advisory lock key, so concurrent cold starts upgrade once (works behind a transaction pooler). */
 export const schemaLockKey = 0x4c503253; // "LP2S"

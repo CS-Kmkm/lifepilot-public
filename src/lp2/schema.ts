@@ -15,6 +15,7 @@ import { advancedPlanningDetailTypes, advancedPlanningSchemaSql } from "./advanc
 import { planningDetailTypes, planningSchemaSql } from "./planning-schema";
 import { householdDetailTypes, householdSchemaSql } from "./household-schema";
 import { inventoryDetailTypes, inventorySchemaSql } from "./inventory-schema";
+import { diaryIngestionDetailTriggersSql, diaryIngestionDetailTypes, diaryIngestionSchemaSql } from "./diary-ingestion-schema";
 
 export const detailTypes = {
   ...settingsDetailTypes, ...aiContextDetailTypes,
@@ -24,11 +25,13 @@ export const detailTypes = {
   activities: "activity", schedules: "schedule",
   ...planningDetailTypes, ...advancedPlanningDetailTypes, ...healthDetailTypes, ...exerciseDetailTypes, ...workLearningDetailTypes, ...wardrobeDetailTypes, ...householdDetailTypes, ...inventoryDetailTypes, ...foodDetailTypes, ...householdConsumptionDetailTypes, ...financeDetailTypes, ...ingestionDetailTypes,
 } as const;
+/** Every lp2.records type: the detail types, then the #230 diary ingestion types (registered, outside detailTypes). */
+export const recordTypes = [...Object.values(detailTypes), ...Object.values(diaryIngestionDetailTypes)] as const;
 /**
  * Physical layout version. Versions from baselineSchemaVersion upgrade in place through schemaMigrations
  * (migrations.ts); older versions are refused, never converted.
  */
-export const physicalSchemaVersion = 35;
+export const physicalSchemaVersion = 36;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";
@@ -75,7 +78,7 @@ CREATE TABLE IF NOT EXISTS lp2.owner_scopes(owner_id text PRIMARY KEY CHECK(leng
 ${rateLimitsTableSql}
 CREATE TABLE IF NOT EXISTS lp2.records(
  owner_id text NOT NULL REFERENCES lp2.owner_scopes(owner_id) ON DELETE RESTRICT,
- id uuid NOT NULL, record_type text NOT NULL CHECK(record_type IN (${Object.values(detailTypes).map(t => `'${t}'`).join(",")})),
+ id uuid NOT NULL, record_type text NOT NULL CHECK(record_type IN (${recordTypes.map(t => `'${t}'`).join(",")})),
  revision integer NOT NULL DEFAULT 1 CHECK(revision>0),
  status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled','deleted')),
  CHECK(record_type NOT IN ('activity','schedule','context','task','routine','goal','goal_progress','goal_milestone','procedure','procedure_step','sleep_observation','health_measurement','exercise_menu','exercise_entry','work_session','learning_material','learning_session','household_chore','inventory_state','stock_movement','stock_observation','food_entry','household_consumption') OR status IN ('active','cancelled')),
@@ -177,6 +180,7 @@ ${settingsSchemaSql}
 ${financeSchemaSql}
 ${ingestionSchemaSql}
 ${aiContextSchemaSql}
+${diaryIngestionSchemaSql}
 -- A work background or a protected slot (#97, occupancy <> 'reserved') occupies no time: its kind is fixed at creation, and it is never
 -- the plan of an actual, a Task's reserved time, a food plan or an exercise plan, whichever writer links it.
 CREATE OR REPLACE FUNCTION lp2.check_schedule_occupancy() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -231,6 +235,7 @@ END $$;
 ${Object.entries(detailTypes).map(([table, type]) => `DROP TRIGGER IF EXISTS detail_type ON lp2.${table};
 CREATE CONSTRAINT TRIGGER detail_type AFTER INSERT OR UPDATE ON lp2.${table}
 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lp2.check_detail_type('${type}');`).join("\n")}
+${diaryIngestionDetailTriggersSql}
 CREATE OR REPLACE FUNCTION lp2.check_record_type() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF NEW.record_type IS DISTINCT FROM OLD.record_type THEN RAISE EXCEPTION 'LP2 record type is immutable' USING ERRCODE='23514'; END IF;

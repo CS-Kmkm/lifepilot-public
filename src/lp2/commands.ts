@@ -21,9 +21,13 @@ import type { Lp2HouseholdService } from "./household";
 import type { Lp2ProductService } from "./products";
 import type { Lp2InventoryService } from "./inventory";
 import type { Lp2AiContextService } from "./ai-context";
+import type { Lp2DiaryIngestionService } from "./diary-ingestion";
+import { fail } from "./kernel";
 
-export interface Lp2Services { aiContext: Lp2AiContextService; purchaseReconciliation: Lp2PurchaseReconciliationService; ingestion: Lp2IngestionService; settings: Lp2SettingsService; householdConsumption: Lp2HouseholdConsumptionService; food: Lp2FoodService; finance: Lp2FinanceService; wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService; products: Lp2ProductService; inventory: Lp2InventoryService }
+/** diaryIngestion (#230 C05) is optional so service sets built before it still type-check; its commands then refuse. */
+export interface Lp2Services { diaryIngestion?: Lp2DiaryIngestionService; aiContext: Lp2AiContextService; purchaseReconciliation: Lp2PurchaseReconciliationService; ingestion: Lp2IngestionService; settings: Lp2SettingsService; householdConsumption: Lp2HouseholdConsumptionService; food: Lp2FoodService; finance: Lp2FinanceService; wardrobe: Lp2WardrobeService; ownedItems: Lp2OwnedItemService; learning: Lp2LearningService; work: Lp2WorkService; service: Lp2Service; activities: Lp2ActivityService; schedules: Lp2ScheduleService; contexts: Lp2ContextService; tasks: Lp2TaskService; goals: Lp2GoalService; procedures: Lp2ProcedureService; health: Lp2HealthService; exercise: Lp2ExerciseService; household: Lp2HouseholdService; products: Lp2ProductService; inventory: Lp2InventoryService }
 type Handler = (services: Lp2Services, owner: string, payload: unknown) => Promise<unknown>;
+const diary = (s: Lp2Services) => s.diaryIngestion ?? fail("unavailable", "日記の取り込みは利用できません。", 503);
 // Registered public command kinds. The owner always comes from the authenticated session.
 const handlers = {
   "purchase.reconcile": (s, owner, payload) => s.purchaseReconciliation.reconcile(owner, payload),
@@ -32,6 +36,11 @@ const handlers = {
   "ai.context.build": (s, owner, payload) => s.aiContext.build(owner, payload),
   "ai.context.send": (s, owner, payload) => s.aiContext.send(owner, payload),
   "ai.context.answer.ack": (s, owner, payload) => s.aiContext.ackAnswer(owner, payload),
+  "diary.permission.save": (s, owner, payload) => diary(s).savePermission(owner, payload),
+  "diary.permission.revoke": (s, owner, payload) => diary(s).revokePermission(owner, payload),
+  "diary.source.save": (s, owner, payload) => diary(s).saveSource(owner, payload),
+  "diary.extract.enqueue": (s, owner, payload) => diary(s).enqueueExtraction(owner, payload),
+  "diary.extract.cancel": (s, owner, payload) => diary(s).cancelJob(owner, payload),
   "ingestion.connection.save": (s, owner, payload) => s.ingestion.saveConnection(owner, payload),
   "ingestion.receive": (s, owner, payload) => s.ingestion.receive(owner, payload),
   "ingestion.rule.save": (s, owner, payload) => s.ingestion.saveRule(owner, payload),
