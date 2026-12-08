@@ -5,6 +5,7 @@ import type { RecordRef } from "../api";
 import { BackLink, LoadState, Missing, RefreshProblem, StatusBadge } from "../detail";
 import type { DiffRow } from "../drafts";
 import { Notices } from "../fields";
+import { HeadingHelp } from "../HeadingHelp";
 import { useLoad, useView } from "../hooks";
 import { formatDate, hrefWith, isUuid, type ViewState } from "../model";
 import { taskStateText } from "../planning/planning";
@@ -271,7 +272,9 @@ function RoutineSection({ detail, tz, here }: { detail: HouseholdChoreDetail; tz
   const history = detail.routines.filter(entry => !entry.current);
   return (
     <section className="lp2-card lp2-stack" aria-labelledby="chore-routine-title" data-testid="chore-routine">
-      <h2 id="chore-routine-title">繰返し</h2>
+      <HeadingHelp id="chore-routine-title" title="繰返し" name="繰返し" topic="操作の場所" testId="chore-routine-help">
+        <p>繰返しの名前・ルールの訂正、休止・再開・使用終了、予定回の見送り・延期・取消・未完了に戻すことは、繰返しやタスクの画面で行います。休止中の分をまとめて作ることはありません。</p>
+      </HeadingHelp>
       {current ? (
         <dl className="lp2-facts">
           <div><dt>今の繰返し</dt><dd><Link href={routineHref(current.routine.id, tz, here)}>{current.routine.title}</Link>{current.routine.status !== "active" && <StatusBadge status={current.routine.status} />}</dd></div>
@@ -281,7 +284,6 @@ function RoutineSection({ detail, tz, here }: { detail: HouseholdChoreDetail; tz
           <div><dt>この繰返しの前回の完了</dt><dd>{current.last_completion?.completed_on ? formatDate(current.last_completion.completed_on) : "まだありません"}</dd></div>
         </dl>
       ) : <p className="lp2-muted">今の繰返しはありません。実施は単発の実施として記録します。</p>}
-      <p className="lp2-hint">繰返しの名前・ルールの訂正、休止・再開・使用終了、予定回の見送り・延期・取消・未完了に戻すことは、繰返しやタスクの画面で行います。休止中の分をまとめて作ることはありません。</p>
       {history.length > 0 && (
         <>
           <h3>以前の繰返し（履歴として残っています）</h3>
@@ -305,8 +307,9 @@ function ProductsSection({ detail }: { detail: HouseholdChoreDetail }) {
   const products = detail.products.map(productChoiceOf);
   return (
     <section className="lp2-card lp2-stack" aria-labelledby="chore-products-title" data-testid="chore-products">
-      <h2 id="chore-products-title">{consumableNote}</h2>
-      <p className="lp2-hint">この家事でふつう使う物の既定です。実際に使った量・残量・在庫・購入・支払いではありません。実施ごとの関連は履歴に出ます。</p>
+      <HeadingHelp id="chore-products-title" title={consumableNote} name="関連する消耗品" topic="意味" testId="chore-products-help">
+        <p>この家事でふつう使う物の既定です。実際に使った量・残量・在庫・購入・支払いではありません。実施ごとの関連は履歴に出ます。</p>
+      </HeadingHelp>
       {products.length ? (
         <ul className="lp2-list">
           {products.map(product => <li key={product.id}><span className="lp2-household-row"><strong>{product.name}</strong> <ProductFacts product={product} /></span></li>)}

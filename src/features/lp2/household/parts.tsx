@@ -71,7 +71,7 @@ export function ProductPicker({ id, selected, onChange, locked, retained, legend
               })}
             </ul>
           </>
-        ) : <p className="lp2-hint">まだ選んでいません。</p>}
+        ) : <p className="lp2-muted">まだ選んでいません。</p>}
       </div>
       {error && <p id={`${id}-error`} className="lp2-error" role="alert">{error}</p>}
       {!open ? <div><button type="button" className="lp2-button" onClick={() => setOpen(true)}>品目から選ぶ</button></div> : (

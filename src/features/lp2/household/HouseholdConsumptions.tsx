@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { HouseholdConsumption, HouseholdConsumptionCancelPreview, HouseholdConsumptionPage } from "@/contracts/lp2-household-consumption";
 import { postJson } from "../api";
 import { CommandStatus } from "../fields";
+import { HeadingHelp } from "../HeadingHelp";
 import { useCommand } from "../hooks";
 import { GuardedLink as Link } from "../Shell";
 import { ReadFailure, useFreshRead, usePaged } from "../wardrobe/hooks";
@@ -13,7 +14,7 @@ const shape = (page: HouseholdConsumptionPage) => ({ items: page.items, total: p
 const keyOf = (item: HouseholdConsumption) => item.id;
 export function HouseholdConsumptions({ choreId, here, tz }: { choreId: string; here: string; tz: string }) {
   const list = usePaged<HouseholdConsumptionPage, HouseholdConsumption>(`/api/lp2/household-consumptions?chore_id=${choreId}&status=all&limit=30`, shape, keyOf);
-  return <section className="lp2-card lp2-stack" aria-label="家事の実消費"><h2>実際に使った消耗品</h2><p className="lp2-hint">タスクの再開や取消と、実際に使った物の取消は別です。実施時に数量の記録を選んだものだけを表示しています。</p><PagedState list={list} noun="実消費の履歴" />
+  return <section className="lp2-card lp2-stack" aria-label="家事の実消費"><HeadingHelp id="household-consumptions-title" title="実際に使った消耗品" name="実際に使った消耗品" testId="household-consumptions-help"><p>実施時に数量の記録を選んだものだけを表示しています。タスクの再開や取消と、実際に使った物の取消は別です。</p></HeadingHelp><PagedState list={list} noun="実消費の履歴" />
     {!list.loading && !list.failure && !list.items.length && <p>数量を記録した消費はまだありません。</p>}
     <ul className="lp2-list">{list.items.map(item => <Consumption key={`${item.id}-${item.ref.revision}`} item={item} here={here} tz={tz} done={list.reload} />)}</ul><PagedFooter list={list} noun="実消費の履歴" unit="件" /></section>;
 }
