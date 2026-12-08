@@ -101,6 +101,8 @@ export const requestLabels = {
   "product.create": "product.create",
   "inventory.movement.record": "inventory.movement.record", "inventory.movement.replace": "inventory.movement.replace", "inventory.movement.cancel": "inventory.movement.cancel",
   "inventory.observation.record_current": "inventory.observation.record_current", "inventory.observation.correct": "inventory.observation.correct", "inventory.observation.cancel": "inventory.observation.cancel",
+  "diary.permission.save": "diary.permission.save", "diary.permission.revoke": "diary.permission.revoke", "diary.source.save": "diary.source.save",
+  "diary.extract.enqueue": "diary.extract.enqueue", "diary.extract.cancel": "diary.extract.cancel",
 } as const;
 export type RequestLabel = typeof requestLabels[keyof typeof requestLabels];
 export const requestHash = (label: RequestLabel, input: unknown) => createHash("sha256").update(canonical({ kind: label, input })).digest("hex");
@@ -137,6 +139,7 @@ export function runCommand<R>(store: Lp2Store, owner: string, kind: RequestLabel
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 finance invariant")) fail("finance_conflict", "金銭の関連・合計・状態が一致しません。");
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 product lifecycle invariant")) fail("product_lifecycle_conflict", "品目の履歴・統合先が変わっています。最新の内容を確認してください。");
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 ingestion invariant")) fail("source_conflict", "取得した項目と記録の関係が変わっています。最新の内容を確認してください。");
+    if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 diary ingestion invariant")) fail("source_conflict", "日記の取り込みの許可・原文・抽出の関係が変わっています。最新の内容を確認してください。");
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 ai context invariant")) fail("ai_conflict", "AIの許可・相談の記録が変わっています。最新の内容を確認してください。");
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string" && error.message.startsWith("LP2 settings invariant")) fail("settings_conflict", "表示と許可の設定が一致しません。最新の設定を確認してください。");
     if (error && typeof error === "object" && "code" in error && error.code === "23514" && "message" in error && typeof error.message === "string"

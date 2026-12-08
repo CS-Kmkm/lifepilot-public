@@ -205,7 +205,9 @@ export async function exportLp2(store: Lp2Store, owner: string): Promise<Lp2Expo
   return store.read(owner, async tx => {
     const exported: Record<string, unknown> = {};
     for (const table of tables) {
-      const result = await tx.query<{ row: unknown }>(`SELECT row_to_json(t) AS row FROM lp2.${table} t WHERE owner_id=$1 ORDER BY ${table === "operations" ? "operation_key" : table === "domain_assignments" ? "record_id,domain" : table === "schedule_activity_links" ? "activity_id,schedule_id" : table === "owned_items" ? "id" : Object.keys(rowSchemas[table].shape).filter(column => column !== "owner_id").join(",")}`, [owner]);
+      // Records of types outside this format (diary permissions, sources and jobs) are not recovery facts.
+      const onlyRecoveryTypes = table === "records";
+      const result = await tx.query<{ row: unknown }>(`SELECT row_to_json(t) AS row FROM lp2.${table} t WHERE owner_id=$1${onlyRecoveryTypes ? " AND record_type = ANY($2::text[])" : ""} ORDER BY ${table === "operations" ? "operation_key" : table === "domain_assignments" ? "record_id,domain" : table === "schedule_activity_links" ? "activity_id,schedule_id" : table === "owned_items" ? "id" : Object.keys(rowSchemas[table].shape).filter(column => column !== "owner_id").join(",")}`, onlyRecoveryTypes ? [owner, recordTypes] : [owner]);
       exported[table] = result.rows.map(value => value.row);
     }
     return currentBundleSchema.parse({ schema_version: exportFormatVersion, source_owner: owner, exported_at: new Date().toISOString(), tables: exported });
