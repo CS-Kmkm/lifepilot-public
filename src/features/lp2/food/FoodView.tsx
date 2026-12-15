@@ -10,13 +10,14 @@ import { ActivityPicker } from "../household/parts";
 import { impactRows } from "../inventory/inventoryApi";
 import { CorrectionEvidence } from "../CorrectionEvidence";
 import { useCommand, useLoad, useView } from "../hooks";
-import { detailHref, hrefWith, safeReturn } from "../model";
+import { detailHref, hrefWith, safeReturn, todayIn } from "../model";
 import { ResourceFilters } from "../resources/ResourceParts";
 import { GuardedLink as Link, useShell, useUnsaved } from "../Shell";
 import { HeadingHelp } from "../HeadingHelp";
 import { FoodConsult } from "./FoodConsult";
 import { foodFilterQuery } from "./filter";
 import { ProductBasis } from "./ProductBasis";
+import { QuickFoodPanel } from "./QuickFoodPanel";
 import { ReadFailure, useFreshRead, usePaged } from "../wardrobe/hooks";
 import { PagedFooter, PagedState } from "../wardrobe/parts";
 import { blankStock, contentOf, duplicateOf, emptyFood, foodCommandContent, foodProductBasis, selectStockProduct, foodKinds, foodLabels, fromPlan, fromTemplate, foodActivityBasis, foodActivityPayload, foodTimeDraft, foodTimeRow, foodTimeText, followDate, timedFood, type FoodContent, type FoodTimeAction, type FoodTimeDraft, type FoodEntry, type FoodEntryHistory, type FoodKind, type FoodLink, type FoodPage, type FoodPreview, type FoodShoppingProposal, type IntakeInput, type Nutrition, type StockInput } from "./model";
@@ -59,6 +60,7 @@ function FoodWorkspace() {
   const open = (initial: FoodContent, entry?: FoodEntry, basis: RecordRef[] = []) => setEditing({ initial, entry, basis, key: version + 1 });
   return <>
     <ResourceFilters key={`${state.from}-${state.to}-${state.tz}`} path="/domains/food" state={state} now={now} showDomains={false} extra={{ ...filter, return: safeReturn(params.get("return"), now) ?? undefined }} />
+    <QuickFoodPanel today={todayIn(state.tz, now)} version={version} busy={!!editing} link={entryHref} onCustomize={(content, basis) => open(content, undefined, basis)} onDone={done} />
     <NutritionSummary from={state.from} to={state.to} version={version} />
     <PlanWeek key={`plans-${state.from}-${state.to}-${version}`} from={state.from} to={state.to} link={entryHref} busy={!!editing} onStart={(content, basis) => open(content, undefined, basis)} />
     <ShoppingProposal key={`shopping-${state.from}-${state.to}-${version}`} from={state.from} to={state.to} here={id ? entryHref(id) : listHref} link={entryHref} />
