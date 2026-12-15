@@ -92,7 +92,7 @@ test("a known plan is cooked in one click on the same page, and 3 cooked − 1 e
   const detail = page.getByRole("region", { name: "食事の詳細" });
   await detail.getByRole("button", { name: "取消・使用終了の影響を確認", exact: true }).click();
   await detail.getByRole("button", { name: /^(確認した内容で|在庫への影響を確認したうえで)取消・使用終了$/ }).click();
-  await expect(detail.getByText("取り消しました。", { exact: false })).toBeVisible();
+  await expect(detail.getByText(/· 取消・使用終了$/)).toBeVisible();
   expect((await get<Entry>(page, `/api/lp2/food?id=${cooking.id}`)).status).toBe("cancelled");
   const after = await get<{ items: { movement_kind: string; status: string }[] }>(page, `/api/lp2/inventory-movements?product_id=${rice}`);
   expect(after.items.filter(row => row.status === "active" && row.movement_kind === "use")).toHaveLength(0);
