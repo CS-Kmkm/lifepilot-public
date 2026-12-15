@@ -31,7 +31,7 @@ export const recordTypes = [...Object.values(detailTypes), ...Object.values(diar
  * Physical layout version. Versions from baselineSchemaVersion upgrade in place through schemaMigrations
  * (migrations.ts); older versions are refused, never converted.
  */
-export const physicalSchemaVersion = 36;
+export const physicalSchemaVersion = 37;
 
 import { activityKinds, maximumActivityTitleLength } from "./types";
 import { maximumDurationMinutes, maximumInstant, maximumIntervalMinutes, maximumLocalDate, minimumInstant, minimumLocalDate, minuteMs, zoneNamePattern } from "./time";

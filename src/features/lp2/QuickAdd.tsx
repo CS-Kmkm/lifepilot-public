@@ -10,11 +10,14 @@ import { againEntryHref, RerecordPanel } from "./AgainPanel";
 import { recentFrom, recentRecords, type Recent } from "./rerecord";
 import { formatYen, resourcesUrl, type ResourceView } from "./resources/resourceApi";
 import { GuardedLink as Link, useSameView, useShell } from "./Shell";
+import { useDisplaySettings } from "./settings/SettingsContext";
 import { sessionListUrl, type LearningView, type Page, type WorkView } from "./work-learning/sessions";
+import type { Area } from "@/contracts/lp2-settings";
 
 const kindLabels: Record<Recent["type"], string> = { activity: "活動", work: "仕事", learning: "学習", purchase: "購入" };
 
-export interface QuickEntry { href: string; label: string; icon: IconName; returnHere?: boolean }
+/** area: the area the entry records into. Such an entry is offered only at 差分だけ and 詳しく (#218). */
+export interface QuickEntry { href: string; label: string; icon: IconName; returnHere?: boolean; area?: Area }
 
 export function QuickAdd({ entries, suspended, onClose }: { entries: readonly QuickEntry[]; suspended: boolean; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -61,6 +64,9 @@ function QuickBody({ entries, onClose, canDismiss }: { entries: readonly QuickEn
   const query = params.toString();
   const here = query ? `${pathname}?${query}` : pathname;
   const today = todayIn(state.tz, now);
+  // An area at 使わない or 自動取得だけ leaves the common 「＋」 only; its own screen still records by hand.
+  const settings = useDisplaySettings();
+  const offered = entries.filter(entry => !entry.area || settings.showInQuickAdd(entry.area));
   return (
     <div className="lp2-stack lp2-quick-body">
       <section className="lp2-stack lp2-stack-tight" aria-labelledby="quick-recent-title">
@@ -71,7 +77,7 @@ function QuickBody({ entries, onClose, canDismiss }: { entries: readonly QuickEn
       <section className="lp2-stack lp2-stack-tight" aria-labelledby="quick-new-title">
         <h3 id="quick-new-title">新しく記録</h3>
         <ul className="lp2-quick-entries">
-          {entries.map(entry => {
+          {offered.map(entry => {
             // On the entry screen itself the entry is that same form: a return to it would make another form (and ask to discard the input).
             const onIt = new URL(entry.href, "http://local").pathname === pathname;
             const href = entry.returnHere && !onIt ? `${entry.href}${entry.href.includes("?") ? "&" : "?"}${new URLSearchParams({ return: here })}` : entry.href;

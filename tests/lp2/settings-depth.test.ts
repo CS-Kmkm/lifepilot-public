@@ -1,0 +1,189 @@
+import { randomUUID as key } from "node:crypto";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  applyDepthPreset, areaImpact, areas, coreSections, defaultSettings, depthOf, depthPresets, isAreaVisible, isManagementVisible, managementSections,
+  normalizeSettings, recordingDepths, settingsConfigSchema, standardDepths, withAreaDepth,
+  type Area, type AreaImpact, type RecordingDepth, type SettingsConfig, type SettingsConfigInput,
+} from "../../src/contracts/lp2-settings";
+import { DepthDetails, DisplaySettingsContext, displaySettings } from "../../src/features/lp2/settings/SettingsContext";
+import { exportLp2, restoreLp2 } from "../../src/lp2/recovery";
+import { Lp2SettingsService } from "../../src/lp2/settings";
+import { EmbeddedLp2Store } from "../../src/lp2/store";
+
+// #218 (#231 B08): 記録の深さ per area and hidden whole-life menu entries. A depth changes menus, Home, 「＋」 and how a
+// form opens; it never changes records. A configuration of physical version 36 or earlier has neither key and keeps
+// behaving as before; the effort-saving preset is used only when chosen.
+
+/** The configuration as physical version 36 stored and exported it: the same keys without recording_depth and hidden_management. */
+const legacyOf = (config: SettingsConfig): SettingsConfigInput => ({
+  domain_order: config.domain_order, visible_domains: config.visible_domains, pinned_domains: config.pinned_domains,
+  home_health: config.home_health, home_work: config.home_work, search_health: config.search_health, search_work: config.search_work,
+  external_ai_health: config.external_ai_health, external_ai_work: config.external_ai_work,
+});
+const legacy = legacyOf({ ...defaultSettings(), domain_order: [...areas].reverse(), visible_domains: ["work", "food", "household", "sleep"], pinned_domains: ["work"], home_work: false });
+const valid = (config: unknown) => settingsConfigSchema.safeParse(config).success;
+
+/** What each depth does to each place, independent of the area. */
+const expected: Record<RecordingDepth, AreaImpact & { diffOnly: boolean }> = {
+  off: { menu: false, home: false, quickAdd: false, form: null, diffOnly: false },
+  auto_only: { menu: true, home: true, quickAdd: false, form: "full", diffOnly: false },
+  diff_only: { menu: true, home: true, quickAdd: true, form: "collapsed", diffOnly: true },
+  detailed: { menu: true, home: true, quickAdd: true, form: "full", diffOnly: false },
+};
+
+describe("recording depth settings", () => {
+  it("reads a physical version 36 configuration as every shown area 詳しく and nothing hidden, without changing it", () => {
+    const before = structuredClone(legacy);
+    const parsed = settingsConfigSchema.parse(legacy);
+    expect(parsed).toEqual({ ...legacy, recording_depth: standardDepths(), hidden_management: [] });
+    expect(normalizeSettings(legacy)).toEqual(parsed);
+    expect(legacy).toEqual(before);
+    expect(legacy).not.toHaveProperty("recording_depth");
+    for (const area of areas) expect(depthOf(parsed, area)).toBe(legacy.visible_domains.includes(area) ? "detailed" : "off");
+    // A version 37 configuration survives the JSON of an export unchanged, and normalizing it changes nothing.
+    const current = applyDepthPreset({ ...defaultSettings(), hidden_management: ["goals", "products"] }, "recommended");
+    expect(settingsConfigSchema.parse(JSON.parse(JSON.stringify(current)))).toEqual(current);
+    expect(normalizeSettings(current)).toEqual(current);
+  });
+
+  it("keeps visible_domains and the pins in step with each area's depth", () => {
+    const start: SettingsConfig = { ...defaultSettings(), pinned_domains: ["food", "wardrobe"] };
+    const before = structuredClone(start);
+    for (const area of areas) for (const depth of recordingDepths) {
+      const next = withAreaDepth(start, area, depth);
+      expect(depthOf(next, area)).toBe(depth);
+      expect(next.visible_domains.includes(area)).toBe(depth !== "off");
+      expect(isAreaVisible(next, area)).toBe(depth !== "off");
+      expect(next.pinned_domains.every(pinned => next.visible_domains.includes(pinned))).toBe(true);
+      expect(next.pinned_domains.includes(area)).toBe(depth !== "off" && start.pinned_domains.includes(area));
+      expect(valid(next)).toBe(true);
+      for (const other of areas.filter(a => a !== area)) expect(depthOf(next, other)).toBe("detailed");
+    }
+    expect(start).toEqual(before);
+    // 使わない keeps the last depth: shown again, the area returns to it, at the end of the menu as the toggle did.
+    const off = withAreaDepth(withAreaDepth(start, "food", "diff_only"), "food", "off");
+    expect(off.recording_depth.food).toBe("diff_only");
+    const back = withAreaDepth(off, "food", off.recording_depth.food);
+    expect(depthOf(back, "food")).toBe("diff_only");
+    expect(back.visible_domains.at(-1)).toBe("food");
+    // 使わない is never stored as a depth, every area has exactly one, and a pin must stay visible.
+    expect(valid({ ...start, recording_depth: { ...standardDepths(), food: "off" } })).toBe(false);
+    const { food: _food, ...missing } = standardDepths();
+    expect(valid({ ...start, recording_depth: missing })).toBe(false);
+    expect(valid({ ...start, recording_depth: { ...standardDepths(), money: "detailed" } })).toBe(false);
+    expect(valid({ ...start, visible_domains: start.visible_domains.filter(a => a !== "wardrobe") })).toBe(false);
+  });
+
+  it("applies a preset only when chosen and never changes the defaults", () => {
+    const defaults = defaultSettings();
+    expect(defaults.recording_depth).toEqual(standardDepths());
+    expect(defaults.hidden_management).toEqual([]);
+    for (const area of areas) expect(depthOf(defaults, area)).toBe("detailed");
+    expect(depthPresets.standard).toEqual(standardDepths());
+    expect(depthPresets.recommended).toEqual({ food: "diff_only", chores: "diff_only", exercise: "diff_only", work: "diff_only", learning: "diff_only", household: "diff_only", sleep: "auto_only", wardrobe: "off" });
+
+    const base: SettingsConfig = { ...defaultSettings(), domain_order: [...areas].reverse(), pinned_domains: ["wardrobe", "food"], hidden_management: ["time"], home_work: false };
+    const before = structuredClone(base);
+    const recommended = applyDepthPreset(base, "recommended");
+    for (const area of areas) expect(depthOf(recommended, area)).toBe(depthPresets.recommended[area]);
+    expect(recommended).toMatchObject({ domain_order: base.domain_order, pinned_domains: ["food"], hidden_management: ["time"], home_work: false });
+    expect(valid(recommended)).toBe(true);
+    expect(base).toEqual(before);
+
+    const standard = applyDepthPreset(recommended, "standard");
+    for (const area of areas) expect(depthOf(standard, area)).toBe("detailed");
+    expect(valid(standard)).toBe(true);
+    applyDepthPreset(defaultSettings(), "recommended");
+    expect(defaultSettings()).toEqual(defaults);
+  });
+
+  it("never hides ホーム, 記録, 確認待ち or 表示と許可", () => {
+    const allHidden: SettingsConfig = { ...defaultSettings(), hidden_management: [...managementSections] };
+    expect(valid(allHidden)).toBe(true);
+    for (const core of coreSections) {
+      expect(valid({ ...defaultSettings(), hidden_management: [core] })).toBe(false);
+      expect(isManagementVisible(allHidden, core)).toBe(true);
+      expect(displaySettings(allHidden).isManagementVisible(core)).toBe(true);
+    }
+    for (const section of managementSections) {
+      expect(isManagementVisible(allHidden, section)).toBe(false);
+      expect(isManagementVisible(defaultSettings(), section)).toBe(true);
+    }
+    expect(valid({ ...defaultSettings(), hidden_management: ["goals", "goals"] })).toBe(false);
+    // Money, inventory and tasks have no depth and no switch.
+    for (const fixed of ["money", "inventory", "tasks", "finance"]) expect(valid({ ...defaultSettings(), hidden_management: [fixed] })).toBe(false);
+  });
+
+  it("decides the menu, Home, 「＋」 and the form for all four depths", () => {
+    for (const area of areas) for (const depth of recordingDepths) {
+      const config = withAreaDepth(defaultSettings(), area, depth), bound = displaySettings(config);
+      const { diffOnly, ...impact } = expected[depth];
+      expect(areaImpact(config, area)).toEqual(impact);
+      expect(bound.depthOf(area)).toBe(depth);
+      expect(bound.isAreaVisible(area)).toBe(impact.menu);
+      expect(bound.showInQuickAdd(area)).toBe(impact.quickAdd);
+      expect(bound.isDiffOnly(area)).toBe(diffOnly);
+      expect(bound.visible_domains).toEqual(config.visible_domains);
+    }
+    // The common 「＋」 keeps the entries without an area and those at 差分だけ or 詳しく.
+    const bound = displaySettings(applyDepthPreset(defaultSettings(), "recommended"));
+    const entries: { label: string; area?: Area }[] = [{ label: "活動" }, { label: "購入" }, { label: "食事", area: "food" }, { label: "睡眠・体調", area: "sleep" }, { label: "衣服・所有物", area: "wardrobe" }, { label: "メモ・日記" }];
+    expect(entries.filter(entry => !entry.area || bound.showInQuickAdd(entry.area)).map(entry => entry.label)).toEqual(["活動", "購入", "食事", "メモ・日記"]);
+  });
+
+  it("puts a form's other fields behind 「詳しく入力」 only at 差分だけ, still rendering them", () => {
+    const render = (depth: RecordingDepth | null) => {
+      const form = createElement(DepthDetails, { area: "food" } as Parameters<typeof DepthDetails>[0], createElement("input", { name: "memo" }));
+      return renderToStaticMarkup(depth ? createElement(DisplaySettingsContext.Provider, { value: displaySettings(withAreaDepth(defaultSettings(), "food", depth)) }, form) : form);
+    };
+    expect(render("diff_only")).toBe('<details class="lp2-stack"><summary>詳しく入力</summary><input name="memo"/></details>');
+    for (const depth of [null, "detailed", "auto_only"] as const) expect(render(depth)).toBe('<input name="memo"/>');
+  });
+});
+
+describe("stored and exported settings across physical versions 36 and 37", () => {
+  const store = new EmbeddedLp2Store(), settings = new Lp2SettingsService(store);
+  beforeAll(() => store.initialize(), 120000);
+  afterAll(() => store.close());
+  const current = applyDepthPreset({ ...defaultSettings(), pinned_domains: ["work"], hidden_management: ["goals"] }, "recommended");
+
+  it("checks the stored shape in the database as the app does", async () => {
+    const owner = key();
+    const check = async (config: unknown) => (await store.query<{ valid: boolean }>(owner, "SELECT lp2.valid_settings_config($1::jsonb) AS valid", [JSON.stringify(config)])).rows[0].valid;
+    expect(await check(legacy)).toBe(true);
+    expect(await check(current)).toBe(true);
+    expect(await check({ ...legacy, hidden_management: [] })).toBe(true);
+    expect(await check({ ...current, recording_depth: { ...current.recording_depth, food: "off" } })).toBe(false);
+    const { sleep: _sleep, ...missing } = current.recording_depth;
+    expect(await check({ ...current, recording_depth: missing })).toBe(false);
+    expect(await check({ ...current, recording_depth: [] })).toBe(false);
+    expect(await check({ ...current, hidden_management: ["home"] })).toBe(false);
+    expect(await check({ ...current, hidden_management: ["goals", "goals"] })).toBe(false);
+    expect(await check({ ...current, extra: true })).toBe(false);
+  });
+
+  it("reads a configuration stored before version 37 without rewriting it, and restores exports of both versions", async () => {
+    const owner = key(), other = new EmbeddedLp2Store();
+    await other.initialize();
+    try {
+      await settings.save(owner, { operation_key: key(), expected_revision: 0, config: current });
+      expect((await settings.get(owner)).config).toEqual(current);
+      const v37 = await exportLp2(store, owner);
+      // The row as physical version 36 stored it.
+      await store.transact(owner, tx => tx.query("UPDATE lp2.owner_settings SET config=config-'recording_depth'-'hidden_management' WHERE owner_id=$1", [owner]));
+      const asBefore = { ...legacyOf(current), recording_depth: standardDepths(), hidden_management: [] };
+      expect(await settings.get(owner)).toMatchObject({ revision: 1, config: asBefore });
+      const stored = (await store.query<{ config: object }>(owner, "SELECT config FROM lp2.owner_settings WHERE owner_id=$1", [owner])).rows[0].config;
+      expect(stored).toEqual(legacyOf(current));
+      const v36 = await exportLp2(store, owner);
+      v36.tables.owner_settings[0].config = legacyOf(current) as SettingsConfig;
+
+      await restoreLp2(other, "restored-36", JSON.parse(JSON.stringify(v36)), owner);
+      expect(await new Lp2SettingsService(other).get("restored-36")).toMatchObject({ revision: 1, config: asBefore });
+      await restoreLp2(other, "restored-37", JSON.parse(JSON.stringify(v37)), owner);
+      expect(await new Lp2SettingsService(other).get("restored-37")).toMatchObject({ revision: 1, config: current });
+    } finally { await other.close(); }
+  }, 120000);
+});

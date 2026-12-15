@@ -5,7 +5,7 @@ import { RecordProvenance } from "./RecordProvenance";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import type { Area } from "@/contracts/lp2-settings";
+import type { Area, ManagementSection } from "@/contracts/lp2-settings";
 import { getJson, postJson } from "./api";
 import { Icon, type IconName } from "./Icon";
 import { QuickAdd, type QuickEntry } from "./QuickAdd";
@@ -125,7 +125,8 @@ export function GuardedLink({ onNavigate, ...props }: Omit<ComponentProps<typeof
  * and Domains, opening on today (Home).
  */
 type Carry = "view" | "filters" | "period" | "zone" | "none";
-interface NavItem { path: string; label: string; icon: IconName; carry: Carry; match(pathname: string): boolean }
+/** section: a whole-life entry the person may hide from the menu; its page stays reachable by URL. */
+interface NavItem { path: string; label: string; icon: IconName; carry: Carry; section?: ManagementSection; match(pathname: string): boolean }
 const home: NavItem = { path: "/home", label: "ホーム", icon: "home", carry: "zone", match: p => p === "/home" };
 const records: NavItem = { path: "/records", label: "記録", icon: "records", carry: "filters",
   match: p => p === "/records" || p.startsWith("/records/activity/") || (p.startsWith("/records/purchase/") && p !== "/records/purchase/new") };
@@ -149,22 +150,22 @@ const groups: { label: string | null; items: NavItem[] }[] = [
   ] },
   { label: "見る", items: [
     calendar,
-    { path: "/manage/time", label: "時間", icon: "time", carry: "view", match: p => p === "/manage/time" },
+    { path: "/manage/time", label: "時間", icon: "time", carry: "view", section: "time", match: p => p === "/manage/time" },
     { path: "/manage/money", label: "お金", icon: "money", carry: "filters", match: p => p === "/manage/money" },
     { path: "/manage/inventory", label: "在庫", icon: "inventory", carry: "filters", match: p => p === "/manage/inventory" || p.startsWith("/manage/inventory/") },
-    { path: "/review", label: "振り返り", icon: "chart", carry: "view", match: p => p === "/review" },
+    { path: "/review", label: "振り返り", icon: "chart", carry: "view", section: "reviews", match: p => p === "/review" },
     { path: "/search", label: "検索", icon: "search", carry: "view", match: p => p === "/search" },
   ] },
   { label: "計画", items: [
     { path: "/manage/tasks", label: "タスク・習慣", icon: "task", carry: "zone", match: p => p === "/manage/tasks" || p.startsWith("/records/task/") || p.startsWith("/records/routine/") },
-    { path: "/manage/goals", label: "目標", icon: "target", carry: "zone", match: p => p === "/manage/goals" || p.startsWith("/records/goal/") },
-    { path: "/manage/procedures", label: "手続き", icon: "steps", carry: "zone", match: p => p === "/manage/procedures" || p.startsWith("/records/procedure/") },
-    { path: "/manage/contexts", label: "プロジェクト・文脈", icon: "folder", carry: "zone", match: p => p === "/manage/contexts" || p.startsWith("/records/context/") },
+    { path: "/manage/goals", label: "目標", icon: "target", carry: "zone", section: "goals", match: p => p === "/manage/goals" || p.startsWith("/records/goal/") },
+    { path: "/manage/procedures", label: "手続き", icon: "steps", carry: "zone", section: "procedures", match: p => p === "/manage/procedures" || p.startsWith("/records/procedure/") },
+    { path: "/manage/contexts", label: "プロジェクト・文脈", icon: "folder", carry: "zone", section: "projects", match: p => p === "/manage/contexts" || p.startsWith("/records/context/") },
   ] },
   { label: "取り込みと設定", items: [
     { path: "/capture", label: "取り込み", icon: "capture", carry: "none", match: p => p === "/capture" },
     { path: "/settings/connections", label: "取得元と許可", icon: "link", carry: "none", match: p => p === "/settings/connections" },
-    { path: "/manage/products", label: "品目の整理", icon: "tag", carry: "none", match: p => p === "/manage/products" },
+    { path: "/manage/products", label: "品目の整理", icon: "tag", carry: "none", section: "products", match: p => p === "/manage/products" },
     { path: "/settings", label: "表示と許可", icon: "sliders", carry: "none", match: p => p === "/settings" },
   ] },
 ];
@@ -206,8 +207,9 @@ function NavEntry({ item, pathname, state, onPick, className }: { item: NavItem;
 function MenuList({ pathname, state, onPick }: { pathname: string; state: ViewState | null; onPick?: () => void }) {
   const settings = useDisplaySettings();
   // Each 生活領域 entry is one area (its /domains/<area> path): chores is shown, ordered and pinned on its own.
-  const areaOf = (item: NavItem) => item.path.split("/")[2];
-  const displayGroups = groups.map(group => group.label !== "生活領域" ? group : ({ ...group, items: group.items.filter(item => settings.visible_domains.some(area => area === areaOf(item))).sort((a,b) => settings.domain_order.findIndex(area=>area===areaOf(a))-settings.domain_order.findIndex(area=>area===areaOf(b))) }));
+  const areaOf = (item: NavItem) => item.path.split("/")[2] as Area;
+  // An area at 使わない and a hidden whole-life entry leave the menu only: their pages stay reachable by URL and search.
+  const displayGroups = groups.map(group => group.label !== "生活領域" ? { ...group, items: group.items.filter(item => !item.section || settings.isManagementVisible(item.section)) } : ({ ...group, items: group.items.filter(item => settings.isAreaVisible(areaOf(item))).sort((a,b) => settings.domain_order.findIndex(area=>area===areaOf(a))-settings.domain_order.findIndex(area=>area===areaOf(b))) })).filter(group => group.items.length > 0);
   const pinned = settings.pinned_domains.flatMap(area => groups.flatMap(g=>g.items).filter(item=>item.path===`/domains/${area}`));
   return (
     <>
@@ -238,18 +240,16 @@ function CarriedTabs({ onPick, add }: { onPick(): void; add: ReactNode }) {
 
 /**
  * 「記録を追加」 with its entry screens (#212): 活動 and 購入 carry what the menu's entries for them carried before (the
- * period and filters), and 食事 and 睡眠・体調 are offered only while those areas are shown in the menu.
+ * period and filters), and 食事 and 睡眠・体調 carry their area, so QuickAdd offers them only at 差分だけ and 詳しく (#218).
  */
 function CarriedQuickAdd({ suspended, onClose }: { suspended: boolean; onClose(): void }) {
   const { state } = useCarried();
-  const settings = useDisplaySettings();
   const entry = (item: NavItem, label: string): QuickEntry => ({ href: hrefFor(item, state), label, icon: item.icon });
-  const areas = groups.flatMap(group => group.items).filter(item => item.path === "/domains/food" || item.path === "/domains/sleep")
-    .filter(item => settings.visible_domains.some(area => `/domains/${area}` === item.path));
+  const areas = groups.flatMap(group => group.items).filter(item => item.path === "/domains/food" || item.path === "/domains/sleep");
   return <QuickAdd onClose={onClose} suspended={suspended} entries={[
     { ...entry(newActivity, "活動"), returnHere: true },
     { ...entry(newPurchase, "購入"), returnHere: true },
-    ...areas.map(item => entry(item, item.label)),
+    ...areas.map(item => ({ ...entry(item, item.label), area: item.path.split("/")[2] as Area })),
     { href: "/capture", label: "メモ・日記", icon: "inbox" },
   ]} />;
 }

@@ -1,12 +1,13 @@
 import { z } from "zod";
-import { defaultSettings, settingsConfigSchema, type SettingsView } from "../contracts/lp2-settings";
+import { defaultSettings, normalizeSettings, settingsConfigSchema, type SettingsConfigInput, type SettingsView } from "../contracts/lp2-settings";
 import { fail, operationKey, parse, registerRecord, requestLabels, runCommand } from "./kernel";
 import { assertRevisable } from "./fields";
 import type { Lp2Store, SqlConnection } from "./types";
 const saveInput = z.strictObject({ operation_key: operationKey, expected_revision: z.number().int().min(0).max(2147483647), config: settingsConfigSchema });
 export async function readSettings(tx: SqlConnection, owner: string): Promise<SettingsView> {
-  const row = (await tx.query<SettingsView>("SELECT s.id,r.revision,s.config FROM lp2.owner_settings s JOIN lp2.records r USING(owner_id,id) WHERE s.owner_id=$1", [owner])).rows[0];
-  return row ?? { id: null, revision: 0, config: defaultSettings() };
+  const row = (await tx.query<Omit<SettingsView, "config"> & { config: SettingsConfigInput }>("SELECT s.id,r.revision,s.config FROM lp2.owner_settings s JOIN lp2.records r USING(owner_id,id) WHERE s.owner_id=$1", [owner])).rows[0];
+  // A configuration stored before physical version 37 stays as it is and reads with the depths it behaved as.
+  return row ? { ...row, config: normalizeSettings(row.config) } : { id: null, revision: 0, config: defaultSettings() };
 }
 export class Lp2SettingsService {
   constructor(private readonly store: Lp2Store) {}

@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, type FunctionComponent, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,6 +9,7 @@ import {
 
 // #231 B06: the LP2 primitives' ARIA wiring, states and keyboard helpers, without a browser. Markup is rendered on the
 // server (the same HTML the first paint gets); the interactive parts are pure helpers checked directly.
+const h = <P extends object>(type: FunctionComponent<P>, props: Omit<P, "children">, ...children: ReactNode[]) => createElement(type, props as P, ...children);
 const html = (element: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(element);
 const attr = (markup: string, tag: string, name: string) => markup.match(new RegExp(`<${tag}\\b[^>]*\\s${name}="([^"]*)"`))?.[1];
 const noop = () => {};
@@ -45,7 +46,7 @@ describe("Button", () => {
 
 describe("Field, Input, Select, Textarea", () => {
   it("links the label, hint and error to the control and marks it invalid", () => {
-    const markup = html(createElement(Field, { id: "amount", label: "金額", hint: "円で入力します", error: "金額を入力してください", required: true }, createElement(Input, { name: "amount", inputMode: "numeric" })));
+    const markup = html(h(Field, { id: "amount", label: "金額", hint: "円で入力します", error: "金額を入力してください", required: true }, createElement(Input, { name: "amount", inputMode: "numeric" })));
     expect(attr(markup, "label", "for")).toBe("amount");
     expect(attr(markup, "input", "id")).toBe("amount");
     expect(attr(markup, "input", "aria-describedby")).toBe("amount-error amount-hint");
@@ -59,7 +60,7 @@ describe("Field, Input, Select, Textarea", () => {
     expect(markup.indexOf("amount-hint\" class")).toBeLessThan(markup.indexOf("<input"));
   });
   it("clears aria-invalid and the error link once the error is gone, and merges the control's own describedby", () => {
-    const markup = html(createElement(Field, { id: "memo", label: "メモ", hint: "任意" }, createElement(Textarea, { "aria-describedby": "memo-count" })));
+    const markup = html(h(Field, { id: "memo", label: "メモ", hint: "任意" }, createElement(Textarea, { "aria-describedby": "memo-count" })));
     expect(attr(markup, "textarea", "aria-describedby")).toBe("memo-hint memo-count");
     expect(markup).not.toContain("aria-invalid");
     expect(markup).not.toContain("role=\"alert\"");
@@ -67,7 +68,7 @@ describe("Field, Input, Select, Textarea", () => {
     expect(describedBy(undefined, "", "a b", "b", null)).toBe("a b");
   });
   it("generates a matching id when none is given and passes the disabled state to the control", () => {
-    const markup = html(createElement(Field, { label: "区分", disabled: true }, createElement(Select, null, createElement("option", { value: "a" }, "A"))));
+    const markup = html(h(Field, { label: "区分", disabled: true }, createElement(Select, null, createElement("option", { value: "a" }, "A"))));
     const id = attr(markup, "select", "id");
     expect(id).toBeTruthy();
     expect(attr(markup, "label", "for")).toBe(id);
@@ -180,17 +181,17 @@ describe("StatusBadge and Notification", () => {
     expect(tones).toEqual(["neutral", "info", "success", "warning", "danger"]);
     expect(new Set(tones.map(tone => statusTones[tone].mark)).size).toBe(tones.length);
     for (const tone of tones) {
-      const markup = html(createElement(StatusBadge, { tone }, "状態の文字"));
+      const markup = html(h(StatusBadge, { tone }, "状態の文字"));
       expect(markup).toContain(`<span class="lp2-badge-mark" aria-hidden="true">${statusTones[tone].mark}</span>`);
       expect(markup).toContain("<span>状態の文字</span>");
       expect(markup).toContain(statusTones[tone].className);
     }
-    expect(html(createElement(StatusBadge, { tone: "warning", announceTone: true }, "期限切れ"))).toContain('<span class="lp2-visually-hidden">注意：</span>');
+    expect(html(h(StatusBadge, { tone: "warning", announceTone: true }, "期限切れ"))).toContain('<span class="lp2-visually-hidden">注意：</span>');
   });
   it("uses status for info and success and alert for warning and error, with a mark and a spoken tone word", () => {
     const roles = (Object.keys(notificationTones) as NotificationTone[]).map(tone => [tone, notificationRole(tone)]);
     expect(roles).toEqual([["info", "status"], ["success", "status"], ["warning", "alert"], ["error", "alert"]]);
-    const markup = html(createElement(Notification, { tone: "error", title: "保存できませんでした", action: { label: "再試行", onAction: noop }, onDismiss: noop }, "通信を確認してください。"));
+    const markup = html(h(Notification, { tone: "error", title: "保存できませんでした", action: { label: "再試行", onAction: noop }, onDismiss: noop }, "通信を確認してください。"));
     expect(markup).toContain("lp2-notice lp2-notification lp2-notice-error");
     expect(markup).toContain('<span class="lp2-notification-mark" aria-hidden="true">×</span>');
     // Only the message is the live region: the 再試行 and 閉じる buttons are outside it and not read with it.
