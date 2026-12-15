@@ -17,6 +17,7 @@ import { itemTimeLabel, TimelineDays } from "./Timeline";
 import { ActualNumbers, actualDefinitions, summaryUrl } from "./TimeView";
 import { HeadingHelp } from "./HeadingHelp";
 import { TodayList } from "./TodayList";
+import { DayCloseHomeLine } from "./day-close/DayCloseHomeLine";
 
 const homeLimit = 100;
 const resourceLimit = 6;
@@ -46,6 +47,10 @@ function HomeBody() {
   const onExtended = useCallback(() => { timelineReload(); setExtended(n => n + 1); }, [timelineReload]);
   useRoutineExtend(todayIn(state.tz, now), onExtended);
   const summary = useLoad<TimeSummary>(summaryUrl(state));
+  // A row finished in 「今日やること」 also changes the day's estimated actuals (#216).
+  const [changed, setChanged] = useState(0);
+  const summaryReload = summary.reload;
+  const onChanged = useCallback(() => { summaryReload(); setChanged(n => n + 1); }, [summaryReload]);
   const resources = useLoad<ResourceView>(resourcesUrl(state, resourceLimit));
   const filters = { ...state, status: "active" as const };
   const purchaseHref = (id: string) => hrefWith(`/records/purchase/${id}`, filters, { return: here });
@@ -81,7 +86,8 @@ function HomeBody() {
     <div className="lp2-home">
       {head(false)}
       <Notices notices={notices} />
-      <TodayList key={`${day}|${state.tz}`} day={day} today={today} state={state} here={here} title={today ? "今日やること" : "この日にやること"} onChanged={summary.reload} refresh={extended} />
+      <DayCloseHomeLine day={day} tz={state.tz} refresh={changed} />
+      <TodayList key={`${day}|${state.tz}`} day={day} today={today} state={state} here={here} title={today ? "今日やること" : "この日にやること"} onChanged={onChanged} refresh={extended} />
       <section className="lp2-hero lp2-hero-figures" aria-label="時間・支出・在庫">{glance}</section>
       {attention}
     </div>
