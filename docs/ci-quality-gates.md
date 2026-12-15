@@ -47,3 +47,14 @@ deployment jobは置かない。2026-10-06時点ではデプロイ先が未定�
 参照: [GitHubのPostgreSQL service手順](https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers)、[setup-node](https://github.com/actions/setup-node)、[pnpm/action-setup](https://github.com/pnpm/action-setup)。公式Actionのrelease tagを実際に照会し、SHAを固定した。
 
 2026-10-05のローカル検証: 型チェック・lint通過、単体／PGlite 115件通過（実PostgreSQL 3件はDB未指定でskip）、ゲート負例を含む7件通過、通常のproduction build通過、CI用server起動設定でChromium 5件通過。初回の独立監査では指摘なし。ただし最初のGitHub実行はjob-level envの非対応contextで失敗したため修正し、限定再監査で確認した。[監査記録](../.ai/reviews/ci-quality-gates-audit.md)を参照。[GitHub Actions実行37247755813](https://github.com/CS-Kmkm/lifepilot/actions/runs/37247755813)は全4ジョブ成功。キャッシュあり／なしの両方で実PostgreSQL3件とChromium5件が通過し、ゲート負例7件も通過した。mainの保護設定は未設定で、必須チェック・deployment連携の運用条件は残る。
+
+## 評価品質ゲートの拡張（#231 A09）
+
+オフラインかつ決定的な評価ゲート（`scripts/ci/eval-gate.mjs`、テストは `scripts/ci/eval-gate.test.mjs` で `node --test scripts/ci/*.test.mjs` に含まれる）を追加した。既存の本番割当ゲート（`Quality gate`）、`ci` ラベル運用、Draft PR 保留は維持している。
+
+- **UI / IE 報告のフェイルクローズ検査**: スキーマ不備・`status !== "passed"`・分母欠落・失敗/欠測の除外を拒否する。モデルや GPU 未接続などによる `skipped` / `unevaluated` は、明示的な理由つき allowlist がない限り合格扱いにしない。
+- **axe 回帰の検出**: `serious` / `critical` 違反の新規発生およびベースライン比での退行を失敗とし、allowlist による除外を認めない。
+- **ベースライン更新のレビュー要件**: ベースラインの無条件更新を禁止し、変更された各ベースラインについて `baseline_id`・`reason`・`diff_summary`・`reviewed_by` を備えたレビュー記録を要求する。
+- **ログ・artifact の漏洩検査**: シークレット（API キー、トークン、秘密鍵、`.env` 形式）、個人情報パターン、未許可の原本画像バイナリを検出して失敗させる。検出結果には該当値そのものを出力せず、マスク済み情報のみを残す。`Checks` の失敗時 artifact アップロード前にも漏洩検査を挟む。
+- **公開データ・実モデル評価の独立ジョブ**: `.github/workflows/quality.yml` に手動起動専用（`workflow_dispatch` で `run_public_eval=true` を明示したときのみ実行、既定 `false`）の `public-eval` ジョブを追加した。PR の `Quality gate` とは完全に分離されており、PR 検証の成否には影響しない。
+

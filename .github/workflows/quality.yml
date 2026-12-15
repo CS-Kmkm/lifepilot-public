@@ -13,14 +13,21 @@ on:
         description: Verify everything, not only what changed since the last successful manual run
         type: boolean
         default: false
+      # #231 A09: public-dataset / real-model evaluation in the `public-eval` environment only. Never part of a PR run or
+      # of the Quality gate.
+      run_public_eval:
+        description: Also run the public-dataset / real-model evaluation (public-eval environment; not part of the Quality gate)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   # Another label on a PR starts a run whose jobs are all skipped: it gets a group of its own, so it never cancels the
-  # verification of the `ci` label in progress.
-  group: quality-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci' && format('-other-label-{0}', github.run_id) || '' }}
+  # verification of the `ci` label in progress. A manual run with the public evaluation also gets its own group, so it
+  # neither cancels a shipping run on the same ref nor is cancelled by one.
+  group: quality-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci' && format('-other-label-{0}', github.run_id) || '' }}${{ github.event_name == 'workflow_dispatch' && inputs.run_public_eval && format('-public-eval-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -116,8 +123,18 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Synthetic browser smoke
         run: pnpm exec playwright test --config playwright.ci.config.ts
-      - name: Synthetic failure evidence
+      # #231 A09: the failure evidence leaves the runner only when it holds no secret, personal data or raw image.
+      - name: Synthetic failure evidence leak check
+        id: evidence-leaks
         if: failure()
+        run: |
+          if [ -e .ai/test-results/ci ]; then
+            node scripts/ci/eval-gate.mjs --scan .ai/test-results/ci
+          else
+            echo 'No synthetic failure evidence to check.'
+          fi
+      - name: Synthetic failure evidence
+        if: failure() && steps.evidence-leaks.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: synthetic-browser
@@ -181,3 +198,75 @@ jobs:
           }
           console.log('All planned verification succeeded.');
           NODE
+  public-eval:
+    # #231 A09: public datasets and a real model, only by hand (`-f run_public_eval=true`), in the `public-eval`
+    # environment that holds the evaluation credentials and its protection rules (reviewers, branches). No job needs it:
+    # its result never decides the Quality gate, a PR check or a production promotion (#195/#199). An unconfigured model
+    # or unavailable data is reported as unevaluated and fails this job; it is never a pass.
+    name: Public evaluation
+    if: github.event_name == 'workflow_dispatch' && inputs.run_public_eval == true
+    environment: public-eval
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CI: 'true'
+      LIFEPILOT_EVAL_OPENAI_BASE_URL: ${{ vars.LIFEPILOT_EVAL_OPENAI_BASE_URL }}
+      LIFEPILOT_EVAL_OPENAI_MODEL: ${{ vars.LIFEPILOT_EVAL_OPENAI_MODEL }}
+      LIFEPILOT_EVAL_PRICE_INPUT_PER_MTOK: ${{ vars.LIFEPILOT_EVAL_PRICE_INPUT_PER_MTOK }}
+      LIFEPILOT_EVAL_PRICE_OUTPUT_PER_MTOK: ${{ vars.LIFEPILOT_EVAL_PRICE_OUTPUT_PER_MTOK }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d # v4.1.0
+        with:
+          version: 10.33.0
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.18.0
+          cache: pnpm
+      - name: Frozen installation
+        run: pnpm install --frozen-lockfile
+      - name: Python scorer
+        run: pipx install uv==0.9.0
+      # Only datasets the registry permits are fetched; the rest are reported `blocked` (docs/evaluation/datasets.md).
+      - name: Public datasets
+        run: pnpm eval:datasets all
+      - name: Real-model information extraction
+        env:
+          LIFEPILOT_EVAL_OPENAI_API_KEY: ${{ secrets.LIFEPILOT_EVAL_OPENAI_API_KEY }}
+        run: pnpm eval:ie --system openai --allow-external --max-requests 200 --max-cost-usd 2 --time-limit-s 3000
+      - name: Collect the report
+        id: collect
+        if: ${{ !cancelled() }}
+        run: |
+          run=''
+          for dir in $(ls -td .ai/eval-runs/*/ 2>/dev/null); do
+            if [ -f "${dir}ie-report.json" ]; then run="$dir"; break; fi
+          done
+          if [ -z "$run" ]; then echo 'No ie-report.json: the public evaluation did not run.' >&2; exit 1; fi
+          mkdir -p .ai/public-eval
+          cp "${run}run.json" "${run}ie-report.json" .ai/public-eval/
+          echo "dir=$run" >> "$GITHUB_OUTPUT"
+      # Only the run record and the report leave the runner, after the leak check; gold, predictions and logs stay.
+      - name: Public evaluation leak check
+        id: public-leaks
+        if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
+        run: node scripts/ci/eval-gate.mjs --scan .ai/public-eval
+      - name: Public evaluation report
+        if: ${{ !cancelled() && steps.public-leaks.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: public-eval
+          path: .ai/public-eval/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+      - name: Public evaluation gate
+        if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
+        env:
+          RUN_DIR: ${{ steps.collect.outputs.dir }}
+        run: node scripts/ci/eval-gate.mjs --ie-run-dir "$RUN_DIR" --require-system openai
