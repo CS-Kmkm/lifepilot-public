@@ -22,6 +22,7 @@
     "eval:datasets": "node scripts/eval/cli.mjs datasets",
     "eval:ie": "node scripts/eval/cli.mjs ie",
     "eval:compare": "node scripts/eval/cli.mjs compare",
+    "eval:e2e": "node scripts/eval/cli.mjs e2e",
     "eval:vision": "node scripts/eval/cli.mjs vision",
     "eval:scenarios": "node scripts/eval/cli.mjs scenarios"
   },

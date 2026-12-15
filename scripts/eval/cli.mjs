@@ -11,6 +11,7 @@
 //   pnpm eval:scenarios [generate|seed]  scenario fixtures + IE diary corpus (seed: through Commands on a fresh server)
 //   pnpm eval:ie [--final]      IE evaluation: diary corpus + public gold, mock/replay systems, Python scorers (no DB)
 //   pnpm eval:compare           IE system comparison on dev/validation (--final-test: test, aggregates only); no DB
+//   pnpm eval:e2e               E2E benchmark: input -> extraction -> candidate -> correction -> apply -> query/undo; no DB
 //   pnpm eval:smoke [--python]  network-free checks of the evaluation tooling (CI runs it without --python)
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -29,6 +30,7 @@ import { MODEL_SYSTEMS, limitsOf, modelSystems } from "./ie/models.mjs";
 import { DEFAULT_SELECTION, reviewCaptures, selectCaptures } from "./vision.mjs";
 import { stopCliChildren } from "./adapters/cli.mjs";
 import { DEFAULT_COMPARE_SYSTEMS, METRICS, compareSystems, resolveCompareSplits, runCompare } from "./compare.mjs";
+import { DEFAULT_BASELINE, DEFAULT_IMPROVED, E2E_SYSTEMS, ENTRY_PATHS, POLICY_NAMES, runE2eBenchmark } from "./e2e-benchmark.mjs";
 
 const node = process.execPath;
 const uvCommand = process.platform === "win32" ? "uv.exe" : "uv";
@@ -397,6 +399,40 @@ async function commandCompare(options) {
 }
 
 /**
+ * E2E benchmark (#231 A07, docs/evaluation/e2e.md): manual, rerecord and natural_input (baseline and improved systems)
+ * under each correction policy on the same diary gold, through an in-memory model of the LP2 command contract. No
+ * database, server, Python or network. Correction actors are automated (never human data). Fails when a gate fails
+ * (an unapproved money/inventory write, an unrecovered misoperation, a lost pending candidate, an undo that does not
+ * restore the start state), never because a score is low.
+ */
+async function commandE2e(options) {
+  const usage = `usage: pnpm eval:e2e [--baseline s] [--improved s] [--path ${ENTRY_PATHS.join(",")}] [--policy ${POLICY_NAMES.join(",")}] [--split dev,validation] [--data-kind synthetic,semi-synthetic] [--seed n] [--data-dir dir]`;
+  const fail = message => { console.error(`${usage}\n${message}`); return 2; };
+  const list = value => [value].flat().flatMap(item => String(item).split(",")).filter(Boolean);
+  if (options.seed !== undefined && !(typeof options.seed === "string" && /^\d{1,15}$/.test(options.seed))) return fail("--seed needs a non-negative integer");
+  let splits;
+  try { splits = resolveCompareSplits({ split: options.split ?? null }); } catch (error) { return fail(error.message); }
+  const dataKinds = options["data-kind"] === undefined ? DATA_KINDS : list(options["data-kind"]);
+  if (!dataKinds.length || dataKinds.some(kind => !DATA_KINDS.includes(kind))) return fail(`--data-kind: one or more of ${DATA_KINDS.join(", ")}`);
+  const paths = options.path === undefined ? ENTRY_PATHS : list(options.path), policies = options.policy === undefined ? POLICY_NAMES : list(options.policy);
+  if (!paths.length || paths.some(path => !ENTRY_PATHS.includes(path))) return fail(`--path: one or more of ${ENTRY_PATHS.join(", ")}`);
+  if (!policies.length || policies.some(policy => !POLICY_NAMES.includes(policy))) return fail(`--policy: one or more of ${POLICY_NAMES.join(", ")}`);
+  const baseline = options.baseline ?? DEFAULT_BASELINE, improved = options.improved ?? DEFAULT_IMPROVED;
+  if (![baseline, improved].every(name => typeof name === "string" && E2E_SYSTEMS.includes(name))) return fail(`--baseline, --improved: one of ${E2E_SYSTEMS.join(", ")} (deterministic systems only)`);
+  if (baseline === improved) return fail("--baseline and --improved must be two different systems");
+  return withRun("e2e", options, async context => {
+    const { dir, step, record } = context;
+    const seed = options.seed === undefined ? DEFAULT_SEED : Number(options.seed);
+    record.fixed = { timezone: null, seed, viewports: null, note: `diary corpus generated from the seed; splits ${splits.join(",")}; in-memory canonical store; automated correction actors, no human data` };
+    const report = await step("e2e", () => runE2eBenchmark({ dir, runId: context.runId, seed, atus: loadAtus(dataDirOf(options)), splits, dataKinds, baseline, improved, paths, policies, log: line => console.log(line) }));
+    record.results = { splits: report.splits, input_hash: report.input_hash, doc_count: report.doc_count, gold_record_count: report.gold_record_count, systems: { baseline: report.systems.baseline, improved: report.systems.improved }, human_measurement: report.human_measurement, configurations: report.configurations.map(config => ({ id: config.id, actor: config.actor, canonical_f1: config.canonical.f1, critical_misapplies: config.critical_misapplies.total, operations: config.burden.operations })), gates: report.gates };
+    console.log(`e2e comparison: ${join(dir, "e2e-comparison.md")}`);
+    if (!report.gates.passed) throw new Error(`gates failed: ${report.gates.checks.filter(entry => !entry.passed).map(entry => `${entry.name} (${entry.failed.join(", ")})`).join("; ")}`);
+    return 0;
+  });
+}
+
+/**
  * Vision review (#240): screenshots of an earlier capture run (`--from <run-id>`, its ui-report.json) reviewed by an
  * approved model through a subscription CLI. Needs --allow-external; the default selection is synthetic captures only. Auxiliary:
  * the run fails only on harness errors, never because of a score.
@@ -460,7 +496,7 @@ async function commandSetup() {
 
 const { options, positional } = parseArgs(process.argv.slice(2));
 const [name, ...rest] = positional;
-const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), ie: () => commandIe(options), compare: () => commandCompare(options), vision: () => commandVision(options), scenarios: () => commandScenarios(options, rest), smoke: () => commandSmoke(options) };
+const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), ie: () => commandIe(options), compare: () => commandCompare(options), e2e: () => commandE2e(options), vision: () => commandVision(options), scenarios: () => commandScenarios(options, rest), smoke: () => commandSmoke(options) };
 if (!commands[name]) { console.error(`usage: node scripts/eval/cli.mjs <${Object.keys(commands).join("|")}> [options]`); process.exit(2); }
 // Explicit exit: a dependency's exit hook must not replace the run's exit code.
 process.exit(await commands[name]());
