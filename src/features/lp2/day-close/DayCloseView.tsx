@@ -29,7 +29,7 @@ export function DayCloseView() {
       <header className="lp2-page-head">
         <div className="lp2-page-title">
           <p className="lp2-eyebrow">1日の締め・{tz}</p>
-          <h1>この日を締める</h1>
+          <h1>1日の締め</h1>
           <p className="lp2-lede">予定・習慣・家事・献立から推定した実績を確かめ、1回の確定でまとめて記録します。推定は、確定するまで記録や集計に含まれません。</p>
         </div>
       </header>

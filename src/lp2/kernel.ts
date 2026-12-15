@@ -103,6 +103,7 @@ export const requestLabels = {
   "inventory.observation.record_current": "inventory.observation.record_current", "inventory.observation.correct": "inventory.observation.correct", "inventory.observation.cancel": "inventory.observation.cancel",
   "diary.permission.save": "diary.permission.save", "diary.permission.revoke": "diary.permission.revoke", "diary.source.save": "diary.source.save",
   "diary.extract.enqueue": "diary.extract.enqueue", "diary.extract.cancel": "diary.extract.cancel",
+  "day.close": "day.close",
 } as const;
 export type RequestLabel = typeof requestLabels[keyof typeof requestLabels];
 export const requestHash = (label: RequestLabel, input: unknown) => createHash("sha256").update(canonical({ kind: label, input })).digest("hex");

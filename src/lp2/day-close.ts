@@ -5,7 +5,7 @@ import { bumpPlanning } from "./contexts";
 import { clockAt, estimatedDayInTransaction, type EstimationClock } from "./estimated-actuals";
 import { Lp2FoodService } from "./food";
 import { Lp2HouseholdService } from "./household";
-import { fail, operationKey, parse, runCommand, text, uuid, type RequestLabel } from "./kernel";
+import { fail, operationKey, parse, requestLabels, runCommand, text, uuid } from "./kernel";
 import { Lp2ScheduleService } from "./schedule";
 import { Lp2TaskService } from "./tasks";
 import { addDays, canonicalTimezone, checkLocalDate, dayWindows, maximumDurationMinutes, minuteMs } from "./time";
@@ -18,9 +18,8 @@ import type { Lp2Store, RecordRef, SqlConnection } from "./types";
  * no second stock movement). Food stock changes only here, when a meal plan is confirmed; an estimate never changes it.
  * Everything written stays correctable and cancellable through the ordinary Commands afterwards.
  */
-// Request-hash label of the day close. Persisted with each operation like the labels in kernel.ts requestLabels; it
-// belongs there and is declared here only until that shared table is extended (never change the string).
-const dayCloseLabel = "day.close" as string as RequestLabel;
+// Request-hash label of the day close, registered in kernel requestLabels and persisted with each operation: never change it.
+const dayCloseLabel = requestLabels["day.close"];
 /** Rows in one close; a day has far fewer elapsed plans and occurrences. */
 export const maximumDayCloseItems = 200;
 const changesSchema = z.strictObject({ title: text(500).optional(), duration_minutes: z.number().int().min(1).max(maximumDurationMinutes).optional(), note: z.string().max(10000).refine(v => !v.includes("\u0000")).optional() });

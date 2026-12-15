@@ -131,13 +131,15 @@ const home: NavItem = { path: "/home", label: "ホーム", icon: "home", carry: 
 const records: NavItem = { path: "/records", label: "記録", icon: "records", carry: "filters",
   match: p => p === "/records" || p.startsWith("/records/activity/") || (p.startsWith("/records/purchase/") && p !== "/records/purchase/new") };
 const reviewQueue: NavItem = { path: "/records/review", label: "確認待ち", icon: "inbox", carry: "none", match: p => p === "/records/review" };
+/** The day close (#217): confirms a day's estimated actuals in the shown zone, opening on today. */
+const dayClose: NavItem = { path: "/day-close", label: "1日の締め", icon: "arrow", carry: "zone", match: p => p === "/day-close" };
 const calendar: NavItem = { path: "/manage/calendar", label: "予定", icon: "calendar", carry: "view", match: p => p === "/manage/calendar" || p.startsWith("/records/schedule/") };
 /** A 生活領域 entry: one navigation area of the display settings, named as in areaLabels. */
 const area = (key: Area, icon: IconName, match: (pathname: string) => boolean): NavItem => ({ path: `/domains/${key}`, label: areaLabels[key], icon, carry: "period", match });
 // Whole-life screens are split by what they are for: looking back and across (見る), planning (計画), and bringing
 // records in and setting up the app (取り込みと設定). The mobile bar keeps the calendar as a shortcut.
 const groups: { label: string | null; items: NavItem[] }[] = [
-  { label: null, items: [home, records, reviewQueue] },
+  { label: null, items: [home, records, reviewQueue, dayClose] },
   { label: "生活領域", items: [
     area("food", "food", p => p === "/domains/food"),
     area("sleep", "sleep", p => p === "/domains/sleep" || p.startsWith("/records/sleep/") || p.startsWith("/records/measurement/")),

@@ -1,18 +1,25 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { getJson, type Outcome, type TimelineView } from "./api";
-import { useView } from "./hooks";
+import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from "react";
+import { getJson, postJson, type CommandResult, type Outcome, type TimelineView } from "./api";
+import { CommandStatus } from "./fields";
+import { foodCommandContent, foodProductBasis, quickNeedsReview, quickStockChecks, quickStockProducts, type FoodPreview, type QuickFoodDraft } from "./food/model";
+import { useCommand, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
 import { domainText, formatDate, formatMinutes, todayIn, type ViewState } from "./model";
 import { againEntryHref, RerecordPanel } from "./AgainPanel";
 import { recentFrom, recentRecords, type Recent } from "./rerecord";
 import { formatYen, resourcesUrl, type ResourceView } from "./resources/resourceApi";
-import { GuardedLink as Link, useSameView, useShell } from "./Shell";
+import { GuardedLink as Link, useGuardedNavigate, useSameView, useShell } from "./Shell";
 import { useDisplaySettings } from "./settings/SettingsContext";
+import { mapLimit, ReadFailure, useFreshRead } from "./wardrobe/hooks";
 import { sessionListUrl, type LearningView, type Page, type WorkView } from "./work-learning/sessions";
+import type { InventoryDetailDto } from "@/contracts/lp2-inventory";
 import type { Area } from "@/contracts/lp2-settings";
+
+// The food screen's quick starts (#223 B07), loaded with their styles only when 「＋」 opens them.
+const QuickFoodShortcuts = lazy(() => import("./food/QuickFoodPanel").then(module => ({ default: module.QuickFoodShortcuts })));
 
 const kindLabels: Record<Recent["type"], string> = { activity: "活動", work: "仕事", learning: "学習", purchase: "購入" };
 
@@ -22,6 +29,9 @@ export interface QuickEntry { href: string; label: string; icon: IconName; retur
 export function QuickAdd({ entries, suspended, onClose }: { entries: readonly QuickEntry[]; suspended: boolean; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const canDismiss = useRef<(() => boolean) | null>(null);
+  // A food quick record keeps 「＋」 open while its Command is unsettled.
+  const foodSettled = useRef<(() => boolean) | null>(null);
+  const mayDismiss = () => foodSettled.current?.() !== false && canDismiss.current?.() !== false;
   const closing = useRef(false);
   useEffect(() => {
     const element = dialog.current;
@@ -38,7 +48,7 @@ export function QuickAdd({ entries, suspended, onClose }: { entries: readonly Qu
     <dialog ref={dialog} aria-labelledby="lp2-quick-title" className="lp2-quick-sheet" data-testid="quick-add"
       onCancel={event => {
         event.preventDefault();
-        if (canDismiss.current?.() !== false) close();
+        if (mayDismiss()) close();
       }}
       onClose={event => {
         const element = event.currentTarget;
@@ -49,14 +59,14 @@ export function QuickAdd({ entries, suspended, onClose }: { entries: readonly Qu
       }}>
       <div className="lp2-quick-head">
         <h2 id="lp2-quick-title">記録を追加</h2>
-        <button type="button" className="lp2-button lp2-quiet lp2-quick-close" onClick={() => { if (canDismiss.current?.() !== false) close(); }}>閉じる</button>
+        <button type="button" className="lp2-button lp2-quiet lp2-quick-close" onClick={() => { if (mayDismiss()) close(); }}>閉じる</button>
       </div>
-      <QuickBody entries={entries} onClose={close} canDismiss={canDismiss} />
+      <QuickBody entries={entries} onClose={close} canDismiss={canDismiss} foodSettled={foodSettled} mayDismiss={mayDismiss} />
     </dialog>
   );
 }
 
-function QuickBody({ entries, onClose, canDismiss }: { entries: readonly QuickEntry[]; onClose(): void; canDismiss: RefObject<(() => boolean) | null> }) {
+function QuickBody({ entries, onClose, canDismiss, foodSettled, mayDismiss }: { entries: readonly QuickEntry[]; onClose(): void; canDismiss: RefObject<(() => boolean) | null>; foodSettled: RefObject<(() => boolean) | null>; mayDismiss(): boolean }) {
   // A link to another view closes the list when the move is accepted (the shell does that); one to the shown view keeps the page, so it closes here.
   const sameView = useSameView();
   const { state, now } = useView();
@@ -67,6 +77,13 @@ function QuickBody({ entries, onClose, canDismiss }: { entries: readonly QuickEn
   // An area at 使わない or 自動取得だけ leaves the common 「＋」 only; its own screen still records by hand.
   const settings = useDisplaySettings();
   const offered = entries.filter(entry => !entry.area || settings.showInQuickAdd(entry.area));
+  const food = offered.find(entry => entry.area === "food");
+  // A link to the shown view keeps the page, so the list closes here (when nothing in it is unsettled).
+  const follow = (href: string) => (event: { preventDefault(): void }) => {
+    if (!sameView(href)) return;
+    if (!mayDismiss()) event.preventDefault();
+    else onClose();
+  };
   return (
     <div className="lp2-stack lp2-quick-body">
       <section className="lp2-stack lp2-stack-tight" aria-labelledby="quick-recent-title">
@@ -81,15 +98,86 @@ function QuickBody({ entries, onClose, canDismiss }: { entries: readonly QuickEn
             // On the entry screen itself the entry is that same form: a return to it would make another form (and ask to discard the input).
             const onIt = new URL(entry.href, "http://local").pathname === pathname;
             const href = entry.returnHere && !onIt ? `${entry.href}${entry.href.includes("?") ? "&" : "?"}${new URLSearchParams({ return: here })}` : entry.href;
-            return <li key={entry.label}><Link href={href} onNavigate={event => {
-              if (!sameView(href)) return;
-              if (canDismiss.current?.() === false) event.preventDefault();
-              else onClose();
-            }}><Icon name={entry.icon} /><span>{entry.label}</span></Link></li>;
+            return <li key={entry.label}><Link href={href} onNavigate={follow(href)}><Icon name={entry.icon} /><span>{entry.label}</span></Link></li>;
           })}
         </ul>
       </section>
+      {food && <section className="lp2-stack lp2-stack-tight" aria-labelledby="quick-food-title">
+        <h3 id="quick-food-title">食事をすばやく記録</h3>
+        <QuickFood today={today} href={food.href} follow={follow} mayDismiss={mayDismiss} onSaved={onClose} settledRef={foodSettled} />
+      </section>}
     </div>
+  );
+}
+
+/** href with the food screen's selected entry set. */
+function withEntry(href: string, id: string) {
+  const url = new URL(href, "http://local");
+  url.searchParams.set("entry", id);
+  return `${url.pathname}${url.search}`;
+}
+
+/**
+ * 食事をすばやく記録 in 「＋」 (#223 B07): the food screen's quick starts, read only once opened. A pick is previewed by the
+ * server as on the food screen and saved on that same click when nothing needs review. A pick that does (stock observed
+ * or short, a blocking record) and 「変えて記録」 continue on the food screen, which shows the before/after and the form.
+ */
+function QuickFood({ today, href, follow, mayDismiss, onSaved, settledRef }: {
+  today: string; href: string; follow(href: string): (event: { preventDefault(): void }) => void; mayDismiss(): boolean; onSaved(): void;
+  settledRef: RefObject<(() => boolean) | null>;
+}) {
+  const { announceSaved } = useShell();
+  const sameView = useSameView(), navigate = useGuardedNavigate();
+  const command = useCommand(), fresh = useFreshRead();
+  const [shown, setShown] = useState(false);
+  const [active, setActive] = useState<QuickFoodDraft | null>(null), [problem, setProblem] = useState(""), [review, setReview] = useState(false);
+  useEffect(() => {
+    settledRef.current = () => !command.locked;
+    return () => { settledRef.current = null; };
+  }, [settledRef, command.locked]);
+  const working = command.locked || fresh.busy;
+  const pick = async (draft: QuickFoodDraft) => {
+    if (working || draft.blocked) return;
+    command.reset(); setActive(draft); setProblem(""); setReview(false);
+    const result = await fresh.run(async read => {
+      const details = await mapLimit(quickStockProducts(draft.content), 4, id => read<InventoryDetailDto>(`/api/lp2/inventory?id=${encodeURIComponent(id)}`, "品目の在庫"));
+      // The source's ref and each Product's selected version join the basis: a newer one is refused, never adopted.
+      const outcome = await postJson<FoodPreview>("/api/lp2/food-preview", { ...foodCommandContent(draft.content), action: "record", basis_refs: [...draft.basis, ...foodProductBasis(draft.content)] });
+      if (outcome.kind !== "ok") throw new ReadFailure(outcome, "食事と在庫の影響");
+      return { preview: outcome.data, checks: quickStockChecks(draft.content, details) };
+    });
+    if (!result) return;
+    if (!result.ok) { setProblem(result.message); return; }
+    if (quickNeedsReview(result.value.preview, result.value.checks)) { setReview(true); return; }
+    const preview = result.value.preview;
+    void command.send("food.record", operation_key => ({ ...foodCommandContent(draft.content), operation_key, expected_revisions: preview.refs }), saved => {
+      const id = (saved as CommandResult & { entry_id?: string }).entry_id;
+      announceSaved({ label: `「${draft.content.title}」を開く`, href: id ? withEntry(href, id) : href }, "here");
+      onSaved();
+    });
+  };
+  // The food screen's form takes the content from its own quick starts; 「＋」 opens that screen.
+  const customize = () => {
+    if (!sameView(href)) navigate(href);
+    else if (mayDismiss()) onSaved();
+  };
+  return (
+    <details className="lp2-fold" data-testid="quick-food" onToggle={event => { if (event.currentTarget.open) setShown(true); }}>
+      <summary>献立・定番・最近の食事から選ぶ</summary>
+      {shown && <div className="lp2-stack lp2-stack-tight">
+        <p className="lp2-hint">今日（{today}）の日付で、元の内容・数量・在庫の扱いをそのまま記録します。在庫への影響の確認が要るときと「変えて記録」は、食事の画面で続けます。</p>
+        <Suspense fallback={<p role="status" className="lp2-hint">候補を読み込んでいます…</p>}>
+          <QuickFoodShortcuts today={today} disabled={working} limit={3} headingLevel={4} onPick={draft => void pick(draft)} onCustomize={customize} />
+        </Suspense>
+        {fresh.busy && active && <p role="status" className="lp2-notice">「{active.content.title}」の在庫への影響を確認しています…</p>}
+        {problem && active && <p role="alert" className="lp2-notice lp2-warn">「{active.content.title}」は記録していません。{problem}</p>}
+        {review && active && <div role="status" className="lp2-notice" data-testid="quick-food-review">
+          <p>「{active.content.title}」は在庫への影響を確かめてから記録する内容のため、まだ記録していません。</p>
+          <p><Link href={href} onNavigate={follow(href)}>食事の画面で確認して記録</Link></p>
+        </div>}
+        <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} />
+      </div>}
+    </details>
   );
 }
 
