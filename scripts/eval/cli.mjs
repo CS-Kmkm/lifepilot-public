@@ -10,6 +10,7 @@
 //   pnpm eval:datasets [action] public dataset fetch/convert/verify via evaluation/ (uv); --offline, --full, --dataset id
 //   pnpm eval:scenarios [generate|seed]  scenario fixtures + IE diary corpus (seed: through Commands on a fresh server)
 //   pnpm eval:ie [--final]      IE evaluation: diary corpus + public gold, mock/replay systems, Python scorers (no DB)
+//   pnpm eval:compare           IE system comparison on dev/validation (--final-test: test, aggregates only); no DB
 //   pnpm eval:smoke [--python]  network-free checks of the evaluation tooling (CI runs it without --python)
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -27,6 +28,7 @@ import { DEFAULT_SYSTEMS, SYSTEMS, TASKS, readReplay } from "./ie/systems.mjs";
 import { MODEL_SYSTEMS, limitsOf, modelSystems } from "./ie/models.mjs";
 import { DEFAULT_SELECTION, reviewCaptures, selectCaptures } from "./vision.mjs";
 import { stopCliChildren } from "./adapters/cli.mjs";
+import { DEFAULT_COMPARE_SYSTEMS, METRICS, compareSystems, resolveCompareSplits, runCompare } from "./compare.mjs";
 
 const node = process.execPath;
 const uvCommand = process.platform === "win32" ? "uv.exe" : "uv";
@@ -336,6 +338,65 @@ ${error.message}`); return 2; }
 }
 
 /**
+ * IE comparison (#231 A08, docs/evaluation/compare.md): diary systems on the same corpus and splits, scored in process,
+ * with a pinned manifest, an error taxonomy and one 1-variable iteration decision. No database, server or Python. The
+ * test split needs --final-test (aggregates only); a live model needs --max-requests; limits are never raised.
+ */
+async function commandCompare(options) {
+  const usage = "usage: pnpm eval:compare [--system rule,c02-rule,c02-staged-rule,c02-staged-verify-rule,<eval:ie model system>,c02-staged-[verify-]<model system>] [--split dev,validation] [--final-test] [--data-kind synthetic,semi-synthetic] [--seed n] [--data-dir dir] [--staged-max-retries n] [--baseline s --candidate s [--hypothesis text] [--changed-variable name] [--metric attributes_f1|events_f1|strict_f1|exact_rate] [--min-improvement x] [--trial n] [--max-trials n] [--patience n] [--no-improvement-streak n]] [--record store.jsonl] [--replay-store store.jsonl] [--allow-external] [--max-requests n] [--max-cost-usd x] [--time-limit-s s]";
+  const fail = message => { console.error(`${usage}\n${message}`); return 2; };
+  const list = value => [value].flat().flatMap(item => String(item).split(",")).filter(Boolean);
+  const text = name => (options[name] === undefined ? null : typeof options[name] === "string" && options[name] ? options[name] : undefined);
+  const integer = (name, fallback, min) => { if (options[name] === undefined) return fallback; const value = Number(options[name]); return typeof options[name] === "string" && Number.isInteger(value) && value >= min ? value : NaN; };
+  if (options.final !== undefined) return fail("eval:compare uses --final-test, not --final");
+  // --final-test is not a lib.mjs boolean option: a following value would be taken as its value, so it is refused.
+  if (options["final-test"] !== undefined && options["final-test"] !== true) return fail("--final-test takes no value");
+  const finalTest = options["final-test"] === true;
+  if (options.seed !== undefined && !(typeof options.seed === "string" && /^\d{1,15}$/.test(options.seed))) return fail("--seed needs a non-negative integer");
+  let splits;
+  try { splits = resolveCompareSplits({ split: options.split ?? null, finalTest }); } catch (error) { return fail(error.message); }
+  const dataKinds = options["data-kind"] === undefined ? DATA_KINDS : list(options["data-kind"]);
+  if (!dataKinds.length || dataKinds.some(kind => !DATA_KINDS.includes(kind))) return fail(`--data-kind: one or more of ${DATA_KINDS.join(", ")}`);
+  const names = options.system === undefined ? DEFAULT_COMPARE_SYSTEMS : [...new Set(list(options.system))];
+  const maxRetries = integer("staged-max-retries", 1, 0), trial = integer("trial", 1, 1), maxTrials = integer("max-trials", 5, 1), patience = integer("patience", 2, 1), streak = integer("no-improvement-streak", 0, 0);
+  if ([maxRetries, trial, maxTrials, patience, streak].some(Number.isNaN) || maxRetries > 5) return fail("--staged-max-retries (0-5), --trial, --max-trials, --patience need positive integers; --no-improvement-streak a non-negative one");
+  const minImprovement = options["min-improvement"] === undefined ? 0 : Number(options["min-improvement"]);
+  if (!Number.isFinite(minImprovement) || minImprovement < 0) return fail("--min-improvement needs a non-negative number");
+  const metric = text("metric") ?? "attributes_f1";
+  if (!METRICS.includes(metric)) return fail(`--metric: one of ${METRICS.join(", ")}`);
+  const baseline = text("baseline"), candidate = text("candidate"), hypothesis = text("hypothesis"), changedVariable = text("changed-variable");
+  if ([baseline, candidate, hypothesis, changedVariable].includes(undefined)) return fail("--baseline, --candidate, --hypothesis and --changed-variable need one value");
+  const selection = ["baseline", "candidate", "hypothesis", "changed-variable", "trial", "max-trials", "patience", "no-improvement-streak", "min-improvement", "metric"].filter(name => options[name] !== undefined);
+  if (finalTest && selection.length) return fail(`--final-test is never used for selection: drop ${selection.map(name => `--${name}`).join(", ")}`);
+  if ((baseline === null) !== (candidate === null)) return fail("--baseline and --candidate go together");
+  if (baseline !== null && (baseline === candidate || !names.includes(baseline) || !names.includes(candidate))) return fail("--baseline and --candidate must be two different systems of --system");
+  if (baseline !== null && trial > maxTrials) return fail(`trial_limit_reached: trial ${trial} > --max-trials ${maxTrials}; not run`);
+  let limits, built;
+  try {
+    limits = limitsOf(options);
+    built = compareSystems(names, options, { limits, maxRetries });
+  } catch (error) { return fail(error.message); }
+  // A live model spends calls: the run needs an explicit request cap (taken as given, never raised).
+  if (built.systems.some(system => system.kind === "model") && limits.state.max_requests === null) return fail("--max-requests is required when a live model system runs");
+  for (const { name, reason } of built.unevaluated) console.log(`${name}: unevaluated (${reason})`);
+  for (const warning of built.warnings) console.warn(`warning: ${warning}`);
+  if (!built.systems.length) return fail("no system can run");
+  return withRun("compare", options, async context => {
+    const { dir, step, record } = context;
+    const seed = options.seed === undefined ? DEFAULT_SEED : Number(options.seed);
+    record.fixed = { timezone: null, seed, viewports: null, note: `diary corpus generated from the seed; splits ${splits.join(",")}${finalTest ? " (final test: aggregates only)" : ""}` };
+    context.cleanups.push(async () => { const left = await stopCliChildren(); if (left.length) throw new Error(`CLI folders left after stopping: ${left.join(", ")}`); });
+    context.cleanups.push(() => { const stored = built.finish(); if (stored) console.log(`replay store: ${stored.entries} recordings -> ${stored.path}`); });
+    const iteration = baseline === null ? null : { hypothesis, changedVariable, baselineSystem: baseline, candidateSystem: candidate, metric, minImprovement, trial, maxTrials, patience, noImprovementStreak: streak };
+    const report = await step("compare", () => runCompare({ dir, runId: context.runId, seed, atus: loadAtus(dataDirOf(options)), splits, finalTest, dataKinds, systems: built.systems, unevaluated: built.unevaluated, limits, iteration, log: line => console.log(line) }));
+    record.results = { final_test: report.final_test, splits: report.splits, input_hash: report.input_hash, systems: report.systems.map(entry => ({ name: entry.name, evaluation_mode: entry.manifest.evaluation_mode, metrics: entry.aggregate.metrics, failures: entry.aggregate.failures })), unevaluated: report.unevaluated, iteration: report.iteration && { decision: report.iteration.decision, stop_reason: report.iteration.stop_reason, reason: report.iteration.reason }, limits: report.limits };
+    if (report.iteration) console.log(`iteration: ${report.iteration.decision}${report.iteration.stop_reason ? ` (${report.iteration.stop_reason})` : ""}: ${report.iteration.reason}`);
+    console.log(`compare report: ${join(dir, "compare-report.html")}`);
+    return 0;
+  });
+}
+
+/**
  * Vision review (#240): screenshots of an earlier capture run (`--from <run-id>`, its ui-report.json) reviewed by an
  * approved model through a subscription CLI. Needs --allow-external; the default selection is synthetic captures only. Auxiliary:
  * the run fails only on harness errors, never because of a score.
@@ -399,7 +460,7 @@ async function commandSetup() {
 
 const { options, positional } = parseArgs(process.argv.slice(2));
 const [name, ...rest] = positional;
-const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), ie: () => commandIe(options), vision: () => commandVision(options), scenarios: () => commandScenarios(options, rest), smoke: () => commandSmoke(options) };
+const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), ie: () => commandIe(options), compare: () => commandCompare(options), vision: () => commandVision(options), scenarios: () => commandScenarios(options, rest), smoke: () => commandSmoke(options) };
 if (!commands[name]) { console.error(`usage: node scripts/eval/cli.mjs <${Object.keys(commands).join("|")}> [options]`); process.exit(2); }
 // Explicit exit: a dependency's exit hook must not replace the run's exit code.
 process.exit(await commands[name]());
