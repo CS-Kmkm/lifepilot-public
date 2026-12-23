@@ -99,6 +99,8 @@
 /* AfterLoad (#231 B11): no box of its own; not laid out until the part above it has loaded. */
 .lp2-after-load { display: contents; }
 .lp2-after-load[data-pending] { display: none; }
+/* A #fragment target revealed by AfterLoad is scrolled clear of the sticky top bar. */
+.lp2 .lp2-after-load [id] { scroll-margin-top: calc(58px + env(safe-area-inset-top, 0px) + 12px); }
 .lp2-page[aria-busy="true"] { opacity: .55; transition-delay: .3s; }
 
 .lp2-tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -151,6 +153,7 @@
   .lp2-signed .lp2-frame { margin-left: var(--lp2-sidebar); }
   .lp2-topbar { min-height: 73px; padding: 0 32px; }
   .lp2 .lp2-main :is(input, select, textarea, button, summary, a) { scroll-margin-top: 85px; scroll-margin-bottom: 12px; }
+  .lp2 .lp2-after-load [id] { scroll-margin-top: 85px; }
   .lp2-signed .lp2-topbar-brand { display: none; }
   .lp2-crumb { display: flex; flex-wrap: wrap; gap: 6px; font-size: .875rem; font-weight: 700; letter-spacing: .08em; color: var(--lp2-muted); }
   .lp2-crumb-current { color: var(--lp2-forest-dark); }

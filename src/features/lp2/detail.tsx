@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Outcome, RecordRef } from "./api";
 import type { Phase } from "./hooks";
 import { exclusionNotes, recordStatusLabel, unconfirmedBadge } from "./model";
@@ -28,11 +28,25 @@ export function Exclusions({ excluded, noun, testId }: { excluded: { cancelled: 
  * out only once `settled` (that part's first read has answered), so the answer never pushes it down the screen (layout
  * shift, #231 B11). Once shown it stays: a later reload of the part above never hides it again. The wrapper takes no
  * box of its own (display: contents), so the page's spacing is unchanged. Nothing inside may take focus on mount.
+ * The location's #fragment could not be scrolled to while its target was hidden, so revealing a target scrolls to it once.
  */
 export function AfterLoad({ settled, children }: { settled: boolean; children: ReactNode }) {
   const [shown, setShown] = useState(settled);
   if (settled && !shown) setShown(true);
-  return <div className="lp2-after-load" data-pending={shown || settled ? undefined : ""}>{children}</div>;
+  const ref = useRef<HTMLDivElement>(null), hiddenAtFirst = useRef(!settled), visible = shown || settled;
+  useEffect(() => {
+    if (!visible || !hiddenAtFirst.current) return;
+    hiddenAtFirst.current = false;
+    revealFragment(ref.current);
+  }, [visible]);
+  return <div ref={ref} className="lp2-after-load" data-pending={visible ? undefined : ""}>{children}</div>;
+}
+/** Scrolls to the #fragment target when it is inside container and now laid out (a nested AfterLoad still hiding it does so itself). */
+export function revealFragment(container: HTMLElement | null) {
+  let id = "";
+  try { id = decodeURIComponent(window.location.hash.slice(1)); } catch { return; }
+  const target = id ? document.getElementById(id) : null;
+  if (target && container?.contains(target) && target.getClientRects().length > 0) target.scrollIntoView({ block: "start" });
 }
 /** Tells the page whether a part's read has answered (for the AfterLoad below it); report must be stable (a state setter). */
 export function useReportSettled(settled: boolean, report?: (settled: boolean) => void) {
