@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  aggregate, bucketOf, buildPerfReport, checkTargets, detectRegressions, extractValues, main, MEASUREMENT_KIND, parsePerfArgs, percentile,
+  aggregate, bucketOf, environmentCheck, flowBucketOf, buildPerfReport, checkTargets, detectRegressions, extractValues, main, MEASUREMENT_KIND, parsePerfArgs, percentile,
   PERF_REPORT_SCHEMA, renderPerfMarkdown, stats, UI_REPORT_SCHEMA,
 } from "./perf.mjs";
 
@@ -128,7 +128,8 @@ test("lab and field are kept apart: the report is lab_synthetic, has no field me
 
 test("reads ui-report.json and results.json alike", () => {
   const values = [capture("home", "normal", 360, lab()), { ...capture("home", "normal", 390, lab()), status: "failed" }, flow("F-NEW-ACTIVITY", 360, 40, 64)];
-  const fromReport = extractValues({ schema: UI_REPORT_SCHEMA, captures: [values[0]], flows: [values[2]] });
+  const fromReport = extractValues({ schema: UI_REPORT_SCHEMA, captures: [values[0]], flows: [values[2]], unevaluated_captures: [{ route: "home", state: "normal", width: 390, status: "failed", reason: null }] });
+  assert.deepEqual(fromReport.unevaluated, [{ route: "home", state: "normal", width: 390, status: "failed", reason: null }]);
   const fromResults = extractValues({ schema: "lifepilot.eval.ui-results/v1", tests: [{ measurements: values.map((value, index) => ({ name: `m${index}`, value })) }, { measurements: [{ name: "x", value: { unparsable: true } }] }] });
   assert.deepEqual(fromResults, fromReport);
   assert.throws(() => extractValues({ schema: "something/else" }), /not a capture run/);
@@ -164,5 +165,90 @@ test("command line: writes perf-report.json and perf-report.md with the run's co
     const second = join(root, "out2");
     assert.equal(main(["now", "--baseline", join(out, "perf-report.json"), "--out", second], { runsRoot: root, now: fixed.now, log: () => {} }), 0);
     assert.equal(JSON.parse(readFileSync(join(second, "perf-report.json"), "utf8")).regressions, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// --- #231 close-out: B11-2 (no skip as pass), B11-3 (blocking, DOM, API reads, flows by volume), B11-4, B11-5 ----------
+
+test("failed, unevaluated and incomplete samples are counted, and a baseline group or metric without a sample is not a pass", () => {
+  const runs = [{ ...run("r1", [capture("home", "normal", 360, lab())], [flow("F-NEW-ACTIVITY", 360, 40, 64), { ...flow("F-PLAN-TO-ACTUAL", 360, null, null), completed: false, failure: "button not found" }, { kind: "flow", flow: "F-PLAN-TO-ACTUAL", width: 1440, data_volume: "many", status: "unevaluated", reason: "SC-DENSE-DAY not seeded" }]),
+    values: { captures: [capture("home", "normal", 360, lab())], flows: [flow("F-NEW-ACTIVITY", 360, 40, 64), { ...flow("F-PLAN-TO-ACTUAL", 360, null, null), completed: false, failure: "button not found" }, { kind: "flow", flow: "F-PLAN-TO-ACTUAL", width: 1440, data_volume: "many", status: "unevaluated", reason: "SC-DENSE-DAY not seeded" }], unevaluated: [{ route: "food", state: "normal", width: 360, status: "failed", reason: "main never shown" }] } }];
+  const result = aggregate(runs);
+  assert.deepEqual([result.unevaluated.captures, result.unevaluated.flows_incomplete, result.unevaluated.flows_unevaluated, result.unevaluated.total], [1, 1, 1, 3]);
+  assert.deepEqual(result.unevaluated.examples.map(item => `${item.kind}:${item.route ?? item.flow}:${item.status}`), ["capture:food:failed", "flow:F-PLAN-TO-ACTUAL:incomplete", "flow:F-PLAN-TO-ACTUAL:unevaluated"]);
+  // An empty current run against a populated baseline: no regression, but every baseline group is unmeasured.
+  const base = aggregate([run("b", [capture("home", "normal", 360, lab()), capture("food", "normal", 360, lab())], [flow("F-NEW-ACTIVITY", 360, 40, 64)])]);
+  const empty = buildPerfReport([run("c", [])], { ...fixed, baseline: base });
+  assert.equal(empty.regressions, 0);
+  assert.equal(empty.unevaluated.baseline_groups_not_measured, 3);
+  assert.equal(empty.unevaluated.total, 3);
+  assert.match(renderPerfMarkdown(empty), /退行なしとは判定しない/);
+  // A metric the baseline measured and the current run did not.
+  const noLcp = aggregate([run("c", [capture("home", "normal", 360, lab({ lcp_ms: null }))])]);
+  assert.deepEqual(detectRegressions(noLcp.captures, base.captures).unmeasured_metrics, ["normal|-|home|360:lcp_ms"]);
+});
+
+test("long tasks, blocking, DOM size and API reads are pooled, targeted and compared; flows are bucketed by data volume", () => {
+  const heavy = lab({ long_tasks: 6, total_blocking_ms: 420, max_frame_blocking_ms: 180, dom_nodes: 3200, api_reads: 4, api_read_max_ms: 240, api_read_total_ms: 600 });
+  const light = lab({ long_tasks: 0, total_blocking_ms: 0, max_frame_blocking_ms: 0, dom_nodes: 900, api_reads: 4, api_read_max_ms: 30, api_read_total_ms: 80 });
+  const before = aggregate([run("b", [capture("home", "many", 360, light, { scenario: "SC-DENSE-DAY" })])]);
+  const after = aggregate([run("c", [capture("home", "many", 360, heavy, { scenario: "SC-DENSE-DAY" })])]);
+  const kinds = new Set(detectRegressions(after.captures, before.captures).regressions.map(entry => `${entry.metric}:${entry.kind}`));
+  for (const expected of ["long_tasks:main_thread", "total_blocking_ms:main_thread", "max_frame_blocking_ms:main_thread", "dom_nodes:dom_size", "api_read_max_ms:api_latency", "api_read_total_ms:api_latency"]) assert.ok(kinds.has(expected), expected);
+  const targets = checkTargets(after.captures);
+  assert.equal(targets.find(result => result.metric === "dom_nodes").status, "missed");
+  assert.equal(targets.find(result => result.metric === "total_blocking_ms").status, "missed");
+  // Flows on the dense day are their own group (bucket many); the normal key stays flow|width (earlier reports).
+  assert.equal(flowBucketOf({ data_volume: "many" }), "many");
+  assert.equal(flowBucketOf({}), "normal");
+  const flows = aggregate([run("r", [], [flow("F-PLAN-TO-ACTUAL", 360, 40, 64), { ...flow("F-PLAN-TO-ACTUAL", 360, 400, 300), data_volume: "many", data_variant: "120-per-day" }])]).flows;
+  assert.deepEqual(flows.map(group => [group.key, group.bucket]), [["F-PLAN-TO-ACTUAL|360", "normal"], ["F-PLAN-TO-ACTUAL|360|many", "many"]]);
+  assert.match(renderPerfMarkdown(buildPerfReport([run("r", [], [{ ...flow("F-PLAN-TO-ACTUAL", 360, 400, 300), data_volume: "many", data_variant: "120-per-day" }])], fixed)), /\| F-PLAN-TO-ACTUAL \| many（120-per-day） \| 360 \|/);
+});
+
+test("runs of different environments or commits, and a baseline of another environment, are refused or flagged", () => {
+  const conditions = (id, over = {}) => ({ run_id: id, os: "win32", arch: "x64", node: "22.18.0", commit: "abc1234", dirty: false, ...over });
+  assert.equal(environmentCheck([conditions("a"), conditions("b")]).same_environment, true);
+  const mixed = environmentCheck([conditions("a"), conditions("b", { os: "linux", node: "22.19.0" }), conditions("c", { commit: "def5678", dirty: true })]);
+  assert.deepEqual(mixed.mixed.map(item => item.field), ["os", "node"]);
+  assert.deepEqual(mixed.commits, ["abc1234", "def5678"]);
+  assert.deepEqual(mixed.dirty, ["c"]);
+  assert.equal(mixed.same_environment, false);
+  assert.deepEqual(environmentCheck([conditions("a", { os: null })]).unknown, ["a"]);
+  assert.deepEqual(environmentCheck([conditions("a")], [conditions("base", { os: "linux" })]).baseline_mismatch.map(item => item.field), ["os"]);
+  const report = buildPerfReport([{ ...run("a", [capture("home", "normal", 360, lab())]), conditions: conditions("a") }, { ...run("b", [capture("home", "normal", 360, lab())]), conditions: conditions("b", { node: "24.0.0" }) }], fixed);
+  assert.match(renderPerfMarkdown(report), /\*\*環境の違う run を混ぜている\*\*/);
+});
+
+test("command line: a baseline comparison exits 1 on a regression or an unmeasured sample by default; mixed runs are refused", () => {
+  const root = mkdtempSync(join(tmpdir(), "lp2-perf-exit-"));
+  try {
+    const write = (id, captures, environment = { os: "win32", arch: "x64", node: "22.18.0" }, commit = "abc1234") => {
+      mkdirSync(join(root, id));
+      writeFileSync(join(root, id, "run.json"), JSON.stringify({ run_id: id, environment, git: { commit, dirty: false }, options: { suite: "capture" } }));
+      writeFileSync(join(root, id, "ui-report.json"), JSON.stringify({ schema: UI_REPORT_SCHEMA, captures, flows: [], unevaluated_captures: [] }));
+    };
+    write("base", [capture("home", "normal", 360, lab()), capture("food", "normal", 360, lab())]);
+    write("same", [capture("home", "normal", 360, lab()), capture("food", "normal", 360, lab())]);
+    write("slow", [capture("home", "normal", 360, lab({ lcp_ms: 2000 })), capture("food", "normal", 360, lab())]);
+    write("partial", [capture("home", "normal", 360, lab())]);
+    write("linux", [capture("home", "normal", 360, lab()), capture("food", "normal", 360, lab())], { os: "linux", arch: "x64", node: "22.18.0" });
+    write("other-commit", [capture("home", "normal", 360, lab())], undefined, "fff0000");
+    const quiet = { runsRoot: root, now: fixed.now, log: () => {} };
+    let n = 0;
+    const out = () => join(root, `out-${n++}`);
+    assert.equal(main(["same", "--baseline", "base", "--out", out()], quiet), 0);
+    // B11-4: no flag needed for a regression to fail a baseline comparison; --report-only opts out.
+    assert.equal(main(["slow", "--baseline", "base", "--out", out()], quiet), 1);
+    assert.equal(main(["slow", "--baseline", "base", "--out", out(), "--report-only"], quiet), 0);
+    // B11-2: a screen of the baseline that was not measured is not a pass.
+    assert.equal(main(["partial", "--baseline", "base", "--out", out()], quiet), 1);
+    // B11-5: pooling another environment or commit, or comparing with another environment's baseline, is refused.
+    assert.equal(main(["same", "linux", "--out", out()], quiet), 2);
+    assert.equal(main(["same", "other-commit", "--out", out()], quiet), 2);
+    assert.equal(main(["same", "linux", "--out", out(), "--allow-mixed-runs"], quiet), 0);
+    assert.equal(main(["linux", "--baseline", "base", "--out", out()], quiet), 2);
+    assert.equal(main(["linux", "--baseline", "base", "--out", out(), "--allow-other-baseline-environment"], quiet), 0);
+    assert.throws(() => parsePerfArgs(["same", "--report-only", "--fail-on-regression"]), /exclude/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
