@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { dayCloseChangeFields, type DayCloseResult, type DayCloseView as DayCloseDto, type EstimatedRow } from "@/contracts/lp2-day-close";
 import { newOperationKey, postJson } from "../api";
 import { LoadState } from "../detail";
+import { HeadingHelp } from "../HeadingHelp";
 import { useLoad, useView } from "../hooks";
 import { formatDate, formatMinutes, hrefWith, isLocalDate, todayIn } from "../model";
 import { Button, Card, Field, Input, Notification, StatusBadge, Textarea } from "../primitives";
@@ -107,11 +108,16 @@ function DayBody({ view, reload }: { view: DayCloseDto; reload(): void }) {
       {!view.closable && (
         <Notification tone="info">{view.date > view.today ? "まだ来ていない日は締められません。" : `${view.unclosed.window_days}日より前の日は締めの対象外です。推定のまま表示しています。`}</Notification>
       )}
-      <Card title={`${formatDate(view.date)}の推定実績`} actions={<>
-        <Link className="lp2-button" href={hrefWith("/records/new", day)} data-testid="day-close-add">＋ 予定外の記録を追加</Link>
-        <Link className="lp2-button" href={view.review.href} data-testid="day-close-review">確認待ち {view.review.count}件</Link>
-      </>}>
-        <p className="lp2-hint" data-testid="day-close-totals">推定 {totals.count}件・{formatMinutes(totals.minutes)}{totals.unknown_minutes_count ? `（ほかに時間不明 ${totals.unknown_minutes_count}件）` : ""}。確定した実績とは別に数え、合計しません。金額・在庫・睡眠・体調・仕事は推定しません。{view.date === view.today && rows.some(row => row.time.kind === "date") ? "時刻のない今日の予定・習慣・献立は、今日が始まった時から推定に含めています。" : ""}</p>
+      {/* What 推定 counts is a definition (#224, #230 B03): behind the heading's 「？」, not always shown. */}
+      <Card aria-labelledby="day-close-estimates-title">
+        <HeadingHelp id="day-close-estimates-title" title={`${formatDate(view.date)}の推定実績`} name={`${formatDate(view.date)}の推定実績`} className="lp2-card-head" testId="day-close-help"
+          after={<div className="lp2-actions">
+            <Link className="lp2-button" href={hrefWith("/records/new", day)} data-testid="day-close-add">＋ 予定外の記録を追加</Link>
+            <Link className="lp2-button" href={view.review.href} data-testid="day-close-review">確認待ち {view.review.count}件</Link>
+          </div>}>
+          <p>推定は確定した実績とは別に数え、合計しません。金額・在庫・睡眠・体調・仕事は推定しません。</p>
+        </HeadingHelp>
+        <p className="lp2-hint" data-testid="day-close-totals">推定 {totals.count}件・{formatMinutes(totals.minutes)}{totals.unknown_minutes_count ? `（ほかに時間不明 ${totals.unknown_minutes_count}件）` : ""}。{view.date === view.today && rows.some(row => row.time.kind === "date") ? "時刻のない今日の予定・習慣・献立は、今日が始まった時から推定に含めています。" : ""}</p>
         {rows.length ? (
           <ul className="lp2-rows" data-testid="day-close-rows">
             {rows.map(row => <DayCloseRow key={row.key} row={row} choice={choiceOf(row)} error={errors[row.key]} disabled={!view.closable || busy || unsettled} onChange={patch => change(row, patch)} />)}

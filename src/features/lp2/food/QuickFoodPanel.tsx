@@ -4,6 +4,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import type { InventoryDetailDto } from "@/contracts/lp2-inventory";
 import { postJson, type CommandResult, type RecordRef } from "../api";
 import { CommandStatus, DiffTable } from "../fields";
+import { HeadingHelp } from "../HeadingHelp";
 import { useCommand, useLoad } from "../hooks";
 import { currentStockText, impactRows } from "../inventory/inventoryApi";
 import { Button, Card, Field, Input, List, Notification, StatusBadge, type StatusTone } from "../primitives";
@@ -177,8 +178,11 @@ export function QuickFoodPanel({ today, version, busy, link, onCustomize, onDone
   const customize = (content: FoodContent, basis: RecordRef[]) => { if (command.locked) return; clear(); onCustomize(content, basis); };
   const reload = () => { clear(); setReloads(n => n + 1); };
   const done = command.phase.kind === "done";
-  return <Card className="lp2-food-quick" title="すばやく記録" data-testid="food-quick-panel">
-    <p className="lp2-hint">今日（{today}）の日付で、元の内容・数量・在庫の扱いをそのまま記録します。時間は記録しません。日付や量、時間、栄養を変えるときは「変えて記録」から入力してください。</p>
+  // How a quick record is made is a general input explanation (#224, #230 B03): behind the heading's 「？」.
+  return <Card className="lp2-food-quick" aria-labelledby="food-quick-title" data-testid="food-quick-panel">
+    <HeadingHelp id="food-quick-title" title="すばやく記録" name="すばやく記録" topic="記録のしかた" className="lp2-card-head" testId="food-quick-help">
+      <p>今日（{today}）の日付で、元の内容・数量・在庫の扱いをそのまま記録します。時間は記録しません。日付や量、時間、栄養を変えるときは「変えて記録」から入力してください。</p>
+    </HeadingHelp>
     <QuickFoodShortcuts key={`${version}-${reloads}`} today={today} disabled={working} onPick={draft => void pick(draft)} onCustomize={customize} />
     {fresh.busy && active && <QuickFoodChecking title={active.content.title} />}
     {problem && active && <div className="lp2-stack lp2-stack-tight">
