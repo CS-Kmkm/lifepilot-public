@@ -177,6 +177,18 @@ async function prepare(tx: SqlConnection, owner: string, activities: Lp2Activity
   const acknowledgement = (reconciliation || dependentIds.length > 0) && !blocking ? createHash("sha256").update(canonical({ action: content ? "food.correct" : "food.cancel", entry_id: old!.id, refs: unique, dependent_ids: dependentIds, impacts })).digest("hex").slice(0, 32) : null;
   return { refs: unique, parts: planned.parts, states, recipe, old, oldParts, dependentIds, reconciliation, impacts, acknowledgement, blocking, linked, target };
 }
+/**
+ * #231 B07: a record that states which active records carried out its plan when the person chose it is refused when
+ * that set changed (another record carried the plan out since, or one was cancelled). Checked by preview and Command
+ * alike, so a stale quick start from a plan is never saved silently and never uses the plan's materials twice.
+ */
+async function checkPlanFulfilment(tx: SqlConnection, owner: string, planId: string | null, shown: string[] | undefined, self?: string) {
+  if (shown === undefined) return;
+  if (!planId) fail("food_conflict", "実施を確かめる献立が指定されていません。", 422);
+  const current = (await tx.query<{ id: string }>(`SELECT e.id FROM lp2.food_entries e JOIN lp2.records r USING(owner_id,id) JOIN lp2.food_versions v ON v.owner_id=e.owner_id AND v.entry_id=e.id AND v.revision=r.revision
+    WHERE e.owner_id=$1 AND r.status='active' AND v.plan_id=$2 AND ($3::uuid IS NULL OR e.id<>$3::uuid)`, [owner, planId, self ?? null])).rows.map(row => row.id);
+  if (current.length !== shown.length || current.some(id => !shown.includes(id))) fail("revision_conflict", current.length ? "この献立は、表示した後にほかの記録で実施済みになっています。同じ材料を二重に使わないよう、最新の内容を読み込んでから選び直してください。" : "この献立の実施の記録が、表示した後に変わっています。最新の内容を読み込んでから選び直してください。");
+}
 /** The reviewed consequence is recomputed under the same refs: refusal first, then the exact acknowledged impact. */
 function checkImpact(p: Preparation, acknowledged: string | null) {
   if (p.blocking) fail("food_conflict", p.blocking.message);
@@ -254,6 +266,7 @@ export class Lp2FoodService {
     const p = parse(foodPreviewInput, input);
     if (p.action === "correct" && !p.entry_id) fail("food_conflict", "訂正する記録を指定してください。", 422);
     return this.store.read(owner, async tx => { const plan = await prepare(tx, owner, this.activities, p.action === "cancel" ? null : p, "entry_id" in p ? p.entry_id : undefined, true, p.action === "cancel" ? undefined : p.activity);
+      if (p.action !== "cancel") await checkPlanFulfilment(tx, owner, p.plan_id, p.plan_fulfilled_by, p.entry_id);
       if (new Set(p.basis_refs.map(r => r.id)).size !== p.basis_refs.length || p.basis_refs.some(b => !plan.refs.some(r => r.id === b.id && r.type === b.type && r.revision === b.revision))) fail("revision_conflict", "表示していた記録が更新されています。入力は残したまま最新の内容と比べてください。");
       return { refs: plan.refs, consequences: { movement_count: p.action === "cancel" ? plan.oldParts.filter(p => p.movement_id).length : p.kind === "cooking" || p.kind === "intake" ? plan.parts.filter(p => p.product_id).length : 0, dependent_ids: plan.dependentIds, requires_reconciliation: plan.reconciliation || plan.dependentIds.length > 0 },
         impacts: plan.impacts, acknowledgement: plan.acknowledgement, blocking: plan.blocking }; });
@@ -278,8 +291,9 @@ export class Lp2FoodService {
     if (!shared.domains.includes("food")) await this.activities.correctInTransaction(tx, owner, { activity_id: shared.id, expected_revisions: p.target!.refs, title: shared.title, activity_kind: "generic", time, domains: [...shared.domains, "food"] });
     return shared.id;
   }
-  private async write(tx: SqlConnection, owner: string, c: Content & { expected_revisions: RecordRef[]; activity?: FoodActivityChoice }, entryId?: string, acknowledged: string | null = null): Promise<FoodResult> {
+  private async write(tx: SqlConnection, owner: string, c: Content & { expected_revisions: RecordRef[]; activity?: FoodActivityChoice; plan_fulfilled_by?: string[] }, entryId?: string, acknowledged: string | null = null): Promise<FoodResult> {
     const p = await prepare(tx, owner, this.activities, c, entryId, true, c.activity); assertRevisions(p.refs, c.expected_revisions);
+    await checkPlanFulfilment(tx, owner, c.plan_id, c.plan_fulfilled_by, entryId);
     checkImpact(p, acknowledged);
     const id = p.old?.id ?? await registerRecord(tx, owner, "food_entry"), revision = p.old ? p.old.revision + 1 : 1;
     if (p.old) { assertRevisable(p.old.revision); await tx.query("UPDATE lp2.records SET revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2", [owner, id]); }
