@@ -170,14 +170,17 @@ export class Lp2DayCloseService {
   /**
    * The confirmed time of a habit or chore occurrence (#231 B10-01): 予定どおり records exactly what the estimate showed,
    * 変更 only the minutes named. With the Routine's occurrence plan on the day, the actual is recorded on that plan by
-   * activity.record_from_schedule, as for any reserved plan. Without one, known minutes become a duration-only Activity
-   * on the day. Unknown minutes with no plan record no Activity: the completion is recorded, and the time stays unknown,
-   * never 0. Returns the Activity to link to the occurrence, or null.
+   * activity.record_from_schedule, as for any reserved plan; a date plan without a length of its own records the
+   * minutes the estimate showed (the occurrence's estimate) as its length, so they are not dropped to unknown. Without a
+   * plan, known minutes become a duration-only Activity on the day. Unknown minutes record no length (with no plan, no
+   * Activity): the completion is recorded, and the time stays unknown, never 0. Returns the Activity to link, or null.
    */
   private async occurrenceTime(tx: SqlConnection, owner: string, row: EstimatedRow, date: string, changes: DayCloseChanges, domains: Domain[]): Promise<RecordRef | null> {
     const plan = (await occurrencePlansInTransaction(tx, owner, [row.routine_id!], date)).get(row.routine_id!);
     if (plan && !plan.has_actual) {
-      const recorded = await this.activities.recordFromScheduleInTransaction(tx, owner, { schedule: plan.ref, changes: changes.duration_minutes === undefined ? {} : { duration_minutes: changes.duration_minutes } });
+      const shown = plan.time_kind !== "interval" && plan.estimated_minutes === null ? row.minutes : null;
+      const minutes = changes.duration_minutes ?? shown;
+      const recorded = await this.activities.recordFromScheduleInTransaction(tx, owner, { schedule: plan.ref, changes: minutes === null ? {} : { duration_minutes: minutes } });
       return recorded.refs[0];
     }
     const minutes = changes.duration_minutes ?? row.minutes;

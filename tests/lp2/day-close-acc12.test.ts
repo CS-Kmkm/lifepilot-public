@@ -156,6 +156,34 @@ describe("LP2 B10 day close: ACC-12 regression list", () => {
     expect(await confirmedMinutes(owner)).toBe(75);
   });
 
+  it("予定どおり on a habit whose occurrence plan is a date with no length records the minutes the estimate showed (its task's), and unknown stays unknown", async () => {
+    const owner = randomUUID(), tasks = new Lp2TaskService(store, { now: () => nowAt });
+    const datePlan = async (title: string, estimate: number | null) => {
+      const made = await earlyTasks.createRoutine(owner, { ...key(), title, rule: { kind: "weekly", timezone: zone, anchor_on: day, weekdays: [tuesday] }, domains: ["exercise"], schedule: { start_time: "07:00", duration_minutes: 30, occupancy: "reserved" } });
+      await earlyTasks.extendSchedules(owner, key());
+      // The person corrects the day's occurrence plan to a date plan without a length.
+      const [link] = await query<{ schedule_id: string }>(owner, "SELECT schedule_id FROM lp2.routine_schedules WHERE owner_id=$1 AND routine_id=$2 AND occurrence_on=$3::date", [made.routine_id, day]);
+      const plan = await schedules.getSchedule(owner, link.schedule_id);
+      await schedules.correctSchedule(owner, { ...key(), schedule_id: link.schedule_id, expected_revisions: plan.refs, title, time: { kind: "date", local_date: day, estimated_minutes: null }, domains: ["exercise"] });
+      // The occurrence itself carries the estimate (or none).
+      const routine = await tasks.getRoutine(owner, made.routine_id, day);
+      const { task_id } = await tasks.materializeNext(owner, { ...key(), routine_id: made.routine_id, expected_revisions: routine.refs, as_of: day });
+      if (estimate !== null) {
+        const task = await tasks.getTask(owner, task_id);
+        await tasks.correctTask(owner, { ...key(), task_id, title, note: "", domains: ["exercise"], intended_on: day, estimated_minutes: estimate, deadline: { kind: "none" }, expected_revisions: task.refs });
+      }
+      return link.schedule_id;
+    };
+    const known = await datePlan("体操", 25), unknown = await datePlan("柔軟", null);
+    const estimated = await rowsOf(owner);
+    expect(estimated.rows.map(row => [row.title, row.time.kind, row.minutes])).toEqual([["体操", "date", 25], ["柔軟", "date", null]]);
+    await dayClose.close(owner, { operation_key: randomUUID(), date: day, tz: zone, items: estimated.rows.map(row => item(row, "as_planned")) });
+    const recorded = await activeActivities(owner);
+    // LOW-1: the 25 minutes shown are recorded on the plan, not dropped to unknown; no minutes shown stays unknown, never 0.
+    expect(recorded.map(row => [row.title, row.time_kind, row.duration_minutes, row.schedule_id])).toEqual([["体操", "duration", 25, known], ["柔軟", "unknown", null, unknown]]);
+    expect(await confirmedMinutes(owner)).toBe(25);
+  });
+
   it("未実施 (やらなかった) on a plan, a meal plan, a habit and a chore removes each estimate and records nothing, with no stock moved", async () => {
     const owner = randomUUID();
     const made = await acc12(owner);
