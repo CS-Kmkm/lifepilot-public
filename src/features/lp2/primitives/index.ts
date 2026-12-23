@@ -4,6 +4,7 @@ export { Field, Input, Select, Textarea, fieldIds, type FieldProps } from "./Fie
 export { Tabs, type TabItem, type TabsProps } from "./Tabs";
 export { Dialog, type DialogProps } from "./Dialog";
 export { Card, type CardProps, type CardTone } from "./Card";
+export { List, type ListProps, type ListVariant } from "./List";
 export { StatusBadge, statusTones, type StatusBadgeProps, type StatusTone } from "./StatusBadge";
 export { Notification, notificationRole, notificationTones, type NotificationProps, type NotificationTone } from "./Notification";
 export { cx, describedBy, focusReturnTarget, selectedTabIndex, tabKeys, tabTargetIndex, type FocusReturnTarget } from "./a11y";

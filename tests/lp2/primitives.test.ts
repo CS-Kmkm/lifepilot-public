@@ -2,7 +2,7 @@ import { createElement, type FunctionComponent, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  Button, Card, Dialog, Field, Input, Notification, Select, StatusBadge, Tabs, Textarea,
+  Button, Card, Dialog, Field, Input, List, Notification, Select, StatusBadge, Tabs, Textarea,
   buttonClassName, describedBy, fieldIds, focusReturnTarget, notificationRole, notificationTones, selectedTabIndex, statusTones, tabTargetIndex,
   type NotificationTone, type StatusTone,
 } from "@/features/lp2/primitives";
@@ -130,6 +130,13 @@ describe("Tabs", () => {
     expect(panels.map(panel => panel.match(/aria-labelledby="([^"]+)"/)?.[1])).toEqual(tabIds);
     expect(panels[1]).toContain('tabindex="0"');
   });
+  it("places the tablist with the screen's class and leaves a panel that starts with a form out of the Tab order", () => {
+    const markup = html(createElement(Tabs, { label: "表示するもの", selectedId: "b", tablistClassName: "lp2-plan-tabs", panelFocusable: false, className: "lp2-stack-loose",
+      items: [{ id: "a", label: "タスク", panel: "a" }, { id: "b", label: "繰返し", panel: "b" }] }));
+    expect(markup.startsWith('<div class="lp2-stack lp2-stack-loose">')).toBe(true);
+    expect(markup).toContain('class="lp2-tablist lp2-plan-tabs"');
+    expect(markup).not.toMatch(/role="tabpanel"[^>]*tabindex/);
+  });
 });
 
 describe("Dialog", () => {
@@ -148,6 +155,7 @@ describe("Dialog", () => {
     const plain = html(createElement(Dialog, { open: false, onClose: noop, title: "確認", hideCloseButton: true }));
     expect(plain).not.toContain("aria-describedby");
     expect(plain).not.toContain("<button");
+    expect(attr(html(createElement(Dialog, { open: false, onClose: noop, title: "記録を追加", testId: "quick-add", className: "lp2-quick-sheet" })), "dialog", "data-testid")).toBe("quick-add");
   });
   it("returns focus to the opener only when focus was dropped on the body or left inside the dialog", () => {
     const focused: string[] = [];
@@ -204,5 +212,17 @@ describe("StatusBadge and Notification", () => {
     const info = html(createElement(Notification, null, "保存しました"));
     expect(info).toContain('role="status"');
     expect(info).not.toContain("<button");
+  });
+});
+
+describe("List primitive (#231 B06)", () => {
+  it("renders one <li> per item with stable keys, the divided style by default and a worded empty state", () => {
+    const rows = [{ id: "a", title: "朝食" }, { id: "b", title: "昼食" }];
+    const markup = html(createElement(List<{ id: string; title: string }>, { items: rows, itemKey: row => row.id, renderItem: row => row.title, "aria-label": "食事" }));
+    expect(markup).toBe('<ul aria-label="食事" class="lp2-list"><li>朝食</li><li>昼食</li></ul>');
+    const plain = html(createElement(List<{ id: string; title: string }>, { items: rows, variant: "plain", className: "lp2-quick-recent", itemClassName: (row: { id: string }) => row.id === "a" ? "first" : undefined, itemKey: (row: { id: string }) => row.id, renderItem: (row: { title: string }) => row.title, "data-testid": "x" } as never));
+    expect(plain).toBe('<ul data-testid="x" class="lp2-quick-recent"><li class="first">朝食</li><li>昼食</li></ul>');
+    expect(html(createElement(List<{ id: string }>, { items: [], itemKey: row => row.id, renderItem: () => null, empty: createElement("p", { className: "lp2-empty" }, "まだありません。") }))).toBe('<p class="lp2-empty">まだありません。</p>');
+    expect(html(createElement(List<{ id: string }>, { items: [], itemKey: row => row.id, renderItem: () => null }))).toBe("");
   });
 });

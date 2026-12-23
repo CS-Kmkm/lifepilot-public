@@ -19,6 +19,13 @@ export type TabsProps = {
    */
   activation?: "automatic" | "manual";
   className?: string;
+  /** Added to the tablist's .lp2-tablist (its placement on the screen; the tabs keep the shared look). */
+  tablistClassName?: string;
+  /**
+   * true (default): the shown panel is a Tab stop, for panels that start with text. false: for panels that start with
+   * their own control (a form), so Shift+Tab from it returns straight to the tabs.
+   */
+  panelFocusable?: boolean;
 };
 
 /**
@@ -26,7 +33,7 @@ export type TabsProps = {
  * ArrowLeft/ArrowRight/Home/End move between tabs. Not for moving between pages; those stay links with aria-current
  * (.lp2-tabs). focusgroup would do the roving for us, but it is Chromium-only, so it is done by hand here.
  */
-export function Tabs({ label, items, selectedId, defaultSelectedId, onSelect, activation = "automatic", className }: TabsProps) {
+export function Tabs({ label, items, selectedId, defaultSelectedId, onSelect, activation = "automatic", className, tablistClassName, panelFocusable = true }: TabsProps) {
   const base = useId();
   const [ownSelected, setOwnSelected] = useState(defaultSelectedId);
   const current = selectedTabIndex(items, selectedId ?? ownSelected);
@@ -50,7 +57,7 @@ export function Tabs({ label, items, selectedId, defaultSelectedId, onSelect, ac
 
   return (
     <div className={cx("lp2-stack", className)}>
-      <div role="tablist" aria-label={label} aria-orientation="horizontal" className="lp2-tablist">
+      <div role="tablist" aria-label={label} aria-orientation="horizontal" className={cx("lp2-tablist", tablistClassName)}>
         {items.map((item, index) => (
           <button
             key={item.id}
@@ -70,7 +77,7 @@ export function Tabs({ label, items, selectedId, defaultSelectedId, onSelect, ac
       </div>
       {items.map((item, index) => (
         // No aria-controls on the tabs (no screen reader uses it); each panel is named by its tab.
-        <div key={item.id} role="tabpanel" id={panelId(item)} aria-labelledby={tabId(item)} className="lp2-tabpanel" hidden={index !== current} tabIndex={index === current ? 0 : undefined}>
+        <div key={item.id} role="tabpanel" id={panelId(item)} aria-labelledby={tabId(item)} className="lp2-tabpanel" hidden={index !== current} tabIndex={panelFocusable && index === current ? 0 : undefined}>
           {item.panel}
         </div>
       ))}

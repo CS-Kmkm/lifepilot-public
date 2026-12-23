@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useId, useRef, type PointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { cx, focusReturnTarget } from "./a11y";
 import { Button } from "./Button";
 
 export type DialogProps = {
+  /** The source of truth: a close the screen does not take (open is still true after onClose) is undone, and the dialog
+      shows again with its content kept (a repeated Esc that the browser no longer lets onCancel refuse, for example). */
   open: boolean;
   /** Called after the dialog closed by any route (close button, Esc, form method="dialog", light dismiss). returnValue is
       the submitting button's value, or "" when dismissed without choosing. */
@@ -24,6 +26,8 @@ export type DialogProps = {
   closeLabel?: string;
   hideCloseButton?: boolean;
   className?: string;
+  /** data-testid of the <dialog>. */
+  testId?: string;
 };
 
 type ClosableDialog = HTMLDialogElement & { requestClose?: () => void };
@@ -45,8 +49,10 @@ const outside = (event: PointerEvent<HTMLDialogElement>, dialog: HTMLDialogEleme
  * returns focus to the opener. No role="dialog", aria-modal or focus trap is added on top (modern-web-guidance: dialog).
  * Render it inside the .lp2 shell so its tokens and styles apply in the top layer.
  */
-export function Dialog({ open, onClose, title, description, children, footer, closedBy = "closerequest", onCancel, initialFocusRef, closeLabel = "閉じる", hideCloseButton = false, className }: DialogProps) {
+export function Dialog({ open, onClose, title, description, children, footer, closedBy = "closerequest", onCancel, initialFocusRef, closeLabel = "閉じる", hideCloseButton = false, className, testId }: DialogProps) {
   const ref = useRef<ClosableDialog>(null);
+  // Counts native closes, so the open effect runs again after each one and restores a dialog the screen keeps open.
+  const [closes, setCloses] = useState(0);
   const opener = useRef<HTMLElement | null>(null);
   const pressedOutside = useRef(false);
   const base = useId();
@@ -63,7 +69,7 @@ export function Dialog({ open, onClose, title, description, children, footer, cl
     } else if (!open && dialog.open) {
       dialog.close();
     }
-  }, [open, initialFocusRef]);
+  }, [open, initialFocusRef, closes]);
 
   // A dialog the screen unmounts while open leaves the top layer with no native focus return (focus falls to <body>);
   // send it back to the opener. The isConnected check skips Strict Mode's simulated unmount, where the dialog stays open.
@@ -82,6 +88,7 @@ export function Dialog({ open, onClose, title, description, children, footer, cl
     dialog.returnValue = "";
     returnFocus(opener, dialog);
     onClose(value);
+    setCloses(count => count + 1);
   };
   const requestClose = () => {
     const dialog = ref.current;
@@ -102,6 +109,7 @@ export function Dialog({ open, onClose, title, description, children, footer, cl
     <dialog
       ref={ref}
       className={cx("lp2-dialog", className)}
+      data-testid={testId}
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
       {...{ closedby: closedBy }}
