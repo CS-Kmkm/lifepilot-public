@@ -360,6 +360,11 @@ test("the one-variable check names the single changed variable and refuses sever
   assert.deepEqual([several.ok, several.differing], [false, ["architecture", "verify"]]);
   const declared = variableCheck(vars.rule, vars["c02-staged-verify-rule"], "pipeline");
   assert.deepEqual([declared.ok, declared.status, declared.changed_variable], [true, "declared_override", "pipeline"]);
+  // A rule backend sends no prompt: swapping it for a model in the same architecture is the backend change alone,
+  // while two prompted backends in the same architecture still compare their prompts.
+  const model = { ...vars["c02-rule"], backend: "replay:claude-cli:claude-sonnet-5-5", prompt: "p1" };
+  assert.deepEqual([variableCheck(vars["c02-rule"], model).status, variableCheck(vars["c02-rule"], model).changed_variable], ["single", "backend"]);
+  assert.deepEqual(variableCheck(model, { ...model, prompt: "p2" }).differing, ["prompt"]);
 });
 
 test("the manifest records the model sampling seed apart from the corpus seed, and the iteration with its context", async () => {

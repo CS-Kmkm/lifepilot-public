@@ -148,7 +148,7 @@ DB・アプリ・Python は使わない。流れ：日記の生成（A03 と cha
 
 ### 1変数の確認
 
-2つのシステムの設定を変数に分けて比べる：`architecture`（`single`：1回の出力、`c02`、`c03`、`staged`）、`backend`（mock の規則、または adapter とモデル、再生なら `replay:`）、`verify`、`max_retries`（両方が検証つきのときだけ）、`prompt`（同じ architecture のときだけ。architecture が違えば prompt も必ず違う）、`temperature`。
+2つのシステムの設定を変数に分けて比べる：`architecture`（`single`：1回の出力、`c02`、`c03`、`staged`）、`backend`（mock の規則、または adapter とモデル、再生なら `replay:`）、`verify`、`max_retries`（両方が検証つきのときだけ）、`prompt`（同じ architecture で、両方が prompt を送るときだけ。architecture が違えば prompt も必ず違い、mock の規則は prompt を送らないので、規則をモデルに替えるのは `backend` だけの変更になる）、`temperature`。
 
 - 違う変数が1つ：それが `changed_variable`（`status: "single"`）。`--changed-variable` を付けたなら同じ名前でなければ終了コード2。
 - 違う変数がない：終了コード2（比べるものがない）。

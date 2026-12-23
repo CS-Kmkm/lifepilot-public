@@ -62,7 +62,8 @@ export function appendLedger(path, record) {
 /**
  * The configuration variables of a system: architecture (single call, c02 extractor, c03 resolver, staged), backend
  * (the rule/mock it runs, or the adapter and model), verify and max_retries (staged), prompt (hash of what it sends;
- * compared only when the architecture is the same, since another architecture always sends other prompts) and
+ * compared only when the architecture is the same and both send one, since another architecture always sends other
+ * prompts and a rule/mock sends none) and
  * temperature.
  */
 export function systemVariables(system, { promptHash = null, temperature = null } = {}) {
@@ -78,9 +79,10 @@ export function systemVariables(system, { promptHash = null, temperature = null 
  * changed). More than one: refused unless `declared` is given, which is then recorded as an override with the list.
  */
 export function variableCheck(baseline, candidate, declared = null) {
-  // Dependent variables count only when what they depend on is equal: the prompt follows the architecture, and the
-  // retry limit exists only when both verify.
-  const applies = name => (name === "prompt" ? baseline.architecture === candidate.architecture : name === "max_retries" ? baseline.verify === true && candidate.verify === true : true);
+  // Dependent variables count only when what they depend on is equal: the prompt follows the architecture and exists
+  // only when both backends send one (a rule/mock backend has none, so swapping it for a model is the backend change),
+  // and the retry limit exists only when both verify.
+  const applies = name => (name === "prompt" ? baseline.architecture === candidate.architecture && baseline.prompt != null && candidate.prompt != null : name === "max_retries" ? baseline.verify === true && candidate.verify === true : true);
   const differing = Object.keys(baseline).filter(name => applies(name) && canonicalJson(baseline[name]) !== canonicalJson(candidate[name]));
   if (!differing.length) return { ok: false, differing, changed_variable: null, status: "no_difference", error: "baseline and candidate have the same configuration: nothing to compare" };
   if (differing.length === 1) {
