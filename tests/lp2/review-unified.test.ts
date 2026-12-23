@@ -21,7 +21,7 @@ const activity = (title: string) => ({ kind: "activity", content: { title, activ
 const item = (id: string, patch: Partial<IngestionItem> = {}): IngestionItem => ({
   id, connection_id: "c", connection_name: "合成の取得元", method: "synthetic", state: "needs_review", external_id: null, source_revision: null, content_hash: "h",
   raw_text: `原文 ${id}`, observed_on: null, received_at: "2187-05-01T00:00:00.000Z", candidate: purchase(`購入 ${id}`, [{ name: "米", quantity: 1, amount: 500 }]),
-  interpretation_revision: 1, reason: "内容を確認してください。", effects: [], ref: { type: "source_item", id, revision: 1 }, rule_application: null, links: [], link_decisions: [], link_history: [], ...patch,
+  interpretation_revision: 1, reason: "内容を確認してください。", effects: [], ref: { type: "source_item", id, revision: 1 }, review: { priority: "clear", flags: [] }, rule_application: null, links: [], link_decisions: [], link_history: [], ...patch,
 });
 const preview = (of: IngestionItem, patch: Partial<IngestionPreview> = {}): IngestionPreview => ({
   item: of, candidate: of.candidate!, refs: [], similar: [], effects: ["購入・明細・支出を一緒に追加（日付 2187-05-01）"], conflict: false, digest: "a".repeat(64),
