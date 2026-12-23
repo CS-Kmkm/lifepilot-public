@@ -53,11 +53,11 @@ describe("review priority and batch eligibility", () => {
   const clearNew = fromIngestionItem(item("clear-new"));
   const settled = fromIngestionItem(item("settled", { state: "applied", reason: "本人確認で反映" }));
   const manual = fromIngestionItem(item("manual", { candidate: null }));
-  const version = fromIngestionItem(item("version", { reason: "同じ識別子の訂正版です。比較してください。" }));
+  const version = fromIngestionItem(item("version", { reason: "同じ識別子の訂正版です。比較してください。", review: { priority: "ambiguous", flags: ["changed_version"] } }));
   const conflictItem = item("conflict");
   const conflict = fromIngestionItem(conflictItem, { preview: preview(conflictItem, { conflict: true }) });
   const clearOld = fromIngestionItem(item("clear-old"));
-  const duplicate = fromIngestionItem(item("duplicate", { reason: "同じ内容の取得があります。" }));
+  const duplicate = fromIngestionItem(item("duplicate", { reason: "同じ内容の取得があります。", review: { priority: "ambiguous", flags: ["duplicate_content"] } }));
   const failed = fromIngestionItem(item("failed", { state: "failed", reason: "解釈に失敗しました。" }));
   const list = [clearNew, settled, manual, version, conflict, clearOld, duplicate, failed];
 
@@ -99,7 +99,37 @@ describe("review priority and batch eligibility", () => {
     expect(reviewActions(manual)).toEqual(["open", "edit", "reject"]);
     expect(reviewActions(settled)).toEqual(["open", "undo"]);
     expect(reviewActions(failed)).toEqual(["open", "retry", "reject"]);
-    expect(reviewActions(fromIngestionItem(item("r", { state: "rejected" })))).toEqual(["open"]);
+    expect(reviewActions({ ...fromIngestionItem(item("r", { state: "rejected" })), restorable: false })).toEqual(["open"]);
+  });
+  it("reads conflict and ambiguity from the stored review flags, never from the reason text", () => {
+    // The first version of a corrected item has a plain reason, yet the server refuses it: it is a conflict, never batchable.
+    const superseded = fromIngestionItem(item("v1", { reason: "反映前に内容を確認してください。", review: { priority: "conflict", flags: ["superseded_version", "changed_version"] } }));
+    expect(superseded).toMatchObject({ priority: "conflict", conflict: true, ambiguous: true });
+    expect(superseded.reasons.map(r => r.code)).toEqual(["check", "conflict", "version"]);
+    expect(canBatchConfirm(superseded)).toBe(false);
+    // A retried changed version keeps its flags although its reason no longer says so.
+    const retried = fromIngestionItem(item("v2", { reason: "再処理の内容を確認してください", review: { priority: "ambiguous", flags: ["changed_version"] } }));
+    expect(retried).toMatchObject({ priority: "ambiguous", ambiguous: true });
+    // A payment with no expense or account chosen yet is a conflict before any preview.
+    const payment = fromIngestionItem(item("pay", { candidate: { kind: "payment", amount: 500, paid_on: null, transaction_id: null, account_id: null }, review: { priority: "conflict", flags: ["missing_match"] } }));
+    expect(payment).toMatchObject({ priority: "conflict", conflict: true });
+    expect(payment.reasons.at(-1)?.text).toBe("購入の支出と口座がまだ選ばれていません。");
+    // A diary value to check, seen on /records/review: needs review, not batchable.
+    const taxExcluded = fromIngestionItem(item("tax", { review: { priority: "needs_review", flags: ["diary_confirmation"] } }));
+    expect(taxExcluded.priority).toBe("needs_review");
+    expect(canBatchConfirm(taxExcluded)).toBe(false);
+    // The reason text alone never makes an item ambiguous.
+    expect(fromIngestionItem(item("text", { reason: "同じ識別子の訂正版です。" })).priority).toBe("clear");
+    // Once settled, the flags no longer matter.
+    expect(fromIngestionItem(item("done", { state: "rejected", review: { priority: "settled", flags: ["superseded_version"] } })).reasons.map(r => r.code)).toEqual(["settled"]);
+  });
+  it("offers 再処理 for a withdrawn item that applied nothing, and not once its facts were undone", () => {
+    const withdrawn = fromIngestionItem(item("w", { state: "rejected" }));
+    expect(withdrawn.restorable).toBe(true);
+    expect(reviewActions(withdrawn)).toEqual(["open", "retry"]);
+    const undone = fromIngestionItem(item("u", { state: "rejected", effects: [{ id: "e", type: "purchase", revision: 2, status: "cancelled", applied_revision: 1, href: null }] }));
+    expect(reviewActions(undone)).toEqual(["open"]);
+    expect(fromIngestionItem(item("erased", { state: "rejected", raw_text: "", candidate: null })).restorable).toBe(false);
   });
   it("reads a preview's diff, similar records and versions into the candidate", () => {
     const of = item("p");
@@ -120,8 +150,8 @@ describe("diary candidates in the same model", () => {
     expect(c.fields.find(f => f.key === "missing-time")).toMatchObject({ label: "時刻", value: null, certainty: "unknown" });
     expect(c.fields.find(f => f.key === "duration")).toMatchObject({ value: null, certainty: "unknown" });
     expect(c.reasons[0]).toEqual({ code: "missing_fields", text: "不足：時間・時刻" });
-    // A diary item that has a candidate but misses a value still joins a batch: the batch previews it first.
-    expect(canBatchConfirm(c)).toBe(true);
+    // A diary item that misses a value is decided by hand: it never joins a batch.
+    expect(canBatchConfirm(c)).toBe(false);
     expect(fromDiaryCandidate(provenance("x"), item("x", { state: "rejected" }), { title: "t" }).statusLabel).toBe("除外・取消済み");
     expect(fromIngestionItem(item("x", { state: "rejected" })).statusLabel).toBe("中止・取消済み");
   });
@@ -133,6 +163,19 @@ describe("diary candidates in the same model", () => {
     const health = fromDiaryCandidate(provenance("h", { warnings: [{ code: "health_revision_requires_review", detail: "以前の版の計測と比べてください。" }] }), item("h", { candidate: activity("計測") }), { title: "計測" });
     expect(health).toMatchObject({ ambiguous: true, priority: "ambiguous" });
     expect(canBatchConfirm(health)).toBe(false);
+  });
+  it("never batches a diary value to check, and reads the server's structural flags for a diary item too", () => {
+    const tax = fromDiaryCandidate(provenance("t", { event_classification: "purchase", warnings: [{ code: "tax_excluded_amount", detail: "税抜の金額です。支払った総額は確認してください。" }] }),
+      item("t", { review: { priority: "needs_review", flags: ["diary_confirmation"] } }), { title: "購入" });
+    expect(tax).toMatchObject({ priority: "needs_review" });
+    expect(tax.reasons).toEqual([{ code: "confirm_value", text: "税抜の金額です。支払った総額は確認してください。" }]);
+    expect(canBatchConfirm(tax)).toBe(false);
+    const { clear, individual } = partitionForBatch([tax, fromDiaryCandidate(provenance("ok"), item("ok", { candidate: activity("散歩") }), { title: "散歩" })]);
+    expect([ids(clear), ids(individual)]).toEqual([["ok"], ["t"]]);
+    // A diary payment with no expense or account chosen: a conflict on /capture as on /records/review.
+    const pay = fromDiaryCandidate(provenance("p", { event_classification: "payment" }), item("p", { candidate: { kind: "payment", amount: 290, paid_on: null, transaction_id: null, account_id: null }, review: { priority: "conflict", flags: ["missing_match"] } }), { title: "支払" });
+    expect(pay).toMatchObject({ priority: "conflict", conflict: true });
+    expect(canBatchConfirm(pay)).toBe(false);
   });
 });
 
@@ -170,6 +213,9 @@ describe("CandidateReviewCard", () => {
     expect(markup).toContain("問題あり：</span><span>衝突あり</span>");
     expect(markup).toContain('data-testid="review-guidance"');
     expect(markup).toContain(reviewGuidance.conflict);
+    // Fixed guidance is part of the card, not a live region: a list of conflicts never mounts several alerts.
+    expect(markup).not.toMatch(/role="(alert|status)"/);
+    expect(markup).toMatch(/data-tone="warning" data-testid="review-guidance"><span class="lp2-notification-mark" aria-hidden="true">!<\/span>/);
     expect(markup).toContain('data-batchable="false"');
     expect(markup).not.toContain("review-candidate-check");
   });
@@ -203,9 +249,25 @@ describe("CandidateBatchBar", () => {
     expect(markup).toContain("まとめて反映できる 2件");
     expect(markup).toContain("1件ずつ確認 3件");
     expect(markup).toContain("自動では反映しません。");
-    expect(markup).toMatch(/<button data-testid="diary-batch-apply" disabled="" type="button" class="lp2-button lp2-primary">選んだ候補をまとめて反映（0件）<\/button>/);
-    expect(markup).toContain('data-testid="diary-batch-select-all"');
-    expect(markup).not.toContain('data-testid="diary-batch-clear"');
+    // Unavailable controls stay focusable (aria-disabled, never native disabled) and on the page.
+    expect(markup).toMatch(/<button data-testid="diary-batch-apply" aria-disabled="true" type="button" class="lp2-button lp2-primary">選んだ候補をまとめて反映（0件）<\/button>/);
+    expect(markup).toMatch(/<button data-testid="diary-batch-select-all" type="button" class="lp2-button">/);
+    expect(markup).toMatch(/<button data-testid="diary-batch-clear" aria-disabled="true" type="button"/);
+    expect(markup).not.toMatch(/ disabled=""/);
+    expect(markup).not.toContain("diary-batch-partial");
+  });
+  it("keeps the pressed control in place: select-all once everything is selected, and apply while the batch runs", () => {
+    const markup = html(createElement(CandidateBatchBar, { testIdPrefix: "review", clearCount: 2, individualCount: 0, selectedCount: 2, onConfirm: noop, onSelectAll: noop, onClearSelection: noop, busy: true, partial: true }));
+    expect(markup).toMatch(/<button data-testid="review-batch-select-all" aria-disabled="true" type="button"/);
+    const apply = markup.match(/<button data-testid="review-batch-apply"[^>]*>.*?<\/button>/)?.[0] ?? "";
+    expect(apply).toContain('aria-busy="true"');
+    expect(apply).toContain('aria-disabled="true"');
+    expect(apply).toContain('class="lp2-spinner"');
+    expect(markup).not.toMatch(/ disabled=""/);
+    // The counts say they cover the loaded candidates only.
+    expect(markup).toContain('data-testid="review-batch-partial"');
+    // The status line is always there, so its text is announced when it changes.
+    expect(markup).toMatch(/<p role="status" class="lp2-visually-hidden"><\/p>/);
   });
   it("lists what the last batch held back for its own review", () => {
     const markup = html(createElement(CandidateBatchBar, { testIdPrefix: "review", clearCount: 0, individualCount: 1, selectedCount: 1, onConfirm: noop, onSelectAll: noop, held: ["支払 500円：不足情報や過去の反映との衝突があります。「内容を確認」で1件ずつ確認してください。"] }));

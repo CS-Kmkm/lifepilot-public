@@ -1,5 +1,5 @@
-import type { IngestionCandidate, IngestionItem, IngestionPreview } from "@/contracts/lp2-ingestion";
-import type { DiaryProvenance } from "@/contracts/lp2-diary-ingestion";
+import { ingestionReviewFlags, type IngestionCandidate, type IngestionItem, type IngestionPreview, type IngestionReviewFlag } from "@/contracts/lp2-ingestion";
+import { diaryConfirmationWarningCodes, diaryManualReviewWarningCodes, type DiaryProvenance } from "@/contracts/lp2-diary-ingestion";
 
 /**
  * #231 B09: one review model for /records/review (received ingestion items) and /capture (diary candidates). It is pure and
@@ -46,6 +46,8 @@ export type ReviewCandidate = {
   unresolvedDuplicate: boolean;
   manualOnly: boolean;
   hasCandidate: boolean;
+  /** A withdrawn candidate that applied nothing and still has its text or candidate: it can be processed again. */
+  restorable: boolean;
 };
 
 const statuses: readonly ReviewStatus[] = ["received", "parsed", "needs_review", "ready", "applied", "reconciled", "rejected", "failed"];
@@ -112,11 +114,12 @@ export function reviewPriority(c: Pick<ReviewCandidate, "status" | "conflict" | 
 }
 
 /**
- * Whether a candidate may be put in a batch. Only a waiting candidate with content and no known conflict, ambiguity or
- * unresolved duplicate: those are decided one by one. The batch still previews each one and holds back what the server finds.
+ * Whether a candidate may be put in a batch. Only a clear waiting candidate with content: a conflict, an ambiguity, an
+ * unresolved duplicate, a missing value or a value the source asks to check (needs review) is decided one by one. The batch
+ * still previews each one and holds back what the server finds, and the server refuses any that is not clear.
  */
-export function canBatchConfirm(c: Pick<ReviewCandidate, "status" | "conflict" | "ambiguous" | "unresolvedDuplicate" | "manualOnly" | "hasCandidate">): boolean {
-  return c.status === "needs_review" && c.hasCandidate && !c.manualOnly && c.conflict !== true && !c.ambiguous && !c.unresolvedDuplicate;
+export function canBatchConfirm(c: Pick<ReviewCandidate, "status" | "priority" | "conflict" | "ambiguous" | "unresolvedDuplicate" | "manualOnly" | "hasCandidate">): boolean {
+  return c.status === "needs_review" && c.priority === "clear" && c.hasCandidate && !c.manualOnly && c.conflict !== true && !c.ambiguous && !c.unresolvedDuplicate;
 }
 
 /**
@@ -134,10 +137,13 @@ export function partitionForBatch<T extends ReviewCandidate>(list: readonly T[])
   return { clear: pending.filter(canBatchConfirm), individual: pending.filter(c => !canBatchConfirm(c)) };
 }
 
-/** The actions a candidate offers in its state. open is always there when the screen has a detail. */
-export function reviewActions(c: Pick<ReviewCandidate, "status" | "hasCandidate" | "manualOnly">): ReviewActionKey[] {
+/**
+ * The actions a candidate offers in its state. open is always there when the screen has a detail. A withdrawn candidate that
+ * applied nothing can be processed again (back to waiting); one whose facts were undone keeps its history only.
+ */
+export function reviewActions(c: Pick<ReviewCandidate, "status" | "hasCandidate" | "manualOnly"> & { restorable?: boolean }): ReviewActionKey[] {
   if (c.status === "applied" || c.status === "reconciled") return ["open", "undo"];
-  if (c.status === "rejected") return ["open"];
+  if (c.status === "rejected") return c.restorable ? ["open", "retry"] : ["open"];
   if (c.status === "failed") return ["open", "retry", "reject"];
   return c.hasCandidate && !c.manualOnly ? ["open", "confirm", "edit", "reject"] : ["open", "edit", "reject"];
 }
@@ -170,33 +176,70 @@ function withPreview(c: ReviewCandidate, preview: IngestionPreview | null | unde
   return { ...next, priority: reviewPriority(next) };
 }
 
-/** A received item on /records/review. Its reason already says when it is a changed version or a repeat of the same content. */
+/** What each stored review flag asks of the person (#231 B09); the flag, not the reason text, decides the priority. */
+export const reviewFlagTexts: Readonly<Record<IngestionReviewFlag, string>> = {
+  applied_effects: "この取得から反映した記録があります。",
+  superseded_version: "同じ識別子の新しい版が届いています。最後に受け取った版で確認してください。",
+  prior_version_facts: "同じ識別子の前の版から反映した記録があります。比べて照合するか、記録の詳細で訂正してください。",
+  missing_match: "購入の支出と口座がまだ選ばれていません。",
+  changed_version: "同じ識別子の別の版があります。比べてから1件ずつ決めてください。",
+  duplicate_content: "同じ内容の取得があります。既処理と比べてください。",
+  diary_manual_review: "日記の前の版の記録と比べて、手で反映する候補です。",
+  no_candidate: "記録の候補がありません。内容を入力してください。",
+  failed: "処理に失敗しました。再処理してください。",
+  diary_missing_fields: "日記に書かれていない必要な値があります。",
+  diary_confirmation: "日記で確認が必要とされた値があります。",
+};
+const flagReasonCodes: Readonly<Record<IngestionReviewFlag, ReviewReasonCode>> = {
+  applied_effects: "conflict", superseded_version: "conflict", prior_version_facts: "conflict", missing_match: "conflict", changed_version: "version",
+  duplicate_content: "duplicate", diary_manual_review: "confirm_value", no_candidate: "manual_input", failed: "failed", diary_missing_fields: "missing_fields", diary_confirmation: "confirm_value",
+};
+/**
+ * The model's flags from the server's stored review flags. skip leaves out flags a screen already says in its own words
+ * (the diary's warnings and missing values on /capture; a missing candidate and a failure, said by the state and reason).
+ */
+function structural(item: IngestionItem, settled: boolean, skip: ReadonlySet<IngestionReviewFlag>) {
+  const flags = settled ? [] : (item.review?.flags ?? []);
+  const conflict = flags.some(f => ingestionReviewFlags[f] === "conflict");
+  return {
+    conflict: conflict ? true as const : null,
+    ambiguous: flags.includes("changed_version") || flags.includes("diary_manual_review"),
+    unresolvedDuplicate: flags.includes("duplicate_content"),
+    reasons: flags.filter(f => !skip.has(f)).map(f => ({ code: flagReasonCodes[f], text: reviewFlagTexts[f] })),
+  };
+}
+const restorable = (item: IngestionItem, status: ReviewStatus) => status === "rejected" && item.effects.length === 0 && (!!item.candidate || !!item.raw_text);
+
+/** A received item on /records/review: the server's reason, and the stored review flags that decide its priority. */
 export function fromIngestionItem(item: IngestionItem, options: { title?: string; preview?: IngestionPreview | null } = {}): ReviewCandidate {
   const status = asReviewStatus(item.state), settled = isSettled(status), candidate = item.candidate;
-  const version = item.reason.startsWith("同じ識別子の訂正版"), duplicate = item.reason.startsWith("同じ内容の取得があります");
-  const reasons: ReviewReason[] = [{ code: settled ? "settled" : version ? "version" : duplicate ? "duplicate" : status === "failed" ? "failed" : candidate ? "check" : "manual_input", text: item.reason }];
+  const flags = structural(item, settled, new Set(["no_candidate", "failed"]));
+  const reasons: ReviewReason[] = [{ code: settled ? "settled" : status === "failed" ? "failed" : candidate ? "check" : "manual_input", text: item.reason }, ...flags.reasons];
   const related: ReviewRelated[] = [...item.effects.map(e => ({ id: e.id, relation: "applied" as const, label: "反映した記録", href: e.href })),
     ...item.links.map(l => ({ id: l.id, relation: "linked" as const, label: "照合した既存の記録", href: l.href }))];
   const base: ReviewCandidate = { id: item.id, origin: "ingestion", title: options.title ?? ingestionTitle(candidate), status, statusLabel: reviewStatusLabels.ingestion[status],
     provenance: item.connection_name, priority: "clear", reasons, evidence: [], rawText: item.raw_text || null,
-    fields: candidate ? candidateFields(candidate, status === "applied" || status === "reconciled" ? "confirmed" : "estimated") : [], related, diff: null, conflict: null,
-    ambiguous: !settled && version, unresolvedDuplicate: !settled && duplicate, manualOnly: !candidate, hasCandidate: !!candidate };
+    fields: candidate ? candidateFields(candidate, status === "applied" || status === "reconciled" ? "confirmed" : "estimated") : [], related, diff: null, conflict: flags.conflict,
+    ambiguous: flags.ambiguous, unresolvedDuplicate: flags.unresolvedDuplicate, manualOnly: !candidate, hasCandidate: !!candidate, restorable: restorable(item, status) };
   return withPreview({ ...base, priority: reviewPriority(base) }, options.preview);
 }
 
 /** Diary warnings that ask for a value to be checked, as opposed to ones that only point at a related event. */
-const confirmationWarnings = new Set(["values_need_confirmation", "time_check", "time_not_recorded", "tax_excluded_amount", "sleep_date_from_local_date", "candidate_schema_invalid"]);
+const confirmationWarnings = new Set<string>(diaryConfirmationWarningCodes);
 /** A diary warning that makes the candidate one to compare and apply by hand. */
-const manualWarnings = new Set(["health_revision_requires_review"]);
+const manualWarnings = new Set<string>(diaryManualReviewWarningCodes);
+/** On /capture the diary's own warnings and missing values say these flags in its words. */
+const diarySaid = new Set<IngestionReviewFlag>(["diary_missing_fields", "diary_confirmation", "diary_manual_review", "no_candidate", "failed"]);
 
 /** A diary candidate on /capture: its evidence spans, warnings, missing fields and related events of the same diary. */
 export function fromDiaryCandidate(p: DiaryProvenance, item: IngestionItem, options: { title: string; kindLabel?: string; fieldNames?: Record<string, string>; related?: ReviewRelated[]; preview?: IngestionPreview | null }): ReviewCandidate {
   const status = asReviewStatus(item.state), settled = isSettled(status), candidate = item.candidate, names = options.fieldNames ?? {};
-  const manualOnly = p.disposition === "manual_only" || !candidate;
+  const manualOnly = p.disposition === "manual_only" || !candidate, flags = structural(item, settled, diarySaid);
   const reasons: ReviewReason[] = [
     ...(manualOnly && !settled ? [{ code: "manual_input" as const, text: "日記から記録の候補を作れませんでした。手入力が必要です。" }] : []),
     ...(p.missing_fields.length && !settled ? [{ code: "missing_fields" as const, text: `不足：${p.missing_fields.map(f => names[f] ?? f).join("・")}` }] : []),
     ...p.warnings.map(w => ({ code: confirmationWarnings.has(w.code) || manualWarnings.has(w.code) ? "confirm_value" as const : "related" as const, text: w.detail })),
+    ...flags.reasons,
   ];
   const fields = candidate ? candidateFields(candidate, status === "applied" || status === "reconciled" ? "confirmed" : "estimated") : [];
   // A required value the diary did not give is listed as unknown, never filled in.
@@ -204,7 +247,7 @@ export function fromDiaryCandidate(p: DiaryProvenance, item: IngestionItem, opti
   const missing = p.missing_fields.filter(f => !fields.some(x => x.key === f || x.key === fieldKeyAlias[f])).map(f => field(`missing-${f}`, names[f] ?? f, null, "estimated"));
   const base: ReviewCandidate = { id: item.id, origin: "diary", title: options.title, status, statusLabel: reviewStatusLabels.diary[status], provenance: `${options.kindLabel ? `${options.kindLabel} · ` : ""}日記の版${p.diary_source_revision}`,
     priority: "clear", reasons, evidence: p.evidence_spans.map(s => ({ quote: s.quote, start: s.start, end: s.end })), rawText: null, fields: [...fields, ...missing],
-    related: [...(options.related ?? []), ...item.effects.map(e => ({ id: e.id, relation: "applied" as const, label: "反映した記録", href: e.href }))], diff: null, conflict: null,
-    ambiguous: !settled && p.warnings.some(w => manualWarnings.has(w.code)), unresolvedDuplicate: false, manualOnly, hasCandidate: !!candidate };
+    related: [...(options.related ?? []), ...item.effects.map(e => ({ id: e.id, relation: "applied" as const, label: "反映した記録", href: e.href }))], diff: null, conflict: flags.conflict,
+    ambiguous: !settled && (flags.ambiguous || p.warnings.some(w => manualWarnings.has(w.code))), unresolvedDuplicate: flags.unresolvedDuplicate, manualOnly, hasCandidate: !!candidate, restorable: restorable(item, status) };
   return withPreview({ ...base, priority: reviewPriority(base) }, options.preview);
 }

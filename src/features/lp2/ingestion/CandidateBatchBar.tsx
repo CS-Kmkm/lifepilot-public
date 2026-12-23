@@ -54,8 +54,10 @@ export type CandidateBatchBarProps = {
   testIdPrefix: string;
   /** Waiting candidates a batch may take (canBatchConfirm). */
   clearCount: number;
-  /** Waiting candidates decided one by one: conflict, ambiguous, unresolved duplicate, manual input or missing values. */
+  /** Waiting candidates decided one by one: conflict, ambiguous, unresolved duplicate, manual input, missing values or values to check. */
   individualCount: number;
+  /** More waiting candidates are not loaded yet: the counts cover the loaded ones only. */
+  partial?: boolean;
   selectedCount: number;
   onConfirm(): void;
   onSelectAll?(): void;
@@ -73,20 +75,26 @@ export type CandidateBatchBarProps = {
 
 const defaultLabel = (count: number) => `選んだ候補をまとめて反映（${count}件）`;
 
-export function CandidateBatchBar({ testIdPrefix, clearCount, individualCount, selectedCount, onConfirm, onSelectAll, onClearSelection, busy = false, checking = false, held = [], problem, confirmLabel = defaultLabel, children }: CandidateBatchBarProps) {
+/**
+ * Focus (#231 B05/B06): no control that the person can press disappears or becomes natively disabled because of that press.
+ * Select-all and clear-selection stay on the page and are only aria-disabled when there is nothing to do; the apply button
+ * shows loading while the batch runs. The status line is a persistent live region whose text changes.
+ */
+export function CandidateBatchBar({ testIdPrefix, clearCount, individualCount, partial = false, selectedCount, onConfirm, onSelectAll, onClearSelection, busy = false, checking = false, held = [], problem, confirmLabel = defaultLabel, children }: CandidateBatchBarProps) {
   const id = (name: string) => `${testIdPrefix}-${name}`;
   return <div className="lp2-stack" role="group" aria-label="まとめて反映" data-testid={id("batch-bar")}>
     <p className="lp2-headed" data-testid={id("batch-counts")} data-clear={clearCount} data-individual={individualCount}>
       <StatusBadge tone="info">まとめて反映できる {clearCount}件</StatusBadge>
-      <StatusBadge tone={individualCount ? "warning" : "neutral"}>1件ずつ確認 {individualCount}件</StatusBadge><span>衝突・似た記録・別の版・手入力の候補は、まとめて反映しません</span>
+      <StatusBadge tone={individualCount ? "warning" : "neutral"}>1件ずつ確認 {individualCount}件</StatusBadge><span>衝突・似た記録・別の版・手入力・確認が必要な値のある候補は、まとめて反映しません</span>
     </p>
+    {partial && <p className="lp2-hint" data-testid={id("batch-partial")}>件数は読み込んだ候補だけです。確認が必要なものから先に並べています。続きは一覧の「続きを表示」で読み込みます。</p>}
     <p className="lp2-hint">自動では反映しません。選んだ候補も反映の前に1件ずつ差分を確かめ、衝突や似た記録が見つかったものはまとめて反映から外して上に並べます。</p>
     <div className="lp2-actions">
-      {onSelectAll && clearCount > 0 && <Button data-testid={id("batch-select-all")} disabled={busy || selectedCount >= clearCount} onClick={onSelectAll}>明確な候補をすべて選ぶ</Button>}
-      {onClearSelection && selectedCount > 0 && <Button variant="quiet" data-testid={id("batch-clear")} disabled={busy} onClick={onClearSelection}>選択を解除</Button>}
-      <Button variant="primary" data-testid={id("batch-apply")} disabled={!selectedCount || busy} onClick={onConfirm}>{confirmLabel(selectedCount)}</Button>
+      {onSelectAll && clearCount > 0 && <Button data-testid={id("batch-select-all")} aria-disabled={busy || selectedCount >= clearCount || undefined} onClick={onSelectAll}>明確な候補をすべて選ぶ</Button>}
+      {onClearSelection && clearCount > 0 && <Button variant="quiet" data-testid={id("batch-clear")} aria-disabled={busy || selectedCount === 0 || undefined} onClick={onClearSelection}>選択を解除</Button>}
+      <Button variant="primary" data-testid={id("batch-apply")} aria-disabled={!selectedCount || undefined} loading={busy} onClick={onConfirm}>{confirmLabel(selectedCount)}</Button>
     </div>
-    {checking && <p role="status">選んだ候補の差分を確認しています…</p>}
+    <p role="status" className={checking ? undefined : "lp2-visually-hidden"}>{checking ? "選んだ候補の差分を確認しています…" : ""}</p>
     {held.length > 0 && <div className="lp2-notice" data-testid={id("batch-blocked")}><p>次の候補はまとめて反映しませんでした。</p><ul>{held.map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}</ul></div>}
     {problem && <p role="alert">{problem}</p>}
     {children}

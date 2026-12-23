@@ -4,8 +4,9 @@ import type { IngestionItem } from "../../src/contracts/lp2-ingestion";
 
 // #231 B09: one candidate review on /records/review and /capture. Both list what must be decided by hand (conflict,
 // ambiguous, needs review) above the clear candidates, mark status and certainty in words (unknown is 不明, never 0), keep the
-// source evidence one step away, batch-apply only clear candidates the person selected (a conflict found by the preview is
-// held back and moved up), and offer reject, undo and retry per item. Nothing is applied automatically. Real reads and
+// source evidence one step away, batch-apply only clear candidates the person selected (a similar record found by the preview
+// is held back and moved up), and offer reject, undo and retry per item. Priority comes from the server's stored review
+// flags, never from reason text, and pressed controls keep focus. Nothing is applied automatically. Real reads and
 // Commands against a synthetic LP2 database; the diary permission is per owner, so tests run serially.
 test.describe.configure({ mode: "serial" });
 const zone = "Asia/Tokyo";
@@ -46,31 +47,47 @@ test("/records/review puts candidates to decide first, batch-applies only clear 
   };
   const purchaseOf = (title: string, amount: number) => ({ kind: "purchase", content: { title, purchased_on: day, lines: [{ name: title, unit: "個", product_kind: "material", quantity: 1, amount, domains: [], stock_effect: "none" }] } });
   const item = (id: string) => read<IngestionItem>(page, `/api/lp2/ingestion?id=${id}`);
+  let existingId: string | null = null;
   try {
-    const clear = `明確な購入-${tag}`, versioned = `訂正版の購入-${tag}`;
+    const clear = `明確な購入-${tag}`, versioned = `訂正版の購入-${tag}`, similar = `似た購入-${tag}`;
+    // An earlier purchase on the same day and amount, applied first: the next one is a similar record only its preview finds.
+    const existing = await receive({ raw_text: `既存の購入 ${tag}`, candidate: purchaseOf(`既存の購入-${tag}`, base + 5) });
+    existingId = existing.id;
+    const existingPreview = await (await page.request.post("/api/lp2/ingestion", { headers: { origin: origin() }, data: { source_item_id: existing.id } })).json() as { refs: Ref[]; digest: string };
+    await command(page, "ingestion.apply", { source_item_id: existing.id, expected_revisions: existingPreview.refs, preview_digest: existingPreview.digest });
     const clearItem = await receive({ raw_text: `合成レシート ${tag}: ${clear} ${base}円`, candidate: purchaseOf(clear, base) });
-    await receive({ raw_text: `${versioned} 版1`, external_id: `${tag}-v`, source_revision: "1", candidate: purchaseOf(`${versioned}（旧）`, base + 1) });
+    const firstVersion = await receive({ raw_text: `${versioned} 版1`, external_id: `${tag}-v`, source_revision: "1", candidate: purchaseOf(`${versioned}（旧）`, base + 1) });
     const versionItem = await receive({ raw_text: `${versioned} 版2`, external_id: `${tag}-v`, source_revision: "2", candidate: purchaseOf(versioned, base + 2) });
     const manualItem = await receive({ raw_text: `候補のない原文 ${tag}`, candidate: null });
     await receive({ raw_text: `支払 ${tag} ${base + 3}円`, candidate: { kind: "payment", amount: base + 3, paid_on: null, transaction_id: null, account_id: null } });
+    await receive({ raw_text: `合成レシート ${tag}: ${similar}`, candidate: purchaseOf(similar, base + 5) });
 
     await page.goto("/records/review");
     const queue = page.getByRole("region", { name: "確認待ちの記録", exact: true });
     const cards = queue.getByTestId("review-candidate").filter({ hasText: connectionName });
     const card = (title: string) => cards.filter({ has: page.getByRole("heading", { name: title, exact: true }) });
     const manual = cards.filter({ hasText: "記録の内容を入力してください" }), payment = card("支払・原文").filter({ hasText: "反映前に内容を確認してください" });
-    // The queue lists newest first, so this run's five items are on its first page.
-    await expect(cards).toHaveCount(5);
+    await expect(cards).toHaveCount(6);
 
-    // Unified rules: status in words, the changed version and the item without a candidate above the clear ones.
+    // #231 B09: priority comes from stored structure, ordered by the server across the whole queue. The first version of the
+    // corrected item reads 反映前に内容を確認してください, yet a later version is waiting: a conflict. So is the payment with no
+    // expense or account chosen. The latest version is to compare; the item with no candidate needs input.
+    await expect(card(`${versioned}（旧）`)).toHaveAttribute("data-priority", "conflict");
+    await expect(card(`${versioned}（旧）`)).toContainText("同じ識別子の新しい版が届いています");
+    await expect(payment).toHaveAttribute("data-priority", "conflict");
     await expect(card(versioned)).toHaveAttribute("data-priority", "ambiguous");
     await expect(card(versioned)).toContainText("要比較");
     await expect(manual).toHaveAttribute("data-priority", "needs_review");
     await expect(card(clear)).toHaveAttribute("data-priority", "clear");
+    await expect(card(similar)).toHaveAttribute("data-priority", "clear");
     await expect(card(clear).getByTestId("review-candidate-state")).toHaveText("確認待ち");
     await expectReviewOrder(queue.getByTestId("review-candidate"));
     const titles = await cards.locator("h3").allTextContents();
     expect(titles.indexOf(versioned)).toBeLessThan(titles.indexOf(clear));
+    expect(titles.indexOf(`${versioned}（旧）`)).toBeLessThan(titles.indexOf(versioned));
+    // Fixed guidance is not a live region (a list of conflicts never mounts several alerts).
+    await expect(queue.getByTestId("review-guidance").first()).toBeVisible();
+    await expect(queue.getByTestId("review-candidate").locator('[role="alert"]')).toHaveCount(0);
     // Proposed values are estimated, a missing one is unknown (不明), never 0; the raw text is one press away.
     await expect(card(clear).locator('[data-field="line-0-amount"]')).toHaveAttribute("data-certainty", "estimated");
     await expect(payment.locator('[data-field="date"]')).toHaveAttribute("data-certainty", "unknown");
@@ -80,48 +97,71 @@ test("/records/review puts candidates to decide first, batch-applies only clear 
     await expect(card(clear).getByTestId("review-evidence")).toContainText(`合成レシート ${tag}`);
 
     // Only clear candidates can be chosen; nothing is chosen for the person.
-    for (const c of [card(versioned), manual]) await expect(c.getByTestId("review-candidate-check")).toHaveCount(0);
-    for (const c of [card(clear), payment]) await expect(c.getByTestId("review-candidate-check")).not.toBeChecked();
+    for (const c of [card(`${versioned}（旧）`), card(versioned), manual, payment]) await expect(c.getByTestId("review-candidate-check")).toHaveCount(0);
+    for (const c of [card(clear), card(similar)]) await expect(c.getByTestId("review-candidate-check")).not.toBeChecked();
     await expect(page.getByTestId("review-batch-apply")).toBeDisabled();
     await expect(page.getByTestId("review-batch-counts")).toContainText("1件ずつ確認");
-    await card(clear).getByTestId("review-candidate-check").check();
-    await payment.getByTestId("review-candidate-check").check();
-    await expect(page.getByTestId("review-batch-apply")).toHaveText("選んだ候補をまとめて反映（2件）");
-    await page.getByTestId("review-batch-apply").click();
-    // The payment has no purchase or account yet: its preview conflicts, so it is held back, moved up and decided by hand.
-    await expect(page.getByTestId("review-batch-blocked")).toContainText("支払・原文");
+    // Pressing select-all keeps focus on it (it becomes unavailable, not removed or natively disabled).
+    const selectAll = page.getByTestId("review-batch-select-all"), apply = page.getByTestId("review-batch-apply");
+    await selectAll.click();
+    await expect(selectAll).toBeFocused();
+    await expect(selectAll).toHaveAttribute("aria-disabled", "true");
+    for (const c of [card(clear), card(similar)]) await expect(c.getByTestId("review-candidate-check")).toBeChecked();
+    await expect(apply).toHaveText("選んだ候補をまとめて反映（2件）");
+    await apply.click();
+    // The similar purchase's preview finds the applied one: it is held back, moved up and decided by hand. Focus stays on apply.
+    await expect(page.getByTestId("review-batch-blocked")).toContainText(similar);
     await expect(card(clear)).toHaveCount(0);
     await expect.poll(async () => (await item(clearItem.id)).state).toBe("applied");
-    await expect(payment).toHaveAttribute("data-priority", /^(conflict|ambiguous)$/);
-    await expect(payment.getByTestId("review-candidate-check")).toHaveCount(0);
-    await expect(payment.getByTestId("review-guidance")).toContainText("1件ずつ");
+    await expect(apply).toBeFocused();
+    await expect(card(similar)).toHaveAttribute("data-priority", "ambiguous");
+    await expect(card(similar).getByTestId("review-candidate-check")).toHaveCount(0);
+    await expect(card(similar).getByTestId("review-guidance")).toContainText("1件ずつ");
     await expectReviewOrder(queue.getByTestId("review-candidate"));
 
-    // The conflict on its own: the open review shows the same priority and keeps 反映 unavailable.
+    // B09-5: from starting the correction (内容を確認), the evidence and the impact diff are each reached in at most two selections.
     await payment.getByRole("button", { name: "内容を確認", exact: true }).click();
     const panel = page.getByRole("region", { name: "取り込み内容の確認", exact: true });
-    await panel.getByRole("button", { name: "反映する差分を確認", exact: true }).click();
-    await expect(panel.getByTestId("review-detail-state")).toHaveAttribute("data-priority", /^(conflict|ambiguous)$/);
+    await expect(panel.getByRole("heading", { name: "取り込み内容の確認", exact: true })).toBeFocused();
+    let selections = 0;
+    await panel.locator("summary", { hasText: "保存した原文・版" }).click(); selections++;
+    await expect(panel.getByText(`支払 ${tag} ${base + 3}円`, { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "反映する差分を確認", exact: true }).click(); selections++;
+    const diff = panel.getByRole("region", { name: "反映する差分", exact: true });
+    await expect(diff).toBeVisible();
+    await expect(diff).toBeFocused();
+    expect(selections).toBeLessThanOrEqual(2);
+    // The conflict on its own: the open review shows the same priority and keeps 反映 unavailable.
+    await expect(panel.getByTestId("review-detail-state")).toHaveAttribute("data-priority", "conflict");
     await expect(panel.getByTestId("review-detail-guidance")).toBeVisible();
     await expect(panel.getByRole("button", { name: "確認した内容で反映", exact: true })).toBeDisabled();
     await panel.getByRole("button", { name: "入力に戻る", exact: true }).click();
+    await expect(panel.getByRole("button", { name: "反映する差分を確認", exact: true })).toBeFocused();
     await panel.getByRole("button", { name: "閉じる", exact: true }).click();
+    // Closing returns focus to the button that opened the review.
+    await expect(payment.getByRole("button", { name: "内容を確認", exact: true })).toBeFocused();
 
-    // Reject: the item without a candidate is withdrawn and leaves the queue.
+    // Reject: the item without a candidate is withdrawn and leaves the queue; the redrawn review keeps focus.
     await manual.getByRole("button", { name: "内容を確認", exact: true }).click();
     await expect(panel.getByTestId("review-detail-state")).toContainText("確認待ち");
     await panel.getByRole("button", { name: "候補の反映を中止", exact: true }).click();
     await expect(panel.getByTestId("review-detail-state")).toContainText("中止・取消済み");
+    await expect(panel.getByRole("heading", { name: "取り込み内容の確認", exact: true })).toBeFocused();
     await expect(manual).toHaveCount(0);
     expect((await item(manualItem.id)).state).toBe("rejected");
 
-    // Retry: the changed version is processed again and is not applied by it.
+    // Retry: the changed version is processed again and is not applied by it. Its reason text changes, its priority does not.
     const before = (await item(versionItem.id)).ref.revision;
     await page.goto(`/records/review?source=${versionItem.id}`);
     await expect(panel.getByTestId("review-detail-state")).toHaveAttribute("data-priority", "ambiguous");
     await panel.getByRole("button", { name: "候補を訂正・再処理", exact: true }).click();
     await expect.poll(async () => (await item(versionItem.id)).ref.revision).toBeGreaterThan(before);
-    expect((await item(versionItem.id)).state).not.toBe("applied");
+    const retried = await item(versionItem.id);
+    expect(retried.state).not.toBe("applied");
+    expect(retried.review.priority).toBe("ambiguous");
+    await expect(panel.getByTestId("review-detail-state")).toHaveAttribute("data-priority", "ambiguous");
+    await expect(card(versioned)).toHaveAttribute("data-priority", "ambiguous");
+    expect((await item(firstVersion.id)).review.priority).toBe("conflict");
 
     // Undo: the batch-applied purchase is cancelled with its raw text kept.
     await page.goto(`/records/review?source=${clearItem.id}`);
@@ -143,6 +183,15 @@ test("/records/review puts candidates to decide first, batch-applies only clear 
       const rejected = await page.request.post("/api/lp2/commands", { headers: { origin: origin() }, data: { kind: "ingestion.reject", payload: { operation_key: crypto.randomUUID(), source_item_id: id, expected_revisions: [current.ref] } } });
       if (rejected.status() !== 200) failures.push(`${id}: reject ${rejected.status()} ${await rejected.text()}`);
     }
+    // The purchase applied first as an existing record is cancelled again, its raw text kept.
+    if (existingId) {
+      const cancel = await page.request.get(`/api/lp2/ingestion-cancel-preview?id=${existingId}`);
+      if (cancel.ok()) {
+        const preview = await cancel.json() as { refs: Ref[]; digest: string };
+        const cancelled = await page.request.post("/api/lp2/commands", { headers: { origin: origin() }, data: { kind: "ingestion.cancel", payload: { operation_key: crypto.randomUUID(), source_item_id: existingId, expected_revisions: preview.refs, preview_digest: preview.digest } } });
+        if (cancelled.status() !== 200) failures.push(`${existingId}: cancel ${cancelled.status()} ${await cancelled.text()}`);
+      } else failures.push(`${existingId}: cancel preview ${cancel.status()}`);
+    }
     expect(failures, "withdraw every item this run left waiting in the shared queue").toEqual([]);
   }
 });
@@ -152,7 +201,7 @@ const letters = "abcdefhjkmnprstuvwxyz";
 const tagOf = () => Array.from({ length: 6 }, () => letters[Math.floor(Math.random() * letters.length)]).join("");
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
-test("/capture reviews diary candidates by the same rules: decide-first order, clear-only batch, held conflict, exclude and undo", async ({ page }) => {
+test("/capture reviews diary candidates by the same rules: decide-first order, clear-only batch, conflict on its own, exclude, reprocess and undo", async ({ page }) => {
   test.setTimeout(120000);
   await apiLogin(page, origin());
   const { permission } = await read<{ permission: { ref: Ref } | null }>(page, "/api/lp2/diary-ingestion");
@@ -177,30 +226,45 @@ test("/capture reviews diary candidates by the same rules: decide-first order, c
   await expect(card("activity").getByTestId("diary-evidence")).toContainText(`散歩${tag}をした`);
   await expect(card("activity").getByTestId("diary-candidate-state")).toHaveText("確認待ち");
   await expectUnknownNotZero(page.getByTestId("diary-candidate-list"));
-  // The diff is one step from starting a correction (確認・修正), then the review is closed untouched.
+  // The diff is one step from starting a correction (確認・修正): the review takes focus, and closing it gives focus back.
   await card("meal").getByTestId("diary-preview-item").click();
+  await expect(card("meal").getByTestId("diary-review")).toBeFocused();
   await expect(card("meal").getByTestId("diary-review").getByRole("region", { name: "反映する差分" })).toBeVisible();
   await card("meal").getByTestId("diary-review").getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(card("meal").getByTestId("diary-preview-item")).toBeFocused();
 
-  // Exclude one item.
+  // Exclude one item: the redrawn card takes focus.
   await card("meal").getByTestId("diary-exclude-item").click();
   await expect(card("meal").getByTestId("diary-candidate-state")).toHaveText("除外・取消済み");
   await expect(card("meal")).toHaveAttribute("data-priority", "settled");
+  await expect(card("meal")).toBeFocused();
+  // B09-4: an excluded item that applied nothing is processed again (back to waiting), then excluded again.
+  await expect(card("meal").getByTestId("diary-retry-item")).toHaveText("確認待ちに戻す（再処理）");
+  await card("meal").getByTestId("diary-retry-item").click();
+  await expect(card("meal").getByTestId("diary-candidate-state")).toHaveText("確認待ち");
+  await expect(card("meal")).toHaveAttribute("data-priority", "clear");
+  await expect(card("meal")).toBeFocused();
+  await card("meal").getByTestId("diary-exclude-item").click();
+  await expect(card("meal").getByTestId("diary-candidate-state")).toHaveText("除外・取消済み");
 
-  // Batch: nothing is pre-selected; the payment's preview conflicts, so it is held back and moved up for its own review.
-  await expect(page.getByTestId("diary-batch-apply")).toBeDisabled();
-  for (const kind of ["activity", "purchase", "payment"]) {
-    await expect(card(kind).getByTestId("diary-candidate-check")).not.toBeChecked();
-    await card(kind).getByTestId("diary-candidate-check").check();
-  }
-  await page.getByTestId("diary-batch-apply").click();
-  await expect(page.getByTestId("diary-batch-blocked")).toContainText("支払");
-  await expect(card("activity").getByTestId("diary-candidate-state")).toHaveText("反映済み");
-  await expect(card("purchase").getByTestId("diary-candidate-state")).toHaveText("反映済み");
-  await expect(card("payment").getByTestId("diary-candidate-state")).toHaveText("確認待ち");
-  await expect(card("payment")).toHaveAttribute("data-priority", /^(conflict|ambiguous)$/);
+  // The payment has no expense or account chosen: a conflict from the start, decided on its own, never in a batch.
+  await expect(card("payment")).toHaveAttribute("data-priority", "conflict");
   await expect(card("payment").getByTestId("diary-candidate-check")).toHaveCount(0);
   await expect(card("payment").getByTestId("diary-guidance")).toContainText("1件ずつ");
+  await expect(page.getByTestId("diary-candidate-list").locator('[role="alert"]')).toHaveCount(0);
+
+  // Batch: nothing is pre-selected; select-all takes only the clear candidates and keeps focus.
+  await expect(page.getByTestId("diary-batch-apply")).toBeDisabled();
+  for (const kind of ["activity", "purchase"]) await expect(card(kind).getByTestId("diary-candidate-check")).not.toBeChecked();
+  await page.getByTestId("diary-batch-select-all").click();
+  await expect(page.getByTestId("diary-batch-select-all")).toBeFocused();
+  for (const kind of ["activity", "purchase"]) await expect(card(kind).getByTestId("diary-candidate-check")).toBeChecked();
+  await expect(page.getByTestId("diary-batch-apply")).toHaveText("選んだ候補をまとめて反映（2件）");
+  await page.getByTestId("diary-batch-apply").click();
+  await expect(card("activity").getByTestId("diary-candidate-state")).toHaveText("反映済み");
+  await expect(card("purchase").getByTestId("diary-candidate-state")).toHaveText("反映済み");
+  await expect(page.getByTestId("diary-batch-apply")).toBeFocused();
+  await expect(card("payment").getByTestId("diary-candidate-state")).toHaveText("確認待ち");
   await expectReviewOrder(cards);
 
   // Undo: the applied activity is cancelled with the diary text and its evidence kept.

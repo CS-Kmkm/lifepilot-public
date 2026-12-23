@@ -1,6 +1,6 @@
 "use client";
 import { useId, useState, type ReactNode } from "react";
-import { Button, Card, Notification, StatusBadge, type ButtonVariant, type StatusTone } from "../primitives";
+import { Button, Card, StatusBadge, cx, notificationTones, type ButtonVariant, type StatusTone } from "../primitives";
 import { certaintyLabels, formatReviewValue, isSettled, priorityLabels, reviewActions, reviewGuidance, type Certainty, type ReviewActionKey, type ReviewCandidate } from "./ReviewCandidateModel";
 
 /**
@@ -9,7 +9,11 @@ import { certaintyLabels, formatReviewValue, isSettled, priorityLabels, reviewAc
  * says whether it is confirmed, estimated or unknown (unknown is 不明, never 0); actions follow the candidate's state.
  * Nothing is applied from here without an action the person takes.
  */
-export type CandidateActionHandler = { onAction(): void; label?: string; disabled?: boolean; testId?: string };
+/**
+ * disabled and loading keep the button focusable (aria-disabled, the Button primitive's loading contract), so pressing it
+ * never drops focus on <body>; id lets the screen return focus to it.
+ */
+export type CandidateActionHandler = { onAction(): void; label?: string; disabled?: boolean; loading?: boolean; testId?: string; id?: string };
 export type CandidateReviewCardProps = {
   candidate: ReviewCandidate;
   /** Test hooks are `${prefix}-candidate`, `-candidate-state`, `-candidate-check`, `-evidence`, `-reasons`, `-fields`, `-guidance`. */
@@ -28,6 +32,8 @@ export type CandidateReviewCardProps = {
   renderLink?(href: string, label: ReactNode): ReactNode;
   /** The screen's own review steps (correction form, diff, undo), below the shared summary. */
   children?: ReactNode;
+  /** An id for the article, which can then take focus (tabIndex -1): the screen moves focus here after the card changed. */
+  anchorId?: string;
 };
 
 const actionLabels: Readonly<Record<ReviewActionKey, string>> = { open: "内容を確認", confirm: "反映する", edit: "確認・修正", reject: "反映を中止", undo: "反映を取り消す", retry: "再処理" };
@@ -70,6 +76,18 @@ function RawEvidence({ text, testId }: { text: string; testId: string }) {
   </div>;
 }
 
+/**
+ * The fixed guidance for a candidate to decide by hand, styled as a notification but not a live region (#231 B05/B06): it is
+ * part of the card, not news, so a list of conflicts never mounts several alerts at once.
+ */
+export function ReviewGuidance({ priority, testId }: { priority: Exclude<ReviewCandidate["priority"], "clear" | "settled">; testId?: string }) {
+  const tone = notificationTones[priority === "conflict" ? "warning" : "info"];
+  return <div className={cx("lp2-notice lp2-notification", tone.className)} data-tone={priority === "conflict" ? "warning" : "info"} data-testid={testId}>
+    <span className="lp2-notification-mark" aria-hidden="true">{tone.mark}</span>
+    <div className="lp2-notification-body"><div className="lp2-notification-message"><span className="lp2-visually-hidden">{tone.toneLabel}：</span><div>{reviewGuidance[priority]}</div></div></div>
+  </div>;
+}
+
 /** Proposed values with their certainty, each said in words beside the value. */
 export function CandidateFields({ candidate, testId }: { candidate: ReviewCandidate; testId?: string }) {
   if (!candidate.fields.length) return null;
@@ -83,16 +101,16 @@ export function CandidateFields({ candidate, testId }: { candidate: ReviewCandid
 
 const plainLink = (href: string, label: ReactNode) => <a href={href}>{label}</a>;
 
-export function CandidateReviewCard({ candidate: c, testIdPrefix = "review", testIds = {}, headingLevel = 3, attributes, selection, actions = {}, guidance = true, renderLink = plainLink, children }: CandidateReviewCardProps) {
+export function CandidateReviewCard({ candidate: c, testIdPrefix = "review", testIds = {}, headingLevel = 3, attributes, selection, actions = {}, guidance = true, renderLink = plainLink, children, anchorId }: CandidateReviewCardProps) {
   const id = (name: string) => testIds[name as keyof typeof testIds] ?? `${testIdPrefix}-${name}`;
-  const settled = isSettled(c.status), guide = guidance && !settled && c.priority !== "clear" && c.priority !== "settled" ? reviewGuidance[c.priority] : null;
+  const settled = isSettled(c.status), guide = guidance && !settled && c.priority !== "clear" && c.priority !== "settled" ? c.priority : null;
   const shown = reviewActions(c).filter(key => actions[key]);
   return <Card as="article" title={c.title} headingLevel={headingLevel} tone={!settled && c.priority === "conflict" ? "attention" : "default"} className="lp2-stack"
-    style={{ overflowWrap: "anywhere" }} data-testid={id("candidate")} data-origin={c.origin} data-status={c.status} data-priority={c.priority} data-batchable={selection ? "true" : "false"} {...attributes}>
+    style={{ overflowWrap: "anywhere" }} {...(anchorId ? { id: anchorId, tabIndex: -1 } : {})} data-testid={id("candidate")} data-origin={c.origin} data-status={c.status} data-priority={c.priority} data-batchable={selection ? "true" : "false"} {...attributes}>
     {selection && <label className="lp2-headed"><input type="checkbox" data-testid={id("candidate-check")} checked={selection.checked} disabled={selection.disabled} onChange={e => selection.onChange(e.target.checked)}/> まとめて反映に選ぶ<span className="lp2-visually-hidden">：{c.title}</span></label>}
     <CandidateStatusLine candidate={c} stateTestId={id("candidate-state")}/>
     {c.reasons.length > 0 && <ul data-testid={id("reasons")}>{c.reasons.map((r, i) => <li key={`${r.code}-${i}`} data-code={r.code}>{r.text}</li>)}</ul>}
-    {guide && <div data-testid={id("guidance")}><Notification tone={c.priority === "conflict" ? "warning" : "info"}>{guide}</Notification></div>}
+    {guide && <ReviewGuidance priority={guide} testId={id("guidance")}/>}
     {c.evidence.length > 0
       ? <blockquote data-testid={id("evidence")} style={{ margin: 0, overflowWrap: "anywhere" }}>{c.evidence.map(s => `「${s.quote}」`).join(" ")}</blockquote>
       : c.rawText && <RawEvidence text={c.rawText} testId={id("evidence")}/>}
@@ -101,6 +119,6 @@ export function CandidateReviewCard({ candidate: c, testIdPrefix = "review", tes
     {c.related.length > 0 && <ul data-testid={id("related")}>{c.related.map(r => <li key={`${r.relation}-${r.id}`} data-relation={r.relation}>{r.href ? renderLink(r.href, r.label) : r.label}</li>)}</ul>}
     {children}
     {shown.length > 0 && <div className="lp2-actions">{shown.map(key => { const a = actions[key]!;
-      return <Button key={key} variant={actionVariants[key]} data-testid={a.testId} data-action={key} disabled={a.disabled} onClick={a.onAction}>{a.label ?? actionLabels[key]}</Button>; })}</div>}
+      return <Button key={key} id={a.id} variant={actionVariants[key]} data-testid={a.testId} data-action={key} aria-disabled={a.disabled || undefined} loading={a.loading} onClick={a.onAction}>{a.label ?? actionLabels[key]}</Button>; })}</div>}
   </Card>;
 }

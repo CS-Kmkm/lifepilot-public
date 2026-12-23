@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useRouter } from "next/navigation";
 import type { IngestionCandidate, IngestionCancelPreview, IngestionItem, IngestionPreview } from "@/contracts/lp2-ingestion";
 import type { DiaryJob, DiaryPermission, DiaryProvenance, DiaryRunResult, DiarySource } from "@/contracts/lp2-diary-ingestion";
@@ -8,6 +8,7 @@ import { useCommand, useLoad, useView } from "../hooks";
 import { CommandStatus, Field } from "../fields";
 import { HeadingHelp } from "../HeadingHelp";
 import { GuardedLink as Link, useUnsaved } from "../Shell";
+import { Button } from "../primitives";
 import { CandidateBatchBar, useCandidateBatch } from "./CandidateBatchBar";
 import { CandidateReviewCard, type CandidateActionHandler } from "./CandidateReviewCard";
 import { applyHold, batchPreviewVerdict, canBatchConfirm, fromDiaryCandidate, partitionForBatch, sortCandidatesForReview, type ReviewActionKey, type ReviewCandidate } from "./ReviewCandidateModel";
@@ -170,6 +171,8 @@ function DiaryCandidates({ provenance, items, done }: { provenance: DiaryProvena
   const byId = new Map(items.map(i => [i.id, i]));
   const [checked, setChecked] = useState<string[]>([]);
   const batch = useCandidateBatch(done);
+  // #231 B05/B06: a card is redrawn (new key) after its own action; the new card takes focus, so it is not dropped on <body>.
+  const focusAfterRef = useRef<string | null>(null);
   // Conflicts, ambiguous and needs-review candidates first; clear ones below, for a batch. A candidate the last batch held
   // back carries its hold, so it moves up and leaves the batch.
   const rows = sortCandidatesForReview(provenance.flatMap(p => { const item = byId.get(p.source_item_id); return item ? [{ ...applyHold(diaryModel(p, item), batch.holds[item.id]), p, item }] : []; }));
@@ -180,7 +183,7 @@ function DiaryCandidates({ provenance, items, done }: { provenance: DiaryProvena
   return <div className="lp2-stack">
     <ul className="lp2-stack" data-testid="diary-candidate-list" style={{ listStyle: "none", padding: 0 }}>
       {rows.map(row => <li key={`${row.id}:${row.item.ref.revision}`}>
-        <DiaryCandidate candidate={row} p={row.p} item={row.item} locked={batch.busy} done={done}
+        <DiaryCandidate candidate={row} p={row.p} item={row.item} locked={batch.busy} done={done} focusAfterRef={focusAfterRef}
           selection={canBatchConfirm(row) ? { checked: checked.includes(row.id), onChange: on => setChecked(list => on ? [...list, row.id] : list.filter(id => id !== row.id)) } : undefined}/>
       </li>)}
     </ul>
@@ -191,43 +194,56 @@ function DiaryCandidates({ provenance, items, done }: { provenance: DiaryProvena
   </div>;
 }
 
-function DiaryCandidate({ candidate, p, item, selection, locked, done }: { candidate: ReviewCandidate; p: DiaryProvenance; item: IngestionItem; selection?: { checked: boolean; onChange(on: boolean): void }; locked: boolean; done(): void }) {
+function DiaryCandidate({ candidate, p, item, selection, locked, done: reload, focusAfterRef }: { candidate: ReviewCandidate; p: DiaryProvenance; item: IngestionItem; selection?: { checked: boolean; onChange(on: boolean): void }; locked: boolean; done(): void; focusAfterRef: RefObject<string | null> }) {
   const command = useCommand(), [review, setReview] = useState<IngestionPreview | null>(null), [reading, setReading] = useState(false), [problem, setProblem] = useState(""), [last, setLast] = useState<"exclude" | "retry">("exclude");
+  const anchor = `diary-card-${item.id}`, editId = `diary-edit-button-${item.id}`;
+  // An action that changed this item redraws the card: the redrawn card takes focus.
+  const done = () => { focusAfterRef.current = item.id; reload(); };
+  useEffect(() => { if (focusAfterRef.current === item.id) { focusAfterRef.current = null; document.getElementById(anchor)?.focus(); } }, [focusAfterRef, item.id, anchor]);
   const open = async () => {
     setReading(true); setProblem("");
     const outcome = await postJson<IngestionPreview>("/api/lp2/ingestion", { source_item_id: item.id });
     setReading(false);
     if (outcome.kind === "ok") setReview(outcome.data); else setProblem(failureText(outcome, "差分を確認できませんでした。もう一度お試しください。"));
   };
+  // Closing the review returns focus to 確認・修正, which comes back with it.
+  const closing = useRef(false);
+  useEffect(() => { if (!review && closing.current) { closing.current = false; document.getElementById(editId)?.focus(); } }, [review, editId]);
   const exclude = () => { setLast("exclude"); command.reset(); void command.send("ingestion.reject", operation_key => ({ operation_key, source_item_id: item.id, expected_revisions: [item.ref] }), done); };
   const retry = () => { setLast("retry"); command.reset(); void command.send("ingestion.retry", operation_key => ({ operation_key, source_item_id: item.id, expected_revisions: [item.ref], ...(item.candidate ? { candidate: item.candidate } : {}) }), done); };
   const busy = locked || reading || command.locked;
   // An open review's preview moves a conflict or a similar record up front; the review shows the diff itself, and the
   // applied records are listed (with undo) by DiaryApplied.
   const shown = { ...applyHold(candidate, review ? batchPreviewVerdict(review) ?? undefined : undefined), related: candidate.related.filter(r => r.relation !== "applied") };
-  const waiting = item.state === "needs_review" && !review, failed = item.state === "failed";
+  // #231 B09: 再処理 is the recovery of a failed item, and of an excluded one that applied nothing (it goes back to waiting).
+  const waiting = item.state === "needs_review" && !review, failed = item.state === "failed", restorable = candidate.restorable;
+  const pressed = (key: "exclude" | "retry") => command.locked && last === key;
   const actions: Partial<Record<ReviewActionKey, CandidateActionHandler>> = {
-    ...(waiting && item.candidate ? { edit: { label: "確認・修正", testId: "diary-preview-item", disabled: busy, onAction: () => void open() } } : {}),
-    ...(failed ? { retry: { label: "再処理", testId: "diary-retry-item", disabled: busy, onAction: retry } } : {}),
-    ...(waiting || failed ? { reject: { label: "除外する", testId: "diary-exclude-item", disabled: busy, onAction: exclude } } : {}),
+    ...(waiting && item.candidate ? { edit: { label: "確認・修正", testId: "diary-preview-item", id: editId, disabled: busy && !reading, loading: reading, onAction: () => { if (!busy) void open(); } } } : {}),
+    ...(failed || restorable ? { retry: { label: failed ? "再処理" : "確認待ちに戻す（再処理）", testId: "diary-retry-item", disabled: busy && !pressed("retry"), loading: pressed("retry"), onAction: () => { if (!busy) retry(); } } } : {}),
+    ...(waiting || failed ? { reject: { label: "除外する", testId: "diary-exclude-item", disabled: busy && !pressed("exclude"), loading: pressed("exclude"), onAction: () => { if (!busy) exclude(); } } } : {}),
   };
-  return <CandidateReviewCard candidate={shown} testIdPrefix="diary" testIds={{ reasons: "diary-warnings" }} headingLevel={4} actions={actions}
+  return <CandidateReviewCard candidate={shown} testIdPrefix="diary" testIds={{ reasons: "diary-warnings" }} headingLevel={4} actions={actions} anchorId={anchor}
     attributes={{ "data-state": item.state, "data-classification": p.event_classification, "data-disposition": p.disposition }}
     selection={selection && { ...selection, disabled: busy }} renderLink={(href, label) => <Link href={href}>{label}</Link>}>
     {item.candidate === null && item.state === "needs_review" && <div className="lp2-notice" data-testid="diary-manual-only"><p>手入力が必要です：{manualReasons[p.reason ?? ""] ?? "日記からは記録の候補を作れませんでした。"}{p.missing_fields.length > 0 && ` 不足：${p.missing_fields.map(f => fieldNames[f] ?? f).join("・")}`}</p>
       <p><Link href={`/records/review?source=${encodeURIComponent(item.id)}`}>確認待ちで手入力する</Link></p></div>}
-    {review && item.candidate && <DiaryReview item={item} candidate={item.candidate} first={review} close={() => setReview(null)} done={done}/>}
+    {review && item.candidate && <DiaryReview item={item} candidate={item.candidate} first={review} close={() => { closing.current = true; setReview(null); }} done={done}/>}
     {(item.state === "applied" || item.effects.length > 0) && <DiaryApplied item={item} done={done}/>}
     {problem && <p role="alert">{problem}</p>}
-    <CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown} success={last === "retry" ? "再処理しました。日記の原文はそのまま残ります。" : "除外しました。日記の原文はそのまま残ります。"}/>
+    <CommandStatus phase={command.phase} onRetry={command.retry} onResolve={command.resolveUnknown} success={last === "retry" ? "確認待ちに戻しました。日記の原文はそのまま残ります。" : "除外しました。日記の原文はそのまま残ります。"}/>
   </CandidateReviewCard>;
 }
 
 function DiaryReview({ item, candidate: received, first, close, done }: { item: IngestionItem; candidate: IngestionCandidate; first: IngestionPreview; close(): void; done(): void }) {
   const [candidate, setCandidate] = useState(received), [preview, setPreview] = useState<IngestionPreview | null>(first);
   const [ack, setAck] = useState(false), [ackVersions, setAckVersions] = useState(false), [reading, setReading] = useState(false), [problem, setProblem] = useState("");
-  const command = useCommand();
+  const command = useCommand(), [action, setAction] = useState<"apply" | "reject" | null>(null);
   useUnsaved(JSON.stringify(candidate) !== JSON.stringify(received));
+  // #231 B05/B06: the review takes focus when it opens and when its diff is read again (the button that asked is replaced by it).
+  const region = useRef<HTMLDivElement>(null), diff = useRef<HTMLDivElement>(null), shownPreview = useRef(first);
+  useEffect(() => { region.current?.focus(); }, []);
+  useEffect(() => { if (preview && preview !== shownPreview.current) diff.current?.focus(); shownPreview.current = preview; }, [preview]);
   const change = (patch: { title?: string; date?: string; amount?: number }) => { setCandidate(c => corrected(c, patch)); setPreview(null); setAck(false); setAckVersions(false); };
   const prepare = async () => {
     setReading(true); setProblem("");
@@ -236,15 +252,15 @@ function DiaryReview({ item, candidate: received, first, close, done }: { item: 
     if (outcome.kind === "ok") setPreview(outcome.data); else setProblem(failureText(outcome, "差分を確認できませんでした。もう一度お試しください。"));
   };
   const busy = reading || command.locked, title = titleOf(candidate), date = dateOf(candidate), amount = amountOf(candidate), field = `diary-edit-${item.id}`;
-  return <div className="lp2-stack" role="region" aria-label="候補の確認と修正" data-testid="diary-review">
-    <fieldset className="lp2-stack" disabled={busy}>
+  return <div className="lp2-stack" role="region" aria-label="候補の確認と修正" data-testid="diary-review" ref={region} tabIndex={-1}>
+    <fieldset className="lp2-stack" disabled={command.locked}>
       <legend>候補の修正</legend>
       {title !== null && <Field id={`${field}-title`} label="内容"><input id={`${field}-title`} value={title} onChange={e => change({ title: e.target.value })}/></Field>}
       {date !== null && <Field id={`${field}-date`} label="日付"><input id={`${field}-date`} type="date" value={date} onChange={e => change({ date: e.target.value })}/></Field>}
       {amount !== null && <Field id={`${field}-amount`} label="金額（円）"><input id={`${field}-amount`} type="number" min={1} step={1} value={amount} onChange={e => change({ amount: Number(e.target.value) })}/></Field>}
-      {!preview && <button type="button" className="lp2-button" onClick={() => void prepare()}>修正した内容で差分を確認</button>}
     </fieldset>
-    {preview && <div className="lp2-stack" role="region" aria-label="反映する差分">
+    {!preview && <div className="lp2-actions"><Button loading={busy} onClick={() => void prepare()}>修正した内容で差分を確認</Button></div>}
+    {preview && <div className="lp2-stack" role="region" aria-label="反映する差分" ref={diff} tabIndex={-1}>
       <h4>反映する差分</h4><ul>{preview.effects.map((e, i) => <li key={i}>{e}</li>)}</ul>
       {preview.similar.length > 0 && <><p>既処理・似た記録があります。</p>{preview.similar.map((s, i) => <p key={`${s.id}-${i}`}><Link href={s.href}>{s.title || "過去の記録"} {s.amount && `${s.amount}円`}</Link></p>)}
         <label><input type="checkbox" checked={ack} disabled={command.locked} onChange={e => setAck(e.target.checked)}/> 既処理と比べ、別の出来事として追加します</label></>}
@@ -252,10 +268,10 @@ function DiaryReview({ item, candidate: received, first, close, done }: { item: 
       {preview.version_selection_required && preview.latest_version_id === item.id && <label><input type="checkbox" checked={ackVersions} disabled={command.locked} onChange={e => setAckVersions(e.target.checked)}/> 比較したこの候補を採用し、他の未反映の版を中止します</label>}
       {preview.conflict && <p role="alert" data-testid="diary-conflict">過去の反映または不足情報との衝突があります。正本は変更せず、確認待ちに残します。{candidate.kind === "payment" && "支払は「確認待ち」で購入の支出と口座を選んでから反映します。"}</p>}
       <div className="lp2-actions">
-        <button type="button" className="lp2-button lp2-button-primary" data-testid="diary-apply-item" disabled={command.locked || preview.conflict || (!!preview.similar.length && !ack) || (preview.version_selection_required && !ackVersions)}
-          onClick={() => { command.reset(); void command.send("ingestion.apply", operation_key => ({ operation_key, source_item_id: item.id, candidate, expected_revisions: preview.refs, preview_digest: preview.digest, acknowledge_similar: ack, acknowledge_versions: ackVersions }), done); }}>反映する</button>
-        <button type="button" className="lp2-button" disabled={command.locked} onClick={() => { command.reset(); void command.send("ingestion.reject", operation_key => ({ operation_key, source_item_id: item.id, expected_revisions: [item.ref] }), done); }}>除外する</button>
-        <button type="button" className="lp2-button" disabled={command.locked} onClick={close}>閉じる</button>
+        <Button variant="primary" data-testid="diary-apply-item" aria-disabled={(command.locked && action !== "apply") || preview.conflict || (!!preview.similar.length && !ack) || (preview.version_selection_required && !ackVersions) || undefined} loading={command.locked && action === "apply"}
+          onClick={() => { if (command.locked) return; setAction("apply"); command.reset(); void command.send("ingestion.apply", operation_key => ({ operation_key, source_item_id: item.id, candidate, expected_revisions: preview.refs, preview_digest: preview.digest, acknowledge_similar: ack, acknowledge_versions: ackVersions }), done); }}>反映する</Button>
+        <Button aria-disabled={(command.locked && action !== "reject") || undefined} loading={command.locked && action === "reject"} onClick={() => { if (command.locked) return; setAction("reject"); command.reset(); void command.send("ingestion.reject", operation_key => ({ operation_key, source_item_id: item.id, expected_revisions: [item.ref] }), done); }}>除外する</Button>
+        <Button aria-disabled={command.locked || undefined} onClick={close}>閉じる</Button>
       </div>
     </div>}
     {problem && <p role="alert">{problem}</p>}
@@ -266,6 +282,9 @@ function DiaryReview({ item, candidate: received, first, close, done }: { item: 
 function DiaryApplied({ item, done }: { item: IngestionItem; done(): void }) {
   const command = useCommand(), [preview, setPreview] = useState<IngestionCancelPreview | null>(null), [reading, setReading] = useState(false), [problem, setProblem] = useState("");
   useUnsaved(!!preview);
+  // #231 B05/B06: the undo check takes focus when read; 取り消しをやめる gives it back to 反映を取り消す.
+  const region = useRef<HTMLDivElement>(null), backTo = useRef(false), undoId = `diary-undo-${item.id}`;
+  useEffect(() => { if (preview) region.current?.focus(); else if (backTo.current) { backTo.current = false; document.getElementById(undoId)?.focus(); } }, [preview, undoId]);
   const read = async () => {
     setReading(true); setProblem("");
     const outcome = await getJson<IngestionCancelPreview>(`/api/lp2/ingestion-cancel-preview?id=${encodeURIComponent(item.id)}`);
@@ -274,15 +293,15 @@ function DiaryApplied({ item, done }: { item: IngestionItem; done(): void }) {
   };
   return <div className="lp2-stack">
     <ul>{item.effects.filter(e => e.href).map(e => <li key={e.id}><Link href={e.href!} data-testid="diary-canonical-link">反映した記録を開く（{e.status === "active" ? "有効" : "取消済み"}・版{e.revision}）</Link></li>)}</ul>
-    {item.state === "applied" && !preview && <div className="lp2-actions"><button type="button" className="lp2-button" data-testid="diary-undo-item" disabled={reading || command.locked} onClick={() => void read()}>反映を取り消す</button></div>}
-    {preview && <div className="lp2-stack" role="region" aria-label="反映の取り消し">
+    {item.state === "applied" && !preview && <div className="lp2-actions"><Button id={undoId} data-testid="diary-undo-item" aria-disabled={command.locked || undefined} loading={reading} onClick={() => void read()}>反映を取り消す</Button></div>}
+    {preview && <div className="lp2-stack" role="region" aria-label="反映の取り消し" ref={region} tabIndex={-1}>
       <ul>{preview.effects.map((e, i) => <li key={i}>{e}</li>)}</ul>
       {preview.food?.blocking && <p role="alert">{preview.food.blocking.message}</p>}
       <p>日記の原文と抽出の出どころは残ります。</p>
       <div className="lp2-actions">
-        <button type="button" className="lp2-button lp2-button-primary" data-testid="diary-undo-confirm" disabled={command.locked || !!preview.food?.blocking}
-          onClick={() => { command.reset(); void command.send("ingestion.cancel", operation_key => ({ operation_key, source_item_id: item.id, expected_revisions: preview.refs, preview_digest: preview.digest }), () => { setPreview(null); done(); }); }}>原文を残して取り消す</button>
-        <button type="button" className="lp2-button" disabled={command.locked} onClick={() => setPreview(null)}>取り消しをやめる</button>
+        <Button variant="primary" data-testid="diary-undo-confirm" aria-disabled={!!preview.food?.blocking || undefined} loading={command.locked}
+          onClick={() => { command.reset(); void command.send("ingestion.cancel", operation_key => ({ operation_key, source_item_id: item.id, expected_revisions: preview.refs, preview_digest: preview.digest }), () => { setPreview(null); done(); }); }}>原文を残して取り消す</Button>
+        <Button aria-disabled={command.locked || undefined} onClick={() => { backTo.current = true; setPreview(null); }}>取り消しをやめる</Button>
       </div>
     </div>}
     {problem && <p role="alert">{problem}</p>}

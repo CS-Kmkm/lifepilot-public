@@ -3,7 +3,7 @@ import { apiLogin } from "./login";
 
 // #230 C06: the diary on /capture. A diary is saved with no AI permission and survives a reload; with the diary's own
 // local permission a mixed diary is extracted by the in-process local model, only recordable events become items (a stock
-// change stays manual-only), one is excluded, the rest are batch-applied (a payment with no linked expense is held back),
+// change stays manual-only), one is excluded, the clear ones are batch-applied (a payment with no linked expense is a conflict decided on its own),
 // an applied one links to its canonical record and is undone with the diary text and provenance kept; a failed run is
 // retried. Real reads and Commands against a synthetic LP2 database. The diary permission is per owner, so tests run serially.
 test.describe.configure({ mode: "serial" });
@@ -98,10 +98,12 @@ test("a mixed diary is extracted locally, reviewed, batch-applied and undone wit
   await card(page, "meal").getByTestId("diary-exclude-item").click();
   await expect(card(page, "meal").getByTestId("diary-candidate-state")).toHaveText("除外・取消済み");
 
-  // Batch-apply the rest: the payment has no linked expense yet, so it is held back for its own review.
-  for (const kind of ["activity", "purchase", "payment"]) await card(page, kind).getByTestId("diary-candidate-check").check();
+  // Batch-apply the rest: the payment has no linked expense or account yet, a conflict decided on its own (#231 B09), so it
+  // cannot be chosen for a batch at all.
+  await expect(card(page, "payment")).toHaveAttribute("data-priority", "conflict");
+  await expect(card(page, "payment").getByTestId("diary-candidate-check")).toHaveCount(0);
+  for (const kind of ["activity", "purchase"]) await card(page, kind).getByTestId("diary-candidate-check").check();
   await page.getByTestId("diary-batch-apply").click();
-  await expect(page.getByTestId("diary-batch-blocked")).toContainText("支払");
   await expect(card(page, "activity").getByTestId("diary-candidate-state")).toHaveText("反映済み");
   await expect(card(page, "purchase").getByTestId("diary-candidate-state")).toHaveText("反映済み");
   await expect(card(page, "payment").getByTestId("diary-candidate-state")).toHaveText("確認待ち");
