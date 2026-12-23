@@ -162,6 +162,56 @@ SET session_replication_role=origin;`);
     } finally { await db.close(); }
   }, 120_000);
 
+  it("keeps the shipped 36 to 37 step frozen, independent of the current settings constants", () => {
+    // #231 B08: the settings check of recording_depth and hidden_management ships as this text; a later change is a new step.
+    const step = schemaMigrations[36].replace(/\r\n/g, "\n");
+    expect(step).toContain("ARRAY['auto_only','diff_only','detailed']::text[]");
+    expect(step).toContain("ARRAY['time','reviews','goals','procedures','projects','products']::text[]");
+    expect(createHash("sha256").update(step).digest("hex")).toBe("960e3a6656fb213a3db20118f2adb4af0db27acf090425eb02d0e73b5f0a6f2d");
+  });
+
+  it("upgrades 36 to 37 leaving stored settings rows and revisions unchanged, all still valid", async () => {
+    const to36: SchemaPlan = { baseline: baselineSchemaVersion, target: 36, migrations: schemaMigrations, schema: "SELECT 1" };
+    const flags = { home_health: true, home_work: false, search_health: false, search_work: true, external_ai_health: false, external_ai_work: false };
+    const order = ["food", "sleep", "exercise", "household", "chores", "wardrobe", "work", "learning"];
+    // Configurations as version 36 stored them: no recording_depth and no hidden_management, any order, hidden areas and pins.
+    const stored = [
+      { ...flags, domain_order: order, visible_domains: order, pinned_domains: [] },
+      { ...flags, domain_order: [...order].reverse(), visible_domains: ["work", "food", "chores"], pinned_domains: ["work", "chores"] },
+      { ...flags, domain_order: order, visible_domains: [], pinned_domains: [] },
+    ];
+    const db = new PGlite();
+    try {
+      await db.exec(frozenBaseline);
+      await db.transaction(tx => migrateSchema(connection(tx), to36));
+      // A version-36 check refuses the new keys, so no row can hold them yet.
+      await expect(db.query("SELECT lp2.valid_settings_config($1::jsonb) AS valid", [JSON.stringify({ ...stored[0], hidden_management: [] })])).resolves.toMatchObject({ rows: [{ valid: false }] });
+      const ids = stored.map((_, index) => `00000000-0000-4000-8000-00000000001${index}`);
+      await db.exec("SET session_replication_role=replica");
+      for (const [index, config] of stored.entries()) {
+        await db.query("INSERT INTO lp2.owner_scopes VALUES($1)", [`o${index}`]);
+        await db.query("INSERT INTO lp2.records(owner_id,id,record_type) VALUES($1,$2,'owner_settings')", [`o${index}`, ids[index]]);
+        await db.query("INSERT INTO lp2.owner_settings(owner_id,id,config) VALUES($1,$2,$3::jsonb)", [`o${index}`, ids[index], JSON.stringify(config)]);
+      }
+      await db.exec("SET session_replication_role=origin");
+      const text = async () => (await db.query<{ owner_id: string; config: string; revision: number }>("SELECT s.owner_id,s.config::text AS config,r.revision FROM lp2.owner_settings s JOIN lp2.records r USING(owner_id,id) ORDER BY s.owner_id")).rows;
+      const before = await text();
+      await migrateIn(db);
+      expect((await db.query("SELECT version FROM lp2.schema_version")).rows).toEqual([{ version: physicalSchemaVersion }]);
+      // Neither the stored text nor the revision changes: the step only replaces the check.
+      expect(await text()).toEqual(before);
+      const rows = (await db.query<{ config: Record<string, unknown> }>("SELECT config FROM lp2.owner_settings ORDER BY owner_id")).rows;
+      expect(rows.map(row => row.config)).toEqual(stored);
+      for (const row of rows) {
+        expect(row.config).not.toHaveProperty("recording_depth");
+        expect(settingsConfigSchema.safeParse(row.config).success).toBe(true);
+        await expect(db.query("SELECT lp2.valid_settings_config($1::jsonb) AS valid", [JSON.stringify(row.config)])).resolves.toMatchObject({ rows: [{ valid: true }] });
+      }
+      // The version 37 check accepts the new keys on an upgraded store.
+      await expect(db.query("SELECT lp2.valid_settings_config($1::jsonb) AS valid", [JSON.stringify({ ...stored[0], hidden_management: ["goals"], recording_depth: Object.fromEntries(order.map(area => [area, "diff_only"])) })])).resolves.toMatchObject({ rows: [{ valid: true }] });
+    } finally { await db.close(); }
+  }, 120_000);
+
   it("applies steps in order and rolls every step back when a later one fails", async () => {
     const schema = `CREATE SCHEMA IF NOT EXISTS lp2;
 CREATE TABLE IF NOT EXISTS lp2.schema_version(singleton boolean PRIMARY KEY DEFAULT true, version integer NOT NULL);
