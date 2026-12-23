@@ -3,7 +3,7 @@ import { estimatedCategories, type EstimatedCategory, type EstimatedDay, type Es
 import { parse } from "./kernel";
 import { Lp2TaskService } from "./tasks";
 import { addDays, canonicalTimezone, checkLocalDate, dayWindows, formatZonedMinute, localDateAt, minuteMs, type DayWindow } from "./time";
-import type { Lp2Store, SqlConnection } from "./types";
+import type { Lp2Store, RecordRef, SqlConnection } from "./types";
 
 /**
  * Estimated actuals (#216, #231 B10): what probably happened on a day, derived at query time only and never stored.
@@ -11,6 +11,12 @@ import type { Lp2Store, SqlConnection } from "./types";
  * no skip or postponement and no cancellation, and only for general activities, exercise, chores and food. Work
  * backgrounds and protected slots, sleep and health, work, money, inventory and unplanned time are never estimated.
  * Every read here is plain SELECT: no canonical row, setting, stock or amount is changed.
+ *
+ * "Elapsed" (#231 B10-03, decided 2026-12-23): an item with clock times is elapsed once its end has passed. An item with
+ * no time inside the day (a date-only plan, a habit or chore occurrence without a timed occurrence plan, a meal plan)
+ * counts from the start of its day, so today's untimed items are estimates from 00:00: there is no later moment of the
+ * day at which they could be said to have passed, and waiting for the day to end would hide them from today's close.
+ * Every screen labels them 推定 (unconfirmed) and never adds them to confirmed totals.
  */
 export const estimatedQuerySchema = z.object({ date: z.string().max(10), tz: z.string().max(64) }).strict();
 /** Upper bound of one Routine projection batch (tasks.ts). */
@@ -29,7 +35,9 @@ export const clockAt = (now: Date, timezone: string): EstimationClock => { const
 interface PlanRow { id: string; title: string; time_kind: "interval" | "date"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; estimated_minutes: number | null; revision: number; exercise: boolean; exercise_plan: boolean }
 interface MealRow { id: string; title: string; revision: number }
 interface RoutineCandidate { id: string; title: string; chore_id: string | null; chore_name: string | null; exercise: boolean }
-interface OccurrenceRow { routine_id: string; time_kind: "interval" | "date"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; estimated_minutes: number | null; has_actual: boolean }
+interface OccurrenceRow { routine_id: string; schedule_id: string; revision: number; time_kind: "interval" | "date"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; estimated_minutes: number | null; has_actual: boolean }
+/** A Routine's own reserved occurrence plan on one day: the time its habit or chore row is estimated from. */
+export interface OccurrencePlan extends OccurrenceRow { ref: RecordRef }
 type Projections = Awaited<ReturnType<Lp2TaskService["getRoutineProjectionsInTransaction"]>>;
 
 const intervalTime = (start: number, end: number, timezone: string) => ({ kind: "interval" as const, start: formatZonedMinute(start / 60, timezone), end: formatZonedMinute(end / 60, timezone), timezone });
@@ -79,6 +87,21 @@ async function meals(tx: SqlConnection, owner: string, date: string, clock: Esti
 }
 
 /**
+ * Each Routine's own active reserved occurrence plan on the day (the earliest when there are several), with whether an
+ * actual is already linked to it. The estimate takes a habit or chore row's time from it, and the day close records the
+ * confirmed actual on the same plan, so both read it through this one query.
+ */
+export async function occurrencePlansInTransaction(tx: SqlConnection, owner: string, routineIds: string[], date: string): Promise<Map<string, OccurrencePlan>> {
+  if (!routineIds.length) return new Map();
+  const rows = (await tx.query<OccurrenceRow>(`SELECT DISTINCT ON (l.routine_id) l.routine_id,s.id AS schedule_id,r.revision,s.time_kind,extract(epoch FROM s.start_at)::float8 AS start_epoch,extract(epoch FROM s.end_at)::float8 AS end_epoch,s.timezone,s.estimated_minutes,
+      NOT ${noActual("s.id")} AS has_actual
+    FROM lp2.routine_schedules l JOIN lp2.schedules s ON s.owner_id=l.owner_id AND s.id=l.schedule_id JOIN lp2.records r ON r.owner_id=s.owner_id AND r.id=s.id
+    WHERE l.owner_id=$1 AND l.routine_id=ANY($2::uuid[]) AND l.occurrence_on=$3::date AND r.status='active' AND s.occupancy='reserved'
+    ORDER BY l.routine_id,s.start_at NULLS LAST,s.id`, [owner, routineIds, date])).rows;
+  return new Map(rows.map(row => [row.routine_id, { ...row, ref: { type: "schedule", id: row.schedule_id, revision: Number(row.revision) } }]));
+}
+
+/**
  * Habit and chore occurrences of a day that has begun: a pending occurrence intended (or, with no intended day,
  * occurring) on the day, or, with none pending, the occurrence the Routine asks for on the day. A weekly Routine asks
  * for each of its days; an after-completion Routine only for the day it falls due, not again on every later day.
@@ -114,11 +137,7 @@ async function occurrences(tx: SqlConnection, owner: string, tasks: Lp2TaskServi
   }
   if (!due.length) return [];
   // The Routine's own occurrence plan on the day, if it made one, gives the time; an actual on it means it happened.
-  const plans = new Map((await tx.query<OccurrenceRow>(`SELECT DISTINCT ON (l.routine_id) l.routine_id,s.time_kind,extract(epoch FROM s.start_at)::float8 AS start_epoch,extract(epoch FROM s.end_at)::float8 AS end_epoch,s.timezone,s.estimated_minutes,
-      NOT ${noActual("s.id")} AS has_actual
-    FROM lp2.routine_schedules l JOIN lp2.schedules s ON s.owner_id=l.owner_id AND s.id=l.schedule_id JOIN lp2.records r ON r.owner_id=s.owner_id AND r.id=s.id
-    WHERE l.owner_id=$1 AND l.routine_id=ANY($2::uuid[]) AND l.occurrence_on=$3::date AND r.status='active' AND s.occupancy='reserved'
-    ORDER BY l.routine_id,s.start_at NULLS LAST,s.id`, [owner, due.map(row => row.routine.id), date])).rows.map(row => [row.routine_id, row]));
+  const plans = await occurrencePlansInTransaction(tx, owner, due.map(row => row.routine.id), date);
   const rows: EstimatedRow[] = [];
   for (const { routine, ref, estimated } of due) {
     const plan = plans.get(routine.id);

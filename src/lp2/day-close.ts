@@ -1,15 +1,15 @@
 import { z } from "zod";
 import { dayCloseActions, dayCloseChangeFields, dayCloseRefTypes, dayCloseWindowDays, type DayCloseChanges, type DayCloseItem, type DayCloseResult, type DayCloseView, type EstimatedRow } from "../contracts/lp2-day-close";
 import { Lp2ActivityService } from "./activity";
-import { bumpPlanning } from "./contexts";
-import { clockAt, estimatedDayInTransaction, type EstimationClock } from "./estimated-actuals";
+import { bumpPlanning, planningRef } from "./contexts";
+import { clockAt, estimatedDayInTransaction, occurrencePlansInTransaction, type EstimationClock } from "./estimated-actuals";
 import { Lp2FoodService } from "./food";
 import { Lp2HouseholdService } from "./household";
 import { fail, operationKey, parse, requestLabels, runCommand, text, uuid } from "./kernel";
 import { Lp2ScheduleService } from "./schedule";
 import { Lp2TaskService } from "./tasks";
 import { addDays, canonicalTimezone, checkLocalDate, dayWindows, maximumDurationMinutes, minuteMs } from "./time";
-import type { Lp2Store, RecordRef, SqlConnection } from "./types";
+import type { Domain, Lp2Store, RecordRef, SqlConnection } from "./types";
 
 /**
  * The day close (#217, #231 B10): one explicit confirmation of a day's estimated actuals. Every chosen row is applied
@@ -147,9 +147,9 @@ export class Lp2DayCloseService {
     if (row.source === "chore") {
       const target = row.ref.type === "task" ? { kind: "occurrence" as const, task_id: row.ref.id } : { kind: "materialize" as const, as_of: date };
       if (item.action === "not_done") return this.skip(tx, owner, row.ref.type === "task" ? row.ref.id : await this.materialize(tx, owner, row, date), date);
-      // 変更 of a chore records how long it took as a new duration-only Activity of the performance.
-      const activity = changes.duration_minutes === undefined ? { action: "none" as const }
-        : { action: "create" as const, value: { title: row.title, time: { kind: "duration" as const, local_date: date, duration_minutes: changes.duration_minutes }, domains: ["household" as const] } };
+      // The time the estimate showed (or 変更's minutes) becomes the performance's Activity; household.record links it.
+      const timed = await this.occurrenceTime(tx, owner, row, date, changes, ["household"]);
+      const activity = timed === null ? { action: "none" as const } : { action: "existing" as const, activity: timed };
       const record = { operation_key: "day-close", chore_id: row.chore_id!, completed_on: date, target, activity, products: [] };
       const expected = await this.household.recordDecisionRefsInTransaction(tx, owner, { ...record, expected_revisions: [] });
       return (await this.household.recordInTransaction(tx, owner, { ...record, expected_revisions: expected })).refs;
@@ -157,7 +157,37 @@ export class Lp2DayCloseService {
     // A habit: complete or skip its pending occurrence, making the day's occurrence first when there is none yet.
     const taskId = row.ref.type === "task" ? row.ref.id : await this.materialize(tx, owner, row, date);
     if (item.action === "not_done") return this.skip(tx, owner, taskId, date);
-    return (await this.tasks.completeTaskInTransaction(tx, owner, { task_id: taskId, expected_revisions: await this.tasks.taskDecisionRefsInTransaction(tx, owner, taskId), completed_on: date })).refs;
+    const timed = await this.occurrenceTime(tx, owner, row, date, changes, await this.routineDomains(tx, owner, row.routine_id!));
+    if (timed) {
+      // Linked like household.record links a performance's Activity: every existing link stays.
+      const current = await this.tasks.getTaskInTransaction(tx, owner, taskId), retained = current.activities.map(planningRef);
+      await this.tasks.setTaskActivitiesInTransaction(tx, owner, { task_id: taskId, activities: [...retained, timed], expected_revisions: [...current.refs, ...retained, timed] });
+    }
+    const completed = await this.tasks.completeTaskInTransaction(tx, owner, { task_id: taskId, expected_revisions: await this.tasks.taskDecisionRefsInTransaction(tx, owner, taskId), completed_on: date });
+    return timed ? [...completed.refs, timed] : completed.refs;
+  }
+
+  /**
+   * The confirmed time of a habit or chore occurrence (#231 B10-01): 予定どおり records exactly what the estimate showed,
+   * 変更 only the minutes named. With the Routine's occurrence plan on the day, the actual is recorded on that plan by
+   * activity.record_from_schedule, as for any reserved plan. Without one, known minutes become a duration-only Activity
+   * on the day. Unknown minutes with no plan record no Activity: the completion is recorded, and the time stays unknown,
+   * never 0. Returns the Activity to link to the occurrence, or null.
+   */
+  private async occurrenceTime(tx: SqlConnection, owner: string, row: EstimatedRow, date: string, changes: DayCloseChanges, domains: Domain[]): Promise<RecordRef | null> {
+    const plan = (await occurrencePlansInTransaction(tx, owner, [row.routine_id!], date)).get(row.routine_id!);
+    if (plan && !plan.has_actual) {
+      const recorded = await this.activities.recordFromScheduleInTransaction(tx, owner, { schedule: plan.ref, changes: changes.duration_minutes === undefined ? {} : { duration_minutes: changes.duration_minutes } });
+      return recorded.refs[0];
+    }
+    const minutes = changes.duration_minutes ?? row.minutes;
+    if (minutes === null) return null;
+    return (await this.activities.createInTransaction(tx, owner, { title: row.title, time: { kind: "duration", local_date: date, duration_minutes: minutes }, domains })).refs[0];
+  }
+
+  /** A Routine's confirmed Domains, which its habit's Activity carries like an occurrence plan carries them. */
+  private async routineDomains(tx: SqlConnection, owner: string, routineId: string): Promise<Domain[]> {
+    return (await tx.query<{ domain: Domain }>("SELECT domain FROM lp2.domain_assignments WHERE owner_id=$1 AND record_id=$2 AND confirmed ORDER BY domain", [owner, routineId])).rows.map(row => row.domain);
   }
 
   /** The Routine's occurrence of the day, made by the canonical routine.materialize_next writer. */

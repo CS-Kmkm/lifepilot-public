@@ -70,6 +70,12 @@ describe("LP2 B10 estimated actuals and atomic day close", () => {
     });
     await schedules.createSchedule(owner, {
       ...key(),
+      title: "仮眠",
+      time: { kind: "interval", start: at("14:00"), end: at("14:30"), timezone: zone },
+      domains: ["sleep"],
+    });
+    await schedules.createSchedule(owner, {
+      ...key(),
       title: "夜の予定",
       time: { kind: "interval", start: at("22:00"), end: at("23:00"), timezone: zone },
       domains: [],
