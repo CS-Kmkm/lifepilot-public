@@ -2,7 +2,15 @@
 
 #231（Phase 3）B05・B06。LP2 の画面を作る・直す・確認するときの共通の約束である。トークンは`src/features/lp2/lp2.css`の`.lp2`、部品は`src/features/lp2/primitives/`（`index.ts`から読み込む）、確認は`tests/lp2/primitives.test.ts`。外部の UI ライブラリや StyleX は使わず、React 19 と CSS だけで作る。
 
-この段階（Wave 1）では既存の画面を書き換えていない。既存の`.lp2-*`クラスと`--lp2-*`トークンは値も名前もそのまま残し、意味のトークンはその別名として足した。このため既存の画面の見た目と、Phase 2 の`eval:ui --suite capture`の結果は変わらない。画面を部品へ移すのは Wave 2 で行う。
+既存の`.lp2-*`クラスと`--lp2-*`トークンは値も名前もそのまま残し、意味のトークンはその別名として足した（Wave 1）。Wave 2 と #231 の仕上げで、頻度の高い画面から部品へ移した。今の実例は次のとおり（移していない画面は末尾の「残りの移行」）。
+
+| 画面 | 使っている部品 |
+| --- | --- |
+| 「＋」（記録を追加。`src/features/lp2/QuickAdd.tsx`） | `Dialog`、`List`、`Notification` |
+| 食事のすばやく記録（`/domains/food`、`food/QuickFoodPanel.tsx`） | `Card`、`Button`、`Field`＋`Input`、`List`、`StatusBadge`、`Notification` |
+| タスク・習慣（`/manage/tasks`、`planning/PlanningView.tsx`） | `Tabs` |
+| 1日の締め（`/day-close`、`day-close/`） | `Card`、`Button`、`Notification` ほか |
+| 取り込みの確認（`/records/review`、`ingestion/`） | `Notification`、`Button` ほか |
 
 ## 意味のトークン
 
@@ -53,8 +61,9 @@
 | --- | --- | --- |
 | `Button` | `variant`（`primary`・`secondary`・`quiet`・`danger`）、`size`（`sm`・`md`）、`loading`、`loadingLabel`、`type`（既定`button`） | ネイティブの`<button>`。`md`は高さ44px、`sm`は2rem（タッチ端末と640px未満では44px）。`loading`中はフォーカスを残したまま押せない。フォームの送信は`type="submit"`を明示する。`buttonClassName()`でリンクにも同じ見た目を付けられる |
 | `Field`＋`Input`・`Select`・`Textarea` | `label`、`hint`、`error`、`required`、`disabled`、`id`（省略時は自動） | `<label for>`で欄と結ぶ。補足は欄の上（自動入力の候補に隠れない）、誤りは欄の下。`aria-describedby`は「誤り 補足」の順、`aria-invalid`は誤りがある間だけ。必須はラベルに「（必須）」と`required`。欄の文字は16px以上（`max(1rem, 1em)`。iOS の拡大を防ぐ）。誤りは送信時か欄を離れたときに出し、打つたびには出さない |
-| `Tabs` | `label`（タブ列の名前）、`items`（`id`・`label`・`panel`・`disabled`）、`selectedId`／`defaultSelectedId`、`onSelect`、`activation`（`automatic`・`manual`） | `role="tablist"`・`tab`・`tabpanel`。Tab キーで入ると選択中のタブに止まり（ロービング tabIndex）、←→で移動（端で折り返す）、Home・End で端へ。使えないタブは飛ばす。既定は「移ると選ぶ」。表示に読み込みや URL の変更が伴うときは`manual`（Enter・Space で選ぶ）。タブ列は1行で、入りきらなければ横に流れる。`aria-controls`は付けない。画面間の移動には使わない（それは`.lp2-tabs`のリンクと`aria-current`） |
-| `Dialog` | `open`、`onClose(returnValue)`、`title`、`description`、`footer`、`closedBy`（`closerequest`・`any`・`none`）、`onCancel`、`initialFocusRef` | ネイティブの`<dialog>`を`showModal()`で開く。背後を操作できなくする・フォーカスを中に留める・Esc で閉じる・開いた要素へフォーカスを返すのはブラウザーに任せ、`role="dialog"`・`aria-modal`・自前のフォーカストラップは付けない。名前は`aria-labelledby`（見出し）、説明は`aria-describedby`。閉じるボタンは`requestClose()`を使うので、未保存の確認を`onCancel`に書けば Esc と同じく効く。開いたまま画面から外された場合だけ、開いた要素へフォーカスを戻す。背後のスクロールは`overscroll-behavior`で止める。`.lp2`の中に置く（トークンが効くように） |
+| `Tabs` | `label`（タブ列の名前）、`items`（`id`・`label`・`panel`・`disabled`）、`selectedId`／`defaultSelectedId`、`onSelect`、`activation`（`automatic`・`manual`）、`tablistClassName`、`panelFocusable`（既定`true`） | `role="tablist"`・`tab`・`tabpanel`。Tab キーで入ると選択中のタブに止まり（ロービング tabIndex）、←→で移動（端で折り返す）、Home・End で端へ。使えないタブは飛ばす。既定は「移ると選ぶ」。表示に読み込みや URL の変更が伴うときは`manual`（Enter・Space で選ぶ）。タブ列は1行で、入りきらなければ横に流れる。`aria-controls`は付けない。画面間の移動には使わない（それは`.lp2-tabs`のリンクと`aria-current`）。パネルはすべて描いたまま`hidden`で隠すので、入力は切り替えても残る。パネルが入力欄から始まるときは`panelFocusable={false}`にし、Shift+Tab で欄からタブへ直接戻れるようにする |
+| `Dialog` | `open`、`onClose(returnValue)`、`title`、`description`、`footer`、`closedBy`（`closerequest`・`any`・`none`）、`onCancel`、`initialFocusRef`、`testId` | ネイティブの`<dialog>`を`showModal()`で開く。背後を操作できなくする・フォーカスを中に留める・Esc で閉じる・開いた要素へフォーカスを返すのはブラウザーに任せ、`role="dialog"`・`aria-modal`・自前のフォーカストラップは付けない。名前は`aria-labelledby`（見出し）、説明は`aria-describedby`。閉じるボタンは`requestClose()`を使うので、未保存の確認を`onCancel`に書けば Esc と同じく効く。開いたまま画面から外された場合だけ、開いた要素へフォーカスを戻す。背後のスクロールは`overscroll-behavior`で止める。`.lp2`の中に置く（トークンが効くように）。`open`が正で、`onClose`の後も`open`が`true`のままなら開き直す（ブラウザーが2度目の Esc を止められずに閉じても、中の入力と送信中の操作は残る） |
+| `List` | `items`、`itemKey`、`renderItem`、`empty`、`variant`（`divided`・`plain`）、`itemClassName`、`<ul>`の属性 | 1つの`<ul>`と項目ごとの`<li>`（読み上げで件数が分かる）。0件のときは空の`<ul>`ではなく`empty`の文を出す。`divided`は`.lp2-list`の区切り線、`plain`は画面のクラスで並べる。役割やキー操作は足さない。行の中のリンク・ボタンは行が持つ |
 | `Card` | `as`（`section`・`article`・`div`）、`title`、`headingLevel`、`actions`、`footer`、`tone`（`default`・`quiet`・`attention`） | `section`・`article`は見出しで名前を付ける。見出しの段は画面の見出しの1つ下 |
 | `StatusBadge` | `tone`（`neutral`・`info`・`success`・`warning`・`danger`）、`children`（状態の文字。必須）、`announceTone` | 印＋文字。印は`aria-hidden`。文字だけで種類が分からないときは`announceTone`で「注意：」などを読む |
 | `Notification` | `tone`（`info`・`success`・`warning`・`error`）、`title`、`children`、`action`、`onDismiss`、`returnFocusRef` | 情報・成功は`role="status"`、注意・エラーは`role="alert"`。読み上げるのは文だけで、ボタンは live region の外。`action`は画面の別の場所にもある操作の近道に限る。閉じたあとのフォーカスは`returnFocusRef`へ |
@@ -67,6 +76,8 @@ live region は、ページにある領域の中身が変わったときに確�
 
 ### 1. 一覧＋検索・絞り込み
 
+実例：「＋」の最近の記録（`List`）、食事の画面の献立と食事の一覧、タスク・習慣の切り替え（`Tabs`）。
+
 - 見出し → 絞り込み（`<search>`の中のフォーム。`Field`と`Button`）→ 件数 → 一覧の順に置く。
 - 絞り込みは「適用」を押して反映する。選択肢を変えただけで送信しない。適用した条件は URL に残し、戻ったときに同じ一覧になる。
 - 一覧の各行は詳細へのリンクを1つ持つ。状態は`StatusBadge`で文字と印を添える。
@@ -74,11 +85,15 @@ live region は、ページにある領域の中身が変わったときに確�
 
 ### 2. 詳細
 
+実例：食事の画面の詳細（`/domains/food?entry=…`）。
+
 - 見出し（記録の名前）→ 状態（`StatusBadge`）→ 事実（`.lp2-facts`）→ 関連 → 操作の順。
 - 操作は`Card`の`actions`か末尾にまとめ、主な操作を1つだけ`primary`にする。取消・削除は`danger`で、確認の`Dialog`を通す。
 - 戻り先は一覧の絞り込みを保つ（`safeReturn`）。
 
 ### 3. 入力
+
+実例：食事のすばやく記録の「外食・惣菜の名前」（`Field`＋`Input`、`Button type="submit"`）、1日の締め（`/day-close`）。
 
 - `<form>`の中に、1列で`Field`を並べる。ラベルは欄の上、補足は欄の上、誤りは欄の下。
 - 必須は「（必須）」と`required`。任意の部分は折りたたみ（`.lp2-fold`）に入れ、閉じた見出しに今の値を出す。
@@ -87,16 +102,26 @@ live region は、ページにある領域の中身が変わったときに確�
 
 ### 4. 確認
 
+実例：食事のすばやく記録の「記録する前に確認してください」（在庫の変更前と変更後）、1日の締めの確認。
+
 - 取り消せない操作や、影響が大きい操作の前に`Dialog`で確かめる。題は問い（「記録を削除しますか？」）、説明に結果（「元に戻せません」）。
 - `initialFocusRef`は安全な方（「やめる」）に向ける。危険な操作は`danger`。
 - 入力の変更点を確かめる画面は、変更前と変更後を並べる（`.lp2-diff`）。
 
 ### 5. 空状態
 
+実例：「＋」の「直近30日の記録はまだありません。」（`List`の`empty`。下に「新しく記録」がある）。
+
 - 「何がないか」と「次に何をすればよいか」を1つずつ書き、その操作を置く（`.lp2-empty`＋`Button`またはリンク）。
 - 絞り込みの結果が0件のときは、条件を緩める操作（「条件を外す」）を出す。何も記録がないときと文を分ける。
 
 ### 6. 失敗と回復
+
+実例：食事のすばやく記録の「…は記録していません」（`Notification tone="warning"`と「入力を残して変えて記録」「最新の内容を読み込む」）、取り込みの確認（`/records/review`）。同じ状態は画面が違っても同じ部品で表す：すばやく記録の確認中と「記録していません」は、食事の画面と「＋」で同じ`QuickFoodChecking`・`QuickFoodNotRecorded`を使う。
+
+### 「＋」から保存したあと
+
+「＋」（記録を追加）から保存したときは、元の画面にとどまり、シェルの保存の知らせ（「…を開く」）から記録を開けるようにする。食事のすばやく記録もこれに従う（#231 B07 の「保存後は食事画面」は、知らせのリンクで食事の画面の記録へ1回で行けることで満たし、既知の献立・定番の「0遷移」を優先する）。食事の画面を表示しているときは、その画面が一覧を読み直し、実施を記録した献立はすばやく記録の候補から外れる。「変えて記録」「詳しく入力」は、食事の画面の完全なフォームを元の内容（外食の名前を含む）で開く。
 
 - 読み込みや保存の失敗は`Notification tone="error"`（`role="alert"`）。何が起きたか、入力が残っているか、次に何をするかを書く。
 - 「同じ操作で再試行」「保存されたか確認する」などの回復の操作を`action`か通知の近くに置く。入力は欄に残し、消さない。
@@ -122,9 +147,10 @@ live region は、ページにある領域の中身が変わったときに確�
 - 動きを減らす設定は、既存の一括の規則（`.01ms`）を残した。ガイドは個別の対応を勧めるが、既存の画面の挙動を変えないため。Wave 2 で個別の`@media (prefers-reduced-motion: no-preference)`へ移すかを決める。
 - タブのパネルは`hidden="until-found"`ではなく`hidden`。ページ内検索で隠れたパネルを開く同期（`beforematch`）は Wave 2 で必要になったときに足す。
 
-## Wave 2 で画面を移すとき
+## 残りの移行
 
-- 既存の`Field`（`src/features/lp2/fields.tsx`）は補足を欄の下に置き、`aria-describedby`を各画面で組み立てている。部品の`Field`へ移すと補足が欄の上へ動き、欄の文字が15pxから16pxになる。移した画面は`eval:ui`の撮影で前後を比べる。
-- `.lp2-quick-sheet`（クイック追加）は独自の`<dialog>`。`Dialog`へ移すときは、開いた要素へのフォーカスの戻りと`closedBy`を確かめる。
+- 既存の`Field`（`src/features/lp2/fields.tsx`）は多くの画面がまだ使っている。補足を欄の下に置き、`aria-describedby`を各画面で組み立てている。部品の`Field`へ移すと補足が欄の上へ動き、欄の文字が15pxから16pxになるため、一括で置き換えず、画面ごとに`eval:ui`の撮影で前後を比べて移す。
+- 「＋」（`.lp2-quick-sheet`）は`Dialog`へ移した。シートの位置と余白は`.lp2-dialog.lp2-quick-sheet`で決める。開いた要素へのフォーカスの戻りと Esc は`tests/browser/lp2-primitives-keyboard.spec.ts`で確かめる。
+- タスク・習慣の切り替えは`Tabs`へ移した。タブの見た目は部品の`.lp2-tablist`にそろい、置き場所（幅）は`.lp2-plan-tabs`のまま。
 - 既存の`.lp2-badge`は印を持たない。`StatusBadge`へ移すと幅が印の分だけ広がる。
 - 1つの画面を移すたびに、その画面の`eval:ui --suite capture`の指摘が増えていないことを確かめる。
