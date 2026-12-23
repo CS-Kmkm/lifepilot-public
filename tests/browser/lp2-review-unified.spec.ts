@@ -107,7 +107,10 @@ test("/records/review puts candidates to decide first, batch-applies only clear 
     await expect(selectAll).toBeFocused();
     await expect(selectAll).toHaveAttribute("aria-disabled", "true");
     for (const c of [card(clear), card(similar)]) await expect(c.getByTestId("review-candidate-check")).toBeChecked();
-    await expect(apply).toHaveText("選んだ候補をまとめて反映（2件）");
+    // Select-all takes every clear candidate of the queue: on a shared synthetic server other stories may have left some.
+    const chosen = await queue.getByTestId("review-candidate-check").evaluateAll(boxes => boxes.filter(box => (box as HTMLInputElement).checked).length);
+    expect(chosen).toBeGreaterThanOrEqual(2);
+    await expect(apply).toHaveText(`選んだ候補をまとめて反映（${chosen}件）`);
     await apply.click();
     // The similar purchase's preview finds the applied one: it is held back, moved up and decided by hand. Focus stays on apply.
     await expect(page.getByTestId("review-batch-blocked")).toContainText(similar);
