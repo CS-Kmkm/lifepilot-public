@@ -241,7 +241,7 @@ function DiaryReview({ item, candidate: received, first, close, done }: { item: 
   const command = useCommand(), [action, setAction] = useState<"apply" | "reject" | null>(null);
   useUnsaved(JSON.stringify(candidate) !== JSON.stringify(received));
   // #231 B05/B06: the review takes focus when it opens and when its diff is read again (the button that asked is replaced by it).
-  const region = useRef<HTMLDivElement>(null), diff = useRef<HTMLDivElement>(null), shownPreview = useRef(first);
+  const region = useRef<HTMLDivElement>(null), diff = useRef<HTMLDivElement>(null), shownPreview = useRef<IngestionPreview | null>(first);
   useEffect(() => { region.current?.focus(); }, []);
   useEffect(() => { if (preview && preview !== shownPreview.current) diff.current?.focus(); shownPreview.current = preview; }, [preview]);
   const change = (patch: { title?: string; date?: string; amount?: number }) => { setCandidate(c => corrected(c, patch)); setPreview(null); setAck(false); setAckVersions(false); };
