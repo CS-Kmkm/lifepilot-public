@@ -95,7 +95,7 @@ function measured() {
 }
 const record = (name: string, counts: object) => test.info().annotations.push({ type: "interaction-count", description: `${name}: ${JSON.stringify(counts)}` });
 /** The desktop menu: Home/Records, the Domain workspaces, the whole-life views (plans first). Recording starts from 「＋」 (#212). */
-const menuLabels = ["ホーム", "記録", "確認待ち", "取得元と許可", "食事", "睡眠・体調", "運動", "仕事", "学習", "日用品", "家事", "衣服・所有物", "取り込み", "品目の整理", "表示と許可", "検索", "振り返り", "予定", "目標", "手続き", "プロジェクト・文脈", "タスク・習慣", "時間", "お金", "在庫"];
+const menuLabels = ["ホーム", "記録", "確認待ち", "1日の締め", "取得元と許可", "食事", "睡眠・体調", "運動", "仕事", "学習", "日用品", "家事", "衣服・所有物", "取り込み", "品目の整理", "表示と許可", "検索", "振り返り", "予定", "目標", "手続き", "プロジェクト・文脈", "タスク・習慣", "時間", "お金", "在庫"];
 /** The page area an accepted move leaves: inert, with no recovery control outside it. */
 const pageArea = (page: Page) => page.locator(".lp2-page");
 const movingNotice = (page: Page) => page.getByTestId("lp2-moving");
