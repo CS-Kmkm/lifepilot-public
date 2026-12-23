@@ -35,20 +35,35 @@ const depthMap = z.strictObject({ food: usedDepth, sleep: usedDepth, exercise: u
 export const standardDepths = (): Record<Area, UsedDepth> => ({ food: "detailed", sleep: "detailed", exercise: "detailed", household: "detailed", chores: "detailed", wardrobe: "detailed", work: "detailed", learning: "detailed" });
 
 const orderedAreas = z.array(z.enum(areas)).max(areas.length).refine(v => new Set(v).size === v.length);
+const hiddenSections = z.array(z.enum(managementSections)).max(managementSections.length).refine(v => new Set(v).size === v.length);
+const settingsFields = {
+  domain_order: orderedAreas.refine(v => v.length === areas.length),
+  visible_domains: orderedAreas,
+  pinned_domains: orderedAreas.refine(v => v.length <= 2),
+  home_health: z.boolean(), home_work: z.boolean(),
+  search_health: z.boolean(), search_work: z.boolean(),
+  external_ai_health: z.boolean(), external_ai_work: z.boolean(),
+};
+const pinsVisible = (v: { pinned_domains: readonly Area[]; visible_domains: readonly Area[] }) => v.pinned_domains.every(d => v.visible_domains.includes(d));
 /**
  * recording_depth and hidden_management came with physical version 37. A configuration stored or exported before has
  * neither and reads as every shown area 詳しく and nothing hidden, which is exactly how it behaved; it is never rewritten.
  */
 export const settingsConfigSchema = z.strictObject({
-  domain_order: orderedAreas.refine(v => v.length === areas.length),
-  visible_domains: orderedAreas,
-  pinned_domains: orderedAreas.refine(v => v.length <= 2),
+  ...settingsFields,
   recording_depth: depthMap.default(standardDepths),
-  hidden_management: z.array(z.enum(managementSections)).max(managementSections.length).refine(v => new Set(v).size === v.length).default(() => []),
-  home_health: z.boolean(), home_work: z.boolean(),
-  search_health: z.boolean(), search_work: z.boolean(),
-  external_ai_health: z.boolean(), external_ai_work: z.boolean(),
-}).refine(v => v.pinned_domains.every(d => v.visible_domains.includes(d)), "Pinned domains must be visible");
+  hidden_management: hiddenSections.default(() => []),
+}).refine(pinsVisible, "Pinned domains must be visible");
+/**
+ * The configuration settings.save accepts. A sender that omits recording_depth or hidden_management (a client of physical
+ * version 36, an old cached page, an API client) leaves the stored values as they are: the service fills the omitted keys
+ * from the stored configuration, never from the defaults, so a save never silently resets the person's depths (#231 B08).
+ */
+export const settingsSaveConfigSchema = z.strictObject({
+  ...settingsFields,
+  recording_depth: depthMap.optional(),
+  hidden_management: hiddenSections.optional(),
+}).refine(pinsVisible, "Pinned domains must be visible");
 export type SettingsConfig = z.infer<typeof settingsConfigSchema>;
 /** A configuration as accepted: one of physical version 36 or earlier lacks recording_depth and hidden_management. */
 export type SettingsConfigInput = z.input<typeof settingsConfigSchema>;

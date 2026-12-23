@@ -164,6 +164,34 @@ describe("stored and exported settings across physical versions 36 and 37", () =
     expect(await check({ ...current, extra: true })).toBe(false);
   });
 
+  it("keeps the stored depths and hidden sections when a save omits them, as a version 36 sender does", async () => {
+    const owner = key();
+    // The first save of the version 36 shape: nothing stored yet, so the configuration behaves as before (all 詳しく).
+    const v36 = legacyOf(defaultSettings());
+    await settings.save(owner, { operation_key: key(), expected_revision: 0, config: v36 });
+    expect((await settings.get(owner)).config).toEqual({ ...v36, recording_depth: standardDepths(), hidden_management: [] });
+    await settings.save(owner, { operation_key: key(), expected_revision: 1, config: current });
+    expect(await settings.get(owner)).toMatchObject({ revision: 2, config: current });
+    // The SC-HIDDEN-AREA save: wardrobe hidden through visible_domains, without recording_depth or hidden_management.
+    const hide = legacyOf({ ...current, visible_domains: current.visible_domains.filter(area => area !== "wardrobe") });
+    await settings.save(owner, { operation_key: key(), expected_revision: 2, config: hide });
+    const after = await settings.get(owner);
+    expect(after).toMatchObject({ revision: 3, config: { ...hide, recording_depth: current.recording_depth, hidden_management: ["goals"] } });
+    const stored = (await store.query<{ config: SettingsConfig }>(owner, "SELECT config FROM lp2.owner_settings WHERE owner_id=$1", [owner])).rows[0].config;
+    expect(stored.recording_depth).toEqual(current.recording_depth);
+    expect(stored.hidden_management).toEqual(["goals"]);
+    // Only one omitted key: the other one sent wins, the omitted one is kept.
+    await settings.save(owner, { operation_key: key(), expected_revision: 3, config: { ...hide, hidden_management: [] } });
+    expect((await settings.get(owner)).config).toMatchObject({ recording_depth: current.recording_depth, hidden_management: [] });
+    await settings.save(owner, { operation_key: key(), expected_revision: 4, config: { ...hide, recording_depth: standardDepths() } });
+    expect((await settings.get(owner)).config).toMatchObject({ recording_depth: standardDepths(), hidden_management: [] });
+    // The optimistic revision check is unchanged: an old revision is refused whatever keys it omits.
+    await expect(settings.save(owner, { operation_key: key(), expected_revision: 2, config: hide })).rejects.toMatchObject({ code: "settings_conflict" });
+    expect((await settings.get(owner)).revision).toBe(5);
+    // A malformed depth is still refused on the write path.
+    await expect(settings.save(owner, { operation_key: key(), expected_revision: 5, config: { ...hide, recording_depth: { ...standardDepths(), food: "off" } } })).rejects.toBeDefined();
+  }, 120000);
+
   it("reads a configuration stored before version 37 without rewriting it, and restores exports of both versions", async () => {
     const owner = key(), other = new EmbeddedLp2Store();
     await other.initialize();
