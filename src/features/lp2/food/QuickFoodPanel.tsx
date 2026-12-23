@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { InventoryDetailDto } from "@/contracts/lp2-inventory";
 import { postJson, type CommandResult, type RecordRef } from "../api";
 import { CommandStatus, DiffTable } from "../fields";
@@ -20,7 +20,10 @@ export interface QuickFoodSection { source: QuickFoodSource; state: "loading" | 
 export interface QuickFoodShortcutListProps {
   today: string;
   sections: QuickFoodSection[];
-  /** While a quick record or the full form is busy: every start is disabled, the lists stay readable. */
+  /**
+   * While a quick record or the full form is busy: every start is aria-disabled (pressing it does nothing), the lists stay
+   * readable. Not natively disabled: the start just pressed keeps focus (#231 B05/B06).
+   */
   disabled?: boolean;
   /** Shown per source before the rest folds into 「ほかにN件」. */
   limit?: number;
@@ -38,11 +41,11 @@ const emptyTexts: Record<QuickFoodSource, string> = { plan: "今日の献立は�
 function DraftItem({ draft, disabled, onPick, onCustomize }: { draft: QuickFoodDraft; disabled: boolean; onPick(draft: QuickFoodDraft): void; onCustomize(content: FoodContent, basis: RecordRef[]): void }) {
   return <>
     <div className="lp2-food-quick-main">
-      <Button variant="primary" size="sm" disabled={disabled || !!draft.blocked} onClick={() => onPick(draft)}>{quickActionLabel(draft)}</Button>
+      <Button variant="primary" size="sm" disabled={!!draft.blocked} aria-disabled={disabled} onClick={() => onPick(draft)}>{quickActionLabel(draft)}</Button>
       <p className="lp2-hint">{quickSummary(draft.content)}</p>
       {draft.blocked && <p className="lp2-hint">{draft.blocked}</p>}
     </div>
-    <Button variant="quiet" size="sm" disabled={disabled} aria-label={`「${draft.content.title}」を変えて記録`} onClick={() => onCustomize(draft.content, draft.basis)}>変えて記録</Button>
+    <Button variant="quiet" size="sm" aria-disabled={disabled} aria-label={`「${draft.content.title}」を変えて記録`} onClick={() => onCustomize(draft.content, draft.basis)}>変えて記録</Button>
   </>;
 }
 
@@ -64,8 +67,8 @@ function EatingOutForm({ today, disabled, onPick, onCustomize }: { today: string
       <Input required maxLength={500} autoComplete="off" value={name} onChange={event => setName(event.target.value)} />
     </Field>
     <div className="lp2-actions">
-      <Button type="submit" variant="primary" disabled={disabled}>名前だけで記録</Button>
-      <Button variant="quiet" disabled={disabled} onClick={() => onCustomize(quickEatingOutForm(name, today), [])}>詳しく入力</Button>
+      <Button type="submit" variant="primary" aria-disabled={disabled}>名前だけで記録</Button>
+      <Button variant="quiet" aria-disabled={disabled} onClick={() => onCustomize(quickEatingOutForm(name, today), [])}>詳しく入力</Button>
     </div>
   </form>;
 }
@@ -158,7 +161,14 @@ export function QuickFoodPanel({ today, version, busy, link, onCustomize, onDone
   const [reloads, setReloads] = useState(0), [saved, setSaved] = useState<string | null>(null);
   const heading = useFocusOn<HTMLHeadingElement>(review && active ? active.key : "");
   const working = busy || command.locked || fresh.busy;
+  // #231 B05/B06: a pressed control is never natively disabled by that press (aria-disabled or loading instead), so it keeps
+  // focus. When it goes away (閉じる, やめる, a reload of the sources, or the saved pick's list read again) focus moves to the
+  // panel heading instead of falling to <body>.
+  const title = useRef<HTMLHeadingElement>(null);
+  const [refocus, setRefocus] = useState(0);
+  useEffect(() => { if (refocus) title.current?.focus(); }, [refocus]);
   const clear = () => { setActive(null); setReview(null); setProblem(""); command.reset(); };
+  const dismiss = () => { clear(); setRefocus(n => n + 1); };
   const save = (draft: QuickFoodDraft, preview: FoodPreview) => void command.send("food.record", operation_key => ({ ...quickCommandContent(draft), operation_key, expected_revisions: preview.refs }), result => { setReview(null); setSaved(savedId(result)); onDone(); });
   const pick = async (draft: QuickFoodDraft) => {
     if (working || draft.blocked) return;
@@ -176,18 +186,20 @@ export function QuickFoodPanel({ today, version, busy, link, onCustomize, onDone
     else save(draft, result.value.preview);
   };
   const customize = (content: FoodContent, basis: RecordRef[]) => { if (command.locked) return; clear(); onCustomize(content, basis); };
-  const reload = () => { clear(); setReloads(n => n + 1); };
+  const reload = () => { dismiss(); setReloads(n => n + 1); };
   const done = command.phase.kind === "done";
+  // A saved pick leaves with its list (read again) or its review: focus that fell to <body> goes to the heading.
+  useEffect(() => { if (done && document.activeElement === document.body) title.current?.focus(); }, [done, version]);
   // How a quick record is made is a general input explanation (#224, #230 B03): behind the heading's 「？」.
   return <Card className="lp2-food-quick" aria-labelledby="food-quick-title" data-testid="food-quick-panel">
-    <HeadingHelp id="food-quick-title" title="すばやく記録" name="すばやく記録" topic="記録のしかた" className="lp2-card-head" testId="food-quick-help">
+    <HeadingHelp id="food-quick-title" title="すばやく記録" name="すばやく記録" topic="記録のしかた" className="lp2-card-head" testId="food-quick-help" headingRef={title}>
       <p>今日（{today}）の日付で、元の内容・数量・在庫の扱いをそのまま記録します。時間は記録しません。日付や量、時間、栄養を変えるときは「変えて記録」から入力してください。</p>
     </HeadingHelp>
     <QuickFoodShortcuts key={`${version}-${reloads}`} today={today} disabled={working} onPick={draft => void pick(draft)} onCustomize={customize} />
     {fresh.busy && active && <QuickFoodChecking title={active.content.title} />}
     {problem && active && <div className="lp2-stack lp2-stack-tight">
       <QuickFoodNotRecorded title={active.content.title}>{problem}</QuickFoodNotRecorded>
-      <div className="lp2-actions"><Button disabled={working} onClick={() => customize(active.content, active.basis)}>入力を残して変えて記録</Button><Button disabled={working} onClick={reload}>最新の内容を読み込む</Button><Button variant="quiet" disabled={working} onClick={clear}>やめる</Button></div>
+      <div className="lp2-actions"><Button aria-disabled={working} onClick={() => customize(active.content, active.basis)}>入力を残して変えて記録</Button><Button aria-disabled={working} onClick={reload}>最新の内容を読み込む</Button><Button variant="quiet" aria-disabled={working} onClick={dismiss}>やめる</Button></div>
     </div>}
     {review && active && !done && <section className="lp2-notice lp2-stack" aria-label="すばやく記録の確認" data-testid="food-quick-review">
       <h3 ref={heading} tabIndex={-1}>記録する前に確認してください</h3>
@@ -198,13 +210,13 @@ export function QuickFoodPanel({ today, version, busy, link, onCustomize, onDone
       {review.preview.acknowledgement && <p>残量確認または後の使用がある品目に影響します。下の変更前と変更後を確かめてから記録してください。</p>}
       {review.preview.impacts.map(impact => <DiffTable key={impact.product_id} rows={impactRows(impact, impact.unit)} caption={`${impact.name}の在庫への影響`} />)}
       <div className="lp2-actions">
-        {!review.preview.blocking && <Button variant="primary" disabled={command.locked} onClick={() => save(active, review.preview)}>{review.preview.acknowledgement ? "在庫への影響を確認したうえで記録" : "確認した内容で記録"}</Button>}
-        <Button disabled={command.locked} onClick={() => customize(active.content, active.basis)}>変えて記録</Button>
-        <Button variant="quiet" disabled={command.locked} onClick={clear}>やめる</Button>
+        {!review.preview.blocking && <Button variant="primary" loading={command.locked} onClick={() => save(active, review.preview)}>{review.preview.acknowledgement ? "在庫への影響を確認したうえで記録" : "確認した内容で記録"}</Button>}
+        <Button aria-disabled={command.locked} onClick={() => customize(active.content, active.basis)}>変えて記録</Button>
+        <Button variant="quiet" aria-disabled={command.locked} onClick={dismiss}>やめる</Button>
       </div>
     </section>}
     <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} onReload={reload}
       success={<>「{active?.content.title}」を{active ? foodLabels[active.content.kind] : ""}として記録しました。{saved && <> <Link href={link(saved)}>記録を開いて訂正・取消</Link></>}</>} />
-    {done && <Button variant="quiet" onClick={clear}>閉じる</Button>}
+    {done && <Button variant="quiet" onClick={dismiss}>閉じる</Button>}
   </Card>;
 }

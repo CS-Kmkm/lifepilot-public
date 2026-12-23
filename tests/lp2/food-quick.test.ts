@@ -178,15 +178,19 @@ describe("quick food markup (#223)", () => {
     expect(markup).not.toContain('role="alert"');
     expect(markup).not.toContain('role="status"');
   });
-  it("marks loading and failed sources and disables every start while busy", () => {
+  it("marks loading and failed sources and makes every start aria-disabled (not natively disabled) while busy", () => {
     const markup = html(createElement(QuickFoodShortcutList, { today, disabled: true, onPick: noop, onCustomize: noop, onReload: noop, sections: [
       { source: "plan", state: "loading", drafts: [] }, { source: "template", state: "failed", drafts: [] }, ready("recent", many.slice(0, 1)), ready("eating_out", []),
     ] }));
     expect(markup).toContain('<p role="status" class="lp2-hint">候補を読み込んでいます…</p>');
     expect(markup).toContain("すばやく記録の候補の一部を読み込めませんでした。");
     expect(markup).toContain(">候補を再読込</button>");
-    expect(markup).toMatch(/<button disabled="" type="button"[^>]*>「弁当1」を摂取として記録<\/button>/);
-    expect(markup).toMatch(/<button disabled="" type="submit"[^>]*>名前だけで記録<\/button>/);
+    // #231 B05/B06: the start just pressed keeps focus, so busy is aria-disabled; the Button ignores its presses.
+    expect(markup).toMatch(/<button aria-disabled="true" type="button"[^>]*>「弁当1」を摂取として記録<\/button>/);
+    expect(markup).toMatch(/<button aria-disabled="true" type="submit"[^>]*>名前だけで記録<\/button>/);
+    expect(markup).toMatch(/<button aria-disabled="true" type="button"[^>]*>詳しく入力<\/button>/);
+    expect(markup).toMatch(/<button aria-disabled="true" aria-label="「弁当1」を変えて記録"/);
+    expect(markup).not.toContain('disabled=""');
   });
   it("states each moved Product's stock in words, with the shortage announced as a warning", () => {
     const checks = quickStockChecks(quickFromPlan(plan, today).content, [detail(rice, projection(true, exact("1"))), detail(curry, projection(false, unobserved))]);
