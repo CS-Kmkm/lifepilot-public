@@ -18,8 +18,9 @@ pnpm eval:ui --suite capture --compare <run-id>  # 前の実行と同じ画面�
 
 試験のファイルは `tests/browser/eval/*.eval.ts`（`*.spec.ts` にしないので、既定の `pnpm exec playwright test` は拾わない）。
 
-- 画面：[画面一覧](../refactoring/screen-inventory-20261103.md)の 2.1〜2.3 の29画面と、投入した記録の詳細4つ（活動・購入・タスク・睡眠）。
-- 幅：主要な流れ（ホーム、活動の記録、購入の記録、記録の履歴、予定と記録、食事）は5つの幅すべて、そのほかは 360 と 1440。
+- 画面：[画面一覧](../refactoring/screen-inventory-20261103.md)の 2.1〜2.3 の29画面、#231 B10 の「1日の締め」（`/day-close`、2026-12-23 に追加。日付は `?date=` と `tz` の1日で渡す）と、投入した記録の詳細4つ（活動・購入・タスク・睡眠）。
+- 幅：主要な流れ（ホーム、活動の記録、購入の記録、記録の履歴、予定と記録、食事、1日の締め）は5つの幅すべて（320 / 360 / 390 / 768 / 1440）、そのほかは 360 と 1440。主要な流れはキーボードと UI 部品のコントラストの確認の対象でもある。
+- 1日の締めの状態：empty・normal・error・text-200・text-200-setting。normal はシナリオの日（2105年）を開くので、締められる期間（今日と前の7日）の外として「まだ来ていない日は締められません。」の表示になる。締める操作そのものはブラウザーの試験（#231 X-3、別の spec）で確かめる。
 - 状態：
 
 | 状態 | 内容 | データの種類 |
@@ -39,13 +40,13 @@ pnpm eval:ui --suite capture --compare <run-id>  # 前の実行と同じ画面�
 
 | 項目 | 内容 | 目標 |
 | --- | --- | --- |
-| スクリーンショット | ページ全体の PNG（`captures/<画面>--<状態>--<幅>.png`）と sha256。`--compare` のとき、同じ名前の画像と画素の差の割合（ブラウザーの canvas で計算）。ページ全体の画像では、固定の上下の帯（ヘッダー・下のタブバー）が最初の画面の位置に1回だけ写る（Playwright の全体撮影の性質で、実際の表示では画面に固定されている）。そのため画像の途中に帯が描かれ、その下の内容（指摘の証拠を含む）が隠れることがある。証拠は画像だけでなく報告の値（セレクター・座標）で確かめる | 差の判断は人が行う |
+| スクリーンショット | ページ全体の PNG（`captures/<画面>--<状態>--<幅>.png`）と sha256。`--compare` のとき、同じ名前の画像と画素の差の割合（同じブラウザーの空のページの canvas で計算。画面の CSP に左右されない）と、差があれば変化した画素を赤にした差分画像（`diffs/<名前>.png`）。`--compare` の相手は比べるための前の実行で、ゲートの基準ではない（PR のゲートの基準は `tests/browser/eval/ui-baseline/`、[CI の検証](../ci-quality-gates.md) の「PRのUIゲート」）。ページ全体の画像では、固定の上下の帯（ヘッダー・下のタブバー）が最初の画面の位置に1回だけ写る（Playwright の全体撮影の性質で、実際の表示では画面に固定されている）。そのため画像の途中に帯が描かれ、その下の内容（指摘の証拠を含む）が隠れることがある。証拠は画像だけでなく報告の値（セレクター・座標）で確かめる | 差の判断は人が行う |
 | 横のはみ出し | ページの横スクロール量（px）と、画面の外にはみ出す要素。実際に横にスクロールする入れ物（overflow-x が auto か scroll で、中身が入れ物より広い）の中は意図した内部スクロールとして除く。overflow-x が hidden・clip の入れ物に切られて見えない要素は `clipped_elements` として別に記録する（文字の省略表示などがあるので目標にはしない） | 0 |
 | 遮蔽 | 見えている操作要素の中心が、固定・sticky の層（ナビ・ダイアログ）に覆われている数。先頭と末尾までスクロールした位置で候補を探し、その要素を画面の中央までスクロールしても覆われたままのものだけを数える（スクロールの途中で帯の下に入るだけのものは数えない）。「見えている」は、大きさがあり、`checkVisibility()` が真で、閉じた `<details>` の中（その summary を除く）にないこと | 0 |
 | 小さい操作対象 | 24 × 24 CSS px 未満の操作要素。WCAG 2.2 の 2.5.8 の例外のうち、配置から判断できるもの（文中にある inline の要素、24 × 24 以上のラベルが同じ操作を担う入力、中心の半径12px の円がほかの操作要素にも、ほかの小さい操作要素の円にも重ならない間隔）は除く。例外を除く前の数も `small_targets_raw` に残す | 0（主要なモバイル操作は 44px 程度が設計の目標） |
 | axe | axe-core 4.14.0（`@axe-core/playwright` 4.14.0）、WCAG 2.0/2.1/2.2 の A・AA の規則。影響度ごとの数と規則 | serious・critical が 0 |
 | 情報量 | `burden.ts` の `density()`（#210 と同じ数え方） | 記録のみ |
-| 性能（ラボ値） | Navigation Timing（TTFB、DOMContentLoaded、load）、LCP、CLS（layout shift の最大のセッション窓：間隔1秒未満・窓5秒以内）。ほかの測定でスクロールする前に読む | 記録のみ。ローカルの自動実行の値で、実利用の値ではない |
+| 性能（ラボ値） | Navigation Timing（TTFB、DOMContentLoaded、load）、LCP、CLS（layout shift の最大のセッション窓：間隔1秒未満・窓5秒以内）。#231 B11 で、長タスクの数と合計の blocking 時間、Long Animation Frame の最長の blocking、DOM の要素数、画面の `GET /api/lp2/*` の件数・最も遅いもの・合計を足した（[性能の集計](performance.md)）。ほかの測定でスクロールする前に読む | 記録のみ。ローカルの自動実行の値で、実利用の値ではない |
 | UI と API の突合 | normal の記録の履歴・予定と記録で、投入した活動の題名が main に見えるか。ホームの1日表示は #230 B02 から「今日やること」で、その日の記録の一覧を出さないため、同じ日の `GET /api/lp2/today` の行（予定・タスク・習慣・家事・確認待ちの1行・請求）の題名が main に見えるかを確かめる（`cross_check.source` で区別。それより前の run のホームの突合とは意味が違う） | 欠け0 |
 | エラー | ページの例外と console のエラー | 0 |
 | 文字の拡大（text-200・text-200-setting） | `text_scale`：自分の文字を持つ見えている要素の文字の大きさを拡大の前後で比べ、倍率の中央値、1.9倍以上になった割合、1.05倍未満の割合、ルートの font-size。`text_clipping`：自分の overflow が hidden・clip（または行数の制限）で、中身が箱より2px を超えて大きい、文字のある要素（入れ子では内側だけ。入力欄と2px 以下の視覚的に隠した要素は除く）。横のはみ出し・遮蔽はほかの撮影と同じ | 切れる文字0。text-200-setting は倍率の中央値1.5以上、かつ大きくならない（1.05倍未満）要素の割合が0.25以下（中央値だけでは、大きくならない文字が多いことを見落とすため） |
@@ -85,6 +86,7 @@ UI 部品のコントラスト（#240、WCAG 1.4.11、3:1）：主要な画面�
 
 ## 合否と報告
 
+- PR のゲート（#231 A09）：この suite は手元のコマンドのまま。PR の `Checks` では、主要10画面・2幅・空と通常の撮影を `tests/browser/lp2-a11y-smoke.spec.ts` で行い、axe と確認済みの基準画像との差を `scripts/ci/eval-gate.mjs` で判定する（[CI の検証](../ci-quality-gates.md)）。
 - 試験が失敗するのは、画面が表示されないとき（文書が 400 以上、main が出ない、読み込み中が終わらない）と、操作の流れが完了しないときだけ。1つの撮影が失敗しても同じ画面のほかの撮影は続け、失敗した撮影は理由つきで報告に残す。目標に届かない項目（操作の流れの目標とキーボードを含む）は失敗にせず、報告の「指摘」に画面・状態・幅・証拠・画像つきで並べる。Phase 1 は基準値を記録する段階で、ここで出た値を Phase 2 以降の比較の元にする。
 - #240 で足した指摘：`text_clipped`（中）、`text_setting_not_followed`（中）、`non_text_contrast_field`・`non_text_contrast_focus`（高）、`non_text_contrast_button`・`non_text_contrast_link`（文字で分かるものは中）、`offline_error_shown`・`offline_input_kept`・`conflict_explained`・`conflict_input_kept`（高）、`offline_retry_available`・`offline_retry_saved`・`conflict_reload_available`（中）、`flow_completed`（高）、`non_text_contrast_choice`（文字のあるものは中）、`conflict_stale_alert_after_reload`・`non_text_contrast_unmeasured_graphic`・`non_text_contrast_unmeasured_share`（低）。コントラストの指摘は画面・確認の種類・部品の種類・見える文字の有無ごとにまとめ、`actual` に3:1 未満の部品の数、`min_ratio` に最小の比、`evidence` にセレクター・比・色を最大10件入れる。
 - 報告は実行ディレクトリの `ui-report.json`（`lifepilot.eval.ui-report/v1`）と `ui-report.html`。#240 の値は足しただけ（`offline`・`conflict`・`contrast` の配列、撮影の `text_scale`・`text_clipping`、流れの `input`・`completed`・`failure`・`extras.pointer_types`）で、既存の項目の意味は変えていないので schema の版は v1 のまま。合成と半合成は別に集計する（`series`）。`results.json`（`lifepilot.eval.ui-results/v1`）には各撮影の値がそのまま入る。`run.json` の `seed` に投入の結果の要約が入る。

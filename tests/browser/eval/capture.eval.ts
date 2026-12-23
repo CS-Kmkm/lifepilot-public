@@ -4,7 +4,7 @@ import { expect, request, test, type APIRequestContext, type Browser, type Brows
 import { density } from "../burden";
 import { evaluateContrast } from "../../../scripts/eval/contrast.mjs";
 import { accessibility, controlSamples, layout, observePerformance, performance, screenshot, settled, textClipping, textSizes } from "./inspect";
-import { DETAILS, MANY_SCENARIO, ROUTES, STATE_SCENARIO, viewportsOf, type DataKind, type Route, type State, type Viewport } from "./manifest";
+import { DETAILS, MANY_SCENARIO, ROUTES, STATE_SCENARIO, datedPath, viewportsOf, type DataKind, type Route, type State, type Viewport } from "./manifest";
 
 // #229 A04 capture suite: every route of the manifest in each of its states and viewports, on two servers the runner
 // started: "empty" (a database nothing was written to) and "seeded" (the A03 scenarios, seeded through Commands).
@@ -28,7 +28,7 @@ function scenarioDay(id: string): string | null {
   if (!fixture || fixture.status !== "ready") return null;
   return fixture.window?.from && id !== "SC-ATUS-DAYS" ? fixture.window.from : (fixture.steps.map(step => step.payload?.time?.start ?? step.payload?.bed?.start).find(Boolean)?.slice(0, 10) ?? null);
 }
-const withRange = (path: string, from: string, to: string) => `${path}${path.includes("?") ? "&" : "?"}from=${from}&to=${to}&tz=${encodeURIComponent(zone)}`;
+const withRange = (route: Route, from: string, to: string) => datedPath(route, from, to, zone);
 
 /** Signs in once per origin and keeps the session cookie as storage state (the login limiter admits 10 a minute). */
 const sessions = new Map<string, Awaited<ReturnType<APIRequestContext["storageState"]>>>();
@@ -64,7 +64,7 @@ function target(route: Route, state: State): Target | { unevaluated: string } {
   if (state === "many") {
     const many = MANY_SCENARIO[route.id], day = many ? scenarioDay(many.scenario) : null;
     if (!many || !day) return { unevaluated: `scenario ${many?.scenario ?? "-"} not seeded` };
-    return { origin: seededOrigin, path: route.dated ? withRange(route.path, day, addDays(day, many.days - 1)) : route.path, data_kind: "synthetic", scenario: many.scenario, expected_titles: [] };
+    return { origin: seededOrigin, path: route.dated ? withRange(route, day, addDays(day, many.days - 1)) : route.path, data_kind: "synthetic", scenario: many.scenario, expected_titles: [] };
   }
   const scenario = STATE_SCENARIO[state]!, day = scenarioDay(scenario);
   if (!day) return { unevaluated: `scenario ${scenario} not seeded (ATUS needs pnpm eval:datasets)` };
@@ -75,7 +75,7 @@ function target(route: Route, state: State): Target | { unevaluated: string } {
   const expected = state === "normal" && ["records", "calendar"].includes(route.id) ? (fixture.checks[0]?.titles ?? []) : [];
   // A route without a date range shows every seeded scenario (synthetic and ATUS semi-synthetic): its own series, "mixed".
   if (!route.dated) return { origin: seededOrigin, path: route.path, data_kind: "mixed", scenario: null, expected_titles: [] };
-  return { origin: seededOrigin, path: withRange(route.path, day, day), data_kind: fixture.data_kind, scenario, expected_titles: expected };
+  return { origin: seededOrigin, path: withRange(route, day, day), data_kind: fixture.data_kind, scenario, expected_titles: expected };
 }
 
 async function report(name: string, value: object) { await test.info().attach(name, { body: JSON.stringify(value), contentType: "application/json" }); }
