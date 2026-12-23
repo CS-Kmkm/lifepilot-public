@@ -24,7 +24,7 @@ GitHubのRe-runは当初のイベントpayloadを使う。Draft/Readyを切り�
 
 `Checks` は合成データ専用のPostgreSQL 17 serviceを持ち、LP2用のDBを3つ作る：試験用（`LIFEPILOT_LP2_TEST_DATABASE_URL`）、独立した復元先（`LIFEPILOT_LP2_RESTORE_DATABASE_URL`）、ブラウザ検証のserver用（`LIFEPILOT_LP2_DATABASE_URL`）。名前はどれも `lifepilot_lp2_` で始まる。実PostgreSQLの試験は埋め込みのPGliteに加えて同じ内容を実PostgreSQLでも確認する。serverは `LIFEPILOT_LOCAL_ONLY=1` の開発用ログインで動く。serviceとデータはjob終了時に破棄される。実ユーザーのDBやsecretは使わない。旧版用の `DATABASE_URL`・`LIFEPILOT_DATA_DIR`・`LIFEPILOT_TEST_DATABASE_URL` は2026-11-01に外した（#195）。
 
-ブラウザはproduction serverを自動起動し、合成データで主要フローのスモークを実行する。cookieやリクエストを収めるtrace・videoは保存しない。失敗時のartifactは合成データのJUnit結果だけで、保持期間は3日。SQL state、バックアップ、認証情報、server logはアップロード対象にしない。
+ブラウザはproduction serverを自動起動し、合成データで主要フローのスモークを実行する。cookieやリクエストを収めるtrace・videoは保存しない。失敗時のartifactは合成データのJUnit結果だけで、保持期間は3日。SQL state、バックアップ、認証情報、server logはアップロード対象にしない。PRのUIゲート（下記）の証拠は別のartifact `ui-evidence`（保持7日）で、合成データのスクリーンショットと差分画像、報告、JUnitだけを含む。
 
 ローカルでは `node --test scripts/ci/*.test.mjs` と通常のpnpmチェックを使う。実PostgreSQLテストを実行する場合は、合成データ専用DBのURLを `LIFEPILOT_LP2_TEST_DATABASE_URL`（独立した復元の試験には `LIFEPILOT_LP2_RESTORE_DATABASE_URL` も）に明示する。DB未指定時は実PostgreSQLの試験をskipするので、ローカル通過を実PostgreSQLの検証済みと扱わない。
 
@@ -58,3 +58,19 @@ deployment jobは置かない。2026-10-06時点ではデプロイ先が未定�
 - **ログ・artifact の漏洩検査**: シークレット（API キー、トークン、秘密鍵、`.env` 形式）、個人情報パターン、未許可の原本画像バイナリを検出して失敗させる。検出結果には該当値そのものを出力せず、マスク済み情報のみを残す。`Checks` の失敗時 artifact アップロード前にも漏洩検査を挟む。
 - **公開データ・実モデル評価の独立ジョブ**: `.github/workflows/quality.yml` に手動起動専用（`workflow_dispatch` で `run_public_eval=true` を明示したときのみ実行、既定 `false`）の `public-eval` ジョブを追加した。PR の `Quality gate` とは完全に分離されており、PR 検証の成否には影響しない。
 
+## PRのUIゲート（#231 A09、2026-12-23）
+
+`Checks` は、ブラウザのスモークの中で `tests/browser/lp2-a11y-smoke.spec.ts` を実行し、主要画面のaxeと視覚差分をゲートにかける。それまでaxe・視覚差分はローカルの `pnpm eval:ui` だけで、PRでは実行していなかった（2026-12-22の監査、A09-1）。
+
+- **対象**：`tests/browser/eval/manifest.ts` の画面のうち、ホーム、活動の記録、購入の記録、記録の履歴、確認待ち、予定と記録、食事、1日の締め、在庫、設定の10画面。幅360と1440、状態は「空」（何も書いていないDB）と「通常」（A03のシナリオ `SC-DAY-ALL-AREAS`、seed 229、2105-04-01をCommandから投入）。計40撮影。ブラウザの時計はその日の正午（JST）に固定し、locale・時刻帯・配色・動きの設定も固定する。
+- **専用のserverとDB**：スモークのserver（3100）とは別に、新しいDB `lifepilot_lp2_ui`（`LIFEPILOT_LP2_UI_DATABASE_URL`）で2つ目のserver（3101）を起動する（`playwright.ci.config.ts`）。ほかのスモークが書いたデータに左右されない。DBが空でなければspecは失敗する。
+- **判定**：`scripts/ci/ui-gate.mjs report` がPlaywrightのJSON（runner外に出さない）からこのspecの撮影だけを `ui-report.json`（`lifepilot.eval.ui-report/v1`）と `run.json` にし、`scripts/ci/eval-gate.mjs --ui-run-dir … --visual-threshold 0.001 --axe-rules --allowlist tests/browser/eval/ui-baseline/axe-allowlist.json --ui-baseline tests/browser/eval/ui-baseline/ui-report.json` が判定する。失敗にするもの：axeのserious・critical（allowlistで除外できない）、allowlistにない規則（影響度を問わない。allowlistの各項目は規則と理由を持つ）、基準画像のない撮影（`visual_baseline_missing`）、画素の0.1%を超える差か大きさの変化（`visual_changed`）、基準にあって今回ない撮影（`capture_dropped`）、表示できなかった撮影・失敗・skipしたテスト・JSONがない場合（撮影0件で失敗）。skipや欠測を合格にしない。
+- **証拠（X-6）**：漏洩検査（`--scan … --allow-images captures --allow-images diffs`）を通った後、`.ai/test-results/ui-gate/`（`captures/`・`diffs/`（変化した画素を赤にした差分画像）・`ui-report.json`・`ui-report.html`・`run.json`・`browser.xml`）をartifact `ui-evidence`（保持7日）に上げる。ゲートの結果・axeの規則・差分の一覧・artifactのリンクはjobのsummaryに書く。trace・video・cookie・storage state・server log・PlaywrightのJSONは上げない。操作数（操作の流れ）は `pnpm eval:ui --suite capture` の側にあり、PRのゲートでは測らない。各撮影の情報量（`density`）と性能のラボ値は報告に入る。
+- **基準画像**：`tests/browser/eval/ui-baseline/`（`captures/<画面>--<状態>--<幅>.png`、元の `ui-report.json`・`run.json`、`axe-allowlist.json`、`review-manifest.json`）。CIのrunner（Linux）で撮ったものだけを使う（Windowsとは描画が違う）。CIは基準を書き換えない。
+- **基準の更新（A09-2/3）**：`review-manifest.json` は基準画像の台帳で、画像ごとに `baseline_id`・`sha256`・`reason`・`diff_summary`・`reviewed_by` を持ち、なくした画像は `removed: true` の項目を残す。`Checks` の最初の方の `UI baseline review`（`node scripts/ci/ui-baseline.mjs check`）が毎回、画像・報告・台帳が一致すること（画像のsha256が報告と台帳の両方と同じ、報告にない画像がない）と、gitの履歴にある過去のどの版の報告にもあって今の版にない画像が `removed: true` で確認済みであることを確かめる（checkoutは `fetch-depth: 0`。浅いcloneでは失敗にする）。更新の手順：
+  1. PRのCIが `visual_changed`・`visual_baseline_missing` で失敗する。jobのsummaryで差分を確かめる。
+  2. `gh run download <run-id> -n ui-evidence -D <dir>` で証拠を取り、`node scripts/ci/ui-baseline.mjs promote --from <dir>` で基準に入れる。新しい・変わった・なくなった画像ごとに、`reason` と `reviewed_by` が空の台帳の項目ができる（`diff_summary` は差の割合と差分画像の名前）。
+  3. 画像と `diffs/` を見た人が、`reason` と `reviewed_by` を書く。空のままではゲートが通らない（`review_invalid`）。変更をcommitしてpushすると、次のCIで台帳と基準を確かめ、新しい基準と比べる。
+- **最初の基準（ブートストラップ）**：基準がまだない（`tests/browser/eval/ui-baseline/ui-report.json` がない）間、`UI baseline review` はそれを報告して通り、UIゲートは全撮影を `visual_baseline_missing`（手順つき）で失敗にする。最初の1回は上の手順2〜3を行う（台帳はすべて新しい画像）。基準のないまま通ることはない。
+- **ゲートの負例**：`scripts/ci/eval-gate.test.mjs`・`scripts/ci/ui-gate.test.mjs`（`node --test scripts/ci/*.test.mjs`、`Plan verification` で実行）が、壊したschema・失敗やskipした撮影・serious/criticalのaxe・allowlistにない規則・変わった画面・基準のない画面・なくなった画面・確認のない基準の更新・sha256の違う台帳・手で差し替えた画像を検出することを確かめる。
+- **時間**：2つ目のserverの起動、1日分の投入、40撮影（axe・配置・スクリーンショット）で数分増える（2026-12-23の手元のWindowsで、このspecだけで2.4〜2.7分）。`Checks` の目安（15〜20分）は初回のCIの実測で確かめる。

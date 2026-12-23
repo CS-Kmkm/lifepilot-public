@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import type { ControlSample } from "../../../scripts/eval/contrast.mjs";
 
 export const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -13,7 +13,12 @@ export const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
 export async function observePerformance(context: BrowserContext) {
   await context.addInitScript(() => {
     // cls: the largest session window of layout shifts (gap < 1 s, window <= 5 s), as CLS is defined.
-    const state = { lcp: null as number | null, cls: 0, max_event_ms: 0, events: 0, window_value: 0, window_start: 0, last: 0 };
+    // #231 B11: long tasks (count, total blocking time over 50 ms each) and long animation frames (LoAF, Chromium 123+).
+    const state = { lcp: null as number | null, cls: 0, max_event_ms: 0, events: 0, window_value: 0, window_start: 0, last: 0,
+      long_tasks: null as number | null, total_blocking_ms: null as number | null, long_frames: null as number | null, max_frame_blocking_ms: null as number | null,
+      // Navigation and API-read timings through observers too: a page clock (Playwright's clock, used by the CI UI gate)
+      // replaces window.performance, and its getEntriesByType then returns nothing.
+      navigation: null as { responseStart: number; domContentLoadedEventEnd: number; loadEventEnd: number } | null, api_reads: [] as number[] };
     (window as unknown as { __lp2Perf: typeof state }).__lp2Perf = state;
     try {
       new PerformanceObserver(list => { for (const entry of list.getEntries()) state.lcp = entry.startTime; }).observe({ type: "largest-contentful-paint", buffered: true });
@@ -28,20 +33,45 @@ export async function observePerformance(context: BrowserContext) {
       }).observe({ type: "layout-shift", buffered: true });
       new PerformanceObserver(list => { for (const entry of list.getEntries()) { state.events++; state.max_event_ms = Math.max(state.max_event_ms, entry.duration); } }).observe({ type: "event", buffered: true, durationThreshold: 16 } as PerformanceObserverInit);
     } catch { /* an entry type the browser lacks stays null/0 */ }
+    // Each observer on its own: a browser without one of these entry types reports null for it (unmeasured, not 0).
+    try {
+      new PerformanceObserver(list => { for (const entry of list.getEntries() as PerformanceNavigationTiming[]) state.navigation = { responseStart: entry.responseStart, domContentLoadedEventEnd: entry.domContentLoadedEventEnd, loadEventEnd: entry.loadEventEnd }; }).observe({ type: "navigation", buffered: true });
+      new PerformanceObserver(list => {
+        for (const entry of list.getEntries() as PerformanceResourceTiming[]) if (["fetch", "xmlhttprequest"].includes(entry.initiatorType) && /\/api\/lp2\//.test(new URL(entry.name, location.href).pathname)) state.api_reads.push(entry.duration);
+      }).observe({ type: "resource", buffered: true });
+    } catch { /* unsupported: the values stay null */ }
+    if (PerformanceObserver.supportedEntryTypes?.includes("longtask")) {
+      state.long_tasks = 0; state.total_blocking_ms = 0;
+      new PerformanceObserver(list => { for (const entry of list.getEntries()) { state.long_tasks! += 1; state.total_blocking_ms! += Math.max(0, entry.duration - 50); } }).observe({ type: "longtask", buffered: true });
+    }
+    if (PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame")) {
+      state.long_frames = 0; state.max_frame_blocking_ms = 0;
+      new PerformanceObserver(list => {
+        for (const entry of list.getEntries() as (PerformanceEntry & { blockingDuration?: number })[]) { state.long_frames! += 1; state.max_frame_blocking_ms = Math.max(state.max_frame_blocking_ms!, entry.blockingDuration ?? 0); }
+      }).observe({ type: "long-animation-frame", buffered: true });
+    }
   });
 }
 
 /** Lab values of the current document. INP is a field metric: max_event_ms is labelled as a lab proxy only. */
 export async function performance(page: Page) {
   return page.evaluate(() => {
-    const navigation = window.performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-    const state = (window as unknown as { __lp2Perf?: { lcp: number | null; cls: number; max_event_ms: number; events: number } }).__lp2Perf;
+    type Observed = { lcp: number | null; cls: number; max_event_ms: number; events: number; long_tasks: number | null; total_blocking_ms: number | null; long_frames: number | null; max_frame_blocking_ms: number | null;
+      navigation: { responseStart: number; domContentLoadedEventEnd: number; loadEventEnd: number } | null; api_reads: number[] };
+    const state = (window as unknown as { __lp2Perf?: Observed }).__lp2Perf;
+    const navigation = state?.navigation ?? (window.performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined);
     const round = (value: number | null | undefined) => (value === null || value === undefined ? null : Math.round(value));
+    // API reads of the screen (Resource Timing of /api/lp2/* fetches, observed from the start): how many, the slowest, the sum.
+    const reads = (state?.api_reads ?? []).map(duration => ({ duration }));
     return {
       basis: "lab: automated local Chromium on synthetic data, production build on loopback",
       ttfb_ms: round(navigation?.responseStart), dom_content_loaded_ms: round(navigation?.domContentLoadedEventEnd), load_ms: round(navigation?.loadEventEnd),
       lcp_ms: round(state?.lcp), cls: state ? Math.round(state.cls * 1000) / 1000 : null, cls_note: "largest session window of layout shifts up to this point of the lab run",
       inp_proxy_ms: state && state.events ? round(state.max_event_ms) : null, inp_proxy_note: "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+      long_tasks: state?.long_tasks ?? null, total_blocking_ms: round(state?.total_blocking_ms), long_frames: state?.long_frames ?? null, max_frame_blocking_ms: round(state?.max_frame_blocking_ms),
+      dom_nodes: document.getElementsByTagName("*").length,
+      api_reads: reads.length, api_read_max_ms: reads.length ? round(Math.max(...reads.map(entry => entry.duration))) : null, api_read_total_ms: reads.length ? round(reads.reduce((sum, entry) => sum + entry.duration, 0)) : null,
+      blocking_note: "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported",
     };
   });
 }
@@ -181,34 +211,56 @@ export async function accessibility(page: Page) {
 
 /**
  * Full-page screenshot under <run dir>/captures/<name>.png with its sha256. When a compare directory holds the same name
- * (same route, state and viewport of an earlier run), the share of differing pixels is computed in the browser (canvas),
- * so no image library is needed. Images of different size are reported as such, not compared.
+ * (same route, state and viewport of an earlier run, or the committed CI baseline), the share of differing pixels is
+ * computed in a blank page of the same browser (canvas; no image library, and no page CSP in the way). Images of
+ * different size are reported as such, not compared. A changed image also gets <run dir>/diffs/<name>.png: the new image
+ * dimmed, with the changed pixels in red. Options override LIFEPILOT_EVAL_RUN_DIR / LIFEPILOT_EVAL_COMPARE_DIR; `mask`
+ * covers volatile regions (Playwright's mask) in both the image and the comparison.
  */
-export async function screenshot(page: Page, name: string) {
-  const runDir = process.env.LIFEPILOT_EVAL_RUN_DIR ?? ".ai/test-results/browser-eval";
+export async function screenshot(page: Page, name: string, options: { runDir?: string; compareDir?: string | null; mask?: Locator[] } = {}) {
+  const runDir = options.runDir ?? process.env.LIFEPILOT_EVAL_RUN_DIR ?? ".ai/test-results/browser-eval";
   const path = join(runDir, "captures", `${name}.png`);
   mkdirSync(dirname(path), { recursive: true });
-  const image = await page.screenshot({ fullPage: true, animations: "disabled", caret: "hide" });
+  const image = await page.screenshot({ fullPage: true, animations: "disabled", caret: "hide", ...(options.mask?.length ? { mask: options.mask } : {}) });
   writeFileSync(path, image);
   const sha256 = createHash("sha256").update(image).digest("hex");
-  const compareDir = process.env.LIFEPILOT_EVAL_COMPARE_DIR;
-  let diff: { compared_with: string; same_bytes: boolean; size_mismatch: boolean; changed_ratio: number | null } | null = null;
+  const compareDir = options.compareDir === undefined ? process.env.LIFEPILOT_EVAL_COMPARE_DIR : options.compareDir;
+  let diff: { compared_with: string; same_bytes: boolean; size_mismatch: boolean; changed_ratio: number | null; diff_file?: string | null } | null = null;
   const earlierPath = compareDir ? join(compareDir, `${name}.png`) : null;
   if (earlierPath && existsSync(earlierPath)) {
     const earlier = readFileSync(earlierPath);
     if (earlier.equals(image)) diff = { compared_with: earlierPath, same_bytes: true, size_mismatch: false, changed_ratio: 0 };
     else {
-      const result = await page.evaluate(async ([a, b]) => {
-        const load = (data: string) => new Promise<HTMLImageElement>((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = `data:image/png;base64,${data}`; });
-        const [first, second] = await Promise.all([load(a), load(b)]);
-        if (first.width !== second.width || first.height !== second.height) return { size_mismatch: true, changed_ratio: null };
-        const pixels = (img: HTMLImageElement) => { const canvas = new OffscreenCanvas(img.width, img.height); const context = canvas.getContext("2d")!; context.drawImage(img, 0, 0); return context.getImageData(0, 0, img.width, img.height).data; };
-        const [x, y] = [pixels(first), pixels(second)];
-        let changed = 0;
-        for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) > 30) changed++;
-        return { size_mismatch: false, changed_ratio: Math.round((changed / (x.length / 4)) * 1e6) / 1e6 };
-      }, [earlier.toString("base64"), image.toString("base64")] as const);
-      diff = { compared_with: earlierPath, same_bytes: false, ...result };
+      const scratch = await page.context().newPage();
+      try {
+        const result = await scratch.evaluate(async ([a, b]) => {
+          const load = (data: string) => new Promise<HTMLImageElement>((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = `data:image/png;base64,${data}`; });
+          const [first, second] = await Promise.all([load(a), load(b)]);
+          if (first.width !== second.width || first.height !== second.height) return { size_mismatch: true, changed_ratio: null, png: null };
+          const pixels = (img: HTMLImageElement) => { const canvas = new OffscreenCanvas(img.width, img.height); const context = canvas.getContext("2d")!; context.drawImage(img, 0, 0); return context.getImageData(0, 0, img.width, img.height); };
+          const [x, y] = [pixels(first).data, pixels(second)];
+          const out = y.data;
+          let changed = 0;
+          for (let i = 0; i < x.length; i += 4) {
+            const hit = Math.abs(x[i] - out[i]) + Math.abs(x[i + 1] - out[i + 1]) + Math.abs(x[i + 2] - out[i + 2]) > 30;
+            if (hit) { changed++; out[i] = 255; out[i + 1] = 0; out[i + 2] = 0; out[i + 3] = 255; }
+            else { out[i] = 255 - (255 - out[i]) * 0.25; out[i + 1] = 255 - (255 - out[i + 1]) * 0.25; out[i + 2] = 255 - (255 - out[i + 2]) * 0.25; }
+          }
+          let png: string | null = null;
+          if (changed) {
+            const canvas = new OffscreenCanvas(second.width, second.height);
+            canvas.getContext("2d")!.putImageData(y, 0, 0);
+            const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
+            let binary = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+            png = btoa(binary);
+          }
+          return { size_mismatch: false, changed_ratio: Math.round((changed / (x.length / 4)) * 1e6) / 1e6, png };
+        }, [earlier.toString("base64"), image.toString("base64")] as const);
+        let diffFile: string | null = null;
+        if (result.png) { diffFile = join(runDir, "diffs", `${name}.png`); mkdirSync(dirname(diffFile), { recursive: true }); writeFileSync(diffFile, Buffer.from(result.png, "base64")); }
+        diff = { compared_with: earlierPath, same_bytes: false, size_mismatch: result.size_mismatch, changed_ratio: result.changed_ratio, diff_file: diffFile };
+      } finally { await scratch.close(); }
     }
   }
   return { file: path, sha256, diff };
