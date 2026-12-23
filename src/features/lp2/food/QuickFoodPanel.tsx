@@ -10,7 +10,7 @@ import { currentStockText, impactRows } from "../inventory/inventoryApi";
 import { Button, Card, Field, Input, List, Notification, StatusBadge, type StatusTone } from "../primitives";
 import { GuardedLink as Link } from "../Shell";
 import { ReadFailure, mapLimit, useFocusOn, useFreshRead } from "../wardrobe/hooks";
-import { foodLabels, foodProductBasis, isEatingOutStaple, quickActionLabel, quickCommandContent, quickEatingOut, quickEatingOutForm, quickFoodSourceLabels, quickFromPlan, quickFromRecent, quickFromTemplate, quickNeedsReview, quickRecent, quickRecentFrom, quickStockChecks, quickStockProducts, quickSummary, type FoodContent, type FoodEntry, type FoodPage, type FoodPreview, type QuickFoodDraft, type QuickFoodSource, type QuickStockCheck, type QuickStockState } from "./model";
+import { foodLabels, foodProductBasis, isEatingOutStaple, quickActionLabel, quickCommandContent, quickEatingOut, quickEatingOutForm, quickFoodSourceLabels, quickFromPlan, quickFromRecent, quickFromTemplate, quickFoodHowTo, quickNeedsReview, quickRecent, quickRecentFrom, quickStockChecks, quickStockProducts, quickSummary, type FoodContent, type FoodEntry, type FoodPage, type FoodPreview, type QuickFoodDraft, type QuickFoodSource, type QuickStockCheck, type QuickStockState } from "./model";
 import "./food.css";
 
 // #223 B07: すばやく記録. Every quick record is the same food.record Command as the full form, after the same
@@ -193,7 +193,7 @@ export function QuickFoodPanel({ today, version, busy, link, onCustomize, onDone
   // How a quick record is made is a general input explanation (#224, #230 B03): behind the heading's 「？」.
   return <Card className="lp2-food-quick" aria-labelledby="food-quick-title" data-testid="food-quick-panel">
     <HeadingHelp id="food-quick-title" title="すばやく記録" name="すばやく記録" topic="記録のしかた" className="lp2-card-head" testId="food-quick-help" headingRef={title}>
-      <p>今日（{today}）の日付で、元の内容・数量・在庫の扱いをそのまま記録します。時間は記録しません。日付や量、時間、栄養を変えるときは「変えて記録」から入力してください。</p>
+      <p>{quickFoodHowTo(today)}</p>
     </HeadingHelp>
     <QuickFoodShortcuts key={`${version}-${reloads}`} today={today} disabled={working} onPick={draft => void pick(draft)} onCustomize={customize} />
     {fresh.busy && active && <QuickFoodChecking title={active.content.title} />}

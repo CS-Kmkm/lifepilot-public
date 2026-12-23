@@ -113,6 +113,11 @@ export const foodTimeText = linkedText;
 export type QuickFoodSource = "plan" | "template" | "recent" | "eating_out";
 export const quickFoodSourceLabels: Record<QuickFoodSource, string> = { plan: "今日の献立", template: "定番・レシピ", recent: "最近の摂取", eating_out: "外食・惣菜（名称のみ）" };
 /**
+ * How a quick record is made, behind the 「？」 of すばやく記録 on the food screen and of 食事をすばやく記録 in 「＋」 (#231):
+ * one text, so both say it the same way. A source that one click cannot record (a draft with `blocked`) says why under it.
+ */
+export const quickFoodHowTo = (today: string) => `今日（${today}）の日付で、元の内容・数量・在庫の扱いのまま記録します。時間は記録しません。ワンクリックで記録できない候補は、その理由を候補の下に表示します。日付や量、時間、栄養を変えるときや、ワンクリックで記録できない候補は「変えて記録」から入力してください。`;
+/**
  * One quick record: the full content derived from its source (contents, quantities and stock rows as the source has
  * them, dated today, no time), the refs it was derived from for the preview basis, and why it needs the full form first.
  */

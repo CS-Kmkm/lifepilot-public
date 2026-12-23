@@ -4,8 +4,9 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from "react";
 import { getJson, postJson, type CommandResult, type Outcome, type TimelineView } from "./api";
 import { CommandStatus } from "./fields";
+import { HeadingHelp } from "./HeadingHelp";
 import { announceFoodChanged, offerFoodDraft, stashFoodDraft, withFoodDraft } from "./food/handoff";
-import { foodProductBasis, quickCommandContent, quickNeedsReview, quickStockChecks, quickStockProducts, type FoodContent, type FoodPreview, type QuickFoodDraft } from "./food/model";
+import { foodProductBasis, quickCommandContent, quickFoodHowTo, quickNeedsReview, quickStockChecks, quickStockProducts, type FoodContent, type FoodPreview, type QuickFoodDraft } from "./food/model";
 import { useCommand, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
 import { domainText, formatDate, formatMinutes, todayIn, type ViewState } from "./model";
@@ -93,7 +94,11 @@ function QuickBody({ entries, onClose, canDismiss, foodSettled, mayDismiss }: { 
         }} />
       </section>
       {food && <section className="lp2-stack lp2-stack-tight" aria-labelledby="quick-food-title">
-        <h3 id="quick-food-title">食事をすばやく記録</h3>
+        {/* How a quick record is made is behind the heading's 「？」, in the food screen's words (#231). */}
+        <HeadingHelp id="quick-food-title" title="食事をすばやく記録" name="食事をすばやく記録" topic="記録のしかた" level={3} testId="quick-food-help">
+          <p>{quickFoodHowTo(today)}</p>
+          <p>在庫への影響の確認が要るときと「変えて記録」は、食事の画面で続けます。</p>
+        </HeadingHelp>
         <QuickFood today={today} href={food.href} follow={follow} mayDismiss={mayDismiss} onSaved={onClose} settledRef={foodSettled} />
       </section>}
     </div>
@@ -168,7 +173,6 @@ function QuickFood({ today, href, follow, mayDismiss, onSaved, settledRef }: {
     <details className="lp2-fold" data-testid="quick-food" onToggle={event => { if (event.currentTarget.open) setShown(true); }}>
       <summary>献立・定番・最近の食事から選ぶ</summary>
       {shown && <div className="lp2-stack lp2-stack-tight">
-        <p className="lp2-hint">今日（{today}）の日付で、元の内容・数量・在庫の扱いをそのまま記録します。在庫への影響の確認が要るときと「変えて記録」は、食事の画面で続けます。</p>
         <Suspense fallback={<p role="status" className="lp2-hint">候補を読み込んでいます…</p>}>
           <QuickFoodShortcuts today={today} disabled={working} limit={3} headingLevel={4} onPick={draft => void pick(draft)} onCustomize={customize} />
           {fresh.busy && active && <QuickFoodChecking title={active.content.title} />}

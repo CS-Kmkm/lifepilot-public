@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { InventoryProjection } from "@/contracts/lp2-inventory";
-import { emptyFood, foodCommandContent, foodProductBasis, isEatingOutStaple, quickActionLabel, quickCommandContent, quickEatingOut, quickEatingOutForm, quickFromPlan, quickFromRecent, quickFromTemplate, quickNeedsReview, quickRecent, quickRecentFrom, quickStockChecks, quickStockMoves, quickStockProducts, quickSummary, type FoodEntry, type IntakeInput, type StockInput } from "@/features/lp2/food/model";
+import { emptyFood, foodCommandContent, foodProductBasis, isEatingOutStaple, quickActionLabel, quickCommandContent, quickEatingOut, quickEatingOutForm, quickFromPlan, quickFromRecent, quickFromTemplate, quickFoodHowTo, quickNeedsReview, quickRecent, quickRecentFrom, quickStockChecks, quickStockMoves, quickStockProducts, quickSummary, type FoodEntry, type IntakeInput, type StockInput } from "@/features/lp2/food/model";
 import { QuickFoodShortcutList, QuickStockChecks, type QuickFoodSection } from "@/features/lp2/food/QuickFoodPanel";
 
 // #223 B07: すばやく記録 drafts are built from their source without a browser. Stock and nutrition results stay the
@@ -191,6 +191,13 @@ describe("quick food markup (#223)", () => {
     expect(markup).toMatch(/<button aria-disabled="true" type="button"[^>]*>詳しく入力<\/button>/);
     expect(markup).toMatch(/<button aria-disabled="true" aria-label="「弁当1」を変えて記録"/);
     expect(markup).not.toContain('disabled=""');
+  });
+  it("explains a quick record in one text that does not promise to record a source one click refuses", () => {
+    const text = quickFoodHowTo(today);
+    expect(text).toContain(`今日（${today}）の日付で`);
+    expect(text).not.toContain("そのまま記録");
+    expect(text).toContain("ワンクリックで記録できない候補");
+    expect(text).toContain("「変えて記録」から入力してください");
   });
   it("states each moved Product's stock in words, with the shortage announced as a warning", () => {
     const checks = quickStockChecks(quickFromPlan(plan, today).content, [detail(rice, projection(true, exact("1"))), detail(curry, projection(false, unobserved))]);
