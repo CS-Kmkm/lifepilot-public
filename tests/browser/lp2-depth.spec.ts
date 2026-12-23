@@ -50,7 +50,7 @@ async function openAdd(page: Page, narrow: boolean) {
   return page.getByRole("dialog", { name: "記録を追加" });
 }
 /** Picks a depth for one area on /settings, checks the preview row and saves. */
-async function setDepth(page: Page, changes: [label: string, depth: string, preview: { menu: string; home: string; add: string }][]) {
+async function setDepth(page: Page, changes: [label: string, depth: string, preview: { menu: string; home: string | RegExp; add: string }][]) {
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "表示と許可", exact: true, level: 1 })).toBeVisible();
   for (const [label, depth, preview] of changes) {
@@ -86,9 +86,10 @@ for (const width of [1440, 390]) test(`ACC-15: 使わない takes an area off me
     const today = page.getByTestId("home-today");
     await expect(today.getByRole("listitem").filter({ hasText: `家事-${tag}` })).toBeVisible();
 
-    // 使わない for wardrobe and chores, with the preview saying so before saving.
+    // 使わない for wardrobe and chores, and for 睡眠・体調, whose 「＋」 entry shows the effect on 「＋」 (wardrobe and chores
+    // have no new-record entry there), with the preview saying so before saving.
     const off = { menu: "出さない", home: "出さない", add: "出さない" };
-    await setDepth(page, [["衣服・所有物", "使わない", off], ["家事", "使わない", off]]);
+    await setDepth(page, [["衣服・所有物", "使わない", off], ["家事", "使わない", off], ["睡眠・体調", "使わない", { ...off, home: /.+/ }]]);
     const config = (await settings(page)).config;
     expect(config.visible_domains).not.toContain("wardrobe");
     expect(config.recording_depth).toMatchObject({ wardrobe: "detailed", chores: "detailed" });
@@ -103,8 +104,8 @@ for (const width of [1440, 390]) test(`ACC-15: 使わない takes an area off me
     await expect(areas.getByRole("link", { name: "食事", exact: true })).toBeVisible();
     if (narrow) await page.keyboard.press("Escape");
     let add = await openAdd(page, narrow);
-    await expect(add.getByRole("link", { name: "衣服・所有物", exact: true })).toHaveCount(0);
-    await expect(add.getByRole("link", { name: "家事", exact: true })).toHaveCount(0);
+    await expect(add.getByRole("link", { name: "睡眠・体調", exact: true })).toHaveCount(0);
+    await expect(add.getByRole("link", { name: "食事", exact: true })).toBeVisible();
     await expect(add.getByRole("link", { name: "活動", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
 
@@ -121,7 +122,7 @@ for (const width of [1440, 390]) test(`ACC-15: 使わない takes an area off me
 
     // Back to 詳しく: menu, Home and 「＋」 return as they were.
     const used = { menu: "表示", home: "今日やることに表示", add: "表示" };
-    await setDepth(page, [["衣服・所有物", "詳しく", { ...used, home: "領域の欄なし" }], ["家事", "詳しく", used]]);
+    await setDepth(page, [["衣服・所有物", "詳しく", { ...used, home: "領域の欄なし" }], ["家事", "詳しく", used], ["睡眠・体調", "詳しく", { ...used, home: /.+/ }]]);
     await page.goto(home);
     await expect(today.getByRole("listitem").filter({ hasText: `家事-${tag}` })).toBeVisible();
     const back = await openMenu(page, narrow);
@@ -129,8 +130,7 @@ for (const width of [1440, 390]) test(`ACC-15: 使わない takes an area off me
     await expect(back.getByRole("link", { name: "家事", exact: true })).toBeVisible();
     if (narrow) await page.keyboard.press("Escape");
     add = await openAdd(page, narrow);
-    await expect(add.getByRole("link", { name: "衣服・所有物", exact: true })).toBeVisible();
-    await expect(add.getByRole("link", { name: "家事", exact: true })).toBeVisible();
+    await expect(add.getByRole("link", { name: "睡眠・体調", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     expect(await facts(page, day, tag)).toEqual(shown);
   } finally { await save(page, before.config); }
