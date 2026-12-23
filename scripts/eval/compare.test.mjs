@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { mockAdapter, recording, replayAdapter, writeReplayStore } from "./adapters/adapters.mjs";
 import { OUTPUT_SCHEMAS, budget, parseJsonOutput } from "./adapters/contract.mjs";
-import { COMPARE_MANIFEST_SCHEMA, COMPARE_REPORT_SCHEMA, ERROR_CATEGORIES, aggregate, compareSystems, decideIteration, inputHash, promptHash, resolveCompareSplits, runCompare, scoreDoc } from "./compare.mjs";
+import { COMPARE_MANIFEST_SCHEMA, COMPARE_REPORT_SCHEMA, ERROR_CATEGORIES, aggregate, compareSystems, decideIteration, inputHash, modelSeedOf, promptHash, resolveCompareSplits, runCompare, scoreDoc } from "./compare.mjs";
+import { LEDGER_SCHEMA, appendLedger, checkTestPins, experimentState, readLedger, readPins, systemVariables, variableCheck } from "./compare-iterations.mjs";
 import { extract as ruleExtract } from "./ie/rule.mjs";
 import { STAGED_PROMPTS, runStaged, stagedMockSystems, stagedModelSystem, stagedSystem } from "./ie/staged.mjs";
 import { SYSTEMS, adapterSystem } from "./ie/systems.mjs";
@@ -291,9 +292,11 @@ function tempDirFor(parent) { return mkdtempSync(join(parent, "again-")); }
 test("a final test keeps aggregates only, in a separate manifest record, with no iteration decision", async () => {
   const dir = tempDir();
   try {
-    const report = await runCompare({ dir, runId: "final", seed: 229, atus, splits: resolveCompareSplits({ finalTest: true }), finalTest: true, systems: [SYSTEMS.rule], permissions,
+    const report = await runCompare({ dir, runId: "final", seed: 229, atus, splits: resolveCompareSplits({ finalTest: true }), finalTest: true, dataKinds: ["synthetic"], systems: [SYSTEMS.rule], permissions,
       iteration: { baselineSystem: "rule", candidateSystem: "rule" } });
     assert.equal(report.final_test, true);
+    // The held-out set matched its committed pin (scripts/eval/compare-test-pins.json).
+    assert.deepEqual(report.test_pins.map(pin => [pin.split, pin.data_kind, pin.matches]), [["test", "synthetic", true]]);
     assert.equal(report.iteration, null);
     assert.equal(report.systems[0].by_split, null);
     assert.ok(existsSync(join(dir, "compare-manifest.final-test.json")));
@@ -302,5 +305,90 @@ test("a final test keeps aggregates only, in a separate manifest record, with no
     assert.deepEqual([manifest.access.mode, manifest.access.selection_use], ["final-test", "forbidden"]);
     const lines = readFileSync(join(dir, "compare-results.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(lines.map(line => [line.level, line.system, "doc_id" in line]), [["system", "rule", false]]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a final test on a held-out set that differs from its pin, or has no pin, is refused before any system runs", async () => {
+  const dir = tempDir();
+  try {
+    let called = 0;
+    const counting = { ...SYSTEMS.rule, name: "counting", predict: (...args) => { called++; return SYSTEMS.rule.predict(...args); } };
+    const wrong = [{ seed: 229, split: "test", data_kind: "synthetic", docs: 39, input_hash: "0".repeat(64) }];
+    await assert.rejects(runCompare({ dir, seed: 229, atus, splits: ["test"], finalTest: true, dataKinds: ["synthetic"], systems: [counting], permissions, pins: wrong }), /differs from the pinned/);
+    await assert.rejects(runCompare({ dir, seed: 7, atus, splits: ["test"], finalTest: true, dataKinds: ["synthetic"], systems: [counting], permissions }), /no pinned input_hash/);
+    // semi-synthetic needs the ATUS sample: without it there is nothing to score, which is refused rather than passed.
+    await assert.rejects(runCompare({ dir, seed: 229, atus, splits: ["test"], finalTest: true, systems: [counting], permissions }), /no docs/);
+    assert.equal(called, 0);
+    const pins = readPins();
+    assert.ok(pins.every(pin => /^[0-9a-f]{64}$/.test(pin.input_hash) && pin.docs > 0));
+    assert.equal(checkTestPins([], { seed: 229, splits: ["test"], dataKinds: ["synthetic"], pins }).ok, false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the iteration ledger derives the trial and streak, refuses after a stop or at the trial limit, and fixes the settings", () => {
+  const dir = tempDir();
+  try {
+    const path = join(dir, "ledger.jsonl"), settings = { metric: "attributes_f1", min_improvement: 0, max_trials: 3, patience: 2, splits: ["dev", "validation"], data_kinds: ["synthetic"], seed: 229 };
+    assert.deepEqual(readLedger(path), []);
+    let state = experimentState(readLedger(path), "exp", settings);
+    assert.deepEqual([state.trial, state.noImprovementStreak, state.refusal], [1, 0, null]);
+    appendLedger(path, { experiment: "exp", run_id: "r1", settings, trial: 1, decision: "reject", no_improvement_streak: 1 });
+    appendLedger(path, { experiment: "other", run_id: "o1", settings, trial: 1, decision: "adopt", no_improvement_streak: 0 });
+    state = experimentState(readLedger(path), "exp", settings);
+    assert.deepEqual([state.trial, state.noImprovementStreak, state.refusal], [2, 1, null]);
+    assert.equal(readLedger(path)[0].schema, LEDGER_SCHEMA);
+    // Raising the trial limit (or changing another fixed setting) mid-experiment is refused.
+    assert.match(experimentState(readLedger(path), "exp", { ...settings, max_trials: 9 }).refusal, /fixed max_trials=3/);
+    appendLedger(path, { experiment: "exp", run_id: "r2", settings, trial: 2, decision: "adopt", no_improvement_streak: 0 });
+    state = experimentState(readLedger(path), "exp", settings);
+    assert.deepEqual([state.trial, state.noImprovementStreak], [3, 0]);
+    appendLedger(path, { experiment: "exp", run_id: "r3", settings, trial: 3, decision: "reject", no_improvement_streak: 1 });
+    assert.match(experimentState(readLedger(path), "exp", settings).refusal, /trial_limit_reached: experiment exp has 3 of 3/);
+    appendLedger(path, { experiment: "stopped", run_id: "s1", settings, trial: 1, decision: "stop", stop_reason: "no_improvement", no_improvement_streak: 2 });
+    assert.match(experimentState(readLedger(path), "stopped", settings).refusal, /stopped at trial 1 \(no_improvement\)/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the one-variable check names the single changed variable and refuses several unless one is declared", () => {
+  const built = compareSystems(["rule", "c02-rule", "c02-staged-rule", "c02-staged-verify-rule"]);
+  const vars = Object.fromEntries(built.systems.map(system => [system.name, systemVariables(system, { promptHash: promptHash(system) })]));
+  assert.deepEqual(variableCheck(vars.rule, vars["c02-rule"]), { ok: true, differing: ["architecture"], changed_variable: "architecture", status: "single", error: null });
+  assert.equal(variableCheck(vars["c02-staged-rule"], vars["c02-staged-verify-rule"]).changed_variable, "verify");
+  assert.equal(variableCheck(vars.rule, vars.rule).status, "no_difference");
+  assert.equal(variableCheck(vars.rule, vars["c02-rule"], "verify").status, "declared_mismatch");
+  const several = variableCheck(vars.rule, vars["c02-staged-verify-rule"]);
+  assert.deepEqual([several.ok, several.differing], [false, ["architecture", "verify"]]);
+  const declared = variableCheck(vars.rule, vars["c02-staged-verify-rule"], "pipeline");
+  assert.deepEqual([declared.ok, declared.status, declared.changed_variable], [true, "declared_override", "pipeline"]);
+});
+
+test("the manifest records the model sampling seed apart from the corpus seed, and the iteration with its context", async () => {
+  assert.deepEqual(modelSeedOf(SYSTEMS.rule), { model_seed: null, model_seed_status: "not_applicable" });
+  assert.deepEqual(modelSeedOf({ kind: "model", descriptor: { id: "openai-compatible" } }), { model_seed: null, model_seed_status: "not_sent" });
+  assert.deepEqual(modelSeedOf({ kind: "model", descriptor: { id: "claude-cli" } }), { model_seed: null, model_seed_status: "unsupported" });
+  const dir = tempDir();
+  try {
+    await runCompare({ dir, runId: "m", seed: 229, atus, splits: ["dev"], systems: [SYSTEMS.rule, stagedMockSystems()["c02-staged-rule"]], permissions,
+      iteration: { experiment: "exp", hypothesis: "h", changedVariable: "architecture", variableCheck: { status: "single" }, ledger: { trial: 2 }, baselineSystem: "rule", candidateSystem: "c02-staged-rule", trial: 2, maxTrials: 5, patience: 2, noImprovementStreak: 1 } });
+    const manifest = JSON.parse(readFileSync(join(dir, "compare-manifest.json"), "utf8"));
+    assert.deepEqual([manifest.iteration.experiment, manifest.iteration.hypothesis, manifest.iteration.changed_variable, manifest.iteration.trial, manifest.iteration.variable_check.status], ["exp", "h", "architecture", 2, "single"]);
+    assert.ok(["adopt", "reject", "stop"].includes(manifest.iteration.decision));
+    assert.deepEqual([manifest.systems[0].corpus_seed, manifest.systems[0].model_seed, manifest.systems[0].model_seed_status], [229, null, "not_applicable"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("eval:compare takes the trial from the ledger: --trial and --no-improvement-streak are refused, and a stopped experiment does not run", () => {
+  const dir = tempDir();
+  try {
+    const cli = join(import.meta.dirname, "cli.mjs"), ledger = join(dir, "ledger.jsonl");
+    const settings = { metric: "attributes_f1", min_improvement: 0, max_trials: 5, patience: 2, splits: ["dev", "validation"], data_kinds: ["synthetic", "semi-synthetic"], seed: 229 };
+    appendLedger(ledger, { experiment: "done", run_id: "x", settings, trial: 2, decision: "stop", stop_reason: "no_improvement", no_improvement_streak: 2 });
+    const base = ["--system", "rule,c02-rule", "--baseline", "rule", "--candidate", "c02-rule", "--hypothesis", "h", "--ledger", ledger];
+    for (const [args, message] of [[[...base, "--trial", "1"], /derived from the iteration ledger/], [[...base, "--no-improvement-streak", "0"], /derived from the iteration ledger/], [[...base, "--experiment", "done"], /stopped at trial 2/], [["--system", "rule,c02-rule", "--baseline", "rule", "--candidate", "c02-rule", "--ledger", ledger], /--hypothesis is required/], [["--system", "rule,c02-staged-verify-rule", "--baseline", "rule", "--candidate", "c02-staged-verify-rule", "--hypothesis", "h", "--ledger", ledger], /one-variable check/]]) {
+      const run = spawnSync(process.execPath, [cli, "compare", ...args], { encoding: "utf8" });
+      assert.equal(run.status, 2, `${args.join(" ")}: ${run.stderr}`);
+      assert.match(run.stderr, message);
+      assert.doesNotMatch(run.stdout, /^run /m);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

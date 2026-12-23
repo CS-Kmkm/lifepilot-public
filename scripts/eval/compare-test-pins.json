@@ -1,0 +1,8 @@
+{
+  "schema": "lifepilot.eval.compare-test-pins/v1",
+  "note": "Expected input_hash (compare.mjs inputHash) of each held-out split per corpus seed and data kind. `eval:compare --final-test` refuses a corpus whose hash or doc count differs, or one with no pin. Changing a pin is a reviewed commit with the reason; a run never writes this file. semi-synthetic (ATUS) is not pinned yet: a final test runs with --data-kind synthetic until a pin is added.",
+  "pins": [
+    { "seed": 229, "split": "test", "data_kind": "synthetic", "docs": 39, "input_hash": "82d0883d29465186508f5f7aa70786c9fbe0660e35465bdb42170a8ac17ab2b1" },
+    { "seed": 229, "split": "challenge", "data_kind": "synthetic", "docs": 12, "input_hash": "bd734495bc39ab6d19792add60d75dc4c16e952d89fc2bf984525b74ef727ce2" }
+  ]
+}

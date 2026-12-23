@@ -16,6 +16,7 @@ import { C02_PROMPT_VERSION, C03_RESOLVER_VERSION, PHASE1_ATTRIBUTES } from "./i
 import { MODEL_SYSTEMS, modelSystems } from "./ie/models.mjs";
 import { DATA_KINDS, buildTasks } from "./ie/run.mjs";
 import { SYSTEMS, visibleInput } from "./ie/systems.mjs";
+import { checkTestPins, readPins, splitHash } from "./compare-iterations.mjs";
 import { DEFAULT_MAX_RETRIES, STAGED_MODEL_SYSTEMS, STAGED_PREFIX, promptSetHash, stagedMockSystems, stagedModelSystem } from "./ie/staged.mjs";
 
 export const COMPARE_MANIFEST_SCHEMA = "lifepilot.eval.compare-manifest/v1";
@@ -54,9 +55,7 @@ export function resolveCompareSplits({ split = null, finalTest = false } = {}) {
 }
 
 /** Hash of the corpus every system sees: doc ids, splits and texts in doc id order (gold is not part of it). */
-export function inputHash(items) {
-  return sha256(canonicalJson([...items].map(item => ({ doc_id: item.doc_id, split: item.split ?? item.gold?.split ?? null, text: item.text ?? null })).sort((a, b) => (a.doc_id < b.doc_id ? -1 : a.doc_id > b.doc_id ? 1 : 0))));
-}
+export const inputHash = splitHash;
 
 /**
  * Hash of the prompts a system sends: its own prompt set (staged systems), the Phase 1 diary prompt (single-call model
@@ -294,15 +293,28 @@ function usageOf(system, lines) {
   return { tokens: tokens ? { ...tokens, total: tokens.input + tokens.output } : null, estimated_cost_usd: cost };
 }
 
+/**
+ * The model's sampling seed: no adapter sends one (openai-compatible sends model, temperature 0 and response_format; a
+ * subscription CLI exposes no seed), so it is null with the reason, never the corpus seed.
+ */
+export function modelSeedOf(system) {
+  if (system.kind === "mock") return { model_seed: null, model_seed_status: "not_applicable" };
+  const id = system.descriptor?.id ?? "";
+  return { model_seed: null, model_seed_status: /cli/.test(id) ? "unsupported" : "not_sent" };
+}
+
+/** openai-compatible sends temperature 0 (adapters.mjs); a subscription CLI does not expose it. */
+export const manifestTemperature = system => (system.descriptor && /(^|\.)openai-compatible$/.test(system.descriptor.id) ? 0 : null);
+
 /** The pinned manifest entry of one system (lifepilot.eval.compare-manifest/v1 `systems[]`). */
 export function manifestEntry(system, { seed, splits, items, aggregate: totals, lines, elapsedMs, limits }) {
   const descriptor = system.descriptor ?? null;
   return {
     name: system.name, version: system.version ?? null, kind: system.kind, evaluation_mode: evaluationMode(system),
     model: descriptor?.model ?? null,
-    // openai-compatible sends temperature 0 (adapters.mjs); a subscription CLI does not expose it.
-    temperature: descriptor && /(^|\.)openai-compatible$/.test(descriptor.id) ? 0 : null,
-    seed, splits, prompt_hash: promptHash(system), schema: OUTPUT_SCHEMA, input_hash: inputHash(items),
+    temperature: manifestTemperature(system),
+    // `seed` / `corpus_seed` generate the diary corpus; `model_seed` is the sampling seed sent to the model (none is).
+    seed, corpus_seed: seed, ...modelSeedOf(system), splits, prompt_hash: promptHash(system), schema: OUTPUT_SCHEMA, input_hash: inputHash(items),
     inference_config: {
       adapter: descriptor ? { id: descriptor.id, version: descriptor.version, destination: descriptor.destination, timeout_ms: descriptor.timeout_ms, retries: descriptor.retries, cost: descriptor.cost } : null,
       staged: system.staged ?? null,
@@ -375,10 +387,13 @@ export function renderCompareHtml(report) {
  * compare-manifest.final-test.json for a final test) into `dir`, and returns the report. A final test keeps no
  * per-document lines and records no iteration decision.
  */
-export async function runCompare({ dir, runId = null, seed, atus, splits, finalTest = false, dataKinds = DATA_KINDS, systems, unevaluated = [], limits = null, iteration = null, permissions = undefined, log = () => {} }) {
+export async function runCompare({ dir, runId = null, seed, atus, splits, finalTest = false, dataKinds = DATA_KINDS, systems, unevaluated = [], limits = null, iteration = null, pins = undefined, permissions = undefined, log = () => {} }) {
   const resolvedSplits = resolveCompareSplits({ split: splits, finalTest });
   const built = buildTasks({ seed, atus, dataDir: null, splits: resolvedSplits, final: finalTest, tasks: ["diary"], dataKinds, ...(permissions ? { permissions } : {}) }).diary;
   const items = built.items;
+  // A final test scores only the pinned held-out set: a changed generator or corpus is refused before any system runs.
+  const testPins = finalTest ? checkTestPins(items, { seed, splits: resolvedSplits, dataKinds, pins: pins ?? readPins() }) : null;
+  if (testPins && !testPins.ok) throw new Error(`final test refused: ${testPins.errors.join("; ")}`);
   const docs = new Map(built.gold.map(doc => [doc.doc_id, doc]));
   const results = [], resultLines = [];
   for (const system of systems) {
@@ -403,11 +418,13 @@ export async function runCompare({ dir, runId = null, seed, atus, splits, finalT
   const access = finalTest
     ? { mode: "final-test", selection_use: "forbidden", details: "aggregates only: no per-document lines, no iteration decision", record: "compare-manifest.final-test.json" }
     : { mode: "selection", selection_use: "allowed", details: "per-document lines in compare-results.jsonl", record: "compare-manifest.json" };
-  const manifest = { schema: COMPARE_MANIFEST_SCHEMA, version: COMPARE_VERSION, run_id: runId, seed, splits, data_kinds: dataKinds, input_hash: inputHash(items), doc_count: items.length, access, systems: results.map(result => result.manifest), unevaluated };
+  // The decision with its experiment context (hypothesis, changed variable and its check, ledger trial) is part of the manifest.
+  const iterationRecord = decision ? { experiment: iteration.experiment ?? null, ...decision, variable_check: iteration.variableCheck ?? null, ledger: iteration.ledger ?? null } : null;
+  const manifest = { schema: COMPARE_MANIFEST_SCHEMA, version: COMPARE_VERSION, run_id: runId, seed, splits, data_kinds: dataKinds, input_hash: inputHash(items), doc_count: items.length, access, ...(testPins ? { test_pins: testPins.checked } : {}), systems: results.map(result => result.manifest), unevaluated, iteration: iterationRecord };
   const report = {
     schema: COMPARE_REPORT_SCHEMA, version: COMPARE_VERSION, run_id: runId, seed, final_test: finalTest, splits, data_kinds: dataKinds, input_hash: manifest.input_hash, doc_count: items.length, access,
     scoring: "in-process matcher approximating the Python diary scorer (greedy one-to-one matching, simplified normalisation): for ranking systems against each other; eval:ie scores are the reported ones",
-    error_categories: ERROR_CATEGORIES, systems: results, unevaluated, iteration: decision, limits: limits ? { ...limits.state } : null,
+    error_categories: ERROR_CATEGORIES, systems: results, unevaluated, iteration: iterationRecord, ...(testPins ? { test_pins: testPins.checked } : {}), limits: limits ? { ...limits.state } : null,
     notes: [
       "evaluation_mode mock-or-replay is never real-model performance; a real model that is not configured is listed in `unevaluated`",
       "the diary corpus is generated from the seed in the same repository the improving agent reads: independence is not claimed",
