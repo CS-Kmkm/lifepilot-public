@@ -11,6 +11,7 @@ import { useCommand, useLoad } from "./hooks";
 import { choreHref } from "./household/model";
 import { detailHref, formatDate, formatMinutes, formatYen, hrefWith, type ViewState } from "./model";
 import { confirmDiscard, GuardedLink as Link, useUnsaved } from "./Shell";
+import { useDisplaySettings } from "./settings/SettingsContext";
 import { intervalLabel } from "./Timeline";
 import { splitZoned } from "./zoned";
 
@@ -20,6 +21,8 @@ import { splitZoned } from "./zoned";
  * existing Commands (useCommand: a resend reuses the key), then shows 済み with 取り消す. Rows done here stay in place
  * until the page is opened again; a recorded plan stays done after a reload through the Query's done flag. A refused
  * action (a conflict) offers to read the day again, after which the row acts on the current revisions.
+ * An area at 使わない (#218, #231 B08) is not offered here: chores rows and 「家事の続き」 leave Home with the 家事 menu entry,
+ * while the chores themselves, their direct URLs, search, export and totals stay as they are.
  */
 type Row = { key: string; kind: "schedule"; item: TodaySchedule } | { key: string; kind: "task"; item: TodayTask }
   | { key: string; kind: "habit"; item: TodayHabit } | { key: string; kind: "chore"; item: TodayChore };
@@ -66,6 +69,7 @@ export function TodayList({ day, today, state, here, title, onChanged, refresh }
   const [rows, setRows] = useState<Row[] | null>(null);
   const [seen, setSeen] = useState<string | null>(null);
   const [done, setDone] = useState<ReadonlySet<string>>(new Set());
+  const chores = useDisplaySettings().isAreaVisible("chores");
   const data = load.current?.kind === "ok" ? load.current.data : null;
   if (data && load.dataKey !== seen) { setSeen(load.dataKey); setRows(merge(rows, rowsOf(data), done)); }
   const reload = load.reload;
@@ -80,7 +84,7 @@ export function TodayList({ day, today, state, here, title, onChanged, refresh }
       <h2 id="lp2-today-title">{title}</h2>
       <LoadState outcome={load.current} noun="今日やること" back={here} onReload={load.reload}>
         {view => {
-          const shown = rows ?? rowsOf(view), review = view.review && view.review.count > 0 ? view.review : null;
+          const shown = (rows ?? rowsOf(view)).filter(row => chores || row.kind !== "chore"), review = view.review && view.review.count > 0 ? view.review : null;
           if (!shown.length && !review && !view.bills.items.length) return <p className="lp2-empty" data-testid="home-today-empty">やることはありません。</p>;
           return (
             <>
@@ -95,7 +99,7 @@ export function TodayList({ day, today, state, here, title, onChanged, refresh }
                 {review && <li className="lp2-row-item lp2-today-row" data-testid="today-review"><span className="lp2-row-main"><Link href="/records/review">確認待ち {review.count}件</Link><span className="lp2-meta">取り込んだ記録の確認</span></span></li>}
                 {view.bills.items.map(bill => <BillRow key={bill.id} bill={bill} day={day} today={today} />)}
               </ul>
-              <More view={view} state={state} />
+              <More view={view} state={state} chores={chores} />
             </>
           );
         }}
@@ -105,12 +109,12 @@ export function TodayList({ day, today, state, here, title, onChanged, refresh }
 }
 
 /** Each type is its own bounded read; a type with more rows than shown links to its full list. */
-function More({ view, state }: { view: TodayView; state: ViewState }) {
+function More({ view, state, chores }: { view: TodayView; state: ViewState; chores: boolean }) {
   const links = [
     view.schedules.has_more && { href: hrefWith("/manage/calendar", { ...state, status: "active" }), label: "予定の続き" },
     view.tasks.has_more && { href: "/manage/tasks", label: "タスクの続き" },
     view.habits.has_more && { href: "/manage/tasks", label: "習慣の続き" },
-    view.chores.has_more && { href: "/domains/chores", label: "家事の続き" },
+    chores && view.chores.has_more && { href: "/domains/chores", label: "家事の続き" },
     view.bills.has_more && { href: "/manage/money?f-kind=bills", label: "請求の続き" },
   ].filter((link): link is { href: string; label: string } => !!link);
   return links.length ? <p className="lp2-actions">{links.map(link => <Link key={link.label} href={link.href}>{link.label}</Link>)}</p> : null;
