@@ -1,6 +1,6 @@
 "use client";
 
-import { SettingsProvider, useDisplaySettings } from "./settings/SettingsContext";
+import { SettingsProvider, useDisplaySettings, useSettingsReady } from "./settings/SettingsContext";
 import { RecordProvenance } from "./RecordProvenance";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -207,12 +207,14 @@ function NavEntry({ item, pathname, state, onPick, className }: { item: NavItem;
 }
 
 function MenuList({ pathname, state, onPick }: { pathname: string; state: ViewState | null; onPick?: () => void }) {
-  const settings = useDisplaySettings();
+  const settings = useDisplaySettings(), ready = useSettingsReady();
   // Each 生活領域 entry is one area (its /domains/<area> path): chores is shown, ordered and pinned on its own.
   const areaOf = (item: NavItem) => item.path.split("/")[2] as Area;
   // An area at 使わない and a hidden whole-life entry leave the menu only: their pages stay reachable by URL and search.
   const displayGroups = groups.map(group => group.label !== "生活領域" ? { ...group, items: group.items.filter(item => !item.section || settings.isManagementVisible(item.section)) } : ({ ...group, items: group.items.filter(item => settings.isAreaVisible(areaOf(item))).sort((a,b) => settings.domain_order.findIndex(area=>area===areaOf(a))-settings.domain_order.findIndex(area=>area===areaOf(b))) })).filter(group => group.items.length > 0);
   const pinned = settings.pinned_domains.flatMap(area => groups.flatMap(g=>g.items).filter(item=>item.path===`/domains/${area}`));
+  // Laid out once with the saved settings: entries never move or vanish under the person after the read answers.
+  if (!ready) return null;
   return (
     <>
       {/* Recording starts from 「＋」 (#212); the menu lists places. */}
@@ -225,6 +227,10 @@ function MenuList({ pathname, state, onPick }: { pathname: string; state: ViewSt
       ))}
     </>
   );
+}
+/** Below the menu, so it appears with it (never placed first and then moved down by the entries). */
+function SidebarNote() {
+  return useSettingsReady() ? <p className="lp2-sidebar-note">生活の記録を、領域別にも全体の時間・お金からも確かめられます。</p> : null;
 }
 function CarriedMenu({ onPick }: { onPick(): void }) {
   const { pathname, state } = useCarried();
@@ -527,6 +533,9 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
     : logoutState === "unknown" ? "ログアウトできたか確認できませんでした。入力中の内容は残っています。通信を確認して、もう一度お試しください。" : "";
 
   const signed = auth === "in" || auth === "expired";
+  // While the login is checked, the page is laid out as signed in (most visits are), so the frame does not move aside
+  // for the sidebar once the answer comes (layout shift, #231 B11). Only a signed-out answer changes the layout.
+  const framed = signed || auth === "checking";
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
@@ -548,20 +557,22 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
   return (
     <ShellContext.Provider value={api}>
       <NavigationContext.Provider value={navigation}>
-        <SettingsProvider enabled={auth === "in"} version={authVersion}>
-        <div className={signed ? "lp2 lp2-signed" : "lp2"} data-menu={menuOpen ? "open" : undefined} onKeyDown={escape}>
+        <SettingsProvider enabled={auth === "in"} early={auth === "checking"} version={authVersion}>
+        <div className={framed ? "lp2 lp2-signed" : "lp2"} data-menu={menuOpen ? "open" : undefined} onKeyDown={escape}>
           <a className="lp2-skip" href="#lp2-main">本文へ移動</a>
           <Suspense fallback={null}><LocationWatch onShown={onShown} /></Suspense>
-          {signed && (
+          {framed && (
             <div className="lp2-sidebar" id="lp2-menu-panel" ref={panel}>
               <div className="lp2-sidebar-brand">
                 <span className="lp2-brand"><Icon name="leaf" size={22} />LifePilot</span>
                 <span className="lp2-brand-caption">暮らしの記録と見通し</span>
               </div>
-              <nav className="lp2-nav" aria-label="メニュー">
-                <Suspense fallback={<MenuList pathname="" state={null} />}><CarriedMenu onPick={closeMenu} /></Suspense>
-              </nav>
-              <p className="lp2-sidebar-note">生活の記録を、領域別にも全体の時間・お金からも確かめられます。</p>
+              {signed && <>
+                <nav className="lp2-nav" aria-label="メニュー">
+                  <Suspense fallback={<MenuList pathname="" state={null} />}><CarriedMenu onPick={closeMenu} /></Suspense>
+                </nav>
+                <SidebarNote />
+              </>}
             </div>
           )}
           {signed && menuOpen && <div className="lp2-scrim" aria-hidden="true" onClick={closeMenu} />}

@@ -136,6 +136,9 @@
   .lp2[data-menu="open"] .lp2-sidebar-brand { display: none; }
   .lp2[data-menu="open"] .lp2-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px 10px; }
   .lp2-sidebar-note { padding-top: 12px; }
+  /* Signed in, the bar holds a button (1.7em line, 9px padding and 1px border each side); it is that tall from the first
+     paint, before the controls arrive, so the page below never moves down (#231 B11). */
+  .lp2-signed .lp2-topbar { min-height: calc(max(8px, env(safe-area-inset-top, 0px)) + 1.7em + 29px); }
 }
 /* Desktop: fixed grouped sidebar beside a sticky top bar. */
 @media (min-width: 960px) {

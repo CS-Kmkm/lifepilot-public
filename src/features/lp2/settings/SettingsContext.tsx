@@ -23,12 +23,24 @@ export const displaySettings = (config: SettingsConfig): DisplaySettings => ({
 /** Filled by SettingsProvider; a fixed value shows a part at given settings without reading them (tests). */
 export const DisplaySettingsContext = createContext(displaySettings(defaultSettings()));
 export const useDisplaySettings = () => useContext(DisplaySettingsContext);
-export function SettingsProvider({ enabled, version, children }: { enabled: boolean; version: number; children: ReactNode }) {
-  const path = usePathname(), [config, setConfig] = useState(defaultSettings), [nonce, setNonce] = useState(0);
+/**
+ * False while signed in and the first read of the saved settings (for this login) has not answered yet. The menu waits
+ * for it, so it is laid out once with the saved order, pins and hidden entries instead of changing under the person
+ * (layout shift, #231 B11). Any answer, a failed one too, makes it true: the menu then shows the defaults as before.
+ */
+const SettingsReadyContext = createContext(true);
+export const useSettingsReady = () => useContext(SettingsReadyContext);
+/**
+ * enabled: signed in, so the saved settings apply. early: the login is still being checked; the read starts already,
+ * beside the status check, and applies only once enabled (an answer without a session is ignored as before).
+ */
+export function SettingsProvider({ enabled, early = false, version, children }: { enabled: boolean; early?: boolean; version: number; children: ReactNode }) {
+  const path = usePathname(), [config, setConfig] = useState(defaultSettings), [nonce, setNonce] = useState(0), [answered, setAnswered] = useState<number | null>(null);
+  const reading = enabled || early;
   useEffect(() => { const update = () => setNonce(n => n + 1); window.addEventListener('lp2-settings-changed', update); return () => window.removeEventListener('lp2-settings-changed', update); }, []);
-  useEffect(() => { if (!enabled) return; let live = true; void getJson<SettingsView>('/api/lp2/settings').then(result => { if (live && result.kind === 'ok') setConfig(normalizeSettings(result.data.config)); }); return () => { live = false; }; }, [enabled, version, path, nonce]);
+  useEffect(() => { if (!reading) return; let live = true; void getJson<SettingsView>('/api/lp2/settings').then(result => { if (!live) return; if (result.kind === 'ok') setConfig(normalizeSettings(result.data.config)); setAnswered(version); }); return () => { live = false; }; }, [reading, version, path, nonce]);
   const value = useMemo(() => displaySettings(enabled ? config : defaultSettings()), [enabled, config]);
-  return <DisplaySettingsContext.Provider value={value}>{children}</DisplaySettingsContext.Provider>;
+  return <SettingsReadyContext.Provider value={!enabled || answered === version}><DisplaySettingsContext.Provider value={value}>{children}</DisplaySettingsContext.Provider></SettingsReadyContext.Provider>;
 }
 
 /**
