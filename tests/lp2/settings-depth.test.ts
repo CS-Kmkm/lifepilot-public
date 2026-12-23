@@ -8,7 +8,10 @@ import {
   type Area, type AreaImpact, type RecordingDepth, type SettingsConfig, type SettingsConfigInput,
 } from "../../src/contracts/lp2-settings";
 import { DepthDetails, DisplaySettingsContext, displaySettings } from "../../src/features/lp2/settings/SettingsContext";
+import { Lp2ActivityService } from "../../src/lp2/activity";
+import { Lp2OwnedItemService } from "../../src/lp2/owned-items";
 import { exportLp2, restoreLp2 } from "../../src/lp2/recovery";
+import { Lp2ReviewSearchService } from "../../src/lp2/review-search";
 import { Lp2SettingsService } from "../../src/lp2/settings";
 import { EmbeddedLp2Store } from "../../src/lp2/store";
 
@@ -194,6 +197,39 @@ describe("stored and exported settings across physical versions 36 and 37", () =
     expect((await settings.get(owner)).revision).toBe(5);
     // A malformed depth is still refused on the write path.
     await expect(settings.save(owner, { operation_key: key(), expected_revision: 5, config: { ...hide, recording_depth: { ...standardDepths(), food: "off" } } })).rejects.toBeDefined();
+  }, 120000);
+
+  it("ACC-15: hiding wardrobe and changing depths leaves records, search, export and every total as they were", async () => {
+    const owner = key(), activities = new Lp2ActivityService(store), items = new Lp2OwnedItemService(store), search = new Lp2ReviewSearchService(store);
+    const tag = key().slice(0, 8);
+    const item = await items.createOwnedItem(owner, { operation_key: key(), name: `衣服-${tag}` });
+    await activities.createActivity(owner, { operation_key: key(), title: `着替え-${tag}`, domains: ["wardrobe"], time: { kind: "interval", start: "2093-06-01T08:00+09:00", end: "2093-06-01T08:40+09:00", timezone: "Asia/Tokyo" } });
+    await activities.createActivity(owner, { operation_key: key(), title: `散歩-${tag}`, domains: ["exercise", "wardrobe"], time: { kind: "duration", local_date: "2093-06-01", duration_minutes: 25 } });
+    const period = { from: "2093-06-01", to: "2093-06-01", tz: "Asia/Tokyo" };
+    const facts = async () => {
+      const bundle = await exportLp2(store, owner);
+      return {
+        all: await activities.timeSummary(owner, period),
+        wardrobe: await activities.timeSummary(owner, { ...period, domains: ["wardrobe"] }),
+        exercise: await activities.timeSummary(owner, { ...period, domains: ["exercise"] }),
+        search: (await search.search(owner, { q: tag, status: "all", limit: 50 })).items.map(row => row.id).sort(),
+        exported: { items: JSON.stringify(bundle.tables).includes(`衣服-${tag}`), records: bundle.tables.records.filter(row => row.record_type !== "owner_settings").map(row => row.id).sort() },
+      };
+    };
+    const shown = await facts();
+    expect(shown.search).toContain(item.owned_item_id);
+    expect(shown.exported.items).toBe(true);
+    expect(shown.all.totals).toMatchObject({ interval_union_minutes: 40, duration_only_minutes: 25 });
+
+    // 使わない for wardrobe, then every area 差分だけ, then the recommended preset, then back to 詳しく.
+    let revision = 0;
+    const saveConfig = async (config: SettingsConfig) => { await settings.save(owner, { operation_key: key(), expected_revision: revision, config }); revision++; };
+    const hidden = withAreaDepth(defaultSettings(), "wardrobe", "off");
+    for (const config of [hidden, areas.reduce((next, area) => withAreaDepth(next, area, "diff_only"), hidden), applyDepthPreset(defaultSettings(), "recommended"), withAreaDepth(hidden, "wardrobe", "detailed")]) {
+      await saveConfig(config);
+      expect(await facts()).toEqual(shown);
+    }
+    expect(isAreaVisible((await settings.get(owner)).config, "wardrobe")).toBe(true);
   }, 120000);
 
   it("reads a configuration stored before version 37 without rewriting it, and restores exports of both versions", async () => {
