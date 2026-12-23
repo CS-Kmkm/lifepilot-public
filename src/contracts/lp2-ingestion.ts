@@ -7,6 +7,7 @@ import { healthMetrics, measurementContent } from "../lp2/health-schema";
 import { purchaseInputSchema } from "../lp2/service";
 import { expectedRevisions, operationKey, text, uuid } from "../lp2/kernel";
 import type { RecordRef } from "../lp2/types";
+import { ingestionReviewFlags, type IngestionReviewFlag } from "./lp2-ingestion-review";
 import { quantityToScaled } from "../lp2/quantities";
 import type { FoodPreview } from "./lp2-food";
 
@@ -54,35 +55,8 @@ export const ingestionPreviewInput = z.strictObject({ source_item_id: uuid, cand
  * what must be decided by hand.
  */
 export const ingestionListInput = z.strictObject({ kind: z.enum(["items", "connections", "rules", "coverage", "periods"]).default("items"), id: uuid.optional(), connection_id: uuid.optional(), state: z.enum(["received", "parsed", "needs_review", "ready", "applied", "reconciled", "rejected", "failed", "all"]).default("all"), order: z.enum(["received", "review"]).default("received"), limit: z.coerce.number().int().min(1).max(100).default(30), cursor: z.string().max(2000).optional() });
-/**
- * #231 B09: why a received item is decided by hand, read from stored structure (its versions, effects, candidate and diary
- * provenance), never from its reason text. Conflict flags are those the preview always refuses; ambiguous ones ask for a
- * comparison; needs-review ones ask for a value to be entered or checked.
- */
-export const ingestionReviewFlags = {
-  /** Facts were already applied from this item. */
-  applied_effects: "conflict",
-  /** A later version of the same source identity is still waiting: this one is not the version to apply. */
-  superseded_version: "conflict",
-  /** An earlier version of the same source identity created or was linked to facts. */
-  prior_version_facts: "conflict",
-  /** A payment or refund whose purchase expense or account is not chosen yet. */
-  missing_match: "conflict",
-  /** Other versions of the same source identity: the latest one is chosen after a comparison. */
-  changed_version: "ambiguous",
-  /** The same content was received before without a source identity. */
-  duplicate_content: "ambiguous",
-  /** The diary asks for this candidate to be compared and applied by hand. */
-  diary_manual_review: "ambiguous",
-  /** No candidate: the content is entered by hand. */
-  no_candidate: "needs_review",
-  failed: "needs_review",
-  /** The diary did not give a required value. */
-  diary_missing_fields: "needs_review",
-  /** The diary flagged a value to check (an approximate or tax-excluded amount, a time to confirm…). */
-  diary_confirmation: "needs_review",
-} as const satisfies Record<string, "conflict" | "ambiguous" | "needs_review">;
-export type IngestionReviewFlag = keyof typeof ingestionReviewFlags;
+// The review flags live in a module without schemas, so the browser can use them without the server schema graph.
+export { ingestionReviewFlags, type IngestionReviewFlag } from "./lp2-ingestion-review";
 export type IngestionReviewPriority = "conflict" | "ambiguous" | "needs_review" | "clear" | "settled";
 export interface IngestionReview { priority: IngestionReviewPriority; flags: IngestionReviewFlag[] }
 /** Review order, most urgent first; the list's order "review" sorts by the same ranks. */

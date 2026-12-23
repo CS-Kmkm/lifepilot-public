@@ -1,5 +1,6 @@
-import { ingestionReviewFlags, type IngestionCandidate, type IngestionItem, type IngestionPreview, type IngestionReviewFlag } from "@/contracts/lp2-ingestion";
-import { diaryConfirmationWarningCodes, diaryManualReviewWarningCodes, type DiaryProvenance } from "@/contracts/lp2-diary-ingestion";
+import type { IngestionCandidate, IngestionItem, IngestionPreview } from "@/contracts/lp2-ingestion";
+import type { DiaryProvenance } from "@/contracts/lp2-diary-ingestion";
+import { diaryConfirmationWarningCodes, diaryManualReviewWarningCodes, ingestionReviewFlags, type IngestionReviewFlag } from "@/contracts/lp2-ingestion-review";
 
 /**
  * #231 B09: one review model for /records/review (received ingestion items) and /capture (diary candidates). It is pure and

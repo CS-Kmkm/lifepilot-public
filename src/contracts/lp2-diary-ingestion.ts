@@ -46,10 +46,7 @@ export interface DiaryCommandResult { id: string; refs: RecordRef[] }
 export interface DiaryRunResult { job_id: string; state: DiaryIngestionJobState; error: { kind: InferenceErrorKind | string; retryable: boolean; detail: string } | null;
   summary: DiaryJobSummary | null; source_item_ids: string[] }
 
-/** #231 B09: diary warnings that ask for a value to be checked before it is applied (never in a batch). */
-export const diaryConfirmationWarningCodes = ["values_need_confirmation", "time_check", "time_not_recorded", "tax_excluded_amount", "sleep_date_from_local_date", "candidate_schema_invalid"] as const;
-/** #231 B09: diary warnings that make a candidate one to compare and apply by hand. */
-export const diaryManualReviewWarningCodes = ["health_revision_requires_review"] as const;
+export { diaryConfirmationWarningCodes, diaryManualReviewWarningCodes } from "./lp2-ingestion-review";
 
 export interface DiarySpan { start: number; end: number; quote: string }
 export interface DiaryWarning { code: string; detail: string; candidate?: IngestionCandidate }
