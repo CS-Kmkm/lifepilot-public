@@ -25,6 +25,8 @@ async function freeDay(page: Page): Promise<string> {
   }
   throw new Error("no unused synthetic day");
 }
+/** Home and search show health and work, so Home is the full one and the search finds every record. */
+const shownEverywhere = { home_health: true, home_work: true, search_health: true, search_work: true };
 const view = (day: string, extra = "") => `from=${day}&to=${day}&tz=${encodeURIComponent(zone)}${extra}`;
 /** Everything a depth must not change: the day's canonical and per-domain time, money and stock, the search and the export. */
 async function facts(page: Page, day: string, tag: string) {
@@ -52,7 +54,8 @@ async function setDepth(page: Page, changes: [label: string, depth: string, prev
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "表示と許可", exact: true, level: 1 })).toBeVisible();
   for (const [label, depth, preview] of changes) {
-    await page.getByLabel(`${label}の記録の深さ`, { exact: true }).selectOption({ label: depth });
+    // The select sits inside its label, whose text then also holds the chosen option: match the label's start.
+    await page.getByLabel(`${label}の記録の深さ`).selectOption({ label: depth });
     const row = page.getByRole("table", { name: "保存したときの見え方" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: label, exact: true }) });
     await expect(row.getByRole("cell")).toHaveText([new RegExp(`^${depth}`), preview.menu, preview.home, preview.add, /.+/]);
   }
@@ -68,7 +71,7 @@ for (const width of [1440, 390]) test(`ACC-15: 使わない takes an area off me
   try {
     // Every area shown at 詳しく, as a configuration saved before #218 behaves.
     const order = ["food", "sleep", "exercise", "household", "chores", "wardrobe", "work", "learning"];
-    await save(page, { ...before.config, visible_domains: order, pinned_domains: [], recording_depth: Object.fromEntries(order.map(area => [area, "detailed"])) });
+    await save(page, { ...before.config, ...shownEverywhere, visible_domains: order, pinned_domains: [], recording_depth: Object.fromEntries(order.map(area => [area, "detailed"])) });
     const day = await freeDay(page), tag = crypto.randomUUID().slice(0, 8);
     const item = await command<{ owned_item_id: string }>(page, "owned_item.create", { name: `衣服-${tag}` });
     await command(page, "activity.create", { title: `活動-${tag}`, domains: ["wardrobe"], time: { kind: "interval", start: `${day}T08:00:00+09:00`, end: `${day}T08:40:00+09:00`, timezone: zone } });
@@ -139,7 +142,7 @@ test("自動取得だけ and 差分だけ: 「＋」 and the entry forms, with t
   const before = await settings(page);
   try {
     const order = ["food", "sleep", "exercise", "household", "chores", "wardrobe", "work", "learning"];
-    await save(page, { ...before.config, visible_domains: order, pinned_domains: [], recording_depth: Object.fromEntries(order.map(area => [area, "detailed"])) });
+    await save(page, { ...before.config, ...shownEverywhere, visible_domains: order, pinned_domains: [], recording_depth: Object.fromEntries(order.map(area => [area, "detailed"])) });
     const day = await freeDay(page), tag = crypto.randomUUID().slice(0, 8);
     await command(page, "owned_item.create", { name: `衣服-${tag}` });
     await command(page, "activity.create", { title: `活動-${tag}`, domains: ["wardrobe"], time: { kind: "interval", start: `${day}T08:00:00+09:00`, end: `${day}T08:40:00+09:00`, timezone: zone } });
