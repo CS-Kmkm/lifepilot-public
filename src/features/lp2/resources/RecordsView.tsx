@@ -3,7 +3,7 @@
 import type { TimelineView } from "../api";
 import { againEntryHref } from "../AgainPanel";
 import { canAgainActivity } from "../rerecord";
-import { LoadState, RefreshProblem, StatusBadge, UnconfirmedBadge } from "../detail";
+import { AfterLoad, LoadState, RefreshProblem, StatusBadge, UnconfirmedBadge } from "../detail";
 import { Notices } from "../fields";
 import { useLoad, useTimelinePages, useView } from "../hooks";
 import { detailHref, domainText, formatDate, hrefWith, planOccupancyLabel, viewQuery, type ViewState } from "../model";
@@ -52,13 +52,15 @@ export function RecordsView() {
           </>
         )}
       </LoadState>
-      <section className="lp2-card lp2-stack" aria-labelledby="records-timeline">
-        <h2 id="records-timeline">活動と予定</h2>
-        <RefreshProblem problem={timeline.problem} noun="活動と予定" onReload={timeline.reload} />
-        <LoadState outcome={timeline.current} noun="活動と予定" back={here} onReload={timeline.reload}>
-          {first => <TimelinePages key={timeline.dataKey ?? viewQuery(state)} first={first} state={state} here={here} />}
-        </LoadState>
-      </section>
+      <AfterLoad settled={resources.current !== null}>
+        <section className="lp2-card lp2-stack" aria-labelledby="records-timeline">
+          <h2 id="records-timeline">活動と予定</h2>
+          <RefreshProblem problem={timeline.problem} noun="活動と予定" onReload={timeline.reload} />
+          <LoadState outcome={timeline.current} noun="活動と予定" back={here} onReload={timeline.reload}>
+            {first => <TimelinePages key={timeline.dataKey ?? viewQuery(state)} first={first} state={state} here={here} />}
+          </LoadState>
+        </section>
+      </AfterLoad>
     </div>
   );
 }

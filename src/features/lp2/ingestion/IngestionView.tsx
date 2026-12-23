@@ -6,6 +6,7 @@ import type { IngestionCandidate, IngestionItem, IngestionPage, IngestionPreview
 import type { ProductDto, ProductPage } from "@/contracts/lp2-products";
 import { postJson, type CommandResult } from "../api";
 import { useCommand, useLoad, useView } from "../hooks";
+import { AfterLoad } from "../detail";
 import { CommandStatus, Field } from "../fields";
 import { HeadingHelp } from "../HeadingHelp";
 import { GuardedLink as Link, confirmDiscard, useGuardedNavigate, useUnsaved } from "../Shell";
@@ -32,11 +33,13 @@ const effectNames:Record<string,string>={sleep_observation:"睡眠",health_measu
 /** /capture: receiving raw text, files and candidates, with a source made on the spot. Permissions live at /settings/connections. */
 export function CaptureView(){
   const connections=usePaged<IngestionPage<Connection>,Connection>('/api/lp2/ingestion?kind=coverage&limit=30',pageShape,keyOf);
-  const rows=connections.items,pending=rows.reduce((n,c)=>n+c.pending_count,0);
+  const rows=connections.items,pending=rows.reduce((n,c)=>n+c.pending_count,0),[diarySettled,setDiarySettled]=useState(false);
   return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">記録の入口</p><h1>取り込み</h1><p>原文と候補を保存します。内容の確認と反映は「確認待ち」で行います。</p><p className="lp2-hint">手入力・ファイル・合成データ専用。外部サービスやAIへの送信はありません。</p><p><Link href="/records/review" data-testid="capture-review-link">確認待ちを開く（{connections.hasMore?`${pending}件以上`:`${pending}件`}）</Link></p></header>
-    <DiaryCapturePanel onChanged={connections.reload}/>
+    <DiaryCapturePanel onChanged={connections.reload} onSettled={setDiarySettled}/>
+    <AfterLoad settled={diarySettled&&!connections.loading}>
     <section className="lp2-card lp2-stack" aria-labelledby="capture-sources-title"><HeadingHelp id="capture-sources-title" title="取得元の作成と管理" name="取得元" topic="管理の場所" testId="capture-sources-help" className="lp2-panel-head" after={<Link className="lp2-panel-link" href="/settings/connections" data-testid="capture-connections-link">取得元と許可</Link>}><p>取得の許可・停止・自動反映と取得範囲は「取得元と許可」で管理します。新しい取得元はここでも作れます。</p></HeadingHelp><SourceCreateForm done={connections.reload}/>{connections.hasMore&&<button className="lp2-button" disabled={connections.busy} onClick={()=>void connections.more()}>取得元の続きを表示</button>}</section>
     <CaptureForm connections={rows} done={connections.reload}/>
+    </AfterLoad>
   </div>;
 }
 /** /settings/connections: each source's permission, automation and received range (UX-01 settings, #83/#107). A source acted on
@@ -50,8 +53,10 @@ export function ConnectionsView(){
   const select=(id:string)=>{const query=new URLSearchParams({source:id,...(back?{return:back}:{})});router.replace(`/settings/connections?${query}`);};
   return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">設定</p><h1>取得元と許可</h1><p>取得元ごとに、取得の許可と停止、限定規則による自動反映、受け取った原文の範囲を確認・変更します。</p><p className="lp2-hint">原文の取り込みは<Link href="/capture">取り込み</Link>、内容の確認は<Link href="/records/review">確認待ち</Link>で行います。</p></header>
     {source&&<section className="lp2-card lp2-stack" aria-label="選んだ取得元"><h2>選んだ取得元</h2>{selected.failure&&<p role="alert">取得元を読み込めませんでした。</p>}<ConnectionList rows={selected.items} done={reload}/></section>}
+    <AfterLoad settled={!selected.loading}>
     <section className="lp2-card lp2-stack" aria-label="取得元の一覧"><h2>取得元</h2>{connections.loading&&<p>読み込み中…</p>}{connections.failure&&<p role="alert">取得元を読み込めませんでした。</p>}{!connections.loading&&!connections.failure&&connections.items.length===0&&<p>取得元はまだありません。</p>}<ConnectionList rows={connections.items.filter(c=>c.id!==source)} done={reload} acted={select}/>{connections.hasMore&&<button className="lp2-button" disabled={connections.busy} onClick={()=>void connections.more()}>取得元の続きを表示</button>}</section>
-    <section className="lp2-card lp2-stack" aria-label="取得元の作成"><h2>取得元を作成</h2><SourceCreateForm done={reload}/></section>
+    <AfterLoad settled={!connections.loading}><section className="lp2-card lp2-stack" aria-label="取得元の作成"><h2>取得元を作成</h2><SourceCreateForm done={reload}/></section></AfterLoad>
+    </AfterLoad>
   </div>;
 }
 /** /records/review: the items waiting for the person, every received item as history, and the review of one of them. */
@@ -74,8 +79,9 @@ function ReviewWorkspace({selected,back}:{selected:string|null;back:string|null}
   useEffect(()=>{if(selected||!returnTo.current)return;const id=returnTo.current;returnTo.current=null;(document.getElementById(openButtonId(id))??document.getElementById('review-queue-title'))?.focus();},[selected]);
   return <div className="lp2-stack lp2-stack-loose"><header><p className="lp2-eyebrow">記録</p><h1>確認待ち</h1><p>取り込んだ原文と候補を、似た記録と差分を確認して購入・支払・活動・食事に反映します。</p><p className="lp2-hint">原文の取り込みは<Link href="/capture">取り込み</Link>、取得の許可と停止は<Link href="/settings/connections">取得元と許可</Link>で行います。</p></header>
     <section className="lp2-card lp2-stack" aria-label="確認待ちの記録"><h2 id="review-queue-title" tabIndex={-1}>確認待ち</h2><ReviewQueue list={pending} open={open} done={reload}/></section>
-    <details className="lp2-card lp2-disclosure"><summary>取得した記録すべて（反映済み・中止を含む）</summary><ItemList list={all} open={open} empty="取得した記録はありません。"/></details>
-    {shown&&<CandidateReview key={`${shown.id}:${shown.ref.revision}`} item={shown} done={reload} close={close} focusOnMountRef={focusDetail}/>}
+    <AfterLoad settled={!pending.loading}><details className="lp2-card lp2-disclosure"><summary>取得した記録すべて（反映済み・中止を含む）</summary><ItemList list={all} open={open} empty="取得した記録はありません。"/></details></AfterLoad>
+    {/* Mounted once the queue has loaded, so it is not pushed down and its heading takes focus where it stays. */}
+    {shown&&!pending.loading&&<CandidateReview key={`${shown.id}:${shown.ref.revision}`} item={shown} done={reload} close={close} focusOnMountRef={focusDetail}/>}
   </div>;
 }
 /** The id of a queue card's 内容を確認 button, so focus can return to it. */
@@ -90,6 +96,8 @@ function ReviewQueue({list,open,done}:{list:Paged<IngestionItem>;open(id:string)
   const rows=sortCandidatesForReview(list.items.map(item=>applyHold(fromIngestionItem(item),batch.holds[item.id])));
   const {clear,individual}=partitionForBatch(rows),chosen=checked.filter(id=>clear.some(c=>c.id===id));
   const confirm=()=>void batch.run(chosen.map(id=>({id,label:rows.find(r=>r.id===id)?.title??'候補'})),()=>setChecked([]));
+  // The first read: one loading line in place of the bar and the list, so neither moves the other when it answers (#231 B11).
+  if(list.loading&&!rows.length)return <p>読み込み中…</p>;
   // The bar stays while its batch has something to say, so the apply button that was pressed is never removed with the last row.
   return <>{(rows.length>0||batch.command.phase.kind!=='idle'||batch.held.length>0)&&<CandidateBatchBar testIdPrefix="review" clearCount={clear.length} individualCount={individual.length} partial={list.hasMore} selectedCount={chosen.length} onConfirm={confirm} onSelectAll={()=>setChecked(clear.map(c=>c.id))} onClearSelection={()=>setChecked([])} busy={batch.busy} checking={batch.checking} held={batch.held} problem={batch.problem}><CommandStatus phase={batch.command.phase} onRetry={batch.command.retry} onResolve={batch.command.resolveUnknown} success="選んだ候補を反映しました。原文と反映先を履歴から確認できます。"/></CandidateBatchBar>}
     <ItemList list={list} rows={rows} open={open} empty="確認待ちの記録はありません。" selection={c=>canBatchConfirm(c)?{checked:checked.includes(c.id),disabled:batch.busy,onChange:on=>setChecked(ids=>on?[...ids,c.id]:ids.filter(id=>id!==c.id))}:undefined}/></>;

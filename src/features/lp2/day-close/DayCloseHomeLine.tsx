@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { DayCloseView } from "@/contracts/lp2-day-close";
+import { useReportSettled } from "../detail";
 import { useLoad } from "../hooks";
 import { formatMinutes } from "../model";
 import { Button, StatusBadge } from "../primitives";
@@ -14,8 +15,10 @@ import { categoryLabels, dayCloseHref, dayCloseUrl, timeLabel } from "./model";
  * stays). It reads the day-close Query only; a failed read shows nothing rather than a stand-in number. The toggle is a
  * toggle button with a constant label and aria-pressed, so its state is announced once and never contradicted (B05-B06-07).
  */
-export function DayCloseHomeLine({ day, tz, refresh }: { day: string; tz: string; refresh: number }) {
+export function DayCloseHomeLine({ day, tz, refresh, onSettled }: { day: string; tz: string; refresh: number; onSettled?(settled: boolean): void }) {
   const { current, reload } = useLoad<DayCloseView>(dayCloseUrl(day, tz));
+  // Home lays out what sits below this line once the read has answered, so a line that appears never pushes it down.
+  useReportSettled(current !== null, onSettled);
   const [shown, setShown] = useState(false);
   useEffect(() => { if (refresh > 0) reload(); }, [refresh, reload]);
   if (current?.kind !== "ok") return null;

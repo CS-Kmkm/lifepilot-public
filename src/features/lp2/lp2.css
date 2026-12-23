@@ -96,6 +96,9 @@
 .lp2:not(.lp2-signed) .lp2-main { max-width: 560px; padding-bottom: 48px; }
 .lp2-main:focus { outline: none; }
 .lp2-page { min-width: 0; transition: opacity .2s ease; }
+/* AfterLoad (#231 B11): no box of its own; not laid out until the part above it has loaded. */
+.lp2-after-load { display: contents; }
+.lp2-after-load[data-pending] { display: none; }
 .lp2-page[aria-busy="true"] { opacity: .55; transition-delay: .3s; }
 
 .lp2-tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));

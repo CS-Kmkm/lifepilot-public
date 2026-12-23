@@ -5,6 +5,7 @@ import type { IngestionCandidate, IngestionCancelPreview, IngestionItem, Ingesti
 import type { DiaryJob, DiaryPermission, DiaryProvenance, DiaryRunResult, DiarySource } from "@/contracts/lp2-diary-ingestion";
 import { getJson, postJson, type CommandResult, type Outcome } from "../api";
 import { useCommand, useLoad, useView } from "../hooks";
+import { useReportSettled } from "../detail";
 import { CommandStatus, Field } from "../fields";
 import { HeadingHelp } from "../HeadingHelp";
 import { GuardedLink as Link, useUnsaved } from "../Shell";
@@ -54,11 +55,13 @@ function corrected(c: IngestionCandidate, patch: { title?: string; date?: string
   return c;
 }
 
-export function DiaryCapturePanel({ onChanged }: { onChanged(): void }) {
+/** onSettled: whether the first read has answered, for what the page shows below (AfterLoad). */
+export function DiaryCapturePanel({ onChanged, onSettled }: { onChanged(): void; onSettled?(settled: boolean): void }) {
   const { params, state, now } = useView(), router = useRouter();
   const selected = params.get("diary");
   const overview = useLoad<Overview>(`/api/lp2/diary-ingestion${selected ? `?source_id=${encodeURIComponent(selected)}` : ""}`);
   const data = overview.current?.kind === "ok" ? overview.current.data : null;
+  useReportSettled(overview.current !== null, onSettled);
   const source = selected && data?.selected_source?.id === selected ? data.selected_source : null;
   const permission = data?.permission ?? null, allowed = permitted(permission, now);
   const select = (id: string | null) => router.replace(id ? `/capture?diary=${encodeURIComponent(id)}` : "/capture");

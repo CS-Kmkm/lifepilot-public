@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ResourceInventory, ResourcePurchase, ResourceView } from "@/contracts/lp2-resources";
 import type { Outcome, TimeSummary, TimelineItem, TimelineView } from "./api";
 import { timelineUrl } from "./CalendarView";
-import { Exclusions, LoadState, UnconfirmedBadge } from "./detail";
+import { AfterLoad, Exclusions, LoadState, UnconfirmedBadge } from "./detail";
 import { Notices } from "./fields";
 import { useLoad, useRoutineExtend, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
@@ -52,6 +52,8 @@ function HomeBody() {
   const summaryReload = summary.reload;
   const onChanged = useCallback(() => { summaryReload(); setChanged(n => n + 1); }, [summaryReload]);
   const resources = useLoad<ResourceView>(resourcesUrl(state, resourceLimit));
+  // One day: the parts below the day-close line and below 「今日やること」 are laid out once those have loaded (#231 B11).
+  const [lineSettled, setLineSettled] = useState(false), [todaySettled, setTodaySettled] = useState(false);
   const filters = { ...state, status: "active" as const };
   const purchaseHref = (id: string) => hrefWith(`/records/purchase/${id}`, filters, { return: here });
   const glance = (
@@ -86,10 +88,14 @@ function HomeBody() {
     <div className="lp2-home">
       {head(false)}
       <Notices notices={notices} />
-      <DayCloseHomeLine day={day} tz={state.tz} refresh={changed} />
-      <TodayList key={`${day}|${state.tz}`} day={day} today={today} state={state} here={here} title={today ? "今日やること" : "この日にやること"} onChanged={onChanged} refresh={extended} />
-      <section className="lp2-hero lp2-hero-figures" aria-label="時間・支出・在庫">{glance}</section>
-      {attention}
+      <DayCloseHomeLine day={day} tz={state.tz} refresh={changed} onSettled={setLineSettled} />
+      <AfterLoad settled={lineSettled}>
+        <TodayList key={`${day}|${state.tz}`} day={day} today={today} state={state} here={here} title={today ? "今日やること" : "この日にやること"} onChanged={onChanged} refresh={extended} onSettled={setTodaySettled} />
+        <AfterLoad settled={todaySettled}>
+          <section className="lp2-hero lp2-hero-figures" aria-label="時間・支出・在庫">{glance}</section>
+          {attention}
+        </AfterLoad>
+      </AfterLoad>
     </div>
   );
   return (

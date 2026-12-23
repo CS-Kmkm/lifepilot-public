@@ -1,7 +1,7 @@
 "use client";
 import { recordSubtypeLabels, recordTypeLabels, type SearchItem, type SearchPage } from "@/contracts/lp2-review-search";
 import { yenText } from "../finance/model";
-import { LoadState, StatusBadge } from "../detail";
+import { AfterLoad, LoadState, StatusBadge } from "../detail";
 import { Field } from "../fields";
 import { useLoad, useView } from "../hooks";
 import { domains, domainLabels, planOccupancyLabel, viewQuery } from "../model";
@@ -48,6 +48,6 @@ export function SearchView() {
       <Field id="search-undated" label="日付のない記録"><select id="search-undated" name="undated" defaultValue={params.get("undated") ?? "true"}><option value="true">期間不明も含める</option><option value="false">日付のある記録のみ</option></select></Field>
     </form>
     <LoadState outcome={load.outcome} noun="検索結果" back="/search" onReload={load.reload}>{page => <><SearchResults items={page.items} here={here} />{page.has_more && page.next_cursor && <Link className="lp2-button" href={`/search?${new URLSearchParams({ ...Object.fromEntries(filter), cursor: page.next_cursor })}`}>次の結果</Link>}</>}</LoadState>
-    <Link href={`/review?${viewQuery(state)}`}>週・月の振り返りへ</Link>
+    <AfterLoad settled={load.outcome !== null}><Link href={`/review?${viewQuery(state)}`}>週・月の振り返りへ</Link></AfterLoad>
   </div>;
 }

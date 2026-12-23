@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import type { TodayBill, TodayChore, TodayHabit, TodaySchedule, TodayTask, TodayView } from "@/contracts/lp2-today";
 import type { HouseholdRecordResult } from "@/contracts/lp2-household";
 import type { CommandResult, RecordRef } from "./api";
-import { LoadState } from "./detail";
+import { LoadState, useReportSettled } from "./detail";
 import { parseMinutes, recordFromPlanPayload } from "./drafts";
 import { CommandStatus, Field } from "./fields";
 import { useCommand, useLoad } from "./hooks";
@@ -61,8 +61,10 @@ type Changed = (now: "done" | "undone") => void;
 interface RowProps<T> { item: T; day: string; today: boolean; state: ViewState; here: string; onChanged: Changed; reload(): void }
 
 /** Keyed by day and timezone by its parents: rows finished on one day never carry over to another. */
-export function TodayList({ day, today, state, here, title, onChanged, refresh }: { day: string; today: boolean; state: ViewState; here: string; title: string; onChanged(): void; refresh: number }) {
+/** onSettled: whether the first read has answered, for what Home shows below the list (AfterLoad). */
+export function TodayList({ day, today, state, here, title, onChanged, refresh, onSettled }: { day: string; today: boolean; state: ViewState; here: string; title: string; onChanged(): void; refresh: number; onSettled?(settled: boolean): void }) {
   const load = useLoad<TodayView>(todayUrl(day, state.tz));
+  useReportSettled(load.current !== null, onSettled);
   // New Routine occurrences (useRoutineExtend) are read again.
   const reloadOnExtend = load.reload;
   useEffect(() => { if (refresh > 0) reloadOnExtend(); }, [refresh, reloadOnExtend]);

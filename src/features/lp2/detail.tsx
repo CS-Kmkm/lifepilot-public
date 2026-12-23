@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Outcome, RecordRef } from "./api";
 import type { Phase } from "./hooks";
 import { exclusionNotes, recordStatusLabel, unconfirmedBadge } from "./model";
@@ -22,6 +22,21 @@ export function UnconfirmedBadge({ record }: { record: { status: string; certain
 export function Exclusions({ excluded, noun, testId }: { excluded: { cancelled: number; not_user_confirmed: number; background?: number }; noun: string; testId: string }) {
   const notes = exclusionNotes(excluded, noun);
   return notes.length ? <div className="lp2-hint" data-testid={testId}>{notes.map(note => <p key={note}>{note}</p>)}</div> : null;
+}
+/**
+ * What sits below a part that is still loading: mounted at once, so its own reads start beside that part's, but laid
+ * out only once `settled` (that part's first read has answered), so the answer never pushes it down the screen (layout
+ * shift, #231 B11). Once shown it stays: a later reload of the part above never hides it again. The wrapper takes no
+ * box of its own (display: contents), so the page's spacing is unchanged. Nothing inside may take focus on mount.
+ */
+export function AfterLoad({ settled, children }: { settled: boolean; children: ReactNode }) {
+  const [shown, setShown] = useState(settled);
+  if (settled && !shown) setShown(true);
+  return <div className="lp2-after-load" data-pending={shown || settled ? undefined : ""}>{children}</div>;
+}
+/** Tells the page whether a part's read has answered (for the AfterLoad below it); report must be stable (a state setter). */
+export function useReportSettled(settled: boolean, report?: (settled: boolean) => void) {
+  useEffect(() => { report?.(settled); }, [settled, report]);
 }
 /** Loading, missing and failed states of a detail read; the record itself renders only on success. */
 export function LoadState<T>({ outcome, noun, back, onReload, children }: { outcome: Outcome<T> | null; noun: string; back: string; onReload(): void; children(data: T): ReactNode }) {

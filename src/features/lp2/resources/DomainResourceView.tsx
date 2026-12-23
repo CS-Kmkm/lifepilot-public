@@ -1,6 +1,6 @@
 "use client";
 
-import { LoadState, RefreshProblem } from "../detail";
+import { AfterLoad, LoadState, RefreshProblem } from "../detail";
 import { Notices } from "../fields";
 import { useLoad, useView } from "../hooks";
 import { domainLabels, formatPeriod, hrefWith, viewQuery } from "../model";
@@ -72,7 +72,7 @@ export function DomainResourceView({ domain }: { domain: WorkspaceDomain }) {
           </>
         )}
       </LoadState>
-      <p className="lp2-hint">{purpose[domain].scope}</p>
+      <AfterLoad settled={current !== null}><p className="lp2-hint">{purpose[domain].scope}</p></AfterLoad>
     </div>
   );
 }

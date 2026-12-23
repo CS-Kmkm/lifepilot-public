@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { LoadState, RefreshProblem, StatusBadge, UnconfirmedBadge } from "../detail";
+import { AfterLoad, LoadState, RefreshProblem, StatusBadge, UnconfirmedBadge } from "../detail";
 import { describeTime, emptyTimeDraft } from "../drafts";
 import { CommandStatus, Field, Notices } from "../fields";
 import { useCommand, useLoad, useView } from "../hooks";
@@ -82,6 +82,7 @@ export function ExerciseWorkspaceView() {
           </>
         )}
       </LoadState>
+      <AfterLoad settled={entries.current !== null}>
       <section className="lp2-card lp2-stack" aria-labelledby="exercise-menus-title">
         <h2 id="exercise-menus-title">メニュー</h2>
         <p className="lp2-muted">メニューは繰り返し使う種目の組み合わせです。予定・実績には作成時点の種目が写されるため、あとでメニューを訂正・引退しても、記録済みの種目は変わりません。</p>
@@ -96,6 +97,7 @@ export function ExerciseWorkspaceView() {
         </LoadState>
       </section>
       <p className="lp2-hint">この画面は記録した予定と実績をそのまま示します。運動量の評価、目標の提案、健康上の助言はしません。</p>
+      </AfterLoad>
     </div>
   );
 }

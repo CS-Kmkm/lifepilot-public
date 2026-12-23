@@ -1,7 +1,7 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { applyDepthPreset, areaImpact, areas, coreSections, depthOf, depthPresets, isAreaVisible, managementSections, recordingDepths, withAreaDepth, type Area, type CoreSection, type DepthPreset, type ManagementSection, type RecordingDepth, type SettingsConfig, type SettingsView as SettingsDto } from "@/contracts/lp2-settings";
-import { LoadState } from "../detail";
+import { AfterLoad, LoadState } from "../detail";
 import { HeadingHelp } from "../HeadingHelp";
 import { CommandStatus } from "../fields";
 import { useCommand, useLoad } from "../hooks";
@@ -36,7 +36,7 @@ function settingText(config: SettingsConfig, key: keyof SettingsConfig): string 
 }
 export function SettingsView() {
   const load = useLoad<SettingsDto>("/api/lp2/settings");
-  return <div className="lp2-stack"><h1>表示と許可</h1><p>初期設定では全領域を記録の深さ「詳しく」で表示し、健康・仕事の情報をホームと検索に表示します。外部AIへの許可は初期状態で無効です。</p><LoadState outcome={load.current} noun="設定" onReload={load.reload} back="/settings">{view => <Editor initial={view}/>}</LoadState><AiPermissionsPanel/><AiWorkerPanel/><BackupPanel/></div>;
+  return <div className="lp2-stack"><h1>表示と許可</h1><p>初期設定では全領域を記録の深さ「詳しく」で表示し、健康・仕事の情報をホームと検索に表示します。外部AIへの許可は初期状態で無効です。</p><LoadState outcome={load.current} noun="設定" onReload={load.reload} back="/settings">{view => <Editor initial={view}/>}</LoadState><AfterLoad settled={load.current !== null}><AiPermissionsPanel/><AiWorkerPanel/><BackupPanel/></AfterLoad></div>;
 }
 function Editor({ initial }: { initial: SettingsDto }) {
   const [base, setBase] = useState(initial), [draft, setDraft] = useState(initial.config), [latest, setLatest] = useState<SettingsDto | null>(null), [problem, setProblem] = useState(""), [saved, setSaved] = useState(false);
