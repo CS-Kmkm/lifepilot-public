@@ -54,10 +54,10 @@ function suite(name: string, factory: () => Lp2Store) {
     });
 
     it("registers Household chores and actual consumptions at physical 25 and export 23, keeping prior families", async () => {
-      expect(physicalSchemaVersion).toBe(35); expect(exportFormatVersion).toBe(30);
+      expect(physicalSchemaVersion).toBe(37); expect(exportFormatVersion).toBe(30);
       expect(Object.entries(detailTypes).filter(([, type]) => type.startsWith("household"))).toEqual([["household_chores", "household_chore"], ["household_consumptions", "household_consumption"]]);
       const owner = key();
-      expect(Number((await store.query<{ version: number }>(owner, "SELECT version FROM lp2.schema_version")).rows[0].version)).toBe(35);
+      expect(Number((await store.query<{ version: number }>(owner, "SELECT version FROM lp2.schema_version")).rows[0].version)).toBe(37);
       const found = (await store.query<{ tablename: string }>(owner, "SELECT tablename FROM pg_tables WHERE schemaname='lp2' AND tablename LIKE 'household%'")).rows.map(row => row.tablename).sort();
       expect(found).toEqual(["household_chore_routines", "household_chores", "household_consumptions", "household_product_links", "household_task_links", "household_task_product_links"]);
       const bundle = await exportLp2(store, owner);
