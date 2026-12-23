@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { defaultSettings, depthOf, isAreaVisible, isDiffOnly, isManagementVisible, normalizeSettings, showInQuickAdd, type Area, type CoreSection, type ManagementSection, type RecordingDepth, type SettingsConfig, type SettingsView } from "@/contracts/lp2-settings";
 import { getJson } from "../api";
@@ -32,11 +32,27 @@ export function SettingsProvider({ enabled, version, children }: { enabled: bool
 }
 
 /**
- * The fields of an area's form other than name, time and quantity. Open as before at 詳しく (and 自動取得だけ, whose own
- * screen keeps full manual entry); behind 「詳しく入力」 at 差分だけ, still in the form and sent with it.
+ * The fields of an area's form other than name, time and quantity (#218, #231 B08). Open as before at 詳しく (and
+ * 自動取得だけ, whose own screen keeps full manual entry); behind 「詳しく入力」 at 差分だけ, still in the form and sent
+ * with it. It starts open when `filled` (a correction whose folded fields hold values), and opens by itself when a
+ * field inside is invalid, so an error is never hidden. A form whose folded fields are not adjacent renders the earlier
+ * ones in place only while `useDepthFolded` is false and passes them here otherwise, so 詳しく keeps its order.
  */
-export function DepthDetails({ area, children }: { area: Area; children: ReactNode }) {
-  const settings = useDisplaySettings();
-  if (!settings.isDiffOnly(area)) return <>{children}</>;
-  return <details className="lp2-stack"><summary>詳しく入力</summary>{children}</details>;
+export function DepthDetails({ area, filled = false, children }: { area: Area; filled?: boolean; children: ReactNode }) {
+  const folded = useDepthFolded(area), ref = useRef<HTMLDetailsElement>(null);
+  // Only the first value counts: emptying a field never closes the disclosure under the person's hands.
+  const [startOpen] = useState(filled);
+  useEffect(() => {
+    const details = ref.current;
+    if (!details) return;
+    if (details.querySelector("[aria-invalid='true']")) details.open = true;
+    // invalid does not bubble, but its capture phase passes this ancestor.
+    const show = () => { details.open = true; };
+    details.addEventListener("invalid", show, true);
+    return () => details.removeEventListener("invalid", show, true);
+  });
+  if (!folded) return <>{children}</>;
+  return <details ref={ref} className="lp2-stack" data-depth={area} open={startOpen || undefined}><summary>詳しく入力</summary>{children}</details>;
 }
+/** Whether the area's form folds its other fields behind 「詳しく入力」 (差分だけ). */
+export const useDepthFolded = (area: Area) => useDisplaySettings().isDiffOnly(area);

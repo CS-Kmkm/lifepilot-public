@@ -138,7 +138,11 @@ describe("recording depth settings", () => {
       const form = createElement(DepthDetails, { area: "food" } as Parameters<typeof DepthDetails>[0], createElement("input", { name: "memo" }));
       return renderToStaticMarkup(depth ? createElement(DisplaySettingsContext.Provider, { value: displaySettings(withAreaDepth(defaultSettings(), "food", depth)) }, form) : form);
     };
-    expect(render("diff_only")).toBe('<details class="lp2-stack"><summary>詳しく入力</summary><input name="memo"/></details>');
+    expect(render("diff_only")).toBe('<details class="lp2-stack" data-depth="food"><summary>詳しく入力</summary><input name="memo"/></details>');
+    // A correction whose folded fields hold values starts open.
+    const filled = createElement(DepthDetails, { area: "food", filled: true } as Parameters<typeof DepthDetails>[0], createElement("input", { name: "memo" }));
+    expect(renderToStaticMarkup(createElement(DisplaySettingsContext.Provider, { value: displaySettings(withAreaDepth(defaultSettings(), "food", "diff_only")) }, filled)))
+      .toBe('<details class="lp2-stack" data-depth="food" open=""><summary>詳しく入力</summary><input name="memo"/></details>');
     for (const depth of [null, "detailed", "auto_only"] as const) expect(render(depth)).toBe('<input name="memo"/>');
   });
 });

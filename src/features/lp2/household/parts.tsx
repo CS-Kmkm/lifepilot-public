@@ -3,6 +3,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import type { TimelineView } from "../api";
 import { DomainPicker, Field } from "../fields";
+import { DepthDetails } from "../settings/SettingsContext";
 import { addDays, dayCount, formatDate, isLocalDate } from "../model";
 import { DateField } from "../planning/forms";
 import { weekdayName, weekdayOrder, type RoutineDraft, type RoutineErrors } from "../planning/planning";
@@ -279,17 +280,20 @@ export function ChoreFields({ id, draft, onChange, errors, locked, retained, opt
           onBlur={() => { if (draft.scheduling === "replace" && !draft.routineTitled && draft.name.trim()) set({ routineTitled: true }); }}
           aria-invalid={!!errors.name} aria-describedby={errors.name ? `${id}-name-error` : undefined} />
       </Field>
-      <div className="lp2-row">
-        <Field id={`${id}-location`} label="場所（任意）" hint="「浴室」「台所」など自由に書けます。部屋の登録はいりません。" error={errors.location}>
-          <input id={`${id}-location`} type="text" maxLength={100} autoComplete="off" value={draft.location} disabled={locked}
-            onChange={event => set({ location: event.target.value })} aria-invalid={!!errors.location} aria-describedby={described(`${id}-location`, true, errors.location)} />
+      {/* 差分だけ (#218): place, note and consumables behind 「詳しく入力」. */}
+      <DepthDetails area="chores" filled={!!draft.location.trim() || !!draft.note.trim() || draft.products.length > 0}>
+        <div className="lp2-row">
+          <Field id={`${id}-location`} label="場所（任意）" hint="「浴室」「台所」など自由に書けます。部屋の登録はいりません。" error={errors.location}>
+            <input id={`${id}-location`} type="text" maxLength={100} autoComplete="off" value={draft.location} disabled={locked}
+              onChange={event => set({ location: event.target.value })} aria-invalid={!!errors.location} aria-describedby={described(`${id}-location`, true, errors.location)} />
+          </Field>
+        </div>
+        <Field id={`${id}-note`} label="メモ（任意）" error={errors.note}>
+          <textarea id={`${id}-note`} value={draft.note} disabled={locked} onChange={event => set({ note: event.target.value })} aria-invalid={!!errors.note} aria-describedby={errors.note ? `${id}-note-error` : undefined} />
         </Field>
-      </div>
-      <Field id={`${id}-note`} label="メモ（任意）" error={errors.note}>
-        <textarea id={`${id}-note`} value={draft.note} disabled={locked} onChange={event => set({ note: event.target.value })} aria-invalid={!!errors.note} aria-describedby={errors.note ? `${id}-note-error` : undefined} />
-      </Field>
-      <ProductPicker id={`${id}-products`} selected={draft.products} onChange={products => set({ products })} locked={locked} retained={retained} error={errors.products}
-        legend={`${consumableNote}（任意）`} hint="この家事でふつう使う物を、既定として結び付けます。実際に使った量・残量・購入・支払いは記録しません。" />
+        <ProductPicker id={`${id}-products`} selected={draft.products} onChange={products => set({ products })} locked={locked} retained={retained} error={errors.products}
+          legend={`${consumableNote}（任意）`} hint="この家事でふつう使う物を、既定として結び付けます。実際に使った量・残量・購入・支払いは記録しません。" />
+      </DepthDetails>
       <fieldset className="lp2-fieldset lp2-stack lp2-stack-tight" disabled={locked}>
         <legend>繰返し</legend>
         <div className="lp2-household-options">

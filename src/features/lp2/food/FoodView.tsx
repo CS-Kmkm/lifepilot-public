@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { productChoiceLabel, type ProductDto, type ProductPage } from "@/contracts/lp2-products";
 import { postJson, type RecordRef } from "../api";
@@ -13,6 +13,7 @@ import { useCommand, useLoad, useView } from "../hooks";
 import { detailHref, hrefWith, safeReturn, todayIn } from "../model";
 import { ResourceFilters } from "../resources/ResourceParts";
 import { GuardedLink as Link, useShell, useUnsaved } from "../Shell";
+import { DepthDetails, useDepthFolded } from "../settings/SettingsContext";
 import { HeadingHelp } from "../HeadingHelp";
 import { FoodConsult } from "./FoodConsult";
 import { foodFilterQuery } from "./filter";
@@ -216,7 +217,8 @@ function NutritionFacts({ nutrition }: { nutrition: Nutrition | null }) {
   return <div className="lp2-stack lp2-stack-tight"><h3>栄養</h3>{nutrition ? <><p>{nutrition.basis_quantity}{nutrition.basis_unit}あたり · 出典：{nutrition.source} · {nutrition.certainty === "estimated" ? "推定" : nutrition.certainty === "label" ? "表示値" : "計測値"}</p><dl className="lp2-food-nutrition">{Object.entries(nutrientLabels).map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{nutrition[key as keyof typeof nutrientLabels] ?? "不明"}</dd></div>)}</dl></> : <p className="lp2-hint">栄養は未入力です。不明な値は0にしません。</p>}</div>;
 }
 
-function FoodEditor({ initial, entry, basis, link, close, onDone }: { initial: FoodContent; entry?: FoodEntry; basis: RecordRef[]; link(id: string): string; close(): void; onDone(): void }) {
+/** The full food form; exported for the depth field counts (#231 B08). */
+export function FoodEditor({ initial, entry, basis, link, close, onDone }: { initial: FoodContent; entry?: FoodEntry; basis: RecordRef[]; link(id: string): string; close(): void; onDone(): void }) {
   const [draft, setDraft] = useState(initial), [preview, setPreview] = useState<FoodPreview | null>(null), [problem, setProblem] = useState("");
   const [basisRefs, setBasisRefs] = useState(basis), [latestPlan, setLatestPlan] = useState<FoodEntry | null>(null);
   const plan = !entry && draft.plan_id ? basisRefs.find(r => r.id === draft.plan_id) ?? null : null;
@@ -254,6 +256,9 @@ function FoodEditor({ initial, entry, basis, link, close, onDone }: { initial: F
     if (!result) return;
     if (result.ok) setLatestPlan(result.value); else setProblem(result.message);
   };
+  // 差分だけ (#218): the plan link, nutrition and note behind 「詳しく入力」; the plan link keeps its place at 詳しく.
+  const folded = useDepthFolded("food");
+  const planField = (draft.kind === "cooking" || draft.kind === "intake") && <Field id="food-plan" label="実施した献立（任意）" hint="献立の予定日と実施日が違っても、日付から自動では結び付けません。"><select id="food-plan" value={draft.plan_id ?? ""} onChange={e => set({ plan_id: e.target.value || null })}><option value="">献立と結び付けない</option>{draft.plan_id && !templates.items.some(item => item.id === draft.plan_id) && <option value={draft.plan_id}>{entry?.plan?.title ?? "選択済みの献立"}</option>}{templates.items.filter(item => item.kind === "plan").map(item => <option key={item.id} value={item.id}>{item.title}（{item.occurred_on ?? "日付不明"}）</option>)}</select></Field>;
   const stockEditor = (role: "ingredients" | "outputs", label: string) => <StockRows label={label} rows={draft[role]} products={products.items} disabled={busy || !!preview || completed} onChange={rows => set({ [role]: rows })} />;
   return <section className="lp2-card lp2-stack" aria-label="食事を入力"><h2>{entry ? "訂正" : `${foodLabels[draft.kind]}を記録`}</h2>
     {entry && <CorrectionEvidence recordId={entry.id} />}
@@ -262,7 +267,7 @@ function FoodEditor({ initial, entry, basis, link, close, onDone }: { initial: F
       <Field id="food-title" label="食事・料理の名前"><input id="food-title" required maxLength={500} value={draft.title} onChange={e => set({ title: e.target.value })} /></Field>
       {draft.recipe_id && <p className="lp2-hint">採用中のレシピ・定番：{templates.items.find(item => item.id === draft.recipe_id)?.title ?? entry?.recipe_snapshot?.title ?? "選択済み"}（版 {draft.recipe_revision ?? entry?.recipe_snapshot?.revision ?? "不明"}）<button type="button" className="lp2-button lp2-quiet" onClick={() => set({ recipe_id: null, recipe_revision: null })}>採用を外す</button></p>}
       {draft.kind !== "recipe" && <details><summary>レシピ・定番を使う</summary><p className="lp2-hint">材料・出来上がり・栄養を写し、採用した版を記録します。在庫との前後関係は未確定に戻します。</p><PagedState list={templates} noun="レシピと定番" /><div className="lp2-actions">{templates.items.filter(item => ["recipe", "preset"].includes(item.kind) && item.id !== entry?.id).map(item => <button type="button" className="lp2-button" key={item.id} onClick={() => set({ ...fromTemplate(item, draft.kind, draft.occurred_on), plan_id: draft.plan_id })}>{foodLabels[item.kind]}「{item.title}」（版 {item.ref.revision}）を採用</button>)}</div><PagedFooter list={templates} noun="レシピと定番" unit="件" /></details>}
-      {(draft.kind === "cooking" || draft.kind === "intake") && <Field id="food-plan" label="実施した献立（任意）" hint="献立の予定日と実施日が違っても、日付から自動では結び付けません。"><select id="food-plan" value={draft.plan_id ?? ""} onChange={e => set({ plan_id: e.target.value || null })}><option value="">献立と結び付けない</option>{draft.plan_id && !templates.items.some(item => item.id === draft.plan_id) && <option value={draft.plan_id}>{entry?.plan?.title ?? "選択済みの献立"}</option>}{templates.items.filter(item => item.kind === "plan").map(item => <option key={item.id} value={item.id}>{item.title}（{item.occurred_on ?? "日付不明"}）</option>)}</select></Field>}
+      {!folded && planField}
       {timedFood(draft.kind) && <fieldset className="lp2-fieldset lp2-stack lp2-stack-tight" data-testid="food-time">
         <legend>時間の記録</legend>
         <p className="lp2-hint">かかった時間は活動として一度だけ記録し、この食事の記録はその活動を参照します。</p>
@@ -279,8 +284,11 @@ function FoodEditor({ initial, entry, basis, link, close, onDone }: { initial: F
       <PagedState list={products} noun="品目" /><PagedFooter list={products} noun="品目" unit="件" /><Link href="/manage/inventory">品目・作り置きを登録する</Link>
       {draft.kind !== "intake" && <>{stockEditor("ingredients", "材料")}{stockEditor("outputs", "出来上がり品")}</>}
       {["intake", "cooking", "preset"].includes(draft.kind) && <section className="lp2-stack"><h3>食べた内容</h3>{draft.items.map((item, index) => <IntakeRow key={index} item={item} index={index} products={products.items} cookings={templates.items.filter(item => item.kind === "cooking")} disabled={busy || !!preview} onChange={item => set({ items: draft.items.map((old, i) => i === index ? item : old) })} remove={() => set({ items: draft.items.filter((_, i) => i !== index) })} />)}<div className="lp2-actions"><button className="lp2-button" type="button" onClick={() => set({ items: [...draft.items, { ...blankStock(), kind: "stock" }] })}>在庫から食べたものを追加</button><button className="lp2-button" type="button" onClick={() => set({ items: [...draft.items, { kind: "external", description: "", quantity: null, unit: null }] })}>外食・在庫にしない惣菜を追加</button></div></section>}
-      <details><summary>栄養を記録する（任意）</summary><NutritionEditor value={draft.nutrition} onChange={nutrition => set({ nutrition })} /></details>
-      <Field id="food-note" label="メモ（任意）"><textarea id="food-note" maxLength={10000} value={draft.note} onChange={e => set({ note: e.target.value })} /></Field>
+      <DepthDetails area="food" filled={!!initial.plan_id || !!initial.nutrition || !!initial.note.trim()}>
+        {folded && planField}
+        <details><summary>栄養を記録する（任意）</summary><NutritionEditor value={draft.nutrition} onChange={nutrition => set({ nutrition })} /></details>
+        <Field id="food-note" label="メモ（任意）"><textarea id="food-note" maxLength={10000} value={draft.note} onChange={e => set({ note: e.target.value })} /></Field>
+      </DepthDetails>
     </fieldset>{!preview && <button type="submit" className="lp2-button lp2-primary" disabled={busy}>在庫への影響を確認</button>}</form>}
     {problem && <p role="alert" className="lp2-notice lp2-warn">{problem}</p>}
     {plan && problem && !latestPlan && <button type="button" className="lp2-button" disabled={busy} onClick={() => void comparePlan()}>入力を残して、最新の献立と比べる</button>}
@@ -303,12 +311,13 @@ function StockRows({ rows, label, products, disabled, onChange }: { rows: StockI
   return <section className="lp2-stack"><h3>{label}</h3>{rows.map((row, index) => <fieldset className="lp2-food-item lp2-stack" key={index} disabled={disabled}><legend>{label} {index + 1}</legend><StockFields row={row} index={`${label}-${index}`} products={products} prepared={label === "出来上がり品"} onChange={row => onChange(rows.map((old, i) => i === index ? row : old))} /><button type="button" className="lp2-button lp2-quiet" onClick={() => onChange(rows.filter((_, i) => i !== index))}>この{label}を外す</button></fieldset>)}<button type="button" className="lp2-button" disabled={disabled} onClick={() => onChange([...rows, blankStock()])}>{label}を追加</button></section>;
 }
 
-function StockFields({ row, index, products, prepared, onChange }: { row: StockInput; index: string; products: ProductDto[]; prepared?: boolean; onChange(row: StockInput): void }) {
+/** extra: more of the row's other fields, folded with the position at 差分だけ (#218). */
+function StockFields({ row, index, products, prepared, onChange, extra }: { row: StockInput; index: string; products: ProductDto[]; prepared?: boolean; onChange(row: StockInput): void; extra?: ReactNode }) {
   const choose = (id: string) => {
     const product = products.find(product => product.id === id);
     onChange(product ? { ...selectStockProduct(row, product), position: { kind: "unresolved" } } : { ...blankStock(), quantity: row.quantity });
   };
-  return <><div className="lp2-row"><Field id={`food-product-${index}`} label="品目"><select id={`food-product-${index}`} required value={row.product_id} onChange={e => choose(e.target.value)}><option value="">品目を選ぶ</option>{row.product_id && !products.some(p => p.id === row.product_id) && <option value={row.product_id}>選択済みの品目（詳細は在庫で確認）</option>}{products.filter(product => product.product_kind !== "durable" && (!prepared || product.product_kind === "prepared")).map(product => <option key={product.id} value={product.id}>{productChoiceLabel(product)}</option>)}</select></Field><Field id={`food-quantity-${index}`} label="数量（不明なら空欄）"><input id={`food-quantity-${index}`} type="number" min="0.000001" max="1000000000" step="0.000001" value={row.quantity ?? ""} onChange={e => onChange({ ...row, quantity: nullableNumber(e.target.value) })} /></Field></div>{row.product_id && <ProductBasis key={`${row.product_id}/${row.product_basis?.ref.revision ?? "unknown"}`} row={row} onChange={onChange} />}<PositionField row={row} index={index} onChange={onChange} /></>;
+  return <><div className="lp2-row"><Field id={`food-product-${index}`} label="品目"><select id={`food-product-${index}`} required value={row.product_id} onChange={e => choose(e.target.value)}><option value="">品目を選ぶ</option>{row.product_id && !products.some(p => p.id === row.product_id) && <option value={row.product_id}>選択済みの品目（詳細は在庫で確認）</option>}{products.filter(product => product.product_kind !== "durable" && (!prepared || product.product_kind === "prepared")).map(product => <option key={product.id} value={product.id}>{productChoiceLabel(product)}</option>)}</select></Field><Field id={`food-quantity-${index}`} label="数量（不明なら空欄）"><input id={`food-quantity-${index}`} type="number" min="0.000001" max="1000000000" step="0.000001" value={row.quantity ?? ""} onChange={e => onChange({ ...row, quantity: nullableNumber(e.target.value) })} /></Field></div>{row.product_id && <ProductBasis key={`${row.product_id}/${row.product_basis?.ref.revision ?? "unknown"}`} row={row} onChange={onChange} />}<DepthDetails area="food" filled={row.position.kind !== "unresolved"}><PositionField row={row} index={index} onChange={onChange} />{extra}</DepthDetails></>;
 }
 
 function PositionField({ row, index, onChange }: { row: StockInput; index: string; onChange(row: StockInput): void }) {
@@ -319,7 +328,7 @@ function PositionField({ row, index, onChange }: { row: StockInput; index: strin
 }
 
 function IntakeRow({ item, index, products, cookings, disabled, onChange, remove }: { item: IntakeInput; index: number; products: ProductDto[]; cookings: FoodEntry[]; disabled: boolean; onChange(item: IntakeInput): void; remove(): void }) {
-  return <fieldset className="lp2-food-item lp2-stack" disabled={disabled}><legend>摂取 {index + 1} · {item.kind === "stock" ? "在庫から" : "外食・惣菜"}</legend>{item.kind === "stock" ? <><StockFields row={item} index={`intake-${index}`} products={products} onChange={row => onChange({ ...item, ...row })} /><Field id={`food-cooking-${index}`} label="どの調理から食べたか（任意）"><select id={`food-cooking-${index}`} value={item.cooking_id ?? ""} onChange={e => onChange({ ...item, cooking_id: e.target.value || null })}><option value="">指定しない／今回の調理</option>{cookings.map(entry => <option key={entry.id} value={entry.id}>{entry.title} · {entry.occurred_on ?? "日付不明"}</option>)}</select></Field></> : <><Field id={`food-description-${index}`} label="食べた内容"><input id={`food-description-${index}`} required value={item.description} onChange={e => onChange({ ...item, description: e.target.value })} /></Field><div className="lp2-row"><Field id={`food-external-quantity-${index}`} label="摂取量（任意）"><input id={`food-external-quantity-${index}`} type="number" min="0.000001" step="0.000001" value={item.quantity ?? ""} onChange={e => onChange({ ...item, quantity: nullableNumber(e.target.value) })} /></Field><Field id={`food-unit-${index}`} label="単位（任意）"><input id={`food-unit-${index}`} value={item.unit ?? ""} onChange={e => onChange({ ...item, unit: e.target.value || null })} /></Field></div></>}<button type="button" className="lp2-button lp2-quiet" onClick={remove}>この摂取を外す</button></fieldset>;
+  return <fieldset className="lp2-food-item lp2-stack" disabled={disabled}><legend>摂取 {index + 1} · {item.kind === "stock" ? "在庫から" : "外食・惣菜"}</legend>{item.kind === "stock" ? <><StockFields row={item} index={`intake-${index}`} products={products} onChange={row => onChange({ ...item, ...row })} extra={<Field id={`food-cooking-${index}`} label="どの調理から食べたか（任意）"><select id={`food-cooking-${index}`} value={item.cooking_id ?? ""} onChange={e => onChange({ ...item, cooking_id: e.target.value || null })}><option value="">指定しない／今回の調理</option>{cookings.map(entry => <option key={entry.id} value={entry.id}>{entry.title} · {entry.occurred_on ?? "日付不明"}</option>)}</select></Field>} /></> : <><Field id={`food-description-${index}`} label="食べた内容"><input id={`food-description-${index}`} required value={item.description} onChange={e => onChange({ ...item, description: e.target.value })} /></Field><div className="lp2-row"><Field id={`food-external-quantity-${index}`} label="摂取量（任意）"><input id={`food-external-quantity-${index}`} type="number" min="0.000001" step="0.000001" value={item.quantity ?? ""} onChange={e => onChange({ ...item, quantity: nullableNumber(e.target.value) })} /></Field><Field id={`food-unit-${index}`} label="単位（任意）"><input id={`food-unit-${index}`} value={item.unit ?? ""} onChange={e => onChange({ ...item, unit: e.target.value || null })} /></Field></div></>}<button type="button" className="lp2-button lp2-quiet" onClick={remove}>この摂取を外す</button></fieldset>;
 }
 
 function NutritionEditor({ value, onChange }: { value: Nutrition | null; onChange(value: Nutrition | null): void }) {

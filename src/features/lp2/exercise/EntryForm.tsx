@@ -6,6 +6,7 @@ import { DiffTable, Field, TimeFields } from "../fields";
 import { useLoad } from "../hooks";
 import { formatDate, type Domain } from "../model";
 import { confirmDiscard, useUnsaved } from "../Shell";
+import { DepthDetails } from "../settings/SettingsContext";
 import {
   checkNote, copiedContent, draftItems, emptyItem, exerciseDomains, itemRows, itemsSignature, listedDate, menusUrl, menuUrl, noteValue, parseItems,
   type EntryContent, type EntryKind, type ExerciseEntry, type ExerciseList, type ExerciseMenu, type ItemDraft, type ItemErrors, type ItemSource,
@@ -118,11 +119,14 @@ export function EntryForm({ id, kind, mode, initial, baseline = initial, keptTim
       )}
       <TimeFields id={`${id}-time`} draft={draft.time} onChange={time => set({ time })} modes={kind === "plan" ? ["date", "interval"] : ["duration", "interval", "unknown"]} errors={errors.time} disabled={locked} />
       {keptTime && <p className="lp2-hint">時間の欄を変えなければ、記録済みの時刻・タイムゾーン・日付をそのまま保ちます。</p>}
-      <ExerciseDomains id={`${id}-domains`} value={draft.domains} onChange={next => set({ domains: next })} disabled={locked} />
-      <Field id={`${id}-note`} label="メモ（任意）" error={errors.note}>
-        <textarea id={`${id}-note`} maxLength={1000} value={draft.note} disabled={locked} onChange={event => set({ note: event.target.value })}
-          aria-invalid={!!errors.note} aria-describedby={errors.note ? `${id}-note-error` : undefined} />
-      </Field>
+      {/* 差分だけ (#218): the Domains and the note behind 「詳しく入力」. */}
+      <DepthDetails area="exercise" filled={!!initial.note.trim()}>
+        <ExerciseDomains id={`${id}-domains`} value={draft.domains} onChange={next => set({ domains: next })} disabled={locked} />
+        <Field id={`${id}-note`} label="メモ（任意）" error={errors.note}>
+          <textarea id={`${id}-note`} maxLength={1000} value={draft.note} disabled={locked} onChange={event => set({ note: event.target.value })}
+            aria-invalid={!!errors.note} aria-describedby={errors.note ? `${id}-note-error` : undefined} />
+        </Field>
+      </DepthDetails>
       {children}
       <div className="lp2-actions">
         <button type="submit" className="lp2-button lp2-primary" disabled={locked}>{submitLabel}</button>

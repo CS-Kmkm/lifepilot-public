@@ -4,6 +4,8 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { buildEntryContent, unsavedInput, type Content, type EntryTimeDraft, type EntryVariant, type FieldErrors, type RecordEntryDraft } from "./drafts";
 import { DomainPicker, EntryTimeFields, Field } from "./fields";
 import { confirmDiscard, useUnsaved } from "./Shell";
+import type { Area } from "@/contracts/lp2-settings";
+import { DepthDetails } from "./settings/SettingsContext";
 
 /**
  * Content, time and Domains of one Activity or plan. Input stays in this component
@@ -11,7 +13,7 @@ import { confirmDiscard, useUnsaved } from "./Shell";
  * sent. Input that differs from initial counts as unsaved until saved is set; cancelling asks
  * before discarding it. The parent empties the form by keying it anew.
  */
-export function RecordForm({ id, initial, variant, titleLabel, titleRequired = true, submitLabel, continueLabel, locked, saved = false, onSubmit, cancelLabel, onCancel, children, noEstimate = false, options, optionsChanged = false, timeNotice, domainNote }: {
+export function RecordForm({ id, initial, variant, titleLabel, titleRequired = true, submitLabel, continueLabel, locked, saved = false, onSubmit, cancelLabel, onCancel, children, noEstimate = false, options, optionsChanged = false, timeNotice, domainNote, depthArea }: {
   id: string; initial: RecordEntryDraft; variant: EntryVariant; titleLabel: string; titleRequired?: boolean; submitLabel: string; locked: boolean; saved?: boolean;
   /** A second button that saves and stays on the form for the next record; onSubmit then gets next = true. */
   continueLabel?: string;
@@ -26,6 +28,8 @@ export function RecordForm({ id, initial, variant, titleLabel, titleRequired = t
   timeNotice?: (time: EntryTimeDraft) => ReactNode;
   /** A sentence about the Domains the form started with, shown under the Domain field. */
   domainNote?: ReactNode;
+  /** The area the form was opened for: at its 差分だけ (#218) the Domains go behind 「詳しく入力」. None: always open. */
+  depthArea?: Area;
 }) {
   const [draft, setDraft] = useState(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -33,6 +37,10 @@ export function RecordForm({ id, initial, variant, titleLabel, titleRequired = t
   const dirty = unsavedInput(draft, initial, saved, optionsChanged);
   useUnsaved(dirty);
   const entry = { variant, noEstimate };
+  const domains = <>
+    <DomainPicker id={`${id}-domains`} value={draft.domains} onChange={domains => setDraft({ ...draft, domains })} disabled={locked} />
+    {domainNote}
+  </>;
   const submit = (next: boolean) => {
     if (locked) return;
     const built = buildEntryContent(draft, entry, titleRequired);
@@ -54,8 +62,7 @@ export function RecordForm({ id, initial, variant, titleLabel, titleRequired = t
       {options}
       <EntryTimeFields id={`${id}-time`} draft={draft.time} onChange={time => setDraft({ ...draft, time })} options={entry} errors={errors} disabled={locked} />
       {timeNotice?.(draft.time)}
-      <DomainPicker id={`${id}-domains`} value={draft.domains} onChange={domains => setDraft({ ...draft, domains })} disabled={locked} />
-      {domainNote}
+      {depthArea ? <DepthDetails area={depthArea}>{domains}</DepthDetails> : domains}
       {children}
       <div className="lp2-actions">
         <button type="submit" className="lp2-button lp2-primary" disabled={locked}>{submitLabel}</button>
