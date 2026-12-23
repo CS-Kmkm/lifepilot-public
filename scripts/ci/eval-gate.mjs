@@ -2,6 +2,7 @@
 // counts as a pass or leaves the runner as an artifact. Nothing here runs an evaluation, a model or the network.
 // Every check fails closed: missing, skipped or unevaluated evidence is never a pass unless an allowlist entry names it
 // with a reason. Leak findings never print the matched value, only a masked preview.
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -91,11 +92,33 @@ export function baselineId(capture) {
 /** A review entry for one changed baseline: who looked at which difference and why it is accepted. */
 export const validReview = entry => isObject(entry) && ['baseline_id', 'reason', 'diff_summary', 'reviewed_by'].every(key => text(entry[key]));
 
+/** Instructions printed with every missing visual baseline (docs/ci-quality-gates.md, "UI gate"). */
+export const BASELINE_HELP = 'no reviewed baseline image: download the ui-evidence artifact of this run, run `node scripts/ci/ui-baseline.mjs promote --from <artifact dir>`, fill reason and reviewed_by in tests/browser/eval/ui-baseline/review-manifest.json after looking at each image, and commit (docs/ci-quality-gates.md)';
+
+/** Whether a capture's screenshot is unchanged: its diff says so, or (not compared) it has the earlier capture's bytes. */
+const unchanged = (capture, before, threshold) => {
+  const diff = capture?.screenshot?.diff;
+  if (isObject(diff)) return diff.size_mismatch !== true && (diff.same_bytes === true || (typeof diff.changed_ratio === 'number' && diff.changed_ratio <= threshold));
+  const sha = capture?.screenshot?.sha256;
+  return text(sha) && sha === before?.screenshot?.sha256;
+};
+
 /**
  * UI report gate (lifepilot.eval.ui-report/v1). Options: `run` (run.json; required unless the report carries
  * `status`), `allowlist`, `defaults` (false drops DEFAULT_UI_ALLOWLIST), `baseline` (an earlier ui-report),
  * `baselineUpdate` (this run replaces the baseline), `reviews` (review manifest entries), `diffThreshold` (changed pixel
  * share treated as unchanged, default 0).
+ * #231 close-out (A09):
+ * - `visual` ({ threshold }): every capture must have been compared with a baseline image (`screenshot.diff`); a missing
+ *   baseline is `visual_baseline_missing` (never a pass) and a difference above the threshold or a size change is
+ *   `visual_changed`.
+ * - `axeRules`: every axe rule of any impact must match an allowlist entry `{ check: "axe_rule", rule, ..., reason }`;
+ *   a rule that is not listed is `axe_new_violation`. Serious and critical rules fail whatever the allowlist says.
+ * - `baselineBootstrap`: with `baselineUpdate` and no `baseline`, declares that no earlier baseline exists (every
+ *   capture is new and needs a review). Without it, an update without an earlier baseline is `baseline_missing`.
+ * - `reviewLedger`: the review manifest approves the whole baseline set: every capture needs an entry whose `sha256`
+ *   equals its image, and a removed baseline an entry with `removed: true`.
+ * - `baselineFiles` ({ id: sha256 }): the committed images; each must be a capture of the report with the same sha256.
  */
 export function evaluateUiGate(report, options = {}) {
   const gate = 'ui';
@@ -168,32 +191,77 @@ export function evaluateUiGate(report, options = {}) {
       const regressed = before && severeAxe(before.axe).severe < severe;
       fail(regressed ? 'axe_regression' : 'axe_serious_or_critical', `${label}: ${severe} serious/critical axe violation(s)${regressed ? ` (baseline ${severeAxe(before.axe).severe})` : ''} [${rules.join(', ')}]`);
     }
+    // Any other rule must be a known one: listed in the committed allowlist with its reason.
+    if (options.axeRules) {
+      for (const rule of axeRules) {
+        if (['serious', 'critical'].includes(rule?.impact)) continue;
+        const subject = { check: 'axe_rule', rule: rule?.id, impact: rule?.impact, route: capture?.route, state: capture?.state, width: capture?.width };
+        if (!consider(allowlist, subject, allowed)) fail('axe_new_violation', `${label}: axe rule ${rule?.id} (${rule?.impact ?? 'no impact'}, ${rule?.nodes ?? '?'} node(s)) is not in the allowlist`);
+      }
+    }
   }
-  // A baseline capture must still be captured or listed as unevaluated (those entries carry no data kind).
+  const threshold = typeof options.diffThreshold === 'number' ? options.diffThreshold : 0;
+  // Visual comparison: every capture was compared with a reviewed baseline image and did not change beyond the threshold.
+  let visualChanged = 0, visualMissing = 0;
+  if (options.visual) {
+    const limit = typeof options.visual.threshold === 'number' ? options.visual.threshold : threshold;
+    for (const capture of captures) {
+      const diff = capture?.screenshot?.diff, id = baselineId(capture);
+      if (!isObject(diff)) { visualMissing++; fail('visual_baseline_missing', `${id}: ${BASELINE_HELP}`); continue; }
+      if (diff.size_mismatch === true || diff.same_bytes !== true && !(typeof diff.changed_ratio === 'number' && diff.changed_ratio <= limit)) {
+        visualChanged++;
+        fail('visual_changed', `${id}: ${diff.size_mismatch === true ? 'page size changed' : `${diff.changed_ratio ?? 'unknown'} of the pixels changed (limit ${limit})`}; if intended, update the baseline with a review entry (docs/ci-quality-gates.md)`);
+      }
+    }
+  }
+  // A baseline capture must still be captured or listed as unevaluated (those entries carry no data kind). A baseline
+  // update reviews removals instead (below).
   const present = new Set(captures.map(captureKey)), listed = new Set(unevaluated.filter(item => item?.kind === undefined).map(screenKey));
-  for (const [key, capture] of earlier) if (!present.has(key) && !listed.has(screenKey(capture))) fail('capture_dropped', `baseline capture ${key} is missing from the report`);
+  if (!options.baselineUpdate) for (const [key, capture] of earlier) if (!present.has(key) && !listed.has(screenKey(capture))) fail('capture_dropped', `baseline capture ${key} is missing from the report`);
 
   // Baseline update: every changed, uncompared, new or removed baseline needs an explicit review entry.
   const changed = [];
   if (options.baselineUpdate) {
-    const threshold = typeof options.diffThreshold === 'number' ? options.diffThreshold : 0;
+    // Without the earlier baseline a removed screen would go unnoticed: only a declared bootstrap may omit it.
+    if (options.baseline === undefined && !options.baselineBootstrap) fail('baseline_missing', 'a baseline update needs the earlier baseline (--ui-baseline) to find changed and removed captures, or --baseline-bootstrap when none exists');
     for (const capture of captures) {
-      const diff = capture?.screenshot?.diff;
-      const same = isObject(diff) && diff.size_mismatch !== true && (diff.same_bytes === true || (typeof diff.changed_ratio === 'number' && diff.changed_ratio <= threshold));
-      if (!same) changed.push({ id: baselineId(capture), why: !isObject(diff) ? 'not compared' : diff.size_mismatch ? 'size changed' : `changed ${diff.changed_ratio ?? 'unknown'}` });
+      const before = earlier.get(captureKey(capture));
+      if (!unchanged(capture, before, threshold)) {
+        const diff = capture?.screenshot?.diff;
+        changed.push({ id: baselineId(capture), sha256: capture?.screenshot?.sha256, why: before === undefined && !isObject(diff) ? 'new' : !isObject(diff) ? 'not compared' : diff.size_mismatch ? 'size changed' : `changed ${diff.changed_ratio ?? 'unknown'}` });
+      }
     }
-    if (options.baseline !== undefined) {
-      const now = new Set(captures.map(captureKey));
-      for (const [key, capture] of earlier) if (!now.has(key)) changed.push({ id: baselineId(capture), why: 'removed' });
-    }
+    const removed = [];
+    if (options.baseline !== undefined) for (const [key, capture] of earlier) if (!present.has(key)) removed.push({ id: baselineId(capture), why: 'removed', removed: true });
+    changed.push(...removed);
     const reviews = Array.isArray(options.reviews) ? options.reviews : [];
     reviews.forEach((entry, index) => { if (!validReview(entry)) fail('review_invalid', `review entry ${index} needs baseline_id, reason, diff_summary and reviewed_by`); });
-    const reviewed = new Set(reviews.filter(validReview).map(entry => entry.baseline_id));
-    for (const item of changed) if (!reviewed.has(item.id)) fail('baseline_update_unreviewed', `baseline ${item.id} (${item.why}) is updated without a review entry`);
+    const byId = new Map(reviews.filter(validReview).map(entry => [entry.baseline_id, entry]));
+    // The ledger approves every image of the set, changed or not; a per-update manifest only the changes.
+    const due = options.reviewLedger ? [...captures.filter(capture => !changed.some(item => item.id === baselineId(capture))).map(capture => ({ id: baselineId(capture), sha256: capture?.screenshot?.sha256, why: 'unchanged' })), ...changed] : changed;
+    for (const item of due) {
+      const entry = byId.get(item.id);
+      if (!entry) { fail('baseline_update_unreviewed', `baseline ${item.id} (${item.why}) is updated without a review entry`); continue; }
+      if (item.removed) { if (options.reviewLedger && entry.removed !== true) fail('review_stale', `baseline ${item.id} was removed: its review entry needs removed: true`); continue; }
+      // An entry that names an image approves that image only: a later change needs a new review.
+      if ((options.reviewLedger || entry.sha256 !== undefined) && entry.sha256 !== item.sha256) fail('review_stale', `baseline ${item.id}: the review entry approves sha256 ${String(entry.sha256 ?? 'none').slice(0, 12)}, the image is ${String(item.sha256 ?? 'none').slice(0, 12)}`);
+    }
+  }
+  // The committed images and the report agree: no image without a capture, no capture with another image.
+  if (options.baselineFiles) {
+    const files = new Map(Object.entries(options.baselineFiles));
+    for (const capture of captures) {
+      const id = baselineId(capture);
+      if (!files.has(id)) fail('baseline_file_missing', `baseline ${id} has no committed image`);
+      else if (files.get(id) !== capture?.screenshot?.sha256) fail('baseline_file_mismatch', `baseline ${id}: the committed image is not the one the report recorded`);
+      files.delete(id);
+    }
+    for (const id of files.keys()) fail('baseline_file_unlisted', `committed image ${id} is not a capture of the baseline report`);
   }
   return {
     ok: violations.length === 0, violations,
-    summary: { status, captures: totals.captures, captured: totals.captured, unevaluated: totals.unevaluated, axe_serious_or_critical: severeTotal, baseline_changes: changed.length, allowed },
+    summary: { status, captures: totals.captures, captured: totals.captured, unevaluated: totals.unevaluated, axe_serious_or_critical: severeTotal, baseline_changes: changed.length,
+      ...(options.visual ? { visual_changed: visualChanged, visual_missing: visualMissing } : {}), allowed },
   };
 }
 
@@ -471,12 +539,23 @@ export function runGate(config = {}) {
 
 const USAGE = `Usage: node scripts/ci/eval-gate.mjs [options]
   --ui <ui-report.json>  --ui-run <run.json>  --ui-run-dir <dir>  --ui-baseline <ui-report.json>
-  --baseline-update  --review-manifest <file>
+  --baseline-update  --review-manifest <file>  --baseline-bootstrap  --review-ledger  --baseline-files <dir>
+  --visual-threshold <share>  (require a compared baseline image per capture)  --diff-threshold <share>  --axe-rules
   --ie <ie-report.json>  --ie-run <run.json>  --ie-run-dir <dir>  --ie-baseline <ie-report.json>
   --require-system <name>...  --require-task <task>...
   --allowlist <file>          JSON array, or { "ui": [...], "ie": [...] }
   --scan <path>...  --allow-images <prefix>...  --allow-binary <prefix>...
   --json`;
+
+/** sha256 of every .png directly in `dir`, by baseline id (file name without .png); an unreadable directory is an error. */
+export function imageHashes(dir, errors = []) {
+  try {
+    return Object.fromEntries(readdirSync(dir).filter(name => /\.png$/i.test(name)).sort().map(name => [name.replace(/\.png$/i, ''), createHash('sha256').update(readFileSync(join(dir, name))).digest('hex')]));
+  } catch (error) {
+    errors.push({ gate: 'ui', code: 'evidence_unreadable', message: `${dir}: ${error.code ?? 'unreadable'}` });
+    return {};
+  }
+}
 
 /** Builds a runGate config from CLI arguments; unreadable evidence becomes a violation, not a crash. */
 export function configFromArgs(argv) {
@@ -485,6 +564,8 @@ export function configFromArgs(argv) {
     options: {
       ui: { type: 'string' }, 'ui-run': { type: 'string' }, 'ui-run-dir': { type: 'string' }, 'ui-baseline': { type: 'string' },
       'baseline-update': { type: 'boolean' }, 'review-manifest': { type: 'string' },
+      'baseline-bootstrap': { type: 'boolean' }, 'review-ledger': { type: 'boolean' }, 'baseline-files': { type: 'string' },
+      'visual-threshold': { type: 'string' }, 'diff-threshold': { type: 'string' }, 'axe-rules': { type: 'boolean' },
       ie: { type: 'string' }, 'ie-run': { type: 'string' }, 'ie-run-dir': { type: 'string' }, 'ie-baseline': { type: 'string' },
       'require-system': { type: 'string', multiple: true }, 'require-task': { type: 'string', multiple: true },
       allowlist: { type: 'string' }, scan: { type: 'string', multiple: true },
@@ -506,9 +587,19 @@ export function configFromArgs(argv) {
   const uiRun = values['ui-run'] ?? (values['ui-run-dir'] && join(values['ui-run-dir'], 'run.json'));
   if (uiReport) {
     const manifest = values['review-manifest'] ? load(values['review-manifest'], 'ui') : undefined;
+    const share = name => {
+      if (values[name] === undefined) return undefined;
+      const value = Number(values[name]);
+      if (!(value >= 0 && value <= 1)) throw new Error(`--${name} needs a share between 0 and 1`);
+      return value;
+    };
+    const visual = share('visual-threshold');
     config.ui = {
       report: load(uiReport, 'ui'), allowlist: allowFor('ui'), baselineUpdate: values['baseline-update'] === true,
+      baselineBootstrap: values['baseline-bootstrap'] === true, reviewLedger: values['review-ledger'] === true, axeRules: values['axe-rules'] === true,
+      ...(visual === undefined ? {} : { visual: { threshold: visual } }), ...(share('diff-threshold') === undefined ? {} : { diffThreshold: share('diff-threshold') }),
       ...(uiRun ? { run: load(uiRun, 'ui') } : {}), ...(values['ui-baseline'] ? { baseline: load(values['ui-baseline'], 'ui') } : {}),
+      ...(values['baseline-files'] ? { baselineFiles: imageHashes(values['baseline-files'], errors) } : {}),
       reviews: Array.isArray(manifest) ? manifest : manifest?.entries ?? [],
     };
   }

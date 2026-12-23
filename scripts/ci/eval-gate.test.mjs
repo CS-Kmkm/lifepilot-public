@@ -223,26 +223,99 @@ test('a baseline update needs a review entry for every changed baseline', () => 
   const changed = uiReport();
   changed.captures[0].screenshot.diff = { compared_with: 'x', same_bytes: false, size_mismatch: false, changed_ratio: 0.12 };
   changed.captures[1].screenshot.diff = null; // not compared: an unconditional update
+  changed.captures[1].screenshot.sha256 = 'e'.repeat(64); // and not the earlier image either
   // Without an update nothing is asked for.
   assert.equal(evaluateUiGate(changed, { run: run() }).ok, true);
-  const unreviewed = evaluateUiGate(changed, { run: run(), baselineUpdate: true });
+  // #231 A09-3: an update needs the earlier baseline (or a declared bootstrap), else removed screens would go unnoticed.
+  assert.ok(codes(evaluateUiGate(changed, { run: run(), baselineUpdate: true, reviews: [] })).includes('baseline_missing'));
+  const earlier = uiReport();
+  const unreviewed = evaluateUiGate(changed, { run: run(), baselineUpdate: true, baseline: earlier });
+  assert.ok(!codes(unreviewed).includes('baseline_missing'));
   assert.deepEqual(unreviewed.violations.filter(v => v.code === 'baseline_update_unreviewed').map(v => v.message.split(' ')[1]), ['today-normal-390', 'records-normal-390']);
   const review = id => ({ baseline_id: id, reason: 'header spacing changed on purpose (#231)', diff_summary: '12% of pixels: header 8px taller', reviewed_by: 'CS-Kmkm' });
   // One review is not enough for two changes, and an incomplete entry is rejected.
-  assert.ok(codes(evaluateUiGate(changed, { run: run(), baselineUpdate: true, reviews: [review('today-normal-390')] })).includes('baseline_update_unreviewed'));
+  assert.ok(codes(evaluateUiGate(changed, { run: run(), baselineUpdate: true, baseline: earlier, reviews: [review('today-normal-390')] })).includes('baseline_update_unreviewed'));
   const incomplete = { ...review('records-normal-390'), reviewed_by: '' };
-  const partial = evaluateUiGate(changed, { run: run(), baselineUpdate: true, reviews: [review('today-normal-390'), incomplete] });
+  const partial = evaluateUiGate(changed, { run: run(), baselineUpdate: true, baseline: earlier, reviews: [review('today-normal-390'), incomplete] });
   assert.ok(codes(partial).includes('review_invalid'));
   assert.ok(codes(partial).includes('baseline_update_unreviewed'));
-  const reviewed = evaluateUiGate(changed, { run: run(), baselineUpdate: true, reviews: [review('today-normal-390'), review('records-normal-390')] });
+  const reviewed = evaluateUiGate(changed, { run: run(), baselineUpdate: true, baseline: earlier, reviews: [review('today-normal-390'), review('records-normal-390')] });
   assert.deepEqual(reviewed.violations, []);
   assert.equal(reviewed.summary.baseline_changes, 2);
+  // A declared bootstrap (no earlier baseline exists) needs a review of every capture that was not compared.
+  assert.deepEqual(codes(evaluateUiGate(changed, { run: run(), baselineUpdate: true, baselineBootstrap: true, reviews: [review('today-normal-390'), review('records-normal-390')] })), []);
+  // A review that names an image approves that image only.
+  const stale = evaluateUiGate(changed, { run: run(), baselineUpdate: true, baseline: earlier, reviews: [{ ...review('today-normal-390'), sha256: 'b'.repeat(64) }, review('records-normal-390')] });
+  assert.ok(codes(stale).includes('review_stale'));
   // A size change and a baseline capture that is gone also count as changes.
   const resized = uiReport(); resized.captures[0].screenshot.diff = { compared_with: 'x', same_bytes: false, size_mismatch: true, changed_ratio: null };
   const baseline = uiReport(); baseline.captures.push(capture('/food')); baseline.totals = { ...baseline.totals, captures: 4, captured: 4 };
   const result = evaluateUiGate(resized, { run: run(), baselineUpdate: true, baseline });
   assert.ok(result.violations.some(v => v.code === 'baseline_update_unreviewed' && v.message.includes('today-normal-390 (size changed)')));
   assert.ok(result.violations.some(v => v.code === 'baseline_update_unreviewed' && v.message.includes('food-normal-390 (removed)')));
+});
+
+// --- PR UI gate: visual comparison, axe rules, the reviewed baseline ledger (#231 A09) --------------------------------------
+
+test('the visual gate fails on a capture without a baseline image and on a difference above the threshold', () => {
+  const clean = evaluateUiGate(uiReport(), { run: run(), visual: { threshold: 0.001 } });
+  assert.deepEqual(clean.violations, []);
+  assert.deepEqual([clean.summary.visual_changed, clean.summary.visual_missing], [0, 0]);
+  const missing = uiReport(); missing.captures[0].screenshot.diff = null;
+  const result = evaluateUiGate(missing, { run: run(), visual: { threshold: 0.001 } });
+  assert.deepEqual(codes(result), ['visual_baseline_missing']);
+  assert.match(result.violations[0].message, /ui-baseline\.mjs promote/);
+  for (const diff of [{ same_bytes: false, size_mismatch: false, changed_ratio: 0.002 }, { same_bytes: false, size_mismatch: true, changed_ratio: null }, { same_bytes: false, size_mismatch: false, changed_ratio: null }]) {
+    const changed = uiReport(); changed.captures[1].screenshot.diff = { compared_with: 'x', ...diff };
+    assert.deepEqual(codes(evaluateUiGate(changed, { run: run(), visual: { threshold: 0.001 } })), ['visual_changed'], JSON.stringify(diff));
+  }
+  const noise = uiReport(); noise.captures[1].screenshot.diff = { compared_with: 'x', same_bytes: false, size_mismatch: false, changed_ratio: 0.0005 };
+  assert.equal(evaluateUiGate(noise, { run: run(), visual: { threshold: 0.001 } }).ok, true);
+  // Without the visual option nothing is asked for (the local eval:ui reports without a baseline).
+  assert.equal(evaluateUiGate(missing, { run: run() }).ok, true);
+});
+
+test('with axe rules checked, every rule outside the committed allowlist fails, and serious/critical stay unlistable', () => {
+  const report = uiReport();
+  report.captures[0].axe = { ...report.captures[0].axe, violations: 1, by_impact: { moderate: 1 }, rules: [{ id: 'region', impact: 'moderate', nodes: 3 }] };
+  assert.equal(evaluateUiGate(report, { run: run() }).ok, true);
+  assert.deepEqual(codes(evaluateUiGate(report, { run: run(), axeRules: true })), ['axe_new_violation']);
+  const allowlist = [{ check: 'axe_rule', rule: 'region', reason: 'landmark structure tracked in #231 B06; content outside landmarks on the shell only' }];
+  const allowed = evaluateUiGate(report, { run: run(), axeRules: true, allowlist });
+  assert.deepEqual(allowed.violations, []);
+  assert.ok(allowed.summary.allowed.some(item => item.rule === 'region'));
+  // An entry for another route does not cover this one; an entry without a reason is invalid.
+  assert.ok(codes(evaluateUiGate(report, { run: run(), axeRules: true, allowlist: [{ ...allowlist[0], route: '/records' }] })).includes('axe_new_violation'));
+  assert.ok(codes(evaluateUiGate(report, { run: run(), axeRules: true, allowlist: [{ check: 'axe_rule', rule: 'region' }] })).includes('allowlist_invalid'));
+  const severe = uiReport();
+  severe.captures[0].axe = { ...severe.captures[0].axe, by_impact: { serious: 1 }, rules: [{ id: 'color-contrast', impact: 'serious', nodes: 1 }] };
+  assert.ok(codes(evaluateUiGate(severe, { run: run(), axeRules: true, allowlist: [{ check: 'axe_rule', rule: 'color-contrast', reason: 'hide it' }] })).includes('axe_serious_or_critical'));
+});
+
+test('the baseline ledger approves every committed image at its sha256 and every removed image', () => {
+  const report = uiReport();
+  const ids = ['today-normal-390', 'records-normal-390', 'today-loading-390'];
+  const sha = 'a'.repeat(64);
+  const files = Object.fromEntries(ids.map(id => [id, sha]));
+  const entry = id => ({ baseline_id: id, sha256: sha, reason: 'reviewed on the CI runner', diff_summary: 'new baseline image', reviewed_by: 'CS-Kmkm' });
+  const ledger = (over = {}) => ({ run: run(), baselineUpdate: true, reviewLedger: true, baselineBootstrap: true, baselineFiles: files, reviews: ids.map(entry), ...over });
+  assert.deepEqual(evaluateUiGate(report, ledger()).violations, []);
+  // An image changed without a new review, a missing entry, an entry still to be filled in.
+  assert.ok(codes(evaluateUiGate(report, ledger({ reviews: [{ ...entry(ids[0]), sha256: 'c'.repeat(64) }, entry(ids[1]), entry(ids[2])] }))).includes('review_stale'));
+  assert.ok(codes(evaluateUiGate(report, ledger({ reviews: ids.slice(1).map(entry) }))).includes('baseline_update_unreviewed'));
+  assert.ok(codes(evaluateUiGate(report, ledger({ reviews: [{ ...entry(ids[0]), reason: '' }, entry(ids[1]), entry(ids[2])] }))).includes('review_invalid'));
+  // Images and report must agree: a swapped image, an image without a capture, a capture without an image.
+  assert.ok(codes(evaluateUiGate(report, ledger({ baselineFiles: { ...files, [ids[0]]: 'd'.repeat(64) } }))).includes('baseline_file_mismatch'));
+  assert.ok(codes(evaluateUiGate(report, ledger({ baselineFiles: { ...files, extra: sha } }))).includes('baseline_file_unlisted'));
+  assert.ok(codes(evaluateUiGate(report, ledger({ baselineFiles: { [ids[1]]: sha, [ids[2]]: sha } }))).includes('baseline_file_missing'));
+  // A screen an earlier version had and this one lacks is reviewed as removed (removed: true), never dropped silently.
+  const earlier = uiReport(); earlier.captures.push(capture('/food'));
+  const removed = evaluateUiGate(report, ledger({ baselineBootstrap: false, baseline: earlier }));
+  assert.ok(removed.violations.some(v => v.code === 'baseline_update_unreviewed' && v.message.includes('food-normal-390 (removed)')));
+  const notMarked = evaluateUiGate(report, ledger({ baselineBootstrap: false, baseline: earlier, reviews: [...ids.map(entry), entry('food-normal-390')] }));
+  assert.ok(codes(notMarked).includes('review_stale'));
+  const marked = evaluateUiGate(report, ledger({ baselineBootstrap: false, baseline: earlier, reviews: [...ids.map(entry), { ...entry('food-normal-390'), sha256: undefined, removed: true }] }));
+  assert.deepEqual(marked.violations, []);
 });
 
 // --- Leaks -----------------------------------------------------------------------------------------------------------------
@@ -325,7 +398,15 @@ test('the CLI exits non-zero on any violation and zero on clean evidence', () =>
     writeFileSync(join(runDir, 'ui-report.json'), JSON.stringify(changed));
     assert.equal(cli('--ui-run-dir', runDir, '--baseline-update').status, 1);
     writeFileSync(join(dir, 'reviews.json'), JSON.stringify({ entries: [{ baseline_id: 'today-normal-390', reason: 'r', diff_summary: 'd', reviewed_by: 'CS-Kmkm' }] }));
-    assert.equal(cli('--ui-run-dir', runDir, '--baseline-update', '--review-manifest', join(dir, 'reviews.json')).status, 0);
+    // Without the earlier baseline the update is refused (A09-3), with it or a declared bootstrap the review decides.
+    assert.equal(cli('--ui-run-dir', runDir, '--baseline-update', '--review-manifest', join(dir, 'reviews.json')).status, 1);
+    writeFileSync(join(dir, 'earlier.json'), JSON.stringify(uiReport()));
+    assert.equal(cli('--ui-run-dir', runDir, '--baseline-update', '--review-manifest', join(dir, 'reviews.json'), '--ui-baseline', join(dir, 'earlier.json')).status, 0);
+    assert.equal(cli('--ui-run-dir', runDir, '--baseline-update', '--review-manifest', join(dir, 'reviews.json'), '--baseline-bootstrap').status, 0, 'bootstrap: the one uncompared capture is reviewed');
+    assert.equal(cli('--ui-run-dir', runDir, '--baseline-update', '--baseline-bootstrap').status, 1, 'bootstrap without its review');
+    // The PR visual gate: a capture without a baseline image fails, a share outside 0..1 is a usage error.
+    assert.equal(cli('--ui-run-dir', runDir, '--visual-threshold', '0.001').status, 1);
+    assert.equal(cli('--ui-run-dir', runDir, '--visual-threshold', '2').status, 2);
 
     writeFileSync(join(dir, 'leak.log'), `using ${fake.anthropic}`);
     const leak = cli('--scan', join(dir, 'leak.log'), '--json');
