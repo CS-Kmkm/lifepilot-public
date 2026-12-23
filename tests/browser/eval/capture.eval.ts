@@ -198,8 +198,10 @@ test("capture record details", async ({ browser }) => {
         const response = await page.goto(route.path);
         expect(response?.status() ?? 0).toBeLessThan(400);
         await settled(page);
+        // Read the timings before axe runs: its own long tasks would otherwise count as the page's (#231 B11).
+        const perf = await performance(page);
         await report(`capture:${route.id}:normal:${viewport.width}`, { kind: "capture", route: route.id, path: route.path, state: "normal", width: viewport.width, height: viewport.height, data_kind: "synthetic", scenario: kind === "purchase" ? "SC-MANY-ITEM-PURCHASE" : "SC-DAY-ALL-AREAS", status: "captured",
-          layout: await layout(page), axe: await accessibility(page), density: await density(page).catch(error => ({ error: String(error).slice(0, 120) })), performance: await performance(page), cross_check: null,
+          layout: await layout(page), axe: await accessibility(page), density: await density(page).catch(error => ({ error: String(error).slice(0, 120) })), performance: perf, cross_check: null,
           screenshot: await screenshot(page, `${route.id}--normal--${viewport.width}`), errors: errors.slice(0, 10) });
       } finally { await context.close(); }
     }
