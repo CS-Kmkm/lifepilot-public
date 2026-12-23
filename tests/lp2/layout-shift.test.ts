@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { AfterLoad } from "../../src/features/lp2/detail";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AfterLoad, afterLoadWaitMs, revealAfter } from "../../src/features/lp2/detail";
 import { SettingsProvider, useSettingsReady } from "../../src/features/lp2/settings/SettingsContext";
 
 // #231 B11: layout shift. A part that loads late never pushes what sits below it (AfterLoad), and the menu is laid out
@@ -16,6 +16,37 @@ describe("AfterLoad", () => {
     const settled = renderToStaticMarkup(createElement(AfterLoad, { settled: true } as ComponentProps<typeof AfterLoad>, createElement("p", null, "below")));
     expect(settled).not.toContain("data-pending");
     expect(settled).toContain("<p>below</p>");
+  });
+  describe("bounded wait", () => {
+    afterEach(() => { vi.useRealTimers(); });
+    it("waits about a second at most, so a slow read above never withholds the content below", () => {
+      expect(afterLoadWaitMs).toBeGreaterThanOrEqual(800);
+      expect(afterLoadWaitMs).toBeLessThanOrEqual(1200);
+    });
+    it("reveals once the wait has passed, not before", () => {
+      vi.useFakeTimers();
+      const reveal = vi.fn();
+      revealAfter(reveal);
+      vi.advanceTimersByTime(afterLoadWaitMs - 1);
+      expect(reveal).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(reveal).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(afterLoadWaitMs * 5);
+      expect(reveal).toHaveBeenCalledTimes(1);
+    });
+    it("does not fire once cancelled (the part above answered first, or the part unmounted)", () => {
+      vi.useFakeTimers();
+      const reveal = vi.fn();
+      const cancel = revealAfter(reveal);
+      vi.advanceTimersByTime(afterLoadWaitMs / 2);
+      cancel();
+      vi.advanceTimersByTime(afterLoadWaitMs * 2);
+      expect(reveal).not.toHaveBeenCalled();
+    });
+    it("is the timer AfterLoad arms while pending", () => {
+      const source = readFileSync(join(__dirname, "../../src/features/lp2/detail.tsx"), "utf8");
+      expect(source).toMatch(/useEffect\(\(\) => visible \? undefined : revealAfter\(\(\) => setShown\(true\)\), \[visible\]\)/);
+    });
   });
   it("takes no box of its own and is not laid out while pending", () => {
     const css = readFileSync(join(__dirname, "../../src/features/lp2/lp2.css"), "utf8");

@@ -24,16 +24,30 @@ export function Exclusions({ excluded, noun, testId }: { excluded: { cancelled: 
   return notes.length ? <div className="lp2-hint" data-testid={testId}>{notes.map(note => <p key={note}>{note}</p>)}</div> : null;
 }
 /**
+ * How long AfterLoad waits for the part above before it lays out what sits below anyway (#231 B11 review): 1000 ms. Most
+ * reads answer well inside it, so the usual page still shows no shift; past about a second a person notices the wait
+ * (the common 1 s flow limit), and main content (今日やること, a list, a form) must not stay withheld behind a slow
+ * secondary read. A shift when such a read answers later is the accepted cost of that bound.
+ */
+export const afterLoadWaitMs = 1000;
+/** Calls reveal once after ms unless the returned cancel runs first (AfterLoad's bounded wait; a plain timer, testable alone). */
+export function revealAfter(reveal: () => void, ms = afterLoadWaitMs): () => void {
+  const timer = setTimeout(reveal, ms);
+  return () => clearTimeout(timer);
+}
+/**
  * What sits below a part that is still loading: mounted at once, so its own reads start beside that part's, but laid
  * out only once `settled` (that part's first read has answered), so the answer never pushes it down the screen (layout
- * shift, #231 B11). Once shown it stays: a later reload of the part above never hides it again. The wrapper takes no
- * box of its own (display: contents), so the page's spacing is unchanged. Nothing inside may take focus on mount.
+ * shift, #231 B11). The wait is bounded: after afterLoadWaitMs it is laid out even if the part above has not answered.
+ * Once shown it stays: a later reload of the part above never hides it again. The wrapper takes no box of its own
+ * (display: contents), so the page's spacing is unchanged. Nothing inside may take focus on mount.
  * The location's #fragment could not be scrolled to while its target was hidden, so revealing a target scrolls to it once.
  */
 export function AfterLoad({ settled, children }: { settled: boolean; children: ReactNode }) {
   const [shown, setShown] = useState(settled);
   if (settled && !shown) setShown(true);
   const ref = useRef<HTMLDivElement>(null), hiddenAtFirst = useRef(!settled), visible = shown || settled;
+  useEffect(() => visible ? undefined : revealAfter(() => setShown(true)), [visible]);
   useEffect(() => {
     if (!visible || !hiddenAtFirst.current) return;
     hiddenAtFirst.current = false;
