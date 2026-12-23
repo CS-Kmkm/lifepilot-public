@@ -116,19 +116,41 @@ export const quickFoodSourceLabels: Record<QuickFoodSource, string> = { plan: "�
  * One quick record: the full content derived from its source (contents, quantities and stock rows as the source has
  * them, dated today, no time), the refs it was derived from for the preview basis, and why it needs the full form first.
  */
-export interface QuickFoodDraft { key: string; source: QuickFoodSource; content: FoodContent; basis: RecordRef[]; blocked: string | null }
+export interface QuickFoodDraft {
+  key: string; source: QuickFoodSource; content: FoodContent; basis: RecordRef[]; blocked: string | null;
+  /** For a plan: the active records that had carried it out when shown. Sent with the record, so a plan carried out since is refused (#231). */
+  plan_fulfilled_by: string[] | null;
+}
 const quickBlocked = (content: FoodContent) => content.kind === "intake" && !content.items.length ? "食べた内容が決まっていないため、「変えて記録」から入力してください。"
   : content.kind === "cooking" && !content.outputs.length ? "出来上がり品が決まっていないため、「変えて記録」から入力してください。" : null;
-const quickDraft = (key: string, source: QuickFoodSource, content: FoodContent, basis: RecordRef[]): QuickFoodDraft => ({ key, source, content, basis, blocked: quickBlocked(content) });
+/**
+ * #231 B07-01: a cooking records only what it eats from its own outputs (food.record refuses other eaten stock in a
+ * cooking). A source that also eats other stock is not recorded by one click, so nothing it lists is dropped silently.
+ */
+function leftOutStock(source: FoodEntry, content: FoodContent): string | null {
+  if (content.kind !== "cooking") return null;
+  const left = contentOf(source).items.filter(item => item.kind === "stock" && !source.outputs.some(o => o.product_id === item.product_id));
+  if (!left.length) return null;
+  const names = [...new Set(left.map(item => item.kind === "stock" ? item.product_basis?.name ?? "品目" : item.description))].join("、");
+  return `出来上がり以外に在庫から食べる品目（${names}）は調理の記録に含められないため、ワンクリックでは記録しません。「変えて記録」で調理を記録し、残りは摂取として記録してください。`;
+}
+const quickDraft = (key: string, source: QuickFoodSource, content: FoodContent, basis: RecordRef[], extra: { blocked?: string | null; plan_fulfilled_by?: string[] } = {}): QuickFoodDraft =>
+  ({ key, source, content, basis, blocked: quickBlocked(content) ?? extra.blocked ?? null, plan_fulfilled_by: extra.plan_fulfilled_by ?? null });
 /** Cooks a plan that makes something (its same-time servings are eaten from this cooking), else eats it; never both. */
-export const quickFromPlan = (plan: FoodEntry, today: string): QuickFoodDraft => quickDraft(`plan/${plan.id}/${plan.ref.revision}`, "plan", { ...fromPlan(plan, plan.outputs.length ? "cooking" : "intake"), occurred_on: today }, [plan.ref]);
+export function quickFromPlan(plan: FoodEntry, today: string): QuickFoodDraft {
+  const content = { ...fromPlan(plan, plan.outputs.length ? "cooking" : "intake"), occurred_on: today };
+  return quickDraft(`plan/${plan.id}/${plan.ref.revision}`, "plan", content, [plan.ref], { blocked: leftOutStock(plan, content), plan_fulfilled_by: plan.fulfilled_by.filter(link => link.status === "active").map(link => link.id) });
+}
 /** A preset with eaten contents is eaten; a recipe (or a preset without them) is cooked. The template version is pinned. */
 export function quickFromTemplate(template: FoodEntry, today: string): QuickFoodDraft {
   const kind = template.kind === "preset" && !template.outputs.length && template.items.length ? "intake" : "cooking";
   const content = fromTemplate(template, kind, today);
   const items = kind === "cooking" ? content.items.filter(item => item.kind === "external" || template.outputs.some(o => o.product_id === item.product_id)) : content.items;
-  return quickDraft(`template/${template.id}/${template.ref.revision}`, "template", { ...content, items }, [template.ref]);
+  const cooked = { ...content, items };
+  return quickDraft(`template/${template.id}/${template.ref.revision}`, "template", cooked, [template.ref], { blocked: leftOutStock(template, cooked) });
 }
+/** The food.record (and preview) content of a quick draft; a plan's draft also states the fulfilment it was shown. */
+export const quickCommandContent = (draft: QuickFoodDraft) => ({ ...foodCommandContent(draft.content), ...(draft.plan_fulfilled_by && draft.content.plan_id ? { plan_fulfilled_by: draft.plan_fulfilled_by } : {}) });
 /** The same meal again today: contents and nutrition kept, stock rows unresolved and without a cooking allocation. */
 export const quickFromRecent = (entry: FoodEntry, today: string): QuickFoodDraft => quickDraft(`recent/${entry.id}/${entry.ref.revision}`, "recent", duplicateOf(entry, today), []);
 /** A meal eaten out or a prepared dish by its name only: no stock, no quantity, nutrition unknown (null, never 0). */

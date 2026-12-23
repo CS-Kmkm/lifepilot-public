@@ -111,13 +111,12 @@
 .lp2-tab-add-mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--lp2-forest); }
 .lp2 .lp2-tab-add .lp2-icon, .lp2 .lp2-tab-add[aria-expanded="true"] .lp2-icon { color: var(--lp2-paper); }
 .lp2 .lp2-topbar-add { display: none; }
-.lp2-quick-sheet { position: fixed; inset: auto 10px calc(var(--lp2-tabbar) + env(safe-area-inset-bottom) + 10px); margin: 0 auto;
-  width: min(100% - 20px, 34rem); max-height: calc(100dvh - var(--lp2-tabbar) - env(safe-area-inset-bottom) - 20px); overflow: auto;
-  padding: 14px 14px 18px; background: var(--lp2-paper); color: var(--lp2-text); border: 1px solid var(--lp2-field); border-radius: 18px; box-shadow: var(--lp2-shadow); }
-.lp2-quick-sheet:modal { overscroll-behavior: contain; }
-.lp2-quick-sheet::backdrop { background: rgba(20, 36, 28, .35); overflow: hidden; overscroll-behavior: contain; }
-.lp2-quick-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.lp2 .lp2-quick-close { padding-inline: 12px; }
+/* 「＋」 (記録を追加) on the Dialog primitive: a sheet above the tab bar, with the sheet's own spacing and colors. */
+.lp2-dialog.lp2-quick-sheet { position: fixed; inset: auto 10px calc(var(--lp2-tabbar) + env(safe-area-inset-bottom) + 10px); margin: 0 auto;
+  width: min(100% - 20px, 34rem); max-height: calc(100dvh - var(--lp2-tabbar) - env(safe-area-inset-bottom) - 20px);
+  background: var(--lp2-paper); color: var(--lp2-text); border: 1px solid var(--lp2-field); border-radius: 18px; box-shadow: var(--lp2-shadow); }
+.lp2-quick-sheet .lp2-dialog-head { align-items: center; gap: 12px; padding: 14px 14px 10px; }
+.lp2-quick-sheet .lp2-dialog-body { padding: 0 14px 18px; }
 .lp2 .lp2-quick-recent, .lp2 .lp2-quick-entries { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .lp2 .lp2-quick-entries { grid-template-columns: repeat(auto-fit, minmax(min(100%, 134px), 1fr)); }
 .lp2 .lp2-quick-entries a, .lp2 .lp2-quick-item { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--lp2-field);
@@ -154,7 +153,7 @@
   .lp2-tabbar, .lp2-scrim { display: none; }
   .lp2 .lp2-topbar-add { display: inline-flex; margin-inline-start: auto; }
   .lp2 .lp2-topbar-add + .lp2-topbar-search { margin-inline-start: 0; }
-  .lp2-quick-sheet { inset: 84px 32px auto auto; width: min(100% - 64px, 34rem); max-height: calc(100dvh - 108px); }
+  .lp2-dialog.lp2-quick-sheet { inset: 84px 32px auto auto; width: min(100% - 64px, 34rem); max-height: calc(100dvh - 108px); }
 }
 @media (min-width: 1200px) {
   .lp2 { --lp2-sidebar: 236px; }

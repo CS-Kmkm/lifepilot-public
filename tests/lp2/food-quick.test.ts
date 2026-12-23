@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { InventoryProjection } from "@/contracts/lp2-inventory";
-import { emptyFood, foodCommandContent, foodProductBasis, isEatingOutStaple, quickActionLabel, quickEatingOut, quickEatingOutForm, quickFromPlan, quickFromRecent, quickFromTemplate, quickNeedsReview, quickRecent, quickRecentFrom, quickStockChecks, quickStockMoves, quickStockProducts, quickSummary, type FoodEntry, type IntakeInput, type StockInput } from "@/features/lp2/food/model";
+import { emptyFood, foodCommandContent, foodProductBasis, isEatingOutStaple, quickActionLabel, quickCommandContent, quickEatingOut, quickEatingOutForm, quickFromPlan, quickFromRecent, quickFromTemplate, quickNeedsReview, quickRecent, quickRecentFrom, quickStockChecks, quickStockMoves, quickStockProducts, quickSummary, type FoodEntry, type IntakeInput, type StockInput } from "@/features/lp2/food/model";
 import { QuickFoodShortcutList, QuickStockChecks, type QuickFoodSection } from "@/features/lp2/food/QuickFoodPanel";
 
 // #223 B07: すばやく記録 drafts are built from their source without a browser. Stock and nutrition results stay the
@@ -34,7 +34,7 @@ const detail = (id: string, value: InventoryProjection) => ({ product: { id, nam
 describe("quick food drafts (#223)", () => {
   it("cooks a known plan today with its own contents, quantities and stock rows, and pins the plan version", () => {
     const draft = quickFromPlan(plan, today);
-    expect(draft).toMatchObject({ source: "plan", key: `plan/${plan.id}/2`, basis: [plan.ref], blocked: null });
+    expect(draft).toMatchObject({ source: "plan", key: `plan/${plan.id}/2`, basis: [plan.ref], blocked: null, plan_fulfilled_by: [] });
     expect(draft.content).toMatchObject({ kind: "cooking", title: "カレー", occurred_on: today, note: "甘口", plan_id: plan.id, nutrition });
     expect(draft.content.ingredients.map(row => [row.product_id, row.quantity, row.position.kind])).toEqual([[rice, 3, "unresolved"]]);
     expect(draft.content.outputs.map(row => [row.product_id, row.quantity, row.position.kind])).toEqual([[curry, 3, "unresolved"]]);
@@ -45,6 +45,26 @@ describe("quick food drafts (#223)", () => {
     expect(quickSummary(draft.content)).toBe("調理 · 材料1件 · 出来上がり1件 · 在庫から1件 · 外食・惣菜1件 · 栄養あり");
     // No time is sent: food.record content carries no activity field.
     expect(foodCommandContent(draft.content)).not.toHaveProperty("activity");
+    // #231 B07-02: the record states the plan's fulfilment it was shown, so a plan carried out since is refused.
+    expect(quickCommandContent(draft)).toEqual({ ...foodCommandContent(draft.content), plan_fulfilled_by: [] });
+    const shownDone = quickFromPlan({ ...plan, fulfilled_by: [{ id: "30000000-0000-4000-8000-00000000000a", kind: "cooking", title: "カレー", occurred_on: today, status: "active" }] }, today);
+    expect(quickCommandContent(shownDone).plan_fulfilled_by).toEqual(["30000000-0000-4000-8000-00000000000a"]);
+    // Other sources send no such field.
+    expect(quickCommandContent(quickEatingOut("定食", today))).not.toHaveProperty("plan_fulfilled_by");
+  });
+  it("#231 B07-01: never drops a plan's eaten stock that is not one of its outputs; it asks for the full form instead", () => {
+    const yogurt = "20000000-0000-4000-8000-000000000003";
+    names[yogurt] = "ヨーグルト";
+    const mixed = entry({ id: "30000000-0000-4000-8000-00000000000b", kind: "plan", title: "カレーとヨーグルト", occurred_on: today, ingredients: [stock(rice, 3)], outputs: [stock(curry, 3)], items: [{ ...stock(curry, 1), kind: "stock" }, { ...stock(yogurt, 1), kind: "stock" }] });
+    const draft = quickFromPlan(mixed, today);
+    expect(draft.blocked).toContain("ヨーグルト");
+    expect(draft.blocked).toContain("変えて記録");
+    // The one-click start is disabled; 変えて記録 still opens the cooking with its plan.
+    expect(draft.content).toMatchObject({ kind: "cooking", plan_id: mixed.id });
+    // A plan that only eats (no outputs) keeps every eaten row and is recorded in one click.
+    const eatOnly = entry({ id: "30000000-0000-4000-8000-00000000000c", kind: "plan", title: "朝", occurred_on: today, items: [{ ...stock(curry, 1), kind: "stock" }, { ...stock(yogurt, 1), kind: "stock" }] });
+    expect(quickFromPlan(eatOnly, today)).toMatchObject({ blocked: null, content: { kind: "intake" } });
+    expect(quickFromPlan(eatOnly, today).content.items).toHaveLength(2);
   });
   it("eats a plan that makes nothing, and asks for the full form when a plan has nothing to record", () => {
     const meal = entry({ id: "30000000-0000-4000-8000-000000000002", kind: "plan", title: "残りのカレー", occurred_on: today, items: [{ ...stock(curry, 1), kind: "stock" }] });
@@ -63,6 +83,10 @@ describe("quick food drafts (#223)", () => {
     const cooked = quickFromTemplate(recipe, today);
     expect(cooked.content.kind).toBe("cooking");
     expect(cooked.content.items.map(item => item.kind === "stock" ? item.product_id : item.description)).toEqual([curry]);
+    // #231 B07-01: the eaten 米 is not an output, so the one click would drop it: the recipe asks for the full form.
+    expect(cooked.blocked).toContain("米");
+    const cleanRecipe = entry({ ...recipe, items: [{ ...stock(curry, 1), kind: "stock" }] });
+    expect(quickFromTemplate(cleanRecipe, today).blocked).toBeNull();
   });
   it("records a recent intake again today without its old placement, allocation or plan", () => {
     const lunch = entry({ id: "30000000-0000-4000-8000-000000000007", kind: "intake", title: "昼食", occurred_on: "2093-05-12", plan_id: plan.id, items: [eat(curry, 1), outside("みそ汁")], nutrition });

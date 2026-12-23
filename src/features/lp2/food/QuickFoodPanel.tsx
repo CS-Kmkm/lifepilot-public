@@ -1,15 +1,15 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import type { InventoryDetailDto } from "@/contracts/lp2-inventory";
 import { postJson, type CommandResult, type RecordRef } from "../api";
 import { CommandStatus, DiffTable } from "../fields";
 import { useCommand, useLoad } from "../hooks";
 import { currentStockText, impactRows } from "../inventory/inventoryApi";
-import { Button, Card, Field, Input, Notification, StatusBadge, type StatusTone } from "../primitives";
+import { Button, Card, Field, Input, List, Notification, StatusBadge, type StatusTone } from "../primitives";
 import { GuardedLink as Link } from "../Shell";
 import { ReadFailure, mapLimit, useFocusOn, useFreshRead } from "../wardrobe/hooks";
-import { foodCommandContent, foodLabels, foodProductBasis, isEatingOutStaple, quickActionLabel, quickEatingOut, quickEatingOutForm, quickFoodSourceLabels, quickFromPlan, quickFromRecent, quickFromTemplate, quickNeedsReview, quickRecent, quickRecentFrom, quickStockChecks, quickStockProducts, quickSummary, type FoodContent, type FoodEntry, type FoodPage, type FoodPreview, type QuickFoodDraft, type QuickFoodSource, type QuickStockCheck, type QuickStockState } from "./model";
+import { foodLabels, foodProductBasis, isEatingOutStaple, quickActionLabel, quickCommandContent, quickEatingOut, quickEatingOutForm, quickFoodSourceLabels, quickFromPlan, quickFromRecent, quickFromTemplate, quickNeedsReview, quickRecent, quickRecentFrom, quickStockChecks, quickStockProducts, quickSummary, type FoodContent, type FoodEntry, type FoodPage, type FoodPreview, type QuickFoodDraft, type QuickFoodSource, type QuickStockCheck, type QuickStockState } from "./model";
 import "./food.css";
 
 // #223 B07: すばやく記録. Every quick record is the same food.record Command as the full form, after the same
@@ -35,21 +35,22 @@ export interface QuickFoodShortcutListProps {
 const emptyTexts: Record<QuickFoodSource, string> = { plan: "今日の献立はありません。", template: "定番・レシピはまだありません。", recent: "最近14日間の摂取の記録はありません。", eating_out: "名前だけの定番はまだありません。" };
 
 function DraftItem({ draft, disabled, onPick, onCustomize }: { draft: QuickFoodDraft; disabled: boolean; onPick(draft: QuickFoodDraft): void; onCustomize(content: FoodContent, basis: RecordRef[]): void }) {
-  return <li className="lp2-food-quick-item">
+  return <>
     <div className="lp2-food-quick-main">
       <Button variant="primary" size="sm" disabled={disabled || !!draft.blocked} onClick={() => onPick(draft)}>{quickActionLabel(draft)}</Button>
       <p className="lp2-hint">{quickSummary(draft.content)}</p>
       {draft.blocked && <p className="lp2-hint">{draft.blocked}</p>}
     </div>
     <Button variant="quiet" size="sm" disabled={disabled} aria-label={`「${draft.content.title}」を変えて記録`} onClick={() => onCustomize(draft.content, draft.basis)}>変えて記録</Button>
-  </li>;
+  </>;
 }
 
 function DraftList({ drafts, limit, ...item }: { drafts: QuickFoodDraft[]; limit: number; disabled: boolean; onPick(draft: QuickFoodDraft): void; onCustomize(content: FoodContent, basis: RecordRef[]): void }) {
   const shown = drafts.slice(0, limit), rest = drafts.slice(limit);
+  const list = (drafts: QuickFoodDraft[]) => <List variant="plain" className="lp2-food-quick-list" itemClassName="lp2-food-quick-item" items={drafts} itemKey={draft => draft.key} renderItem={draft => <DraftItem draft={draft} {...item} />} />;
   return <>
-    <ul className="lp2-food-quick-list">{shown.map(draft => <DraftItem key={draft.key} draft={draft} {...item} />)}</ul>
-    {rest.length > 0 && <details className="lp2-food-quick-more"><summary>ほかに{rest.length}件</summary><ul className="lp2-food-quick-list">{rest.map(draft => <DraftItem key={draft.key} draft={draft} {...item} />)}</ul></details>}
+    {list(shown)}
+    {rest.length > 0 && <details className="lp2-food-quick-more"><summary>ほかに{rest.length}件</summary>{list(rest)}</details>}
   </>;
 }
 
@@ -118,13 +119,17 @@ const stockStates: Record<QuickStockState, { tone: StatusTone; label: string; te
 };
 /** Each Product the quick record moves: what it uses or receives against the current stock as the server reports it. */
 export function QuickStockChecks({ checks }: { checks: QuickStockCheck[] }) {
-  if (!checks.length) return null;
-  return <ul className="lp2-food-list" data-testid="food-quick-stock">{checks.map(check => <li key={check.product_id} className="lp2-food-item lp2-stack lp2-stack-tight">
+  return <List variant="plain" className="lp2-food-list" data-testid="food-quick-stock" itemClassName="lp2-food-item lp2-stack lp2-stack-tight" items={checks} itemKey={check => check.product_id} renderItem={check => <>
     <div className="lp2-food-title"><strong>{check.name}</strong><StatusBadge tone={stockStates[check.state].tone} announceTone={check.state === "short"}>{stockStates[check.state].label}</StatusBadge></div>
     <p>{[check.use && `使う量 ${check.use}`, check.receive && `入る量 ${check.receive}`, `今の在庫 ${currentStockText(check.projection, check.unit)}`].filter(Boolean).join(" ／ ")}</p>
     <p className="lp2-hint">{stockStates[check.state].text}</p>
-  </li>)}</ul>;
+  </>} />;
 }
+
+/** The stock read and preview of a pick are running. Shared by the food screen and 「＋」, so both say it the same way. */
+export const QuickFoodChecking = ({ title }: { title: string }) => <Notification tone="info">「{title}」の在庫への影響を確認しています…</Notification>;
+/** A pick that was not recorded, and why. Shared by the food screen and 「＋」 (#231 B05/B06: one state, one look). */
+export const QuickFoodNotRecorded = ({ title, children }: { title: string; children: ReactNode }) => <Notification tone="warning" title={`「${title}」は記録していません`}>{children}</Notification>;
 
 export interface QuickFoodPanelProps {
   /** The record date: today in the person's time zone. */
@@ -153,14 +158,14 @@ export function QuickFoodPanel({ today, version, busy, link, onCustomize, onDone
   const heading = useFocusOn<HTMLHeadingElement>(review && active ? active.key : "");
   const working = busy || command.locked || fresh.busy;
   const clear = () => { setActive(null); setReview(null); setProblem(""); command.reset(); };
-  const save = (draft: QuickFoodDraft, preview: FoodPreview) => void command.send("food.record", operation_key => ({ ...foodCommandContent(draft.content), operation_key, expected_revisions: preview.refs }), result => { setReview(null); setSaved(savedId(result)); onDone(); });
+  const save = (draft: QuickFoodDraft, preview: FoodPreview) => void command.send("food.record", operation_key => ({ ...quickCommandContent(draft), operation_key, expected_revisions: preview.refs }), result => { setReview(null); setSaved(savedId(result)); onDone(); });
   const pick = async (draft: QuickFoodDraft) => {
     if (working || draft.blocked) return;
     command.reset(); setActive(draft); setReview(null); setProblem(""); setSaved(null);
     const result = await fresh.run(async read => {
       const details = await mapLimit(quickStockProducts(draft.content), 4, id => read<InventoryDetailDto>(`/api/lp2/inventory?id=${encodeURIComponent(id)}`, "品目の在庫"));
       // The source's ref and each Product's selected version join the basis: a newer one is refused, never adopted.
-      const outcome = await postJson<FoodPreview>("/api/lp2/food-preview", { ...foodCommandContent(draft.content), action: "record", basis_refs: [...draft.basis, ...foodProductBasis(draft.content)] });
+      const outcome = await postJson<FoodPreview>("/api/lp2/food-preview", { ...quickCommandContent(draft), action: "record", basis_refs: [...draft.basis, ...foodProductBasis(draft.content)] });
       if (outcome.kind !== "ok") throw new ReadFailure(outcome, "食事と在庫の影響");
       return { preview: outcome.data, checks: quickStockChecks(draft.content, details) };
     });
@@ -175,9 +180,9 @@ export function QuickFoodPanel({ today, version, busy, link, onCustomize, onDone
   return <Card className="lp2-food-quick" title="すばやく記録" data-testid="food-quick-panel">
     <p className="lp2-hint">今日（{today}）の日付で、元の内容・数量・在庫の扱いをそのまま記録します。時間は記録しません。日付や量、時間、栄養を変えるときは「変えて記録」から入力してください。</p>
     <QuickFoodShortcuts key={`${version}-${reloads}`} today={today} disabled={working} onPick={draft => void pick(draft)} onCustomize={customize} />
-    {fresh.busy && active && <p role="status" className="lp2-notice">「{active.content.title}」の在庫への影響を確認しています…</p>}
+    {fresh.busy && active && <QuickFoodChecking title={active.content.title} />}
     {problem && active && <div className="lp2-stack lp2-stack-tight">
-      <Notification tone="warning" title={`「${active.content.title}」は記録していません`}>{problem}</Notification>
+      <QuickFoodNotRecorded title={active.content.title}>{problem}</QuickFoodNotRecorded>
       <div className="lp2-actions"><Button disabled={working} onClick={() => customize(active.content, active.basis)}>入力を残して変えて記録</Button><Button disabled={working} onClick={reload}>最新の内容を読み込む</Button><Button variant="quiet" disabled={working} onClick={clear}>やめる</Button></div>
     </div>}
     {review && active && !done && <section className="lp2-notice lp2-stack" aria-label="すばやく記録の確認" data-testid="food-quick-review">

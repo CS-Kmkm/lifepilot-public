@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { productChoiceLabel, type ProductDto, type ProductPage } from "@/contracts/lp2-products";
 import { postJson, type RecordRef } from "../api";
@@ -17,6 +17,7 @@ import { HeadingHelp } from "../HeadingHelp";
 import { FoodConsult } from "./FoodConsult";
 import { foodFilterQuery } from "./filter";
 import { ProductBasis } from "./ProductBasis";
+import { dropFoodDraft, foodDraftParam, listenFoodChanged, listenFoodDrafts, peekFoodDraft } from "./handoff";
 import { QuickFoodPanel } from "./QuickFoodPanel";
 import { ReadFailure, useFreshRead, usePaged } from "../wardrobe/hooks";
 import { PagedFooter, PagedState } from "../wardrobe/parts";
@@ -50,14 +51,31 @@ function FoodWorkspace() {
   const back = safeReturn(params.get("return"), now) ?? listHref;
   const entryHref = (entry: string) => hrefWith("/domains/food", state, { ...filter, entry, return: params.get("return") ?? undefined });
   const changeFilter = (patch: Record<string, string | undefined>) => { if (shell.confirmLeave()) router.push(hrefWith("/domains/food", state, { ...filter, return: params.get("return") ?? undefined, ...patch })); };
-  const [editing, setEditing] = useState<{ initial: FoodContent; entry?: FoodEntry; basis: RecordRef[]; key: number } | null>(null);
+  // A draft handed over from 「＋」 (#231 B07): 「変えて記録」「詳しく入力」 open this full form with the source's content.
+  const draftToken = params.get(foodDraftParam);
+  const [editing, setEditing] = useState<{ initial: FoodContent; entry?: FoodEntry; basis: RecordRef[]; key: number } | null>(() => {
+    const handed = peekFoodDraft(draftToken);
+    return handed ? { initial: handed.content, basis: handed.basis, key: 1 } : null;
+  });
+  useEffect(() => { dropFoodDraft(draftToken); }, [draftToken]);
   const [version, setVersion] = useState(0);
   const url = `/api/lp2/food?limit=30&status=${status}${kind === "all" ? "" : `&kind=${kind}`}${allDates || kind === "recipe" || kind === "preset" ? "" : `&from=${state.from}&to=${state.to}`}`;
   const list = usePaged<FoodPage, FoodEntry>(url, pageShape, keyOf);
   const selected = useLoad<FoodEntry>(id ? `/api/lp2/food?id=${encodeURIComponent(id)}` : null);
   const done = () => { list.reload(); selected.reload(); setVersion(n => n + 1); };
   // basis: the refs the draft was derived from (the plan it carries out), kept until the person explicitly rebases.
-  const open = (initial: FoodContent, entry?: FoodEntry, basis: RecordRef[] = []) => setEditing({ initial, entry, basis, key: version + 1 });
+  const open = (initial: FoodContent, entry?: FoodEntry, basis: RecordRef[] = []) => setEditing({ initial, entry, basis, key: (editing?.key ?? version) + 1 });
+  // While this screen is shown, 「＋」 hands its drafts here (replacing an open form only when the person agrees) and
+  // reports its quick records, so the lists drop a plan just carried out.
+  const latest = useRef({ open, done, editing: !!editing, confirmLeave: shell.confirmLeave });
+  useEffect(() => { latest.current = { open, done, editing: !!editing, confirmLeave: shell.confirmLeave }; });
+  useEffect(() => listenFoodDrafts(draft => {
+    const now = latest.current;
+    if (now.editing && !now.confirmLeave()) return false;
+    now.open(draft.content, undefined, draft.basis);
+    return true;
+  }), []);
+  useEffect(() => listenFoodChanged(() => latest.current.done()), []);
   return <>
     <ResourceFilters key={`${state.from}-${state.to}-${state.tz}`} path="/domains/food" state={state} now={now} showDomains={false} extra={{ ...filter, return: safeReturn(params.get("return"), now) ?? undefined }} />
     <QuickFoodPanel today={todayIn(state.tz, now)} version={version} busy={!!editing} link={entryHref} onCustomize={(content, basis) => open(content, undefined, basis)} onDone={done} />
