@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { InventoryDetailDto, InventoryMovementDetail, InventoryObservationDto, InventoryPage } from "@/contracts/lp2-inventory";
 import { getJson, type Outcome } from "../api";
 import { useShell } from "../Shell";
+import { mapLimit } from "../wardrobe/hooks";
 import type { LineDraft, ProductChoice } from "./purchase";
 import {
   appendHistory, basisDrift, basisText, historyOf, inventoryDetailUrl, movementDetailUrl, observationsUrl, observationText, sameRef,
@@ -297,9 +298,11 @@ export function useReceiptStock(facts: PurchaseFacts, enabled: boolean) {
     let live = true;
     const rows = key.split(",").map(item => item.split(":"));
     const products = [...new Set(rows.map(([, product]) => product))];
+    // A few reads at a time: a purchase of many lines would otherwise start one read per Product and per receipt in one
+    // task (a long task of 80 ms and more for 60 lines, #231 B11), and the browser runs only a few at once anyway.
     void Promise.all([
-      Promise.all(products.map(id => getJson<InventoryDetailDto>(inventoryDetailUrl(id)))),
-      Promise.all(rows.map(([id]) => getJson<InventoryMovementDetail>(movementDetailUrl(id)))),
+      mapLimit(products, 4, id => getJson<InventoryDetailDto>(inventoryDetailUrl(id))),
+      mapLimit(rows, 4, ([id]) => getJson<InventoryMovementDetail>(movementDetailUrl(id))),
     ]).then(([details, movements]) => {
       if (!live) return;
       const failed = [...details, ...movements].find(outcome => outcome.kind !== "ok");
