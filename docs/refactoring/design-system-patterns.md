@@ -10,7 +10,7 @@
 | 食事のすばやく記録（`/domains/food`、`food/QuickFoodPanel.tsx`） | `Card`、`Button`、`Field`＋`Input`、`List`、`StatusBadge`、`Notification` |
 | タスク・習慣（`/manage/tasks`、`planning/PlanningView.tsx`） | `Tabs` |
 | 1日の締め（`/day-close`、`day-close/`） | `Card`、`Button`、`Notification` ほか |
-| 取り込みの確認（`/records/review`、`ingestion/`） | `Notification`、`Button` ほか |
+| 取り込みの確認（`/records/review`、`ingestion/`） | `Card`、`Button`、`StatusBadge` ほか（確認の案内は`Notification`の見た目だけを使う`ReviewGuidance`。カードの一部なので live region にしない） |
 
 ## 意味のトークン
 
@@ -76,7 +76,7 @@ live region は、ページにある領域の中身が変わったときに確�
 
 ### 1. 一覧＋検索・絞り込み
 
-実例：「＋」の最近の記録（`List`）、食事の画面の献立と食事の一覧、タスク・習慣の切り替え（`Tabs`）。
+実例：「＋」の最近の記録（`List`）、食事のすばやく記録の候補と在庫の確認（`List`）、タスク・習慣の切り替え（`Tabs`）。
 
 - 見出し → 絞り込み（`<search>`の中のフォーム。`Field`と`Button`）→ 件数 → 一覧の順に置く。
 - 絞り込みは「適用」を押して反映する。選択肢を変えただけで送信しない。適用した条件は URL に残し、戻ったときに同じ一覧になる。
@@ -117,7 +117,7 @@ live region は、ページにある領域の中身が変わったときに確�
 
 ### 6. 失敗と回復
 
-実例：食事のすばやく記録の「…は記録していません」（`Notification tone="warning"`と「入力を残して変えて記録」「最新の内容を読み込む」）、取り込みの確認（`/records/review`）。同じ状態は画面が違っても同じ部品で表す：すばやく記録の確認中と「記録していません」は、食事の画面と「＋」で同じ`QuickFoodChecking`・`QuickFoodNotRecorded`を使う。
+実例：食事のすばやく記録の「…は記録していません」（`Notification tone="warning"`と「入力を残して変えて記録」「最新の内容を読み込む」）。同じ状態は画面が違っても同じ部品で表す：すばやく記録の確認中と「記録していません」は、食事の画面と「＋」で同じ`QuickFoodChecking`・`QuickFoodNotRecorded`を使う。
 
 ### 「＋」から保存したあと
 
