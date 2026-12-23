@@ -29,12 +29,10 @@ export const GATE_WIDTHS = [{ width: 360, height: 800 }, { width: 1440, height: 
 export const GATE_STATES = ["empty", "normal"] as const;
 /**
  * Regions left out of the visual comparison (masked in the screenshot; axe and the layout checks still see them), each
- * with its reason. Calendar: two deadline items of the seeded day share the same time and swap places between runs (no
- * stable tie-break in GET /api/lp2/deadlines; found 2026-12-23, reported for a src fix).
+ * with its reason. None today: the calendar's deadline list, once masked because equal times swapped between runs, is
+ * ordered by time then id since #231 (GET /api/lp2/deadlines).
  */
-export const GATE_MASKS: Record<string, { selector: string; reason: string }[]> = {
-  calendar: [{ selector: "section[aria-labelledby=deadlines-heading] ul.lp2-search-results", reason: "deadline items with equal times have no stable order (run-to-run swap)" }],
-};
+export const GATE_MASKS: Record<string, { selector: string; reason: string }[]> = {};
 const routes = GATE_ROUTES.map(id => { const route = ROUTES.find(item => item.id === id); if (!route) throw new Error(`gate route ${id} is not in the manifest`); return route; });
 
 type Fixture = { id: string; status: string; window: { from: string } | null };
