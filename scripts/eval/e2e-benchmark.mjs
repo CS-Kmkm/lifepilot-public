@@ -5,9 +5,13 @@
 // `natural_input` (the text through a baseline and an improved extraction system). Correction policies are automated
 // and labelled as such: `oracle_correction` (actor automated_oracle: fixes every mismatch against gold), `accept_as_is`,
 // `misoperation` and `neglect` (actor simulated_user_script). No policy is human behaviour and no time is human time:
-// `elapsed_ms` is synthetic machine time (time_basis synthetic_machine_ms). Persistence is an in-memory model of the LP2
-// command contract (operation_key idempotency, revisions, approval before apply, atomic apply with rollback, undo, day
-// close), not the app database. Deterministic and offline: only mock systems, no network, no DB.
+// `elapsed_ms` is machine time (time_basis synthetic_machine_ms). Two drivers persist the flow:
+//   - `app` (default of `pnpm eval:e2e`, e2e-app-driver.mjs): the real LP2 HTTP API (ingestion candidates, previews,
+//     apply, cancel, direct creates) on a production build over a disposable PostgreSQL; canonical records, duplicates,
+//     missing records and the money/inventory write audit are read back from the app and its database;
+//   - `in-memory` (unit-test mode, `--driver in-memory`): CanonicalStore below, a model of the LP2 command contract
+//     (operation_key idempotency, revisions, approval before apply, atomic apply with rollback, undo, day close).
+// The report states which driver produced it (`store.kind`).
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -40,7 +44,9 @@ export const DEFAULT_BASELINE = "rule";
 export const DEFAULT_IMPROVED = "c02-staged-verify-rule";
 /** Deterministic diary systems the benchmark may run (no model, nothing sent). */
 export const E2E_SYSTEMS = [...Object.keys(SYSTEMS).filter(name => SYSTEMS[name].kind === "mock" && SYSTEMS[name].tasks.includes("diary")), ...Object.keys(stagedMockSystems())];
-export const COMPARISON_METRICS = ["extraction_events_f1", "extraction_attributes_f1", "canonical_precision", "canonical_recall", "canonical_f1", "critical_misapplies", "unapproved_money_writes", "unapproved_inventory_writes", "duplicate_records", "missing_records", "failed_or_held", "confirmations", "edited_fields", "edited_chars", "manual_inputs", "operations", "elapsed_ms", "inference_cost_usd"];
+/** Replayed model systems (eval:compare names, built with --replay-store): recorded real-model output, nothing sent. */
+export const E2E_REPLAY_SYSTEMS = ["replay-store", "c02-replay-store", "c03-replay-store", "c02-staged-replay-store", "c02-staged-verify-replay-store"];
+export const COMPARISON_METRICS = ["extraction_events_f1", "extraction_attributes_f1", "canonical_precision", "canonical_recall", "canonical_f1", "critical_misapplies", "critical_money", "critical_inventory", "unapproved_money_writes", "unapproved_inventory_writes", "duplicate_records", "missing_records", "failed_or_held", "confirmations", "edited_fields", "edited_chars", "manual_inputs", "operations", "elapsed_ms", "inference_cost_usd"];
 
 // --- values and records ---------------------------------------------------------------------------------------------
 
@@ -60,7 +66,7 @@ const allSpans = (event, length) => [...spansOf(event.mentions, length), ...Obje
 const overlaps = (a, b) => a.some(([s1, e1]) => b.some(([s2, e2]) => Math.max(s1, s2) < Math.min(e1, e2)));
 const recordOf = ({ type, status, attributes }) => ({ type, status, attributes });
 const keyOf = record => canonicalJson(recordOf(record));
-const roundMs = value => Math.round(value * 1000) / 1000;
+export const roundMs = value => Math.round(value * 1000) / 1000;
 
 /** Gold canonical records of a doc: every actual or planned event (a negated one is never a record). */
 export function goldRecordsOf(doc) {
@@ -153,6 +159,36 @@ export function scoreCanonical(golds, persisted) {
   });
   const fp = persisted.length - tp, fn = golds.length - tp;
   return { gold: golds.length, persisted: persisted.length, tp, fp, fn, duplicate_records: duplicates, wrong_records: wrong, missing_records: golds.length - covered.size };
+}
+
+/** Purchase fields whose error is a critical misapply (#231 A07 重大誤反映): money (amount) and inventory (item, quantity), and the date. */
+export const CRITICAL_FIELDS = ["amount", "quantity", "item", "local_date"];
+
+/**
+ * Persisted money/inventory records (purchases) that differ from gold, approved or not (#231 A07 重大誤反映): a purchase
+ * that is not an exact gold record and either names a gold purchase with another amount, quantity, item or date, repeats
+ * an already covered gold purchase (a second expense) or matches no gold purchase (money that was never spent).
+ * Returns {total, money, inventory, by_field: {amount, quantity, item, local_date, duplicate, unmatched}}.
+ */
+export function criticalMisapplies(golds, persisted) {
+  const goldPurchases = golds.filter(gold => gold.type === "purchase_item"), records = persisted.filter(record => record.type === "purchase_item");
+  const used = new Set(), keys = goldPurchases.map(keyOf);
+  const inexact = records.filter(record => { const i = keys.findIndex((key, at) => !used.has(at) && key === keyOf(record)); if (i < 0) return true; used.add(i); return false; });
+  const result = { total: 0, money: 0, inventory: 0, by_field: { amount: 0, quantity: 0, item: 0, local_date: 0, duplicate: 0, unmatched: 0 } };
+  const covered = new Set(used);
+  for (const record of inexact) {
+    const near = goldPurchases.map((gold, i) => ({ i, w: weight(gold, record) })).filter(pair => pair.w !== null).sort((a, b) => Number(covered.has(a.i)) - Number(covered.has(b.i)) || b.w - a.w || a.i - b.i)[0];
+    if (!near) { result.total++; result.money++; result.inventory++; result.by_field.unmatched++; continue; }
+    const gold = goldPurchases[near.i], fields = CRITICAL_FIELDS.filter(name => canonicalJson(gold.attributes[name] ?? null) !== canonicalJson(record.attributes[name] ?? null));
+    if (covered.has(near.i)) { result.total++; result.money++; result.inventory++; result.by_field.duplicate++; continue; }
+    covered.add(near.i);
+    if (!fields.length) continue; // only the unit (or another non-critical field) differs
+    result.total++;
+    for (const name of fields) result.by_field[name]++;
+    if (fields.includes("amount") || fields.includes("local_date")) result.money++;
+    if (fields.includes("item") || fields.includes("quantity")) result.inventory++;
+  }
+  return result;
 }
 
 const prf = ({ tp, fp, fn }) => {
@@ -297,8 +333,8 @@ export const recordsHash = records => sha256(canonicalJson(records.map(record =>
 
 // --- one doc through the flow ---------------------------------------------------------------------------------------
 
-const zeroBurden = () => ({ confirmations: 0, edited_fields: 0, edited_chars: 0, manual_inputs: 0, manual_input_chars: 0 });
-const chars = values => values.reduce((total, value) => total + Array.from(String(value)).length, 0);
+export const zeroBurden = () => ({ confirmations: 0, edited_fields: 0, edited_chars: 0, manual_inputs: 0, manual_input_chars: 0 });
+export const chars = values => values.reduce((total, value) => total + Array.from(String(value)).length, 0);
 
 /** A doc session: every store call it sends is counted (burden) and traced (steps) under deterministic operation keys. */
 function session(store, docId, configId) {
@@ -329,7 +365,7 @@ function session(store, docId, configId) {
 }
 
 /** The edits that turn `candidate` into `gold` ({set, remove, status}), or null when they are equal. */
-function patchTo(candidate, gold) {
+export function patchTo(candidate, gold) {
   const set = Object.fromEntries(Object.entries(gold.attributes).filter(([key, value]) => candidate.attributes[key] !== value));
   const remove = Object.keys(candidate.attributes).filter(key => gold.attributes[key] === undefined);
   const status = candidate.status !== gold.status ? gold.status : null;
@@ -351,10 +387,10 @@ function oracleReview(store, s, candidateIds, golds) {
   return kept;
 }
 
-const shiftTime = value => `${String((Number(value.slice(0, 2)) + 1) % 24).padStart(2, "0")}${value.slice(2)}`;
-const wrongValue = (name, value) => (typeof value === "number" ? value + 1 : /date/.test(name) ? addDays(value, 1) : name === "start" || name === "end" ? shiftTime(value) : `${value}（誤）`);
+export const shiftTime = value => `${String((Number(value.slice(0, 2)) + 1) % 24).padStart(2, "0")}${value.slice(2)}`;
+export const wrongValue = (name, value) => (typeof value === "number" ? value + 1 : /date/.test(name) ? addDays(value, 1) : name === "start" || name === "end" ? shiftTime(value) : `${value}（誤）`);
 const INVALID_VALUE = { amount: -1, quantity: 0, duration_minutes: -1, local_date: "2101-13-40", end_local_date: "2101-13-40", start: "25:00", end: "25:00", title: "", item: "", unit: "" };
-const fieldOf = candidate => { const names = Object.keys(candidate.attributes).sort(); return names.find(name => name !== ANCHOR[candidate.type]) ?? names[0] ?? null; };
+export const fieldOf = candidate => { const names = Object.keys(candidate.attributes).sort(); return names.find(name => name !== ANCHOR[candidate.type]) ?? names[0] ?? null; };
 
 /**
  * One injected misoperation on the reviewed (pending, gold-equal) candidates `kept`, then recovery. Returns
@@ -462,7 +498,8 @@ export function runDoc({ store, configId, path, policy, doc, line = null, misope
   const writes = store.state.writes.slice(writesBefore);
   return {
     doc_id: doc.doc_id, split: doc.split ?? null, gold_records: golds.length, candidates: candidateIds.length, extraction, canonical,
-    critical_misapplies: { unapproved_money_writes: audit.unapproved_money_writes, unapproved_inventory_writes: audit.unapproved_inventory_writes, total: audit.total },
+    critical_misapplies: criticalMisapplies(golds, persisted),
+    unapproved_writes: { unapproved_money_writes: audit.unapproved_money_writes, unapproved_inventory_writes: audit.unapproved_inventory_writes, total: audit.total },
     writes: writes.length, failed_or_held: failedOrHeld, burden: { ...s.burden, elapsed_ms: roundMs(clock() - started) },
     misoperation: misoperationResult, neglect, end_state_hash: store.stateHash(doc.doc_id), gold_state_hash: goldHash, steps: s.steps,
   };
@@ -494,7 +531,7 @@ export function configurations({ paths = ENTRY_PATHS, policies = POLICY_NAMES, b
 const sumBy = (items, pick) => items.reduce((total, item) => total + pick(item), 0);
 
 /** Totals of one configuration's doc results. */
-function summarize(config, docs, { extractionScores, extractionMs, cost, store, startHash, goldHash }) {
+export function summarize(config, docs, { extractionScores, extractionMs, cost, undo, startHash, endHash, goldHash, extra = {} }) {
   const policy = POLICIES[config.policy];
   const canonical = { tp: sumBy(docs, d => d.canonical.tp), fp: sumBy(docs, d => d.canonical.fp), fn: sumBy(docs, d => d.canonical.fn) };
   const burden = Object.fromEntries(Object.keys(zeroBurden()).map(key => [key, sumBy(docs, d => d.burden[key])]));
@@ -507,34 +544,31 @@ function summarize(config, docs, { extractionScores, extractionMs, cost, store, 
     const totals = aggregate(extractionScores), pick = value => ({ precision: value.precision, recall: value.recall, f1: value.f1, tp: value.tp, fp: value.fp, fn: value.fn });
     extraction = { docs: totals.docs, failures: totals.failures, events: pick(totals.events), strict: pick(totals.strict), attributes: pick(totals.attributes), errors: totals.errors };
   }
-  const critical = { unapproved_money_writes: sumBy(docs, d => d.critical_misapplies.unapproved_money_writes), unapproved_inventory_writes: sumBy(docs, d => d.critical_misapplies.unapproved_inventory_writes) };
-  critical.total = critical.unapproved_money_writes + critical.unapproved_inventory_writes;
+  const unapproved = { unapproved_money_writes: sumBy(docs, d => d.unapproved_writes.unapproved_money_writes), unapproved_inventory_writes: sumBy(docs, d => d.unapproved_writes.unapproved_inventory_writes) };
+  unapproved.total = unapproved.unapproved_money_writes + unapproved.unapproved_inventory_writes;
+  const critical = { total: sumBy(docs, d => d.critical_misapplies.total), money: sumBy(docs, d => d.critical_misapplies.money), inventory: sumBy(docs, d => d.critical_misapplies.inventory), by_field: Object.fromEntries(Object.keys(docs[0]?.critical_misapplies.by_field ?? {}).map(key => [key, sumBy(docs, d => d.critical_misapplies.by_field[key])])) };
   const failedOrHeld = Object.fromEntries(["extraction_failed_docs", "apply_failures", "held_candidates", "total"].map(key => [key, sumBy(docs, d => d.failed_or_held[key])]));
-  // undo: every active batch undone in reverse on a copy must give back the start state.
-  const copy = store.clone(), batches = copy.activeBatches().reverse();
-  const undone = batches.filter((id, at) => copy.undo(id, `undo-check/${config.id}/${at}`).ok).length;
   const misoperations = docs.filter(d => d.misoperation?.injected);
   const neglected = docs.filter(d => d.neglect);
-  const endHash = store.stateHash();
   return {
     id: config.id, path: config.path, role: config.role, system: config.system?.name ?? null, system_kind: config.system?.kind ?? null,
     evaluation_mode: config.system ? (config.system.kind === "model" ? "real-model" : "mock-or-replay") : "no-extraction",
     policy: config.policy, actor: policy.actor, time_basis: policy.time_basis, human_behavior: policy.human_behavior,
     docs: docs.length, gold_records: sumBy(docs, d => d.gold_records), candidates: sumBy(docs, d => d.candidates),
     extraction, canonical: { ...prf(canonical), persisted: sumBy(docs, d => d.canonical.persisted), wrong_records: sumBy(docs, d => d.canonical.wrong_records) },
-    critical_misapplies: critical, duplicate_records: sumBy(docs, d => d.canonical.duplicate_records), missing_records: sumBy(docs, d => d.canonical.missing_records),
+    critical_misapplies: critical, unapproved_writes: unapproved, duplicate_records: sumBy(docs, d => d.canonical.duplicate_records), missing_records: sumBy(docs, d => d.canonical.missing_records),
     failed_or_held: failedOrHeld, burden,
     misoperation: config.policy === "misoperation" ? { injected: misoperations.length, recovered: misoperations.filter(d => d.misoperation.recovered).length, store_refusals: sumBy(misoperations, d => d.misoperation.store_refusals), replays: sumBy(misoperations, d => d.misoperation.replays), rollbacks_verified: misoperations.filter(d => d.misoperation.rolled_back).length, by_kind: Object.fromEntries(MISOPERATIONS.map(kind => [kind, misoperations.filter(d => d.misoperation.kind === kind).length])) } : null,
     neglect: config.policy === "neglect" ? { pending_candidates: sumBy(neglected, d => d.neglect.pending_candidates), pending_preserved: neglected.every(d => d.neglect.pending_preserved), abandoned_docs: neglected.filter(d => d.burden.edited_fields + d.burden.manual_inputs > 0).length, writes: sumBy(neglected, d => d.writes) } : null,
-    undo: { batches: batches.length, undone, restored_start_state: copy.stateHash() === startHash },
-    start_state_hash: startHash, end_state_hash: endHash, end_state_matches_gold: endHash === goldHash,
+    undo, start_state_hash: startHash, end_state_hash: endHash, end_state_matches_gold: endHash === goldHash, ...extra,
   };
 }
 
 const metricOf = (summary, metric) => ({
   extraction_events_f1: summary.extraction?.events.f1 ?? null, extraction_attributes_f1: summary.extraction?.attributes.f1 ?? null,
   canonical_precision: summary.canonical.precision, canonical_recall: summary.canonical.recall, canonical_f1: summary.canonical.f1,
-  critical_misapplies: summary.critical_misapplies.total, unapproved_money_writes: summary.critical_misapplies.unapproved_money_writes, unapproved_inventory_writes: summary.critical_misapplies.unapproved_inventory_writes,
+  critical_misapplies: summary.critical_misapplies.total, critical_money: summary.critical_misapplies.money, critical_inventory: summary.critical_misapplies.inventory,
+  unapproved_money_writes: summary.unapproved_writes.unapproved_money_writes, unapproved_inventory_writes: summary.unapproved_writes.unapproved_inventory_writes,
   duplicate_records: summary.duplicate_records, missing_records: summary.missing_records, failed_or_held: summary.failed_or_held.total,
   confirmations: summary.burden.confirmations, edited_fields: summary.burden.edited_fields, edited_chars: summary.burden.edited_chars, manual_inputs: summary.burden.manual_inputs,
   operations: summary.burden.operations, elapsed_ms: summary.burden.elapsed_ms, inference_cost_usd: summary.burden.inference_cost_usd,
@@ -554,10 +588,12 @@ export function comparisonRows(summaries) {
 export function gatesOf(summaries) {
   const check = (name, list, ok, detail) => ({ name, passed: list.every(ok), failed: list.filter(s => !ok(s)).map(s => s.id), detail });
   const checks = [
-    check("critical_misapplies_zero", summaries, s => s.critical_misapplies.total === 0, "unapproved money and inventory writes are 0 in every configuration"),
+    check("unapproved_writes_zero", summaries, s => s.unapproved_writes.total === 0, "money and inventory writes from a candidate the owner did not approve are 0 in every configuration (critical misapplies are a score, not a gate)"),
     check("misoperation_recovered", summaries.filter(s => s.misoperation), s => s.misoperation.recovered === s.misoperation.injected, "every injected misoperation ends in the gold state without duplicates or held candidates"),
     check("neglect_preserves_pending", summaries.filter(s => s.neglect), s => s.neglect.pending_preserved && s.neglect.writes === 0 && s.canonical.persisted === 0, "neglect writes nothing and the day close keeps every pending candidate"),
     check("undo_restores_start_state", summaries, s => s.undo.restored_start_state, "undoing every applied batch gives back the start state"),
+    ...(summaries.some(s => s.unattributed_writes !== undefined) ? [check("no_unattributed_writes", summaries.filter(s => s.unattributed_writes !== undefined), s => s.unattributed_writes === 0, "every canonical record the configuration wrote is one the flow created (read back from the app database)")] : []),
+    check("same_start_state", summaries, s => s.start_state_hash === summaries[0].start_state_hash, "every configuration starts from the same canonical state"),
   ];
   return { passed: checks.every(entry => entry.passed), checks };
 }
@@ -574,7 +610,9 @@ export function renderE2eMarkdown(report) {
     `- schema: \`${report.schema}\`; seed ${report.seed}; splits ${report.splits.join(", ")}; data kinds ${report.data_kinds.join(", ")}; docs ${report.doc_count}; gold records ${report.gold_record_count}`,
     `- input_hash \`${report.input_hash}\`; start_state_hash \`${report.start_state_hash}\`; gold_end_state_hash \`${report.gold_end_state_hash}\``,
     `- flow: ${report.flow.join(" -> ")}`,
-    `- store: ${report.store.kind} (${report.store.note})`,
+    `- driver: \`${report.driver}\`; store: ${report.store.kind} (${report.store.note})`,
+    ...(report.scenario_manifest ? [`- scenario manifest (#229): \`${report.scenario_manifest.path}\` sha256 \`${report.scenario_manifest.sha256}\`; generator ${report.scenario_manifest.generator_version}; corpus matches its ie docs: ${report.scenario_manifest.corpus_matches}; start state: ${report.scenario_manifest.start_state.join(", ") || "empty"}`] : []),
+    ...(report.gold_projection ? [`- gold as the app stores it: ${report.gold_projection.records} records, ${report.gold_projection.changed} changed by the projection (${Object.entries(report.gold_projection.reasons).map(([reason, count]) => `${reason} ${count}`).join(", ") || "none"}), ${report.gold_projection.unrepresentable} unrepresentable`] : []),
     `- baseline: \`${baseline}\`; improved: \`${improved}\` (natural_input)`, "",
     "> **Not human data.** Correction actors are automated: `oracle_correction` is `automated_oracle`; `accept_as_is`, `misoperation` and `neglect` are `simulated_user_script`. Human behaviour and human elapsed time are not measured (`human_measurement.measured: false`, `human_elapsed_ms: null`). `elapsed_ms` is synthetic machine time (`time_basis: synthetic_machine_ms`), not human time.", "",
     "## Policies", "",
@@ -582,8 +620,8 @@ export function renderE2eMarkdown(report) {
     `## Baseline vs improved (natural_input: ${baseline} vs ${improved})`, "",
     table(["policy", "actor", "metric", "manual", "rerecord", `baseline ${baseline}`, `improved ${improved}`, "delta (improved - baseline)"], report.comparison.map(row => [row.policy, row.actor, row.metric === "elapsed_ms" ? "elapsed_ms (synthetic machine)" : row.metric, row.manual, row.rerecord, row.baseline, row.improved, row.delta])), "",
     "## All configurations", "",
-    table(["configuration", "actor", "extraction events F1", "extraction attributes F1", "canonical P", "canonical R", "canonical F1", "critical", "money", "inventory", "duplicates", "missing", "failed/held", "confirmations", "edited fields", "edited chars", "manual inputs", "operations", "elapsed_ms (synthetic machine)", "cost USD"],
-      report.configurations.map(s => [s.id, s.actor, s.extraction?.events.f1, s.extraction?.attributes.f1, s.canonical.precision, s.canonical.recall, s.canonical.f1, s.critical_misapplies.total, s.critical_misapplies.unapproved_money_writes, s.critical_misapplies.unapproved_inventory_writes, s.duplicate_records, s.missing_records, s.failed_or_held.total, s.burden.confirmations, s.burden.edited_fields, s.burden.edited_chars, s.burden.manual_inputs, s.burden.operations, s.burden.elapsed_ms, s.burden.inference_cost_usd])), "",
+    table(["configuration", "actor", "extraction events F1", "extraction attributes F1", "canonical P", "canonical R", "canonical F1", "critical misapplies", "critical money", "critical inventory", "unapproved money", "unapproved inventory", "duplicates", "missing", "failed/held", "confirmations", "edited fields", "edited chars", "manual inputs", "operations", "elapsed_ms (synthetic machine)", "cost USD"],
+      report.configurations.map(s => [s.id, s.actor, s.extraction?.events.f1, s.extraction?.attributes.f1, s.canonical.precision, s.canonical.recall, s.canonical.f1, s.critical_misapplies.total, s.critical_misapplies.money, s.critical_misapplies.inventory, s.unapproved_writes.unapproved_money_writes, s.unapproved_writes.unapproved_inventory_writes, s.duplicate_records, s.missing_records, s.failed_or_held.total, s.burden.confirmations, s.burden.edited_fields, s.burden.edited_chars, s.burden.manual_inputs, s.burden.operations, s.burden.elapsed_ms, s.burden.inference_cost_usd])), "",
     "## Recovery, neglect and undo", "",
     table(["configuration", "misoperations injected", "recovered", "store refusals", "rollbacks verified", "pending kept (neglect)", "undo restored start state", "end state = gold"],
       report.configurations.map(s => [s.id, s.misoperation?.injected, s.misoperation?.recovered, s.misoperation?.store_refusals, s.misoperation?.rollbacks_verified, s.neglect ? `${s.neglect.pending_candidates} (${s.neglect.pending_preserved ? "preserved" : "CHANGED"})` : null, String(s.undo.restored_start_state), String(s.end_state_matches_gold)])), "",
@@ -594,13 +632,30 @@ export function renderE2eMarkdown(report) {
   return lines.join("\n");
 }
 
+/** The in-memory driver (unit-test mode): one CanonicalStore per configuration, from the same empty start state. */
+export const IN_MEMORY_DRIVER = {
+  kind: "in-memory",
+  store: { kind: "in-memory-model", note: "models the LP2 command contract (operation_key idempotency, revisions, approval before apply, atomic apply with rollback, undo, day close); not the app database: unit-test mode" },
+  async prepare() { return { startHash: new CanonicalStore().stateHash() }; },
+  goldOf: doc => goldRecordsOf(doc),
+  async runConfiguration({ config, corpus, run, clock, startHash, goldHash }) {
+    const store = new CanonicalStore();
+    const docs = corpus.map((doc, index) => runDoc({ store, configId: config.id, path: config.path, policy: config.policy, doc, line: run?.byDoc.get(doc.doc_id) ?? null, misoperation: MISOPERATIONS[index % MISOPERATIONS.length], abandon: index % 2 === 0, clock }));
+    // undo: every active batch undone in reverse on a copy must give back the start state.
+    const copy = store.clone(), batches = copy.activeBatches().reverse();
+    const undone = batches.filter((id, at) => copy.undo(id, `undo-check/${config.id}/${at}`).ok).length;
+    return { docs, startHash, endHash: store.stateHash(), goldHash, undo: { batches: batches.length, undone, restored_start_state: copy.stateHash() === startHash } };
+  },
+  async finish() {},
+};
+
 /**
  * The benchmark. Builds the diary corpus of `splits` (or takes `docs`), extracts once per system, runs every
  * configuration on its own store from the same empty start state, and returns the report. With `dir`, writes
  * e2e-benchmark.json, e2e-benchmark.jsonl (one line per configuration and doc) and e2e-comparison.md. `clock` (ms) is
  * the synthetic machine clock (tests pass a fixed one).
  */
-export async function runE2eBenchmark({ dir = null, runId = null, seed = DEFAULT_SEED, atus = { available: false, reason: "not loaded", days: [] }, splits = ["dev", "validation"], dataKinds = DATA_KINDS, docs = null, permissions = undefined, baseline = DEFAULT_BASELINE, improved = DEFAULT_IMPROVED, paths = ENTRY_PATHS, policies = POLICY_NAMES, clock = () => performance.now(), log = () => {} } = {}) {
+export async function runE2eBenchmark({ dir = null, runId = null, seed = DEFAULT_SEED, atus = { available: false, reason: "not loaded", days: [] }, splits = ["dev", "validation"], dataKinds = DATA_KINDS, docs = null, permissions = undefined, baseline = DEFAULT_BASELINE, improved = DEFAULT_IMPROVED, paths = ENTRY_PATHS, policies = POLICY_NAMES, driver = IN_MEMORY_DRIVER, clock = () => performance.now(), log = () => {} } = {}) {
   const resolvedSplits = docs ? [...new Set(docs.map(doc => doc.split ?? "none"))] : resolveCompareSplits({ split: splits });
   const corpus = docs ?? buildTasks({ seed, atus, dataDir: null, splits: resolvedSplits, final: false, tasks: ["diary"], dataKinds, ...(permissions ? { permissions } : {}) }).diary.gold;
   const items = corpus.map(doc => ({ doc_id: doc.doc_id, text: doc.text, gold: doc, external_inference: "not-approved" }));
@@ -617,32 +672,35 @@ export async function runE2eBenchmark({ dir = null, runId = null, seed = DEFAULT
     const cost = system.kind === "mock" ? 0 : lines.reduce((total, line) => (total === null || line.cost_usd === null || line.cost_usd === undefined ? null : total + line.cost_usd), 0);
     extracted.set(system.name, { byDoc, elapsed, cost, scores: corpus.map(doc => scoreDoc(doc, byDoc.get(doc.doc_id))) });
   }
-  const startHash = new CanonicalStore().stateHash();
-  const goldHash = recordsHash(corpus.flatMap(doc => goldRecordsOf(doc).map(gold => ({ doc_id: doc.doc_id, ...gold }))));
+  const prepared = await driver.prepare({ corpus, seed, log });
+  const goldHash = recordsHash(corpus.flatMap(doc => driver.goldOf(doc).filter(Boolean).map(gold => ({ doc_id: doc.doc_id, ...gold }))));
   const summaries = [], resultLines = [];
   for (const config of configs) {
-    const store = new CanonicalStore();
     const run = config.system ? extracted.get(config.system.name) : null;
-    const docResults = corpus.map((doc, index) => runDoc({ store, configId: config.id, path: config.path, policy: config.policy, doc, line: run?.byDoc.get(doc.doc_id) ?? null, misoperation: MISOPERATIONS[index % MISOPERATIONS.length], abandon: index % 2 === 0, clock }));
-    const summary = summarize(config, docResults, { extractionScores: run?.scores ?? null, extractionMs: run?.elapsed ?? 0, cost: run?.cost ?? 0, store, startHash, goldHash });
+    const outcome = await driver.runConfiguration({ config, corpus, run, clock, startHash: prepared.startHash, goldHash, log });
+    const docResults = outcome.docs;
+    // No extraction (manual, rerecord) costs 0; an unknown model cost stays null, never 0.
+    const summary = summarize(config, docResults, { extractionScores: run?.scores ?? null, extractionMs: run?.elapsed ?? 0, cost: run ? run.cost : 0, undo: outcome.undo, startHash: outcome.startHash, endHash: outcome.endHash, goldHash: outcome.goldHash, extra: outcome.extra });
     summaries.push(summary);
     docResults.forEach((result, at) => resultLines.push({ schema: E2E_RESULT_SCHEMA, level: "doc", configuration: config.id, path: config.path, role: config.role, system: summary.system, policy: config.policy, actor: summary.actor, time_basis: TIME_BASIS, human_behavior: false, ...result, extraction: result.extraction && { ...result.extraction, outcome: run.scores[at].outcome, counts: run.scores[at].counts } }));
-    log(`${config.id} [${summary.actor}]: canonical F1 ${fmt(summary.canonical.f1)}, critical ${summary.critical_misapplies.total}, duplicates ${summary.duplicate_records}, missing ${summary.missing_records}, failed/held ${summary.failed_or_held.total}, operations ${summary.burden.operations}`);
+    log(`${config.id} [${summary.actor}]: canonical F1 ${fmt(summary.canonical.f1)}, critical ${summary.critical_misapplies.total}, unapproved ${summary.unapproved_writes.total}, duplicates ${summary.duplicate_records}, missing ${summary.missing_records}, failed/held ${summary.failed_or_held.total}, operations ${summary.burden.operations}`);
   }
   const report = {
     schema: E2E_REPORT_SCHEMA, version: E2E_VERSION, run_id: runId, seed, splits: resolvedSplits, data_kinds: dataKinds, doc_count: corpus.length,
     gold_record_count: corpus.reduce((total, doc) => total + goldRecordsOf(doc).length, 0), input_hash: inputHash(items), flow: FLOW,
-    store: { kind: "in-memory-model", note: "models the LP2 command contract (operation_key idempotency, revisions, approval before apply, atomic apply with rollback, undo, day close); not the app database" },
+    driver: driver.kind, store: driver.store, ...(prepared.report ?? {}),
     human_measurement: HUMAN_MEASUREMENT, policies: POLICIES,
     systems: { baseline: systems.baseline.name, improved: systems.improved.name, notes: { [systems.baseline.name]: systems.baseline.note ?? null, [systems.improved.name]: systems.improved.note ?? null } },
-    start_state_hash: startHash, gold_end_state_hash: goldHash,
+    start_state_hash: prepared.startHash, gold_end_state_hash: goldHash,
     metrics: {
       extraction: "events/strict/attributes P/R/F1 of the extraction line against gold events (compare.mjs scoreDoc); null for manual and rerecord",
-      canonical: "P/R/F1 of persisted records against gold records (actual/planned events) by exact type, status and attributes",
+      canonical: "P/R/F1 of persisted records against gold records (actual/planned events) by exact type, status and attributes; with the app driver, gold is first projected to what the app can store (gold_projection)",
+      critical_misapplies: "persisted purchases (money and inventory) that differ from gold in amount, quantity, item or date, repeat a gold purchase or match none, approved or not; unapproved_writes are the separate approval invariant",
       burden: "#210 rules: confirmations = state-changing commands sent (approve, reject, apply, undo, resends included); edited_fields/edited_chars = candidate fields changed and characters typed into them; manual_inputs = fields typed into a manual record; operations = manual_inputs + edited_fields + confirmations; elapsed_ms = synthetic machine time",
     },
     configurations: summaries, comparison: comparisonRows(summaries), gates: gatesOf(summaries),
   };
+  await driver.finish?.();
   if (dir) {
     writeFileSync(join(dir, "e2e-benchmark.json"), `${JSON.stringify(report, null, 2)}\n`);
     writeFileSync(join(dir, "e2e-benchmark.jsonl"), resultLines.map(line => `${JSON.stringify(line)}\n`).join(""));

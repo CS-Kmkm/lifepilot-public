@@ -6,7 +6,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CanonicalStore, E2E_REPORT_SCHEMA, MISOPERATIONS, POLICIES, goldRecordsOf, renderE2eMarkdown, runE2eBenchmark, scoreCanonical } from "./e2e-benchmark.mjs";
+import { CanonicalStore, E2E_REPORT_SCHEMA, MISOPERATIONS, POLICIES, criticalMisapplies, goldRecordsOf, renderE2eMarkdown, runE2eBenchmark, scoreCanonical } from "./e2e-benchmark.mjs";
+import { entryDateOf, projectRecord, recordsOfAppContent, toAppInput } from "./e2e-app-driver.mjs";
 import { repoRoot } from "./lib.mjs";
 import { generate } from "./scenarios/generate.mjs";
 
@@ -121,8 +122,8 @@ test("neglect and misoperation make no unapproved money or inventory write; miso
   const checked = report.configurations.filter(config => ["neglect", "misoperation"].includes(config.policy));
   assert.equal(checked.length, 8); // manual, rerecord, natural_input x 2 systems; two policies
   for (const config of checked) {
-    assert.equal(config.critical_misapplies.unapproved_money_writes, 0, config.id);
-    assert.equal(config.critical_misapplies.unapproved_inventory_writes, 0, config.id);
+    assert.equal(config.unapproved_writes.unapproved_money_writes, 0, config.id);
+    assert.equal(config.unapproved_writes.unapproved_inventory_writes, 0, config.id);
   }
   for (const config of checked.filter(config => config.policy === "misoperation")) {
     assert.ok(config.misoperation.injected > 0, config.id);
@@ -191,5 +192,69 @@ test("eval:e2e refuses bad arguments before creating a run", () => {
   for (const args of [["--policy", "bogus"], ["--path", "voice"], ["--baseline", "rule", "--improved", "rule"], ["--improved", "openai"], ["--split", "test"]]) {
     const result = spawnSync(process.execPath, [join(repoRoot, "scripts/eval/cli.mjs"), "e2e", ...args], { encoding: "utf8" });
     assert.equal(result.status, 2, `${args.join(" ")}: ${result.stderr}`);
+  }
+});
+
+test("critical misapplies count approved purchases that differ from gold in amount, quantity, item or date (A07 重大誤反映)", async () => {
+  const gold = goldRecordsOf(milkDoc);
+  const record = attributes => ({ type: "purchase_item", status: "actual", attributes: { ...gold[0].attributes, ...attributes } });
+  assert.equal(criticalMisapplies(gold, [record({})]).total, 0);
+  assert.deepEqual(criticalMisapplies(gold, [record({ amount: 300 })]), { total: 1, money: 1, inventory: 0, by_field: { amount: 1, quantity: 0, item: 0, local_date: 0, duplicate: 0, unmatched: 0 } });
+  assert.equal(criticalMisapplies(gold, [record({ quantity: 2 })]).inventory, 1);
+  assert.equal(criticalMisapplies(gold, [record({ unit: "パック" })]).total, 0); // the unit is not a critical field
+  assert.equal(criticalMisapplies(gold, [record({}), record({})]).by_field.duplicate, 1);
+  assert.equal(criticalMisapplies(gold, [{ type: "purchase_item", status: "actual", attributes: { item: "卵", amount: 1, local_date: "2101-01-02" } }]).by_field.unmatched, 1);
+  // accept_as_is approves the wrong amount: it is a critical misapply, while the approval invariant stays 0.
+  const report = await run(correct, wrong, ["accept_as_is"]);
+  const bad = byId(report)("natural_input:wrong/accept_as_is"), right = byId(report)("natural_input:correct/accept_as_is");
+  assert.deepEqual([bad.critical_misapplies.total, bad.critical_misapplies.money, bad.unapproved_writes.total], [1, 1, 0]);
+  assert.equal(right.critical_misapplies.total, 0);
+  assert.equal(report.comparison.find(row => row.policy === "accept_as_is" && row.metric === "critical_misapplies").delta, 1);
+  assert.equal(report.driver, "in-memory");
+});
+
+test("an unknown inference cost stays null (unknown is not 0); no extraction costs 0", async () => {
+  const unknownCost = { name: "unknown-cost", version: "1", kind: "replay", tasks: ["diary"], predict: () => ({ raw: JSON.stringify({ events: [MILK] }), cost_usd: null }) };
+  const report = await run(correct, unknownCost, ["oracle_correction"], { paths: ["manual", "natural_input"] });
+  const get = byId(report);
+  assert.equal(get("natural_input:unknown-cost/oracle_correction").burden.inference_cost_usd, null);
+  assert.equal(get("natural_input:correct/oracle_correction").burden.inference_cost_usd, 0);
+  assert.equal(get("manual/oracle_correction").burden.inference_cost_usd, 0);
+});
+
+test("app driver mapping: records become the app's inputs and read back as the same records; what the app cannot hold is projected", () => {
+  const entry = "2107-09-14";
+  const project = record => projectRecord({ gold_id: "g", spans: [], ...record }, entry);
+  const same = record => assert.deepEqual(project(record), { record: { gold_id: "g", spans: [], ...record }, lossy: [] });
+  same({ type: "activity", status: "actual", attributes: { end: "12:00", local_date: "2107-09-14", start: "10:00", title: "資料作成" } });
+  same({ type: "activity", status: "actual", attributes: { duration_minutes: 30, local_date: "2107-09-14", title: "筋トレ" } });
+  same({ type: "activity", status: "actual", attributes: { local_date: "2107-09-14", title: "散歩" } });
+  same({ type: "sleep", status: "actual", attributes: { end: "07:30", end_local_date: "2107-09-22", local_date: "2107-09-21", start: "22:15" } });
+  same({ type: "purchase_item", status: "actual", attributes: { amount: 350, item: "牛乳", local_date: "2107-09-14", quantity: 2, unit: "本" } });
+  same({ type: "activity", status: "planned", attributes: { end: "18:00", local_date: "2107-09-24", start: "17:00", title: "洗濯" } });
+  // An undated record takes the doc's entry date; a plan's start without an end is dropped (the app has no such plan).
+  assert.deepEqual(project({ type: "activity", status: "actual", attributes: { duration_minutes: 40, title: "ヨガ" } }).record.attributes, { duration_minutes: 40, local_date: entry, title: "ヨガ" });
+  assert.deepEqual(project({ type: "activity", status: "planned", attributes: { local_date: "2107-09-24", start: "17:00", title: "洗濯" } }), { record: { gold_id: "g", spans: [], type: "activity", status: "planned", attributes: { local_date: "2107-09-24", title: "洗濯" } }, lossy: ["plan_single_time_dropped"] });
+  // A cross-midnight sleep's bed interval ends on the next day; its minutes are the interval's.
+  const sleep = toAppInput({ type: "sleep", status: "actual", attributes: { local_date: "2107-09-21", start: "22:15", end: "07:30" } }, entry);
+  assert.deepEqual([sleep.input.content.sleep_date, sleep.input.content.sleep_minutes, sleep.input.content.bed.end], ["2107-09-22", 555, "2107-09-22T07:30+09:00"]);
+  // A diary purchase is acquisition evidence only (stock_effect none, as the C05 mapper); a plan is a schedule, never a candidate.
+  assert.equal(toAppInput({ type: "purchase_item", status: "actual", attributes: { item: "牛乳", unit: "本", amount: 1 } }, entry).input.content.lines[0].stock_effect, "none");
+  assert.equal(toAppInput({ type: "activity", status: "planned", attributes: { title: "x", local_date: entry } }, entry).route, "schedule");
+  assert.equal(project({ type: "activity", status: "planned", attributes: { local_date: entry } }).record, null); // a plan needs a title
+  // Read-back views (seconds in the offset form) map to the same records.
+  assert.deepEqual(recordsOfAppContent("activity", { title: "資料作成", time: { kind: "interval", start: "2107-09-14T10:00:00+09:00", end: "2107-09-14T12:00:00+09:00", timezone: "Asia/Tokyo", minutes: 120 } })[0].attributes, { end: "12:00", local_date: "2107-09-14", start: "10:00", title: "資料作成" });
+  // Every gold record of the dev corpus projects; only the documented reasons change one.
+  const reasons = new Set();
+  for (const doc of devDocs) for (const gold of goldRecordsOf(doc)) { const { record, lossy } = projectRecord(gold, entryDateOf(doc)); assert.ok(record, `${doc.doc_id} ${gold.gold_id}`); lossy.forEach(reason => reasons.add(reason)); }
+  assert.deepEqual([...reasons].sort(), ["date_defaulted", "plan_single_time_dropped"]);
+});
+
+test("eval:e2e refuses an unknown driver and a live model system before a run directory exists", () => {
+  const cli = join(repoRoot, "scripts", "eval", "cli.mjs");
+  for (const args of [["--driver", "db"], ["--improved", "claude-cli"], ["--improved", "replay-store"]]) {
+    const result = spawnSync(process.execPath, [cli, "e2e", ...args], { encoding: "utf8" });
+    assert.equal(result.status, 2, `${args.join(" ")}: ${result.stderr}`);
+    assert.doesNotMatch(result.stdout, /^run /m);
   }
 });

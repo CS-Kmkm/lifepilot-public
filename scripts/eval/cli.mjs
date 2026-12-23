@@ -11,7 +11,8 @@
 //   pnpm eval:scenarios [generate|seed]  scenario fixtures + IE diary corpus (seed: through Commands on a fresh server)
 //   pnpm eval:ie [--final]      IE evaluation: diary corpus + public gold, mock/replay systems, Python scorers (no DB)
 //   pnpm eval:compare           IE system comparison on dev/validation (--final-test: test, aggregates only); no DB
-//   pnpm eval:e2e               E2E benchmark: input -> extraction -> candidate -> correction -> apply -> query/undo; no DB
+//   pnpm eval:e2e               E2E benchmark: input -> extraction -> candidate -> correction -> apply -> query/undo through
+//                               the LP2 API on a fresh server (--driver in-memory: the unit-test model, no DB)
 //   pnpm eval:smoke [--python]  network-free checks of the evaluation tooling (CI runs it without --python)
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -31,7 +32,9 @@ import { DEFAULT_SELECTION, reviewCaptures, selectCaptures } from "./vision.mjs"
 import { stopCliChildren } from "./adapters/cli.mjs";
 import { DEFAULT_COMPARE_SYSTEMS, METRICS, compareSystems, manifestTemperature, promptHash, resolveCompareSplits, runCompare } from "./compare.mjs";
 import { DEFAULT_EXPERIMENT, appendLedger, experimentState, readLedger, systemVariables, variableCheck } from "./compare-iterations.mjs";
-import { DEFAULT_BASELINE, DEFAULT_IMPROVED, E2E_SYSTEMS, ENTRY_PATHS, POLICY_NAMES, runE2eBenchmark } from "./e2e-benchmark.mjs";
+import { DEFAULT_BASELINE, DEFAULT_IMPROVED, E2E_REPLAY_SYSTEMS, E2E_SYSTEMS, ENTRY_PATHS, IN_MEMORY_DRIVER, POLICY_NAMES, runE2eBenchmark } from "./e2e-benchmark.mjs";
+import { createAppDriver } from "./e2e-app-driver.mjs";
+import { generateScenarioBackground } from "./e2e-scenarios.mjs";
 
 const node = process.execPath;
 /** The append-only iteration ledger of eval:compare (gitignored with the runs; compare-iterations.mjs). */
@@ -424,16 +427,20 @@ async function commandCompare(options) {
 
 /**
  * E2E benchmark (#231 A07, docs/evaluation/e2e.md): manual, rerecord and natural_input (baseline and improved systems)
- * under each correction policy on the same diary gold, through an in-memory model of the LP2 command contract. No
- * database, server, Python or network. Correction actors are automated (never human data). Fails when a gate fails
- * (an unapproved money/inventory write, an unrecovered misoperation, a lost pending candidate, an undo that does not
- * restore the start state), never because a score is low.
+ * under each correction policy on the same diary gold. Default driver `app`: production build, disposable PostgreSQL,
+ * `next start`, the #229 scenario set generated and its background scenarios seeded through Commands, then every
+ * configuration through the LP2 HTTP API, read back from the app and its database. `--driver in-memory`: the
+ * unit-test model (no DB). Correction actors are automated (never human data). Fails when a gate fails (an unapproved
+ * money/inventory write, an unrecovered misoperation, a lost pending candidate, an undo that does not restore the start
+ * state, an unattributed write), never because a score is low.
  */
 async function commandE2e(options) {
-  const usage = `usage: pnpm eval:e2e [--baseline s] [--improved s] [--path ${ENTRY_PATHS.join(",")}] [--policy ${POLICY_NAMES.join(",")}] [--split dev,validation] [--data-kind synthetic,semi-synthetic] [--seed n] [--data-dir dir]`;
+  const usage = `usage: pnpm eval:e2e [--driver app|in-memory] [--baseline s] [--improved s] [--replay-store store.jsonl] [--path ${ENTRY_PATHS.join(",")}] [--policy ${POLICY_NAMES.join(",")}] [--split dev,validation] [--data-kind synthetic,semi-synthetic] [--seed n] [--data-dir dir] [--reuse-build] [--keep]`;
   const fail = message => { console.error(`${usage}\n${message}`); return 2; };
   const list = value => [value].flat().flatMap(item => String(item).split(",")).filter(Boolean);
   if (options.seed !== undefined && !(typeof options.seed === "string" && /^\d{1,15}$/.test(options.seed))) return fail("--seed needs a non-negative integer");
+  const driverName = options.driver ?? "app";
+  if (!["app", "in-memory"].includes(driverName)) return fail("--driver: app (default) or in-memory");
   let splits;
   try { splits = resolveCompareSplits({ split: options.split ?? null }); } catch (error) { return fail(error.message); }
   const dataKinds = options["data-kind"] === undefined ? DATA_KINDS : list(options["data-kind"]);
@@ -442,14 +449,33 @@ async function commandE2e(options) {
   if (!paths.length || paths.some(path => !ENTRY_PATHS.includes(path))) return fail(`--path: one or more of ${ENTRY_PATHS.join(", ")}`);
   if (!policies.length || policies.some(policy => !POLICY_NAMES.includes(policy))) return fail(`--policy: one or more of ${POLICY_NAMES.join(", ")}`);
   const baseline = options.baseline ?? DEFAULT_BASELINE, improved = options.improved ?? DEFAULT_IMPROVED;
-  if (![baseline, improved].every(name => typeof name === "string" && E2E_SYSTEMS.includes(name))) return fail(`--baseline, --improved: one of ${E2E_SYSTEMS.join(", ")} (deterministic systems only)`);
+  const allowed = [...E2E_SYSTEMS, ...E2E_REPLAY_SYSTEMS];
+  if (![baseline, improved].every(name => typeof name === "string" && allowed.includes(name))) return fail(`--baseline, --improved: one of ${allowed.join(", ")} (deterministic or replayed systems only: nothing is sent)`);
   if (baseline === improved) return fail("--baseline and --improved must be two different systems");
+  // A replayed system is built as eval:compare builds it (nothing is sent); an unbuildable one is a usage error.
+  const resolved = {};
+  for (const name of [baseline, improved].filter(name => E2E_REPLAY_SYSTEMS.includes(name))) {
+    let built;
+    try { built = compareSystems([name], options); } catch (error) { return fail(error.message); }
+    if (!built.systems.length) return fail(`${name}: ${built.unevaluated[0]?.reason ?? "cannot run"}`);
+    resolved[name] = built.systems[0];
+  }
   return withRun("e2e", options, async context => {
     const { dir, step, record } = context;
     const seed = options.seed === undefined ? DEFAULT_SEED : Number(options.seed);
-    record.fixed = { timezone: null, seed, viewports: null, note: `diary corpus generated from the seed; splits ${splits.join(",")}; in-memory canonical store; automated correction actors, no human data` };
-    const report = await step("e2e", () => runE2eBenchmark({ dir, runId: context.runId, seed, atus: loadAtus(dataDirOf(options)), splits, dataKinds, baseline, improved, paths, policies, log: line => console.log(line) }));
-    record.results = { splits: report.splits, input_hash: report.input_hash, doc_count: report.doc_count, gold_record_count: report.gold_record_count, systems: { baseline: report.systems.baseline, improved: report.systems.improved }, human_measurement: report.human_measurement, configurations: report.configurations.map(config => ({ id: config.id, actor: config.actor, canonical_f1: config.canonical.f1, critical_misapplies: config.critical_misapplies.total, operations: config.burden.operations })), gates: report.gates };
+    const atus = loadAtus(dataDirOf(options));
+    let driver = IN_MEMORY_DRIVER;
+    record.fixed = { timezone: driverName === "app" ? "Asia/Tokyo" : null, seed, viewports: null, note: `diary corpus generated from the seed; splits ${splits.join(",")}; driver ${driverName}; automated correction actors, no human data` };
+    if (driverName === "app") {
+      await preflight(step, record, ["app", "postgres"]);
+      await build(context, options, { timezone: "Asia/Tokyo", seed });
+      const postgres = await startPostgres(context, Boolean(options.keep));
+      const { origin } = await startServer(context, postgres.urls.live, { timezone: "Asia/Tokyo", seed });
+      const scenarios = await step("scenarios", () => generateScenarioBackground({ dir, seed, atus, splits, dataKinds }));
+      driver = createAppDriver({ origin, databaseUrl: postgres.urls.live, runTag: context.runId, background: scenarios.seed, scenarioReport: scenarios.report });
+    }
+    const report = await step("e2e", () => runE2eBenchmark({ dir, runId: context.runId, seed, atus, splits, dataKinds, baseline: resolved[baseline] ?? baseline, improved: resolved[improved] ?? improved, paths, policies, driver, log: line => console.log(line) }));
+    record.results = { driver: report.driver, splits: report.splits, input_hash: report.input_hash, doc_count: report.doc_count, gold_record_count: report.gold_record_count, systems: { baseline: report.systems.baseline, improved: report.systems.improved }, human_measurement: report.human_measurement, configurations: report.configurations.map(config => ({ id: config.id, actor: config.actor, canonical_f1: config.canonical.f1, critical_misapplies: config.critical_misapplies.total, unapproved_writes: config.unapproved_writes.total, operations: config.burden.operations })), gates: report.gates };
     console.log(`e2e comparison: ${join(dir, "e2e-comparison.md")}`);
     if (!report.gates.passed) throw new Error(`gates failed: ${report.gates.checks.filter(entry => !entry.passed).map(entry => `${entry.name} (${entry.failed.join(", ")})`).join("; ")}`);
     return 0;
