@@ -527,6 +527,9 @@ export class Lp2IngestionService {
     const total=Number((await tx.query<{count:string}>(`SELECT count(*) FROM lp2.source_items x WHERE ${where}`,values)).rows[0].count);
     if(p.order==='review') {
       // #231 B09: review priority first across the whole queue, newest first inside it; the keyset carries the rank too.
+      // Caveat: the rank is computed on each read, so an item whose rank changes between pages (a flag raised or cleared,
+      // an item settled) can be skipped or repeated by the next page. The total is exact per read; the review queue's
+      // client re-reads from the first page when it changes (usePaged restartOnTotalChange) and drops repeats by id.
       const after=this.reviewCursor(p.cursor,scope);
       const rows=(await tx.query<{id:string;at:string;rank:number}>(`SELECT q.id,q.at::text AS at,q.rank FROM (SELECT x.id,r.created_at AS at,${reviewRankSql} AS rank FROM ${reviewItemFrom} JOIN lp2.records r ON r.owner_id=x.owner_id AND r.id=x.id ${reviewFlagsLateral} WHERE ${where}) q WHERE ($4::int IS NULL OR q.rank>$4 OR (q.rank=$4 AND (q.at,q.id)<($5::timestamptz,$6::uuid))) ORDER BY q.rank,q.at DESC,q.id DESC LIMIT $7`,[...values,after?.rank??null,after?.at??null,after?.id??null,p.limit+1])).rows;
       const has_more=rows.length>p.limit,shown=rows.slice(0,p.limit),last=shown.at(-1);

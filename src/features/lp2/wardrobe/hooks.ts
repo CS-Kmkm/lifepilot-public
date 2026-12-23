@@ -13,8 +13,10 @@ export interface PageShape<T> { items: T[]; total: number | null; cursor: string
  * expired session); every next page is requested explicitly and belongs to that first page, the
  * login and the shown page: an answer arriving after a new first page, a login, an accepted leave or
  * an unmount changes nothing. url must already carry a query (the limit), as the cursor is appended.
+ * restartOnTotalChange: a next page whose total differs from the list's is not appended; the first page is read again
+ * instead (for an order computed per read, where a changed list could make the cursor skip or repeat items).
  */
-export function usePaged<P, T>(url: string | null, shape: (data: P) => PageShape<T>, keyOf: (item: T) => string) {
+export function usePaged<P, T>(url: string | null, shape: (data: P) => PageShape<T>, keyOf: (item: T) => string, { restartOnTotalChange = false }: { restartOnTotalChange?: boolean } = {}) {
   const first = useLoad<P>(url);
   const { expire, authVersion, leaves, onLeave } = useShell();
   const data = first.current?.kind === "ok" ? first.current.data : null;
@@ -43,6 +45,7 @@ export function usePaged<P, T>(url: string | null, shape: (data: P) => PageShape
     request.current = null; setPending(null);
     if (outcome.kind === "ok") {
       const page = shape(outcome.data);
+      if (restartOnTotalChange && page.total !== null && list.total !== null && page.total !== list.total) { first.reload(); return; }
       setList(current => {
         if (current.data !== from) return current;
         const seen = new Set(current.items.map(keyOf));

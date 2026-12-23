@@ -66,7 +66,8 @@ function ReviewWorkspace({selected,back}:{selected:string|null;back:string|null}
   const navigate=useGuardedNavigate();
   const hrefFor=(source:string|null)=>{const query=new URLSearchParams({...(source?{source}:{}),...(back?{return:back}:{})});return `/records/review${query.size?`?${query}`:''}`;};
   // #231 B09: the queue is ordered by review priority on the server, so its first page holds what must be decided by hand.
-  const pending=usePaged<IngestionPage<IngestionItem>,IngestionItem>('/api/lp2/ingestion?state=needs_review&order=review&limit=30',pageShape,keyOf);
+  // That order is computed per read: when the queue's total has changed, 続きを表示 reads the first page again instead.
+  const pending=usePaged<IngestionPage<IngestionItem>,IngestionItem>('/api/lp2/ingestion?state=needs_review&order=review&limit=30',pageShape,keyOf,{restartOnTotalChange:true});
   const all=usePaged<IngestionPage<IngestionItem>,IngestionItem>('/api/lp2/ingestion?limit=30',pageShape,keyOf);
   const detail=useLoad<IngestionItem>(selected?`/api/lp2/ingestion?id=${encodeURIComponent(selected)}`:null);
   const shown=detail.current?.kind==='ok'?detail.current.data:null;
