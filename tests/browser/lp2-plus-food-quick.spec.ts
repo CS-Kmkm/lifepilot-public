@@ -130,10 +130,8 @@ test("on the food screen a 「＋」 record refreshes the quick list, a stale st
   await record(page, { kind: "preset", title: staple, occurred_on: null, items: [{ kind: "external", description: `日替わり-${tag}`, quantity: null, unit: null }] });
   await page.reload();
   const again = await openQuickFood(page);
-  const area = again.getByRole("region", { name: "外食・惣菜（名称のみ）", exact: true });
-  const change = area.getByRole("button", { name: `「${staple}」を変えて記録`, exact: true });
-  if (!(await change.isVisible())) await area.locator("summary").click();
-  await change.click();
+  // A staple naming only food eaten out is listed with eating out; wait for the list (or its 「ほかにN件」) to load.
+  await (await quick(again, "外食・惣菜（名称のみ）", `「${staple}」を変えて記録`)).click();
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.locator("#food-title")).toHaveValue(staple);
 });
