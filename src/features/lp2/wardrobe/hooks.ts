@@ -18,7 +18,8 @@ export interface PageShape<T> { items: T[]; total: number | null; cursor: string
  * told (notice) and the list shows busy until the new first page answers. It restarts at most once: a list that keeps
  * changing would otherwise never get past its first page, so after one restart a differing page is appended with the id
  * de-dup and its total taken (an item may then be skipped or shown again until the person reloads). An explicit reload,
- * another url or another login allows one restart again.
+ * another url or another login allows one restart again. A restart whose first page could not be read again is not spent: the
+ * next 続きを表示 restarts again instead of appending from the old cursor. The notice clears after the next page appended.
  */
 export function usePaged<P, T>(url: string | null, shape: (data: P) => PageShape<T>, keyOf: (item: T) => string, { restartOnTotalChange = false }: { restartOnTotalChange?: boolean } = {}) {
   const first = useLoad<P>(url);
@@ -59,6 +60,7 @@ export function usePaged<P, T>(url: string | null, shape: (data: P) => PageShape
         return;
       }
       setList(current => current.data !== from ? current : { ...current, ...appendPage(current, page, keyOf) });
+      setRestart(current => current && !current.quiet ? { ...current, quiet: true } : current);
       return;
     }
     if (outcome.kind === "unauthenticated") expire();
@@ -77,7 +79,7 @@ export function usePaged<P, T>(url: string | null, shape: (data: P) => PageShape
 export type Paged<T> = ReturnType<typeof usePaged<unknown, T>>;
 
 /** A restart of a paged list: the url and login it happened under and the first page it replaces. */
-export interface PagedRestart<P> { url: string; session: number; from: P }
+export interface PagedRestart<P> { url: string; session: number; from: P; quiet?: boolean }
 export const pagedRestartNotice = "一覧が変わったため、最初から読み込み直しました。";
 export const pagedRestartFailedNotice = "一覧が変わったため最初から読み込み直そうとしましたが、読み込めませんでした。もう一度お試しください。";
 /** A restart counts only under the url and login it happened in. */
@@ -85,13 +87,14 @@ export function restartHolds<P>(restart: PagedRestart<P>, url: string | null, se
   return restart.url === url && restart.session === session;
 }
 /**
- * What a restart means for the list now: valid (its one allowed use is spent), busy until the first page read again answers
- * (answered: the first read has an outcome for its current request), and the notice for the person.
+ * What a restart means for the list now: valid (its one allowed use is spent; a failed re-read does not spend it), busy until
+ * the first page read again answers (answered: the first read has an outcome for its current request), and the notice for the
+ * person (none once a next page was appended after it).
  */
 export function restartView<P>(restart: PagedRestart<P> | null, now: { url: string | null; session: number; data: P | null; answered: boolean }): { valid: boolean; busy: boolean; notice: string } {
   if (!restart || !restartHolds(restart, now.url, now.session)) return { valid: false, busy: false, notice: "" };
-  const waiting = now.data === restart.from;
-  return { valid: true, busy: waiting && !now.answered, notice: !waiting ? pagedRestartNotice : now.answered ? pagedRestartFailedNotice : "" };
+  const waiting = now.data === restart.from, failed = waiting && now.answered;
+  return { valid: !failed, busy: waiting && !now.answered, notice: restart.quiet ? "" : !waiting ? pagedRestartNotice : failed ? pagedRestartFailedNotice : "" };
 }
 /** Whether a next page is appended or the list restarts from its first page (at most once, see usePaged). */
 export function nextPageStep({ restartOnTotalChange, restarted, listTotal, pageTotal }: { restartOnTotalChange: boolean; restarted: boolean; listTotal: number | null; pageTotal: number | null }): "restart" | "append" {

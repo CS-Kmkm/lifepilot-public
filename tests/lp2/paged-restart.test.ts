@@ -68,7 +68,8 @@ describe("usePaged restartOnTotalChange", () => {
     await answerNext({ kind: "ok", data: { items: items(28, 5), total: 42, cursor: "c3" } });
     expect(reload).toHaveBeenCalledTimes(1);
     expect(view.current.items.map(keyOf)).toEqual([...["new", ...items(0, 29).map(keyOf)], ...items(29, 4).map(keyOf)]);
-    expect(view.current).toMatchObject({ total: 42, hasMore: true, busy: false, notice: pagedRestartNotice });
+    // The notice belonged to the restart: it is gone once a next page was appended after it.
+    expect(view.current).toMatchObject({ total: 42, hasMore: true, busy: false, notice: "" });
   });
 
   it("allows one restart again after an explicit reload, which also clears the notice", async () => {
@@ -109,6 +110,34 @@ describe("usePaged restartOnTotalChange", () => {
     env.first.outcome = { kind: "unknown", message: "failed" }; view.rerender();
     expect(view.current).toMatchObject({ busy: false, notice: pagedRestartFailedNotice });
     expect(view.current.items).toHaveLength(30);
+  });
+
+  it("does not spend the restart on a failed re-read: the next 続きを表示 restarts again instead of using the old cursor", async () => {
+    const view = render();
+    void view.current.more(); await settle();
+    await answerNext({ kind: "ok", data: { items: items(30, 10), total: 41, cursor: null } });
+    env.first.outcome = { kind: "unknown", message: "failed" }; view.rerender();
+    expect(view.current).toMatchObject({ busy: false, notice: pagedRestartFailedNotice });
+    // Still changed: the old cursor page is not appended; the first page is read again.
+    void view.current.more(); await settle();
+    await answerNext({ kind: "ok", data: { items: items(30, 11), total: 41, cursor: null } });
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(view.current.items).toHaveLength(30);
+    expect(view.current).toMatchObject({ busy: true, notice: "" });
+    answerFirst({ items: items(0, 30), total: 41, cursor: "c2" }); view.rerender();
+    expect(view.current).toMatchObject({ busy: false, total: 41, notice: pagedRestartNotice });
+  });
+
+  it("clears the failed notice once a next page with the same total is appended", async () => {
+    const view = render();
+    void view.current.more(); await settle();
+    await answerNext({ kind: "ok", data: { items: items(30, 10), total: 41, cursor: null } });
+    env.first.outcome = { kind: "unknown", message: "failed" }; view.rerender();
+    void view.current.more(); await settle();
+    await answerNext({ kind: "ok", data: { items: items(30, 10), total: 40, cursor: null } });
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(view.current.items).toHaveLength(40);
+    expect(view.current).toMatchObject({ hasMore: false, notice: "" });
   });
 
   it("keeps the guards: a page answered after another login or an unmount restarts nothing", async () => {
