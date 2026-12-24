@@ -46,6 +46,9 @@
 .lp2 .lp2-plan-projection:empty { display: none; }
 
 @media (max-width: 639.98px) {
+  /* On a phone the two tabs share the strip's width, label centred (the Phase 2 look). The strip carries both classes, so
+     this beats the shared .lp2 .lp2-tablist [role="tab"] rule (flex: none) whatever the stylesheet order. */
   .lp2 .lp2-plan-tabs { align-self: stretch; }
+  .lp2 .lp2-tablist.lp2-plan-tabs [role="tab"] { flex: 1 1 0; min-width: 0; justify-content: center; padding-inline: 12px; }
   .lp2 .lp2-plan-item > .lp2-button { width: 100%; }
 }
