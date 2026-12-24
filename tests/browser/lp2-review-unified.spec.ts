@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { apiLogin } from "./login";
-import type { IngestionItem } from "../../src/contracts/lp2-ingestion";
+import type { IngestionItem, IngestionPage } from "../../src/contracts/lp2-ingestion";
 
 // #231 B09: one candidate review on /records/review and /capture. Both list what must be decided by hand (conflict,
 // ambiguous, needs review) above the clear candidates, mark status and certainty in words (unknown is 不明, never 0), keep the
@@ -196,6 +196,61 @@ test("/records/review puts candidates to decide first, batch-applies only clear 
       } else failures.push(`${existingId}: cancel preview ${cancel.status()}`);
     }
     expect(failures, "withdraw every item this run left waiting in the shared queue").toEqual([]);
+  }
+});
+
+// #231 B09 review: the queue's order is computed per read, so a next page whose total differs reads the first page again.
+// The person is told, 続きを表示 shows busy until that page answers, and it happens once: a queue that keeps changing is
+// then appended (id de-dup) so it can still be read past its first page. The totals and cursors are rewritten in the
+// browser; the items are the server's.
+test("/records/review says when the queue changed under 続きを表示, reads it again from the start once, then appends", async ({ page }) => {
+  await apiLogin(page, origin());
+  const tag = crypto.randomUUID().slice(0, 8);
+  const connection = await command<{ id: string }>(page, "ingestion.connection.save", { expected_revisions: [], name: `再読込-${tag}`, method: "synthetic", authorized: true, auto_apply: false, external_send: false });
+  const waiting = await command<{ id: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: connection.id, external_id: null, source_revision: null, observed_on: null, raw_text: `候補のない原文 ${tag}`, candidate: null });
+  let firstReads = 0, shownFirst: IngestionItem | null = null, release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const isQueue = (url: URL) => url.pathname === "/api/lp2/ingestion" && url.searchParams.get("order") === "review";
+  await page.route(isQueue, async route => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    if (cursor === null) {
+      const read = ++firstReads;
+      if (read > 1) await held;
+      const response = await route.fetch(), body = await response.json() as IngestionPage<IngestionItem>;
+      shownFirst ??= body.items[0];
+      return route.fulfill({ response, json: { ...body, total_count: 100 + read, has_more: true, next_cursor: read === 1 ? "changed" : "changed-again" } });
+    }
+    // "changed": the queue grew, so the first page is read again. "changed-again": it grew again; this page is appended
+    // with the item already shown left out.
+    if (cursor === "changed") return route.fulfill({ json: { items: [], total_count: 150, has_more: true, next_cursor: "never" } });
+    return route.fulfill({ json: { items: [shownFirst!, { ...shownFirst!, id: crypto.randomUUID() }], total_count: 160, has_more: false, next_cursor: null } });
+  });
+  try {
+    await page.goto("/records/review");
+    const queue = page.getByRole("region", { name: "確認待ちの記録", exact: true });
+    const cards = queue.getByTestId("review-candidate"), more = queue.getByRole("button", { name: /^続きを表示/ });
+    const notice = queue.getByTestId("review-list-notice");
+    await expect(cards.first()).toBeVisible();
+    const before = await cards.count();
+    await expect(notice).toHaveText("");
+    await more.click();
+    await expect.poll(() => firstReads).toBe(2);
+    await expect(more).toHaveAttribute("aria-busy", "true");
+    await expect(more).toBeFocused();
+    release();
+    await expect(notice).toHaveText("一覧が変わったため、最初から読み込み直しました。");
+    await expect(notice).toHaveRole("status");
+    await expect(more).not.toHaveAttribute("aria-busy");
+    await expect(cards).toHaveCount(before);
+    await more.click();
+    await expect(cards).toHaveCount(before + 1);
+    await expect(more).toHaveCount(0);
+    await expect(notice).toHaveText("一覧が変わったため、最初から読み込み直しました。");
+    expect(firstReads).toBe(2);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    const current = await read<IngestionItem>(page, `/api/lp2/ingestion?id=${waiting.id}`);
+    if (current.state === "needs_review") await command(page, "ingestion.reject", { source_item_id: waiting.id, expected_revisions: [current.ref] });
   }
 });
 
