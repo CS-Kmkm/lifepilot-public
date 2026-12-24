@@ -1,10 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createElement, type ComponentProps } from "react";
+import { createElement, type ComponentProps, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AfterLoad, afterLoadWaitMs, revealAfter } from "../../src/features/lp2/detail";
 import { SettingsProvider, useSettingsAnswer, useSettingsReady } from "../../src/features/lp2/settings/SettingsContext";
+import { flushMicrotasks, renderHook } from "./hook-harness";
+
+// AfterLoad's own timer runs on the hook harness (real React hooks everywhere else, so server rendering is unchanged).
+vi.mock("react", async importOriginal => (await import("./hook-harness")).mockReact(await importOriginal<Record<string, unknown>>()));
 
 // #231 B11: layout shift. A part that loads late never pushes what sits below it (AfterLoad), and the menu is laid out
 // once with the saved settings (useSettingsReady), not first with the defaults and then rearranged.
@@ -43,9 +47,45 @@ describe("AfterLoad", () => {
       vi.advanceTimersByTime(afterLoadWaitMs * 2);
       expect(reveal).not.toHaveBeenCalled();
     });
-    it("is the timer AfterLoad arms while pending", () => {
-      const source = readFileSync(join(__dirname, "../../src/features/lp2/detail.tsx"), "utf8");
-      expect(source).toMatch(/useEffect\(\(\) => visible \? undefined : revealAfter\(\(\) => setShown\(true\)\), \[visible\]\)/);
+    describe("AfterLoad's own timer", () => {
+      type Wrapper = ReactElement<{ "data-pending"?: string }>;
+      const mount = (state: { settled: boolean }) => renderHook(() => AfterLoad({ settled: state.settled, children: "below" }) as Wrapper);
+      const pending = (view: { current: Wrapper }) => view.current.props["data-pending"] !== undefined;
+      it("lays out what sits below at afterLoadWaitMs when the part above has not settled, and keeps it shown", async () => {
+        vi.useFakeTimers();
+        const state = { settled: false }, view = mount(state);
+        expect(pending(view)).toBe(true);
+        vi.advanceTimersByTime(afterLoadWaitMs - 1); await flushMicrotasks();
+        expect(pending(view)).toBe(true);
+        vi.advanceTimersByTime(1); await flushMicrotasks();
+        expect(pending(view)).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+        view.rerender();
+        expect(pending(view)).toBe(false);
+      });
+      it("clears the timer when the part above settles first", async () => {
+        vi.useFakeTimers();
+        const state = { settled: false }, view = mount(state);
+        expect(vi.getTimerCount()).toBe(1);
+        vi.advanceTimersByTime(afterLoadWaitMs / 2);
+        state.settled = true; view.rerender();
+        expect(pending(view)).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+        // A later reload of the part above never hides it again.
+        state.settled = false; view.rerender();
+        expect(pending(view)).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+      });
+      it("clears the timer on unmount and arms none when the part above has already settled", () => {
+        vi.useFakeTimers();
+        const view = mount({ settled: false });
+        expect(vi.getTimerCount()).toBe(1);
+        view.unmount();
+        expect(vi.getTimerCount()).toBe(0);
+        const settled = mount({ settled: true });
+        expect(pending(settled)).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+      });
     });
   });
   it("takes no box of its own and is not laid out while pending", () => {

@@ -54,6 +54,8 @@ async function quick(panel: Locator, source: string, name: string) {
   await expect(button).toBeVisible();
   return button;
 }
+/** #231 B05/B06: when the pressed control goes away (閉じる, やめる, 最新の内容を読み込む) focus moves to the panel heading. */
+const expectHeadingFocused = (page: Page) => expect(page.locator("#food-quick-title")).toBeFocused();
 const saved = (panel: Locator, title: string, kind: string) => panel.getByRole("status").filter({ hasText: `「${title}」を${kind}として記録しました。` });
 async function savedEntry(page: Page, panel: Locator) {
   const href = await panel.getByRole("link", { name: "記録を開いて訂正・取消", exact: true }).getAttribute("href");
@@ -150,8 +152,12 @@ test("a stale plan is refused before saving, and a shortage waits for an explici
   await expect(panel.getByRole("alert").filter({ hasText: "更新されています" })).toBeVisible();
   expect(sent.length).toBe(before);
   await panel.getByRole("button", { name: "最新の内容を読み込む", exact: true }).click();
+  await expectHeadingFocused(page);
   await (await quick(panel, "今日の献立", `「${title}」を摂取として記録`)).click();
   await expect(saved(panel, title, "摂取")).toBeVisible();
+  await panel.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(saved(panel, title, "摂取")).toHaveCount(0);
+  await expectHeadingFocused(page);
   expect(sent.slice(before).map(s => s.kind)).toEqual(["food.record"]);
 
   // A preset eats 3 from a stock observed at exactly 1: the before/after is shown and nothing is sent until confirmed.
@@ -168,6 +174,7 @@ test("a stale plan is refused before saving, and a shortage waits for an explici
   await expect(review.getByText("使う量 3食", { exact: false })).toBeVisible();
   await review.getByRole("button", { name: "やめる", exact: true }).click();
   await expect(review).toHaveCount(0);
+  await expectHeadingFocused(page);
   expect(sent.length).toBe(pending);
   await (await quick(panel, "定番・レシピ", `「${short}」を摂取として記録`)).click();
   await review.getByRole("button", { name: /^(確認した内容で記録|在庫への影響を確認したうえで記録)$/ }).click();
