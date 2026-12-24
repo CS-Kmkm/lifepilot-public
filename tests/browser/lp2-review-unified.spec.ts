@@ -245,7 +245,8 @@ test("/records/review says when the queue changed under 続きを表示, reads i
     await more.click();
     await expect(cards).toHaveCount(before + 1);
     await expect(more).toHaveCount(0);
-    await expect(notice).toHaveText("一覧が変わったため、最初から読み込み直しました。");
+    // The notice belonged to the restart: it clears once a next page was appended after it.
+    await expect(notice).toHaveText("");
     expect(firstReads).toBe(2);
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
