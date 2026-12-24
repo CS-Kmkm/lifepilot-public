@@ -124,8 +124,10 @@ async function capture(browser: Browser, route: Route, state: State, viewport: V
       observed.text_scale = await textSizes(page, "after");
       observed.text_clipping = await textClipping(page);
     }
-    // Lab values first: layout() and density() scroll, which would add entries to LCP and layout shifts.
-    const perf = state === "normal" || state === "empty" ? await performance(page) : null;
+    // Lab values first: layout() and density() scroll, which would add entries to LCP and layout shifts. Every data-volume
+    // state is measured (#231 B11: empty, normal, many and semi-synthetic are separate buckets); loading, error and the text
+    // enlargements change the screen on purpose and stay unmeasured.
+    const perf = state === "normal" || state === "empty" || state === "many" || state === "semi-synthetic" ? await performance(page) : null;
     const shot = await screenshot(page, `${route.id}--${state}--${viewport.width}`);
     const value = {
       kind: "capture", route: route.id, path: where.path, state, width: viewport.width, height: viewport.height, data_kind: where.data_kind, scenario: where.scenario, status: "captured",
