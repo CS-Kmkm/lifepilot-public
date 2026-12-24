@@ -46,9 +46,12 @@ test("Dialog: a close refused by onCancel keeps it open with its content", async
   const name = fold.getByLabel("外食・惣菜の名前", { exact: true });
   await name.fill("送信中の確認");
   // Hold the Command unsettled: while it is, 「＋」 refuses Esc and keeps the typed name.
-  let release: () => void = () => {};
-  await page.route(url => url.pathname === "/api/lp2/commands", async route => { await new Promise<void>(resolve => { release = resolve; }); await route.abort("failed"); }, { times: 1 });
+  let release: () => void = () => {}, reached: () => void = () => {};
+  const held = new Promise<void>(resolve => { reached = resolve; });
+  await page.route(url => url.pathname === "/api/lp2/commands", async route => { reached(); await new Promise<void>(resolve => { release = resolve; }); await route.abort("failed"); }, { times: 1 });
   await fold.getByRole("button", { name: "名前だけで記録", exact: true }).click();
+  // Esc only once the Command is in flight: before that (the preview is still loading) nothing is held and 「＋」 may close.
+  await held;
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toBeVisible();
   await expect(name).toHaveValue("送信中の確認");
