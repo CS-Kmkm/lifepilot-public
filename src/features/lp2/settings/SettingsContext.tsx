@@ -1,8 +1,8 @@
 "use client";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { defaultSettings, depthOf, isAreaVisible, isDiffOnly, isManagementVisible, normalizeSettings, showInQuickAdd, type Area, type CoreSection, type ManagementSection, type RecordingDepth, type SettingsConfig, type SettingsView } from "@/contracts/lp2-settings";
-import { getJson } from "../api";
+import { getJson, type Outcome } from "../api";
 
 /** The saved display settings with the depth helpers bound to them. They only decide what is offered; records never change. */
 export interface DisplaySettings extends SettingsConfig {
@@ -31,16 +31,28 @@ export const useDisplaySettings = () => useContext(DisplaySettingsContext);
 const SettingsReadyContext = createContext(true);
 export const useSettingsReady = () => useContext(SettingsReadyContext);
 /**
+ * The provider's own read of the saved settings for the current page: its answer once it has answered for this login,
+ * path and save (null before), and a way to read again. A page that chooses what it shows from the saved settings (Home)
+ * uses this answer instead of a second, later read of the same Query (#231 B11): the read is the same one, made at the
+ * same navigation, so nothing is older than before. Null outside a provider; such a page then reads on its own.
+ */
+export interface SettingsAnswer { outcome: Outcome<SettingsView> | null; reload(): void }
+const SettingsAnswerContext = createContext<SettingsAnswer | null>(null);
+export const useSettingsAnswer = () => useContext(SettingsAnswerContext);
+/**
  * enabled: signed in, so the saved settings apply. early: the login is still being checked; the read starts already,
  * beside the status check, and applies only once enabled (an answer without a session is ignored as before).
  */
 export function SettingsProvider({ enabled, early = false, version, children }: { enabled: boolean; early?: boolean; version: number; children: ReactNode }) {
   const path = usePathname(), [config, setConfig] = useState(defaultSettings), [nonce, setNonce] = useState(0), [answered, setAnswered] = useState<number | null>(null);
-  const reading = enabled || early;
+  const [latest, setLatest] = useState<{ key: string; outcome: Outcome<SettingsView> } | null>(null);
+  const reading = enabled || early, key = `${version}|${path}|${nonce}`;
   useEffect(() => { const update = () => setNonce(n => n + 1); window.addEventListener('lp2-settings-changed', update); return () => window.removeEventListener('lp2-settings-changed', update); }, []);
-  useEffect(() => { if (!reading) return; let live = true; void getJson<SettingsView>('/api/lp2/settings').then(result => { if (!live) return; if (result.kind === 'ok') setConfig(normalizeSettings(result.data.config)); setAnswered(version); }); return () => { live = false; }; }, [reading, version, path, nonce]);
+  useEffect(() => { if (!reading) return; let live = true; void getJson<SettingsView>('/api/lp2/settings').then(result => { if (!live) return; if (result.kind === 'ok') setConfig(normalizeSettings(result.data.config)); setAnswered(version); setLatest({ key, outcome: result }); }); return () => { live = false; }; }, [reading, version, key]);
   const value = useMemo(() => displaySettings(enabled ? config : defaultSettings()), [enabled, config]);
-  return <SettingsReadyContext.Provider value={!enabled || answered === version}><DisplaySettingsContext.Provider value={value}>{children}</DisplaySettingsContext.Provider></SettingsReadyContext.Provider>;
+  const reload = useCallback(() => setNonce(n => n + 1), []);
+  const answer = useMemo(() => ({ outcome: enabled && latest?.key === key ? latest.outcome : null, reload }), [enabled, latest, key, reload]);
+  return <SettingsReadyContext.Provider value={!enabled || answered === version}><SettingsAnswerContext.Provider value={answer}><DisplaySettingsContext.Provider value={value}>{children}</DisplaySettingsContext.Provider></SettingsAnswerContext.Provider></SettingsReadyContext.Provider>;
 }
 
 /**

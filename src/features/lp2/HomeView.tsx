@@ -1,5 +1,4 @@
 "use client";
-import type { SettingsView } from "@/contracts/lp2-settings";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ResourceInventory, ResourcePurchase, ResourceView } from "@/contracts/lp2-resources";
@@ -13,6 +12,7 @@ import { detailHref, occupiesNoTime, planOccupancyLabel, domainText, formatDate,
 import { currentStockText, recordedChangeText, resourcesUrl } from "./resources/resourceApi";
 import { ProtectedOverlapMark } from "./ProtectedOverlap";
 import { GuardedLink as Link } from "./Shell";
+import { useSavedSettings } from "./settings/useSavedSettings";
 import { itemTimeLabel, TimelineDays } from "./Timeline";
 import { ActualNumbers, actualDefinitions, summaryUrl } from "./TimeView";
 import { HeadingHelp } from "./HeadingHelp";
@@ -31,7 +31,9 @@ const nextPlanCount = 4;
  * and unknown values stay apart from zero. Nothing here sums, scores or stores anything of its own.
  */
 export function HomeView() {
-  const settings = useLoad<SettingsView>("/api/lp2/settings");
+  // The shell's read of the saved settings for this page decides the Home shown: a read of Home's own would start every
+  // read below one round trip later (#231 B11).
+  const settings = useSavedSettings();
   return <LoadState outcome={settings.outcome} noun="表示設定" back="/home" onReload={settings.reload}>{view => !view.config.home_health || !view.config.home_work ? <RestrictedHome /> : <HomeBody />}</LoadState>;
 }
 function HomeBody() {

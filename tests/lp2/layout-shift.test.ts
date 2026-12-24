@@ -4,7 +4,7 @@ import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AfterLoad, afterLoadWaitMs, revealAfter } from "../../src/features/lp2/detail";
-import { SettingsProvider, useSettingsReady } from "../../src/features/lp2/settings/SettingsContext";
+import { SettingsProvider, useSettingsAnswer, useSettingsReady } from "../../src/features/lp2/settings/SettingsContext";
 
 // #231 B11: layout shift. A part that loads late never pushes what sits below it (AfterLoad), and the menu is laid out
 // once with the saved settings (useSettingsReady), not first with the defaults and then rearranged.
@@ -65,5 +65,22 @@ describe("settings readiness for the menu", () => {
     expect(render({ enabled: false })).toBe("<output>true</output>");
     expect(render({ enabled: false, early: true })).toBe("<output>true</output>");
     expect(renderToStaticMarkup(createElement(Probe))).toBe("<output>true</output>");
+  });
+});
+
+describe("the shell's settings answer for Home", () => {
+  const Probe = () => { const answer = useSettingsAnswer(); return createElement("output", null, answer === null ? "none" : String(answer.outcome)); };
+  const render = (props: { enabled: boolean; early?: boolean }) => renderToStaticMarkup(createElement(SettingsProvider, { ...props, version: 0 } as ComponentProps<typeof SettingsProvider>, createElement(Probe)));
+  it("has no answer before the shell's read for this page has answered, signed in or not", () => {
+    expect(render({ enabled: true })).toBe("<output>null</output>");
+    expect(render({ enabled: false, early: true })).toBe("<output>null</output>");
+  });
+  it("is absent outside a provider, so Home reads the settings itself", () => {
+    expect(renderToStaticMarkup(createElement(Probe))).toBe("<output>none</output>");
+  });
+  it("is what Home decides from, instead of a second read of the same Query", () => {
+    const home = readFileSync(join(process.cwd(), "src/features/lp2/HomeView.tsx"), "utf8");
+    expect(home).toContain("useSavedSettings()");
+    expect(home).not.toContain('useLoad<SettingsView>("/api/lp2/settings")');
   });
 });
