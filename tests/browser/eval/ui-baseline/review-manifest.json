@@ -1,0 +1,286 @@
+{
+  "schema": "lifepilot.ci.ui-baseline-reviews/v1",
+  "note": "One entry per baseline image (sha256) or removed image. Fill reason and reviewed_by only after looking at the image and its diff (docs/ci-quality-gates.md).",
+  "entries": [
+    {
+      "baseline_id": "calendar--empty--1440",
+      "sha256": "3447f839eacc4bcc5a24b72de6f293634ce5bc2c1bc439d57db0c97076109848",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty deadlines and day. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "calendar--empty--360",
+      "sha256": "37c80bbe083422841c567f7e5d6f414eceb6140a7589c047e4273d5026b75429",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty deadlines and day. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "calendar--normal--1440",
+      "sha256": "4e872920436b8586fcdca7ab1cb38b482fc1397b081c5d11d9c22425eb64880e",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: deadlines, plans and actuals of the seeded day. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "calendar--normal--360",
+      "sha256": "eb6e189b80e44ff9685d38ca757c90600b396222279aa89f71c6968c5c0ee540",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: deadlines, plans and actuals of the seeded day. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "day-close--empty--1440",
+      "sha256": "621508a6dcd9b5a22933d466cdc01b8a5ad078cd37e0ff36ad872059a042a415",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: not-yet-arrived notice and no estimates. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "day-close--empty--360",
+      "sha256": "99f8f2628d41fab267d79fc65bb88a1baf28645a1bd28b21b7b5ba7948518778",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: not-yet-arrived notice and no estimates. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "day-close--normal--1440",
+      "sha256": "621508a6dcd9b5a22933d466cdc01b8a5ad078cd37e0ff36ad872059a042a415",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: not-yet-arrived notice; byte-identical to the empty state because the server clock is before the seeded 2105 day, so estimate rows are not covered. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "day-close--normal--360",
+      "sha256": "99f8f2628d41fab267d79fc65bb88a1baf28645a1bd28b21b7b5ba7948518778",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: not-yet-arrived notice; byte-identical to the empty state because the server clock is before the seeded 2105 day, so estimate rows are not covered. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "food--empty--1440",
+      "sha256": "8e288806cf26f21aa727ac69d1758ec45f21f90807701b210fbe78b3c2413e25",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty quick record, nutrition and menus. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "food--empty--360",
+      "sha256": "0659526ab28ac05d14d4e8606b2498fa53cc525e108320f2b7440a3116084f1b",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty quick record, nutrition and menus. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "food--normal--1440",
+      "sha256": "378e37649d7d249ee03a9139d064af54f30e82dd5e3131853f5c538489d56e11",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: planned menu, its quick record and the unknown-stock shopping candidate; nutrition stays \"not recorded\", not 0. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "food--normal--360",
+      "sha256": "3957f3000a4746d99320348804fff925ab81576640c3b7e72bb36ccc00df26cf",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: planned menu, its quick record and the unknown-stock shopping candidate; nutrition stays \"not recorded\", not 0. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "home--empty--1440",
+      "sha256": "828657cf5b46c30ffde265fed5bab08643ea59f27b1f875245f989f1a3b334fa",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: today list and the three totals in their empty state. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "home--empty--360",
+      "sha256": "9225eb77830420bbc4f9a020854f255cf29131f1b85b8a68f5df49988c971edc",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: today list and the three totals in their empty state. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "home--normal--1440",
+      "sha256": "e17c850b84d13dbc9251b66f75798419eee32b4983538679d952f7cbd350828f",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: three to-dos with their actions, totals 5h50m / 1,000 yen / 5 items. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "home--normal--360",
+      "sha256": "1e0e119f55ee612fb032efce62967f93be757e5365dce9139f84d074086907f0",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: three to-dos with their actions, totals 5h50m / 1,000 yen / 5 items. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "inventory--empty--1440",
+      "sha256": "6527b34fc94b6b75c53d9962fedce5ef89bed3c6dcd95db59b404a46d27259dc",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty item list. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "inventory--empty--360",
+      "sha256": "c68dc7366b98e35f66455d0cb189baa649e4183f887a4a40cc7b6e8b7ca3fd2d",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty item list. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "inventory--normal--1440",
+      "sha256": "efa97816339e88495a97ed105dd8b1c7ea6fe824d950d6d5065cfe26d784c341",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: five items; unconfirmed stock shown as unknown, not 0. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "inventory--normal--360",
+      "sha256": "e811b8f052a7f972c86a008da2ec727383ef16d552b62d018471caf16fc2cdfd",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: five items; unconfirmed stock shown as unknown, not 0. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "purchase-new--empty--1440",
+      "sha256": "a7785b5a6251faaee77f3603f68473f5eee7952c22074e120e34b5004e7908c6",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: purchase form with the no-items note. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "purchase-new--empty--360",
+      "sha256": "bad04530a717432a472167d4df2b380bb48897e716dc9f00723682744f416b47",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: purchase form with the no-items note. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "purchase-new--normal--1440",
+      "sha256": "9028eb6faa2f871a0c660f02a6be9c649673839973acca0f99ce5d44731f6e7e",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: purchase form with the 6-items-loaded note. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "purchase-new--normal--360",
+      "sha256": "ea1ea7a83e69576bb61146d41b5883bb8a58b72f2d692b4568036cb5aeaaea99",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: purchase form with the 6-items-loaded note. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "record-new--empty--1440",
+      "sha256": "bff3b05920bd2ea1874fd6b2bdaeaa61fa9ba947bf21c47df9ea3d5d51462513",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: activity form with the fixed date. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "record-new--empty--360",
+      "sha256": "85565aacb0f948d3124d026b7b37d9b3a80604ea615782dbcea131130f50ba8e",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: activity form with the fixed date. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "record-new--normal--1440",
+      "sha256": "bff3b05920bd2ea1874fd6b2bdaeaa61fa9ba947bf21c47df9ea3d5d51462513",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: activity form; byte-identical to the empty state because the form shows no records. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "record-new--normal--360",
+      "sha256": "85565aacb0f948d3124d026b7b37d9b3a80604ea615782dbcea131130f50ba8e",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: activity form; byte-identical to the empty state because the form shows no records. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "records--empty--1440",
+      "sha256": "2fbda30ee1ada5701fa8bf47fc590d80d6edf1eb6001b9506ac4034281db96bf",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: three empty sections. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "records--empty--360",
+      "sha256": "803fa36e07790285a5461ec5eaf4249eb4e6470db3e62120ffe99e2a044b9695",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: three empty sections. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "records--normal--1440",
+      "sha256": "4b7e2b65758397d43adcfe6d2ed4b43aa6d643b12ba66b3419d710933b136772",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: one purchase and eight activities/plans of the seeded day. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "records--normal--360",
+      "sha256": "02ad20e17cc99cd527af5b28844c9460db4de07c5fbe0924bfee0ab43eb7344f",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: one purchase and eight activities/plans of the seeded day. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "review-queue--empty--1440",
+      "sha256": "a1a71fdbc6901661dac37015c1e3b374a6677c5a25dd11a7f0bfaa09a6e8bc18",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty queue. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "review-queue--empty--360",
+      "sha256": "40987fe07ccfe67df12b0411d8339b29af2ebc9c794cc4d6d0975a2c96733589",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty queue. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts; the fold marker sits on its own line above the wrapped summary.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "review-queue--normal--1440",
+      "sha256": "a1a71fdbc6901661dac37015c1e3b374a6677c5a25dd11a7f0bfaa09a6e8bc18",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty queue; byte-identical to the empty state because the seed creates no review candidates, so candidate cards are not covered. No error, loading state or broken text.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "review-queue--normal--360",
+      "sha256": "40987fe07ccfe67df12b0411d8339b29af2ebc9c794cc4d6d0975a2c96733589",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty queue; byte-identical to the empty state because the seed creates no review candidates, so candidate cards are not covered. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts; the fold marker sits on its own line above the wrapped summary.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "settings--empty--1440",
+      "sha256": "20a292dc15adc13d9d0c00f28b97ed922af41b3634f32c4e5c065cdc94b0a09d",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: default settings, all external AI permissions off. No error, loading state or broken text. Accepted cosmetic points: checkbox labels sit low.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "settings--empty--360",
+      "sha256": "b3255b0c231ceb858cfbcd5e12480ef8ce8fee205b7ef7b58e8a4263025d8567",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: default settings, all external AI permissions off. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts; checkbox labels sit low, and the preview table scrolls sideways with one-character-wide area names.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "settings--normal--1440",
+      "sha256": "20a292dc15adc13d9d0c00f28b97ed922af41b3634f32c4e5c065cdc94b0a09d",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: default settings; byte-identical to the empty state because the seed changes no settings. No error, loading state or broken text. Accepted cosmetic points: checkbox labels sit low.",
+      "reviewed_by": "Claude"
+    },
+    {
+      "baseline_id": "settings--normal--360",
+      "sha256": "b3255b0c231ceb858cfbcd5e12480ef8ce8fee205b7ef7b58e8a4263025d8567",
+      "diff_summary": "new baseline image (no earlier image)",
+      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: default settings; byte-identical to the empty state because the seed changes no settings. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts; checkbox labels sit low, and the preview table scrolls sideways with one-character-wide area names.",
+      "reviewed_by": "Claude"
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "schema": "lifepilot.eval.run/v1",
+  "run_id": "ci-51522557591-1",
+  "command": "ci-ui-gate",
+  "options": {
+    "spec": "lp2-a11y-smoke.spec.ts",
+    "config": "playwright.ci.config.ts"
+  },
+  "status": "passed",
+  "exit_code": 0,
+  "started_at": null,
+  "finished_at": "2026-12-24T06:13:13.475Z",
+  "git": {
+    "commit": "9ee41bba139105d81bd0ee9583ce6dbbc88e9a14",
+    "ref": "refs/pull/265/merge"
+  },
+  "environment": {
+    "os": "linux",
+    "arch": "x64",
+    "node": "22.18.0",
+    "ci": true
+  },
+  "fixed": {
+    "timezone": "Asia/Tokyo",
+    "seed": 229,
+    "viewports": [
+      "360x800",
+      "1440x900"
+    ],
+    "note": "browser clock fixed to the seeded day 2105-04-01 12:00 JST; locale ja-JP; deviceScaleFactor 1; light; reduced motion"
+  },
+  "steps": [
+    {
+      "name": "playwright",
+      "status": "passed",
+      "tests": {
+        "tests": 3,
+        "expected": 3,
+        "unexpected": 0,
+        "flaky": 0,
+        "skipped": 0
+      }
+    }
+  ],
+  "results": {
+    "tests": {
+      "tests": 3,
+      "expected": 3,
+      "unexpected": 0,
+      "flaky": 0,
+      "skipped": 0
+    }
+  },
+  "errors": []
+}

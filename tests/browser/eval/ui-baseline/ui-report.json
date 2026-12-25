@@ -1,0 +1,3215 @@
+{
+  "schema": "lifepilot.eval.ui-report/v1",
+  "run_id": "ci-51522557591-1",
+  "seed": 229,
+  "targets": {
+    "page_overflow_px": 0,
+    "overflow_elements": 0,
+    "occluded_controls": 0,
+    "small_targets": 0,
+    "axe_serious_or_critical": 0,
+    "cross_check_missing": 0
+  },
+  "totals": {
+    "captures": 40,
+    "captured": 40,
+    "unevaluated": 0,
+    "unevaluated_states": 0,
+    "issues": 0,
+    "tests": {
+      "tests": 3,
+      "expected": 3,
+      "unexpected": 0,
+      "flaky": 0,
+      "skipped": 0
+    }
+  },
+  "series": {
+    "synthetic": {
+      "captures": 40,
+      "with_issues": 0,
+      "axe_serious_or_critical": 0,
+      "overflow": 0,
+      "occluded": 0,
+      "small_targets": 0
+    }
+  },
+  "axe_rules": {},
+  "issues": [],
+  "unevaluated_captures": [],
+  "keyboard": [],
+  "flows": [],
+  "navigation": [],
+  "offline": [],
+  "conflict": [],
+  "contrast": [],
+  "captures": [
+    {
+      "kind": "capture",
+      "route": "home",
+      "path": "/home?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "empty",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 800
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 0,
+        "visible_chars": 141,
+        "first_view_controls": 6,
+        "first_view_controls_all": 13
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 7,
+        "dom_content_loaded_ms": 40,
+        "load_ms": 131,
+        "lcp_ms": 224,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 268,
+        "api_reads": 6,
+        "api_read_max_ms": 170,
+        "api_read_total_ms": 688,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/home--empty--360.png",
+        "sha256": "9225eb77830420bbc4f9a020854f255cf29131f1b85b8a68f5df49988c971edc",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "home",
+      "path": "/home?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "empty",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 900
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 0,
+        "visible_chars": 141,
+        "first_view_controls": 6,
+        "first_view_controls_all": 24
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 37,
+        "load_ms": 126,
+        "lcp_ms": 80,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 266,
+        "api_reads": 6,
+        "api_read_max_ms": 163,
+        "api_read_total_ms": 649,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/home--empty--1440.png",
+        "sha256": "828657cf5b46c30ffde265fed5bab08643ea59f27b1f875245f989f1a3b334fa",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "record-new",
+      "path": "/records/new",
+      "state": "empty",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1517
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 0,
+        "visible_chars": 122,
+        "first_view_controls": 10,
+        "first_view_controls_all": 17
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 65,
+        "load_ms": 117,
+        "lcp_ms": 64,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 303,
+        "api_reads": 1,
+        "api_read_max_ms": 10,
+        "api_read_total_ms": 10,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/record-new--empty--360.png",
+        "sha256": "85565aacb0f948d3124d026b7b37d9b3a80604ea615782dbcea131130f50ba8e",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "record-new",
+      "path": "/records/new",
+      "state": "empty",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1119
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 0,
+        "visible_chars": 122,
+        "first_view_controls": 13,
+        "first_view_controls_all": 31
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 25,
+        "load_ms": 191,
+        "lcp_ms": 152,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 1,
+        "total_blocking_ms": 52,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 59,
+        "dom_nodes": 303,
+        "api_reads": 1,
+        "api_read_max_ms": 14,
+        "api_read_total_ms": 14,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/record-new--empty--1440.png",
+        "sha256": "bff3b05920bd2ea1874fd6b2bdaeaa61fa9ba947bf21c47df9ea3d5d51462513",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "purchase-new",
+      "path": "/records/purchase/new",
+      "state": "empty",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 2164
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 2
+      },
+      "density": {
+        "visible_hints": 2,
+        "visible_chars": 372,
+        "first_view_controls": 6,
+        "first_view_controls_all": 13
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 8,
+        "dom_content_loaded_ms": 100,
+        "load_ms": 154,
+        "lcp_ms": 236,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 343,
+        "api_reads": 2,
+        "api_read_max_ms": 26,
+        "api_read_total_ms": 38,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/purchase-new--empty--360.png",
+        "sha256": "bad04530a717432a472167d4df2b380bb48897e716dc9f00723682744f416b47",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "purchase-new",
+      "path": "/records/purchase/new",
+      "state": "empty",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1804
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 2,
+        "visible_chars": 372,
+        "first_view_controls": 7,
+        "first_view_controls_all": 25
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 26,
+        "load_ms": 157,
+        "lcp_ms": 284,
+        "cls": 0.004,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 3,
+        "dom_nodes": 342,
+        "api_reads": 2,
+        "api_read_max_ms": 13,
+        "api_read_total_ms": 21,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/purchase-new--empty--1440.png",
+        "sha256": "a7785b5a6251faaee77f3603f68473f5eee7952c22074e120e34b5004e7908c6",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "records",
+      "path": "/records?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "empty",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1381
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 3,
+        "visible_chars": 270,
+        "first_view_controls": 6,
+        "first_view_controls_all": 13
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 41,
+        "load_ms": 142,
+        "lcp_ms": 212,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 303,
+        "api_reads": 3,
+        "api_read_max_ms": 47,
+        "api_read_total_ms": 87,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/records--empty--360.png",
+        "sha256": "803fa36e07790285a5461ec5eaf4249eb4e6470db3e62120ffe99e2a044b9695",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "records",
+      "path": "/records?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "empty",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1187
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 3,
+        "visible_chars": 270,
+        "first_view_controls": 6,
+        "first_view_controls_all": 24
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 24,
+        "load_ms": 125,
+        "lcp_ms": 232,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 304,
+        "api_reads": 3,
+        "api_read_max_ms": 59,
+        "api_read_total_ms": 95,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/records--empty--1440.png",
+        "sha256": "2fbda30ee1ada5701fa8bf47fc590d80d6edf1eb6001b9506ac4034281db96bf",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "review-queue",
+      "path": "/records/review",
+      "state": "empty",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 1,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 800
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 121,
+        "first_view_controls": 3,
+        "first_view_controls_all": 10
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 6,
+        "dom_content_loaded_ms": 33,
+        "load_ms": 133,
+        "lcp_ms": 192,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 246,
+        "api_reads": 3,
+        "api_read_max_ms": 29,
+        "api_read_total_ms": 66,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/review-queue--empty--360.png",
+        "sha256": "40987fe07ccfe67df12b0411d8339b29af2ebc9c794cc4d6d0975a2c96733589",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "review-queue",
+      "path": "/records/review",
+      "state": "empty",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 2,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 900
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 121,
+        "first_view_controls": 3,
+        "first_view_controls_all": 21
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 6,
+        "dom_content_loaded_ms": 35,
+        "load_ms": 126,
+        "lcp_ms": 224,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 250,
+        "api_reads": 3,
+        "api_read_max_ms": 27,
+        "api_read_total_ms": 62,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/review-queue--empty--1440.png",
+        "sha256": "a1a71fdbc6901661dac37015c1e3b374a6677c5a25dd11a7f0bfaa09a6e8bc18",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "calendar",
+      "path": "/manage/calendar?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "empty",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 912
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 227,
+        "first_view_controls": 6,
+        "first_view_controls_all": 13
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 85,
+        "load_ms": 137,
+        "lcp_ms": 260,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 3,
+        "dom_nodes": 292,
+        "api_reads": 4,
+        "api_read_max_ms": 71,
+        "api_read_total_ms": 164,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/calendar--empty--360.png",
+        "sha256": "37c80bbe083422841c567f7e5d6f414eceb6140a7589c047e4273d5026b75429",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "calendar",
+      "path": "/manage/calendar?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "empty",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 900
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 227,
+        "first_view_controls": 6,
+        "first_view_controls_all": 24
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 7,
+        "dom_content_loaded_ms": 54,
+        "load_ms": 136,
+        "lcp_ms": 288,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 291,
+        "api_reads": 4,
+        "api_read_max_ms": 42,
+        "api_read_total_ms": 112,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/calendar--empty--1440.png",
+        "sha256": "3447f839eacc4bcc5a24b72de6f293634ce5bc2c1bc439d57db0c97076109848",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "food",
+      "path": "/domains/food?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "empty",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 2796
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 2
+      },
+      "density": {
+        "visible_hints": 3,
+        "visible_chars": 656,
+        "first_view_controls": 7,
+        "first_view_controls_all": 14
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 6,
+        "dom_content_loaded_ms": 39,
+        "load_ms": 143,
+        "lcp_ms": 236,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 355,
+        "api_reads": 10,
+        "api_read_max_ms": 66,
+        "api_read_total_ms": 493,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/food--empty--360.png",
+        "sha256": "0659526ab28ac05d14d4e8606b2498fa53cc525e108320f2b7440a3116084f1b",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "food",
+      "path": "/domains/food?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "empty",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 2241
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 3,
+        "visible_chars": 656,
+        "first_view_controls": 8,
+        "first_view_controls_all": 26
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 6,
+        "dom_content_loaded_ms": 35,
+        "load_ms": 135,
+        "lcp_ms": 256,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 354,
+        "api_reads": 10,
+        "api_read_max_ms": 71,
+        "api_read_total_ms": 454,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/food--empty--1440.png",
+        "sha256": "8e288806cf26f21aa727ac69d1758ec45f21f90807701b210fbe78b3c2413e25",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "day-close",
+      "path": "/day-close?date=2105-04-01&tz=Asia%2FTokyo",
+      "state": "empty",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 918
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 2
+      },
+      "density": {
+        "visible_hints": 2,
+        "visible_chars": 196,
+        "first_view_controls": 4,
+        "first_view_controls_all": 11
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 64,
+        "load_ms": 119,
+        "lcp_ms": 176,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 255,
+        "api_reads": 2,
+        "api_read_max_ms": 78,
+        "api_read_total_ms": 91,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/day-close--empty--360.png",
+        "sha256": "99f8f2628d41fab267d79fc65bb88a1baf28645a1bd28b21b7b5ba7948518778",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "day-close",
+      "path": "/day-close?date=2105-04-01&tz=Asia%2FTokyo",
+      "state": "empty",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 900
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 2,
+        "visible_chars": 196,
+        "first_view_controls": 4,
+        "first_view_controls_all": 22
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 30,
+        "load_ms": 117,
+        "lcp_ms": 184,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 256,
+        "api_reads": 2,
+        "api_read_max_ms": 82,
+        "api_read_total_ms": 91,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/day-close--empty--1440.png",
+        "sha256": "621508a6dcd9b5a22933d466cdc01b8a5ad078cd37e0ff36ad872059a042a415",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "inventory",
+      "path": "/manage/inventory",
+      "state": "empty",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 1,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 852
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 168,
+        "first_view_controls": 5,
+        "first_view_controls_all": 12
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 30,
+        "load_ms": 122,
+        "lcp_ms": 184,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 310,
+        "api_reads": 2,
+        "api_read_max_ms": 24,
+        "api_read_total_ms": 36,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/inventory--empty--360.png",
+        "sha256": "c68dc7366b98e35f66455d0cb189baa649e4183f887a4a40cc7b6e8b7ca3fd2d",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "inventory",
+      "path": "/manage/inventory",
+      "state": "empty",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 1,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 900
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 168,
+        "first_view_controls": 5,
+        "first_view_controls_all": 23
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 40,
+        "load_ms": 109,
+        "lcp_ms": 224,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 64,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 305,
+        "api_reads": 2,
+        "api_read_max_ms": 8,
+        "api_read_total_ms": 16,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/inventory--empty--1440.png",
+        "sha256": "6527b34fc94b6b75c53d9962fedce5ef89bed3c6dcd95db59b404a46d27259dc",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "settings",
+      "path": "/settings",
+      "state": "empty",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 8267
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 2
+      },
+      "density": {
+        "visible_hints": 8,
+        "visible_chars": 2590,
+        "first_view_controls": 11,
+        "first_view_controls_all": 18
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 9,
+        "dom_content_loaded_ms": 34,
+        "load_ms": 107,
+        "lcp_ms": 192,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 533,
+        "api_reads": 4,
+        "api_read_max_ms": 14,
+        "api_read_total_ms": 52,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/settings--empty--360.png",
+        "sha256": "b3255b0c231ceb858cfbcd5e12480ef8ce8fee205b7ef7b58e8a4263025d8567",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "settings",
+      "path": "/settings",
+      "state": "empty",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": null,
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 4861
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 2
+      },
+      "density": {
+        "visible_hints": 8,
+        "visible_chars": 2590,
+        "first_view_controls": 35,
+        "first_view_controls_all": 53
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 6,
+        "dom_content_loaded_ms": 41,
+        "load_ms": 144,
+        "lcp_ms": 228,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 535,
+        "api_reads": 4,
+        "api_read_max_ms": 36,
+        "api_read_total_ms": 108,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/settings--empty--1440.png",
+        "sha256": "20a292dc15adc13d9d0c00f28b97ed922af41b3634f32c4e5c065cdc94b0a09d",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "home",
+      "path": "/home?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "normal",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 3,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1089
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 0,
+        "visible_chars": 213,
+        "first_view_controls": 12,
+        "first_view_controls_all": 19
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 6,
+        "dom_content_loaded_ms": 39,
+        "load_ms": 133,
+        "lcp_ms": 196,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 298,
+        "api_reads": 6,
+        "api_read_max_ms": 119,
+        "api_read_total_ms": 453,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/home--normal--360.png",
+        "sha256": "1e0e119f55ee612fb032efce62967f93be757e5365dce9139f84d074086907f0",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "home",
+      "path": "/home?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "normal",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 3,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 900
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 0,
+        "visible_chars": 213,
+        "first_view_controls": 15,
+        "first_view_controls_all": 33
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 9,
+        "dom_content_loaded_ms": 35,
+        "load_ms": 132,
+        "lcp_ms": 104,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 24,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 296,
+        "api_reads": 6,
+        "api_read_max_ms": 142,
+        "api_read_total_ms": 462,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/home--normal--1440.png",
+        "sha256": "e17c850b84d13dbc9251b66f75798419eee32b4983538679d952f7cbd350828f",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "record-new",
+      "path": "/records/new",
+      "state": "normal",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1517
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 0,
+        "visible_chars": 122,
+        "first_view_controls": 10,
+        "first_view_controls_all": 17
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 29,
+        "load_ms": 114,
+        "lcp_ms": 64,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 303,
+        "api_reads": 1,
+        "api_read_max_ms": 11,
+        "api_read_total_ms": 11,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/record-new--normal--360.png",
+        "sha256": "85565aacb0f948d3124d026b7b37d9b3a80604ea615782dbcea131130f50ba8e",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "record-new",
+      "path": "/records/new",
+      "state": "normal",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1119
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 0,
+        "visible_chars": 122,
+        "first_view_controls": 13,
+        "first_view_controls_all": 31
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 27,
+        "load_ms": 95,
+        "lcp_ms": 72,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 303,
+        "api_reads": 1,
+        "api_read_max_ms": 13,
+        "api_read_total_ms": 13,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/record-new--normal--1440.png",
+        "sha256": "bff3b05920bd2ea1874fd6b2bdaeaa61fa9ba947bf21c47df9ea3d5d51462513",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "purchase-new",
+      "path": "/records/purchase/new",
+      "state": "normal",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 2129
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 2
+      },
+      "density": {
+        "visible_hints": 3,
+        "visible_chars": 491,
+        "first_view_controls": 6,
+        "first_view_controls_all": 13
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 41,
+        "load_ms": 131,
+        "lcp_ms": 212,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 343,
+        "api_reads": 2,
+        "api_read_max_ms": 16,
+        "api_read_total_ms": 31,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/purchase-new--normal--360.png",
+        "sha256": "ea1ea7a83e69576bb61146d41b5883bb8a58b72f2d692b4568036cb5aeaaea99",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "purchase-new",
+      "path": "/records/purchase/new",
+      "state": "normal",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1771
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 3,
+        "visible_chars": 491,
+        "first_view_controls": 8,
+        "first_view_controls_all": 26
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 91,
+        "load_ms": 145,
+        "lcp_ms": 100,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 343,
+        "api_reads": 2,
+        "api_read_max_ms": 15,
+        "api_read_total_ms": 23,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/purchase-new--normal--1440.png",
+        "sha256": "9028eb6faa2f871a0c660f02a6be9c649673839973acca0f99ce5d44731f6e7e",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "records",
+      "path": "/records?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "normal",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 9,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 2026
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 3,
+        "visible_chars": 643,
+        "first_view_controls": 8,
+        "first_view_controls_all": 15
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 22,
+        "load_ms": 115,
+        "lcp_ms": 184,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 347,
+        "api_reads": 3,
+        "api_read_max_ms": 71,
+        "api_read_total_ms": 115,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/records--normal--360.png",
+        "sha256": "02ad20e17cc99cd527af5b28844c9460db4de07c5fbe0924bfee0ab43eb7344f",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "records",
+      "path": "/records?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "normal",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 9,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1474
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 3,
+        "visible_chars": 643,
+        "first_view_controls": 8,
+        "first_view_controls_all": 26
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 48,
+        "load_ms": 141,
+        "lcp_ms": 224,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 348,
+        "api_reads": 3,
+        "api_read_max_ms": 67,
+        "api_read_total_ms": 115,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/records--normal--1440.png",
+        "sha256": "4b7e2b65758397d43adcfe6d2ed4b43aa6d643b12ba66b3419d710933b136772",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "review-queue",
+      "path": "/records/review",
+      "state": "normal",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 1,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 800
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 121,
+        "first_view_controls": 3,
+        "first_view_controls_all": 10
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 6,
+        "dom_content_loaded_ms": 120,
+        "load_ms": 120,
+        "lcp_ms": 220,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 1,
+        "total_blocking_ms": 3,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 6,
+        "dom_nodes": 245,
+        "api_reads": 3,
+        "api_read_max_ms": 9,
+        "api_read_total_ms": 25,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/review-queue--normal--360.png",
+        "sha256": "40987fe07ccfe67df12b0411d8339b29af2ebc9c794cc4d6d0975a2c96733589",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "review-queue",
+      "path": "/records/review",
+      "state": "normal",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 2,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 900
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 121,
+        "first_view_controls": 3,
+        "first_view_controls_all": 21
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 130,
+        "load_ms": 164,
+        "lcp_ms": 256,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 1,
+        "total_blocking_ms": 21,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 22,
+        "dom_nodes": 245,
+        "api_reads": 3,
+        "api_read_max_ms": 18,
+        "api_read_total_ms": 46,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/review-queue--normal--1440.png",
+        "sha256": "a1a71fdbc6901661dac37015c1e3b374a6677c5a25dd11a7f0bfaa09a6e8bc18",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "calendar",
+      "path": "/manage/calendar?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "normal",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 11,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1502
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 511,
+        "first_view_controls": 9,
+        "first_view_controls_all": 16
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 7,
+        "dom_content_loaded_ms": 202,
+        "load_ms": 257,
+        "lcp_ms": 388,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 1,
+        "total_blocking_ms": 105,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 117,
+        "dom_nodes": 339,
+        "api_reads": 4,
+        "api_read_max_ms": 74,
+        "api_read_total_ms": 141,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/calendar--normal--360.png",
+        "sha256": "eb6e189b80e44ff9685d38ca757c90600b396222279aa89f71c6968c5c0ee540",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "calendar",
+      "path": "/manage/calendar?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "normal",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 11,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1342
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 511,
+        "first_view_controls": 10,
+        "first_view_controls_all": 28
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 35,
+        "load_ms": 111,
+        "lcp_ms": 264,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 340,
+        "api_reads": 4,
+        "api_read_max_ms": 34,
+        "api_read_total_ms": 104,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/calendar--normal--1440.png",
+        "sha256": "4e872920436b8586fcdca7ab1cb38b482fc1397b081c5d11d9c22425eb64880e",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "food",
+      "path": "/domains/food?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "normal",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 3336
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 2
+      },
+      "density": {
+        "visible_hints": 6,
+        "visible_chars": 746,
+        "first_view_controls": 7,
+        "first_view_controls_all": 14
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 30,
+        "load_ms": 121,
+        "lcp_ms": 220,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 16,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 392,
+        "api_reads": 10,
+        "api_read_max_ms": 113,
+        "api_read_total_ms": 655,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/food--normal--360.png",
+        "sha256": "3957f3000a4746d99320348804fff925ab81576640c3b7e72bb36ccc00df26cf",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "food",
+      "path": "/domains/food?from=2105-04-01&to=2105-04-01&tz=Asia%2FTokyo",
+      "state": "normal",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 2691
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 6,
+        "visible_chars": 746,
+        "first_view_controls": 10,
+        "first_view_controls_all": 28
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 72,
+        "load_ms": 102,
+        "lcp_ms": 236,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 401,
+        "api_reads": 10,
+        "api_read_max_ms": 91,
+        "api_read_total_ms": 616,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/food--normal--1440.png",
+        "sha256": "378e37649d7d249ee03a9139d064af54f30e82dd5e3131853f5c538489d56e11",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "day-close",
+      "path": "/day-close?date=2105-04-01&tz=Asia%2FTokyo",
+      "state": "normal",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 918
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 2
+      },
+      "density": {
+        "visible_hints": 2,
+        "visible_chars": 196,
+        "first_view_controls": 4,
+        "first_view_controls_all": 11
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 23,
+        "load_ms": 108,
+        "lcp_ms": 176,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": 48,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 255,
+        "api_reads": 2,
+        "api_read_max_ms": 77,
+        "api_read_total_ms": 90,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/day-close--normal--360.png",
+        "sha256": "99f8f2628d41fab267d79fc65bb88a1baf28645a1bd28b21b7b5ba7948518778",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "day-close",
+      "path": "/day-close?date=2105-04-01&tz=Asia%2FTokyo",
+      "state": "normal",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 900
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 2,
+        "visible_chars": 196,
+        "first_view_controls": 4,
+        "first_view_controls_all": 22
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 6,
+        "dom_content_loaded_ms": 32,
+        "load_ms": 121,
+        "lcp_ms": 208,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 259,
+        "api_reads": 2,
+        "api_read_max_ms": 73,
+        "api_read_total_ms": 86,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/day-close--normal--1440.png",
+        "sha256": "621508a6dcd9b5a22933d466cdc01b8a5ad078cd37e0ff36ad872059a042a415",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "inventory",
+      "path": "/manage/inventory",
+      "state": "normal",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 1,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1870
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 1
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 447,
+        "first_view_controls": 5,
+        "first_view_controls_all": 12
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 6,
+        "dom_content_loaded_ms": 33,
+        "load_ms": 130,
+        "lcp_ms": 200,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 1,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 368,
+        "api_reads": 2,
+        "api_read_max_ms": 17,
+        "api_read_total_ms": 26,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/inventory--normal--360.png",
+        "sha256": "e811b8f052a7f972c86a008da2ec727383ef16d552b62d018471caf16fc2cdfd",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "inventory",
+      "path": "/manage/inventory",
+      "state": "normal",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 1,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 1426
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 0
+      },
+      "density": {
+        "visible_hints": 1,
+        "visible_chars": 447,
+        "first_view_controls": 7,
+        "first_view_controls_all": 25
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 89,
+        "load_ms": 89,
+        "lcp_ms": 192,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 370,
+        "api_reads": 2,
+        "api_read_max_ms": 18,
+        "api_read_total_ms": 30,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/inventory--normal--1440.png",
+        "sha256": "efa97816339e88495a97ed105dd8b1c7ea6fe824d950d6d5065cfe26d784c341",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "settings",
+      "path": "/settings",
+      "state": "normal",
+      "width": 360,
+      "height": 800,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 8267
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 2
+      },
+      "density": {
+        "visible_hints": 8,
+        "visible_chars": 2590,
+        "first_view_controls": 11,
+        "first_view_controls_all": 18
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 23,
+        "load_ms": 112,
+        "lcp_ms": 172,
+        "cls": 0.029,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 533,
+        "api_reads": 4,
+        "api_read_max_ms": 23,
+        "api_read_total_ms": 69,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/settings--normal--360.png",
+        "sha256": "b3255b0c231ceb858cfbcd5e12480ef8ce8fee205b7ef7b58e8a4263025d8567",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    },
+    {
+      "kind": "capture",
+      "route": "settings",
+      "path": "/settings",
+      "state": "normal",
+      "width": 1440,
+      "height": 900,
+      "data_kind": "synthetic",
+      "scenario": "SC-DAY-ALL-AREAS",
+      "layout": {
+        "page_overflow_px": 0,
+        "overflow_elements": 0,
+        "overflow_examples": [],
+        "clipped_elements": 0,
+        "clipped_examples": [],
+        "occluded_controls": 0,
+        "occluded_examples": [],
+        "small_targets": 0,
+        "small_targets_raw": 0,
+        "small_target_examples": [],
+        "alerts": 0,
+        "alert_texts": [],
+        "document_height": 4861
+      },
+      "axe": {
+        "engine": "axe-core 4.14.0",
+        "tags": [
+          "wcag2a",
+          "wcag2aa",
+          "wcag21a",
+          "wcag21aa",
+          "wcag22aa"
+        ],
+        "violations": 0,
+        "by_impact": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0
+        },
+        "rules": [],
+        "incomplete": 2
+      },
+      "density": {
+        "visible_hints": 8,
+        "visible_chars": 2590,
+        "first_view_controls": 35,
+        "first_view_controls_all": 53
+      },
+      "performance": {
+        "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 27,
+        "load_ms": 115,
+        "lcp_ms": 204,
+        "cls": 0,
+        "cls_note": "largest session window of layout shifts up to this point of the lab run",
+        "inp_proxy_ms": null,
+        "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 527,
+        "api_reads": 4,
+        "api_read_max_ms": 16,
+        "api_read_total_ms": 60,
+        "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
+      },
+      "cross_check": null,
+      "screenshot": {
+        "file": "captures/settings--normal--1440.png",
+        "sha256": "20a292dc15adc13d9d0c00f28b97ed922af41b3634f32c4e5c065cdc94b0a09d",
+        "diff": null,
+        "masked": []
+      },
+      "errors": []
+    }
+  ],
+  "unevaluated": [
+    {
+      "item": "dark theme",
+      "reason": "the app has a light theme only (no prefers-color-scheme or theme setting); captured in light"
+    },
+    {
+      "item": "page zoom and OS text scaling",
+      "reason": "text enlargement is measured two ways (text-200: root font-size 200% approximation; text-200-setting: Chromium's text-size setting via CDP Page.setFontSizes); browser page zoom (Ctrl +) and OS/mobile font scaling are not emulated"
+    },
+    {
+      "item": "offline / conflict beyond the observed flows",
+      "reason": "offline is observed on the activity and purchase forms, the conflict on the SC-CONFLICT task correction; other screens' save flows are not driven"
+    },
+    {
+      "item": "non-text contrast of native controls and graphics",
+      "reason": "boundaries and focus indicators of CSS-drawn controls are measured (1.4.11); checkbox/radio drawn by the browser, background images/gradients, opacity and icons/SVG are not"
+    },
+    {
+      "item": "touch gestures on real devices",
+      "reason": "taps in Chromium's touch emulation (hasTouch, isMobile) are driven; swipe, long press, pinch and real devices are not"
+    },
+    {
+      "item": "Vision review",
+      "reason": "no approved vision model; the rubric is recorded and the review is not a gate"
+    },
+    {
+      "item": "Lighthouse",
+      "reason": "not added (dependency weight); Performance API lab values are recorded instead"
+    },
+    {
+      "item": "field INP",
+      "reason": "only a lab proxy (longest Event Timing entry) in flows; field INP needs real users"
+    }
+  ],
+  "vision_review": {
+    "status": "unevaluated",
+    "rubric": [
+      "主操作の明瞭さ",
+      "視覚階層",
+      "整列",
+      "余白",
+      "文字の可読性",
+      "状態・根拠の表示",
+      "一貫性"
+    ],
+    "note": "a vision review is auxiliary and never a single gate; findings would name screen, coordinates and reason"
+  }
+}
