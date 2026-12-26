@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { apiLogin } from "./login";
+import { onlyQueueOf, unusedDay } from "./own-data";
 import type { IngestionItem, IngestionPage } from "../../src/contracts/lp2-ingestion";
 
 // #231 B09: one candidate review on /records/review and /capture. Both list what must be decided by hand (conflict,
@@ -62,6 +63,8 @@ test("/records/review puts candidates to decide first, batch-applies only clear 
     await receive({ raw_text: `支払 ${tag} ${base + 3}円`, candidate: { kind: "payment", amount: base + 3, paid_on: null, transaction_id: null, account_id: null } });
     await receive({ raw_text: `合成レシート ${tag}: ${similar}`, candidate: purchaseOf(similar, base + 5) });
 
+    // Other specs may have left more than a page of waiting items, and select-all takes every clear one shown.
+    await onlyQueueOf(page, connection.id);
     await page.goto("/records/review");
     const queue = page.getByRole("region", { name: "確認待ちの記録", exact: true });
     const cards = queue.getByTestId("review-candidate").filter({ hasText: connectionName });
@@ -107,10 +110,7 @@ test("/records/review puts candidates to decide first, batch-applies only clear 
     await expect(selectAll).toBeFocused();
     await expect(selectAll).toHaveAttribute("aria-disabled", "true");
     for (const c of [card(clear), card(similar)]) await expect(c.getByTestId("review-candidate-check")).toBeChecked();
-    // Select-all takes every clear candidate of the queue: on a shared synthetic server other stories may have left some.
-    const chosen = await queue.getByTestId("review-candidate-check").evaluateAll(boxes => boxes.filter(box => (box as HTMLInputElement).checked).length);
-    expect(chosen).toBeGreaterThanOrEqual(2);
-    await expect(apply).toHaveText(`選んだ候補をまとめて反映（${chosen}件）`);
+    await expect(apply).toHaveText("選んだ候補をまとめて反映（2件）");
     await apply.click();
     // The similar purchase's preview finds the applied one: it is held back, moved up and decided by hand. Focus stays on apply.
     await expect(page.getByTestId("review-batch-blocked")).toContainText(similar);
@@ -258,7 +258,6 @@ test("/records/review says when the queue changed under 続きを表示, reads i
 // Letters only: digits next to the local model's unit words (g, L, 本…) would be read as quantities.
 const letters = "abcdefhjkmnprstuvwxyz";
 const tagOf = () => Array.from({ length: 6 }, () => letters[Math.floor(Math.random() * letters.length)]).join("");
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
 test("/capture reviews diary candidates by the same rules: decide-first order, clear-only batch, conflict on its own, exclude, reprocess and undo", async ({ page }) => {
   test.setTimeout(120000);
@@ -266,7 +265,7 @@ test("/capture reviews diary candidates by the same rules: decide-first order, c
   const { permission } = await read<{ permission: { ref: Ref } | null }>(page, "/api/lp2/diary-ingestion");
   await command(page, "diary.permission.save", { expected_revisions: permission ? [permission.ref] : [], enabled: true, destination: "local_only", allow_external_ai: false, expires_at: new Date(Date.now() + 86_400_000).toISOString() });
   const tag = tagOf(), amount = 1000 + Math.floor(Math.random() * 8000), product = `牛乳${tag}`;
-  const diary = [today(), `散歩${tag}をした。`, `朝食にトースト${tag}を食べた。`, `スーパーで${product}を1本${amount}円で買った。`, `現金で${amount}円支払った。`, `${product}の在庫を1本増やした。`].join("\n");
+  const diary = [await unusedDay(page), `散歩${tag}をした。`, `朝食にトースト${tag}を食べた。`, `スーパーで${product}を1本${amount}円で買った。`, `現金で${amount}円支払った。`, `${product}の在庫を1本増やした。`].join("\n");
   const saved = await command<{ source_id: string }>(page, "diary.source.save", { expected_revisions: [], raw_text: diary, observed_at: new Date().toISOString(), timezone: zone });
   await page.goto(`/capture?diary=${saved.source_id}`);
   await expect(page.getByTestId("diary-raw-text")).toHaveValue(diary);

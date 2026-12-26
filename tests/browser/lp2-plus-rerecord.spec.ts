@@ -1,17 +1,22 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { apiLogin, formLogin } from "./login";
 import { measure, type Counts } from "./burden";
+import { onUnusedToday } from "./own-data";
 
 // #212: one entry point 「＋」 (記録を追加) and re-recording from recent records. Real Commands and reads against a
 // synthetic LP2 database. The scene of UX-04 「最近の記録からの再記録」 is measured here with the rules of
 // docs/refactoring/operation-baseline-20261113.md (measure() of burden.ts), not added to the baseline spec.
-// Run on a fresh database, with this file alone: the recent list shows the six newest records of the last 30 days, and
-// records other specs make today would push this file's fixtures out of it. Tests run in this file's order (workers: 1).
+// The recent list shows the six newest records of the last 30 days, so each test puts the browser on an unused day of its
+// own (own-data.ts): records of other tests, specs or earlier runs are never among them.
 const zone = "Asia/Tokyo";
 const widths = [{ width: 1440, height: 900 }, { width: 360, height: 800 }] as const;
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
 const tag = crypto.randomUUID().slice(0, 8);
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+let ownDay = "";
+/** The day the browser is on in this test. */
+const today = () => ownDay;
+/** Signs in and moves the browser to an unused day; call it before the first page load. */
+async function signIn(page: Page) { await apiLogin(page, origin()); ownDay = await onUnusedToday(page); }
 type Activity = { id: string; title: string | null; time: { kind: string; local_date?: string; duration_minutes?: number }; domains: string[]; status: string };
 
 async function command<T>(page: Page, kind: string, payload: object): Promise<T> {
@@ -51,7 +56,7 @@ const inDialog = (page: Page) => page.evaluate(() => !!document.activeElement?.c
 
 test("empty recent list keeps manual entry reachable at 320px with enlarged text", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
-  await apiLogin(page, origin());
+  await signIn(page);
   await page.goto("/home");
   await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
   await plus(page).click();
@@ -68,7 +73,7 @@ for (const size of widths) {
   test(`UX-04: 「＋」から最近の活動を選んで保存 (${size.width}px)`, async ({ page }) => {
     test.setTimeout(120_000);
     await page.setViewportSize(size);
-    await apiLogin(page, origin());
+    await signIn(page);
     const title = `ジョギング-${tag}-${size.width}`;
     // Fixture: one earlier Activity, 30 minutes only, Domain 運動, dated today.
     const earlier = await command<{ activity_id: string }>(page, "activity.create", { title, time: { kind: "duration", local_date: today(), duration_minutes: 30 }, domains: ["exercise"] });
@@ -106,7 +111,7 @@ for (const size of widths) {
 for (const size of widths) {
   test(`keyboard only: open, close, select and save; focus stays in the list and returns to 「＋」 (${size.width}px)`, async ({ page }) => {
     await page.setViewportSize(size);
-    await apiLogin(page, origin());
+    await signIn(page);
     const title = `読書-${tag}-${size.width}`;
     await command(page, "activity.create", { title, time: { kind: "interval", start: `${today()}T06:00:00+09:00`, end: `${today()}T06:45:00+09:00`, timezone: zone }, domains: ["learning"] });
     await page.goto("/home");
@@ -156,7 +161,7 @@ for (const size of widths) {
 
 test("360px: 「＋」 is in the bottom bar; the open list sits above it and scrolls inside", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
-  await apiLogin(page, origin());
+  await signIn(page);
   await page.goto("/home");
   await expect(page.locator("#lp2-main h1").first()).toBeVisible();
   const bar = page.getByRole("navigation", { name: "主な移動先" });
@@ -186,7 +191,7 @@ test("360px: 「＋」 is in the bottom bar; the open list sits above it and scr
 
 test("opening 「＋」 over a form with input keeps the input; leaving through its links asks first", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await apiLogin(page, origin());
+  await signIn(page);
   const asked: string[] = [];
   page.on("dialog", prompt => { asked.push(prompt.message()); void prompt.dismiss(); });
   await page.goto("/records/new");
@@ -211,7 +216,7 @@ test("opening 「＋」 over a form with input keeps the input; leaving through 
 test("re-recording a two-line purchase: no product, unit or Domain typed; a new purchase counted once in money and stock", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await apiLogin(page, origin());
+  await signIn(page);
   const day = today(), title = `ドラッグストア-${tag}`;
   const lines = [
     { name: `石けん-${tag}`, unit: "個", product_kind: "material", quantity: 2, amount: 300, domains: ["household"], stock_effect: "receive" },
@@ -221,10 +226,14 @@ test("re-recording a two-line purchase: no product, unit or Domain typed; a new 
   type Facts = { purchase: { id: string; title: string; purchased_on: string | null; status: string }; lines: { product_id: string; status: string; quantity: number | null; amount: number; name: string; unit: string; domains: string[]; stock_effect: string }[] };
   const before = await read<Facts>(page, `/api/lp2/purchases?id=${earlier.purchase_id}`);
   const products = before.lines.map(line => line.product_id);
-  type Resources = { purchases: { items: { id: string; title: string }[] }; money: { dated: { totals: { all_domains_total: number } } }; inventory: { items: { product_id: string; stock: { recorded: { known_delta: string; count: number } } }[] } };
+  type Resources = { purchases: { items: { id: string; title: string }[] }; money: { dated: { totals: { all_domains_total: number } } } };
   const resources = () => read<Resources>(page, `/api/lp2/resources?${period(day)}&limit=100`);
-  const recorded = (view: Resources) => products.map(id => { const item = view.inventory.items.find(entry => entry.product_id === id)!; return [Number(item.stock.recorded.known_delta), item.stock.recorded.count]; });
-  const first = await resources();
+  // Read per product: the period's list holds only the first 100 of the whole inventory.
+  const recorded = () => Promise.all(products.map(async id => {
+    const { projection } = await read<{ projection: { recorded: { known_delta: string; count: number } } }>(page, `/api/lp2/inventory?id=${id}`);
+    return [Number(projection.recorded.known_delta), projection.recorded.count];
+  }));
+  const first = await resources(), stockBefore = await recorded();
   await page.goto(`/records/purchase/${earlier.purchase_id}?${period(day)}`);
   await expect(page.getByRole("heading", { name: title }).first()).toBeVisible();
   const counts = await measure(page, "purchase-again-counts.json", ["purchase.create"], async () => {
@@ -254,12 +263,12 @@ test("re-recording a two-line purchase: no product, unit or Domain typed; a new 
   expect(activeLineValues(facts)).toEqual(activeLineValues(before));
   // The paid total and each stock movement count exactly once.
   expect(second.money.dated.totals.all_domains_total - first.money.dated.totals.all_domains_total).toBe(550);
-  expect(recorded(second)).toEqual(recorded(first).map(([delta, count], index) => [delta + before.lines[index].quantity!, count + 1]));
+  expect(await recorded()).toEqual(stockBefore.map(([delta, count], index) => [delta + before.lines[index].quantity!, count + 1]));
 });
 
 test("a work session recorded again from its detail keeps its project, not its result note, as a new session", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
-  await apiLogin(page, origin());
+  await signIn(page);
   const project = await command<{ context_id: string }>(page, "context.create", { name: `案件-${tag}`, context_kind: "project", note: "", domains: ["work"] });
   const contexts = await read<{ context: { revision: number } }>(page, `/api/lp2/contexts?id=${project.context_id}`);
   const title = `資料づくり-${tag}`;
@@ -284,7 +293,7 @@ test("a work session recorded again from its detail keeps its project, not its r
 
 test("double press in the list saves once and the memo entry opens capture", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await apiLogin(page, origin());
+  await signIn(page);
   const title = `ストレッチ-${tag}`;
   await command(page, "activity.create", { title, time: { kind: "duration", local_date: today(), duration_minutes: 15 }, domains: ["exercise"] });
   const sends: string[] = [];
@@ -304,7 +313,7 @@ test("double press in the list saves once and the memo entry opens capture", asy
 });
 
 test("a lost save response survives repeated Escape and retries the same operation", async ({ page }) => {
-  await apiLogin(page, origin());
+  await signIn(page);
   const title = `結果確認-${tag}`;
   await command(page, "activity.create", { title, time: { kind: "duration", local_date: today(), duration_minutes: 10 }, domains: [] });
   const keys: string[] = [];
@@ -340,7 +349,7 @@ test("a lost save response survives repeated Escape and retries the same operati
 });
 
 test("a login that expired while the recent list was read brings the list back after the login", async ({ page }) => {
-  await apiLogin(page, origin());
+  await signIn(page);
   await command(page, "activity.create", { title: `読み直し-${tag}`, time: { kind: "duration", local_date: today(), duration_minutes: 5 }, domains: [] });
   await page.goto("/home");
   await page.route("**/api/lp2/work?*", route => route.fulfill({ status: 401, json: {} }));
