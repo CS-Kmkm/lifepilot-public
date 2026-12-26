@@ -105,7 +105,7 @@ AI相談のPCの常駐プログラム用の値は、この方法では作りま�
 
 既存のHobbyアカウント（本人のホームページと同じアカウント）にプロジェクトを追加します。Hobbyは非商用利用に限られ、関数の実行時間・通信量などの無料枠はホームページと共有します。Usage画面で両方の合計を時々確認します。
 
-1. 「Add New → Project」でGitHubの `CS-Kmkm/lifepilot` をImportします。GitHub Appのアクセス許可は、このリポジトリだけに限定します。
+1. 「Add New → Project」でGitHubの `CS-Kmkm/lifepilot-public` をImportします。GitHub Appのアクセス許可は、このリポジトリだけに限定します。
 2. Framework PresetはNext.js、Root Directoryはリポジトリ直下のままにします。Install・Buildコマンドは既定（lockfileからpnpmを検出）を使います。ビルドログでpnpm 10とNode.js 22が使われたことを確認します（初回デプロイ時に確認）。
 3. 関数リージョンは `vercel.json` の `regions: ["hnd1"]` で指定済みです。デプロイ後、Settings → Functionsで「Tokyo, Japan (hnd1)」になっていることを確認します。
 4. Deployment Checksを設定し、環境変数を登録してから再デプロイします（次の2つの節）。最初のImport時のデプロイは環境変数がないため、ログインが503になっても問題ありません。
