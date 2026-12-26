@@ -5,6 +5,7 @@ import type { RecordDraft } from "../drafts";
 import { DomainPicker, Field, TimeFields } from "../fields";
 import { domainLabels, domains, type Domain } from "../model";
 import { useUnsaved } from "../Shell";
+import { DepthDetails } from "../settings/SettingsContext";
 import { ActivityPicker, ContextPicker, GoalPicker, MaterialPicker, PickField, PurchaseLinePicker, SelectField, TaskPicker } from "./parts";
 import {
   buildContext, buildMaterial, contextKindLabels, contextKinds, quantityText, totalText, unitKindLabels, unitKinds, unitWord,
@@ -63,7 +64,9 @@ export function ActivityRecordFields({ id, family, record, onChange, errors, dis
     <div className="lp2-stack">
       {!compact && title}
       <TimeFields id={`${id}-time`} draft={record.time} onChange={time => onChange({ ...record, time })} modes={["duration", "interval", "unknown"]} errors={fieldErrors} disabled={disabled} />
-      {compact ? <Disclosure summary="活動のタイトル・ほかの領域（任意）" filled={!!record.title || record.domains.some(domain => domain !== family)} attention={!!fieldErrors.title}><div className="lp2-stack">{title}{extraDomains}</div></Disclosure> : extraDomains}
+      {/* 差分だけ (#218): the other Domains behind 「詳しく入力」 when the form is not compact already. */}
+      {compact ? <Disclosure summary="活動のタイトル・ほかの領域（任意）" filled={!!record.title || record.domains.some(domain => domain !== family)} attention={!!fieldErrors.title}><div className="lp2-stack">{title}{extraDomains}</div></Disclosure>
+        : <DepthDetails area={family} filled={record.domains.some(domain => domain !== family)}>{extraDomains}</DepthDetails>}
     </div>
   );
 }

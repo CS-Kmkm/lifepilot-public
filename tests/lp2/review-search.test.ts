@@ -62,6 +62,13 @@ describe("structured search and canonical review", () => {
     const second = await service.deadlines(owner, { from: day, to: day, limit: 2, cursor: first.next_cursor });
     const all = [...first.items, ...second.items];
     expect(new Set(all.map(i => i.id))).toEqual(new Set([id, procedure.procedure_id, schedule.schedule_id]));
+    // #231: by when they fall (a date at the start of its day in the view timezone), an unknown deadline last.
+    expect(all.map(i => i.id)).toEqual([procedure.procedure_id, schedule.schedule_id, id]);
+    // Equal times keep one order across pages: by id, and a page boundary between them loses or repeats nothing.
+    const twin = await schedules.createSchedule(owner, { operation_key: key(), title: "同じ時刻の予定", domains: [], time: { kind: "interval", start: `${day}T23:30:00+09:00`, end: "2026-10-21T00:30:00+09:00", timezone: "Asia/Tokyo" } });
+    const paged: string[] = []; let cursor: string | undefined;
+    do { const page = await service.deadlines(owner, { from: day, to: day, limit: 1, ...(cursor ? { cursor } : {}) }); paged.push(...page.items.map(i => i.id)); cursor = page.next_cursor ?? undefined; } while (cursor);
+    expect(paged).toEqual([procedure.procedure_id, ...[schedule.schedule_id, twin.schedule_id].sort(), id]);
     expect(all.some(i => i.id === before.schedule_id)).toBe(false);
     await expect(service.deadlines(key(), { from: day, to: day, limit: 2, cursor: first.next_cursor })).rejects.toMatchObject({ code: "invalid_cursor" });
     expect((await service.search(owner, { type: "activity" })).items).toHaveLength(0);

@@ -13,14 +13,21 @@ on:
         description: Verify everything, not only what changed since the last successful manual run
         type: boolean
         default: false
+      # #231 A09: public-dataset / real-model evaluation in the `public-eval` environment only. Never part of a PR run or
+      # of the Quality gate.
+      run_public_eval:
+        description: Also run the public-dataset / real-model evaluation (public-eval environment; not part of the Quality gate)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   # Another label on a PR starts a run whose jobs are all skipped: it gets a group of its own, so it never cancels the
-  # verification of the `ci` label in progress.
-  group: quality-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci' && format('-other-label-{0}', github.run_id) || '' }}
+  # verification of the `ci` label in progress. A manual run with the public evaluation also gets its own group, so it
+  # neither cancels a shipping run on the same ref nor is cancelled by one.
+  group: quality-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci' && format('-other-label-{0}', github.run_id) || '' }}${{ github.event_name == 'workflow_dispatch' && inputs.run_public_eval && format('-public-eval-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -79,10 +86,14 @@ jobs:
       LIFEPILOT_LP2_TEST_DATABASE_URL: postgresql://synthetic:synthetic-only@127.0.0.1:5432/lifepilot_lp2_tests
       LIFEPILOT_LP2_RESTORE_DATABASE_URL: postgresql://synthetic:synthetic-only@127.0.0.1:5432/lifepilot_lp2_restore
       LIFEPILOT_LP2_DATABASE_URL: postgresql://synthetic:synthetic-only@127.0.0.1:5432/lifepilot_lp2_live
+      # #231 A09: the UI gate's own server starts on a fresh database (empty, then one seeded synthetic day).
+      LIFEPILOT_LP2_UI_DATABASE_URL: postgresql://synthetic:synthetic-only@127.0.0.1:5432/lifepilot_lp2_ui
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          # The baseline review reads every committed version of the UI baseline report (removed images).
+          fetch-depth: 0
       - uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d # v4.1.0
         with:
           version: 10.33.0
@@ -95,12 +106,17 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Synthetic LP2 databases
         run: |
-          psql "$LIFEPILOT_LP2_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE lifepilot_lp2_restore' -c 'CREATE DATABASE lifepilot_lp2_live'
+          psql "$LIFEPILOT_LP2_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE lifepilot_lp2_restore' -c 'CREATE DATABASE lifepilot_lp2_live' -c 'CREATE DATABASE lifepilot_lp2_ui'
+      # #231 A09-2/3: the committed visual baseline changes only with a reviewed ledger entry per image (sha256), and an
+      # image any earlier version had is reviewed as removed. Never updated by CI (docs/ci-quality-gates.md).
+      - name: UI baseline review
+        run: node scripts/ci/ui-baseline.mjs check
       - name: Typecheck
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
-      # #229: network-free checks of the evaluation runner; data, model and UI evaluations stay local commands.
+      # #229: network-free checks of the evaluation runner; data and model evaluations and the full UI evaluation (eval:ui)
+      # stay local commands. The PR UI gate (axe and visual comparison of the main screens, #231 A09) runs after the smoke.
       - name: Evaluation tooling smoke
         run: pnpm eval:smoke
       # #229 A02: dataset adapters, checksums and registry on synthetic look-alike fixtures (no dataset download).
@@ -115,9 +131,54 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
       - name: Synthetic browser smoke
+        id: smoke
         run: pnpm exec playwright test --config playwright.ci.config.ts
-      - name: Synthetic failure evidence
+      # #231 A09 / X-6: axe and the visual comparison of the main screens (tests/browser/lp2-a11y-smoke.spec.ts) become a
+      # UI report that eval-gate decides on; a failed, skipped or missing capture or baseline image is never a pass.
+      - name: UI gate report
+        id: ui-report
+        if: ${{ !cancelled() && (steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure') }}
+        run: node scripts/ci/ui-gate.mjs report --playwright-json .ai/test-results/ci-json/browser.json --junit .ai/test-results/ci/browser.xml --dir .ai/test-results/ui-gate
+      # Only synthetic screenshots, diffs, the reports and JUnit leave the runner, after the leak check: no trace, video,
+      # cookie, storage state, server log or Playwright JSON (it stays on the runner).
+      - name: UI evidence leak check
+        id: ui-leaks
+        if: ${{ !cancelled() && steps.ui-report.outcome == 'success' }}
+        run: node scripts/ci/eval-gate.mjs --scan .ai/test-results/ui-gate --allow-images captures --allow-images diffs
+      - name: UI evidence
+        id: ui-upload
+        if: ${{ !cancelled() && steps.ui-leaks.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ui-evidence
+          path: .ai/test-results/ui-gate/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+      - name: UI gate
+        if: ${{ !cancelled() && steps.ui-report.outcome == 'success' }}
+        env:
+          ARTIFACT_URL: ${{ steps.ui-upload.outputs.artifact-url }}
+        run: |
+          baseline=tests/browser/eval/ui-baseline
+          set -- --ui-run-dir .ai/test-results/ui-gate --visual-threshold 0.001 --axe-rules --allowlist "$baseline/axe-allowlist.json"
+          if [ -f "$baseline/ui-report.json" ]; then set -- "$@" --ui-baseline "$baseline/ui-report.json"; fi
+          status=0
+          node scripts/ci/eval-gate.mjs "$@" --json > .ai/test-results/ui-gate-result.json || status=$?
+          node scripts/ci/ui-gate.mjs summary --dir .ai/test-results/ui-gate --gate .ai/test-results/ui-gate-result.json --artifact-url "$ARTIFACT_URL"
+          exit "$status"
+      # #231 A09: the failure evidence leaves the runner only when it holds no secret, personal data or raw image.
+      - name: Synthetic failure evidence leak check
+        id: evidence-leaks
         if: failure()
+        run: |
+          if [ -e .ai/test-results/ci ]; then
+            node scripts/ci/eval-gate.mjs --scan .ai/test-results/ci
+          else
+            echo 'No synthetic failure evidence to check.'
+          fi
+      - name: Synthetic failure evidence
+        if: failure() && steps.evidence-leaks.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: synthetic-browser
@@ -181,3 +242,75 @@ jobs:
           }
           console.log('All planned verification succeeded.');
           NODE
+  public-eval:
+    # #231 A09: public datasets and a real model, only by hand (`-f run_public_eval=true`), in the `public-eval`
+    # environment that holds the evaluation credentials and its protection rules (reviewers, branches). No job needs it:
+    # its result never decides the Quality gate, a PR check or a production promotion (#195/#199). An unconfigured model
+    # or unavailable data is reported as unevaluated and fails this job; it is never a pass.
+    name: Public evaluation
+    if: github.event_name == 'workflow_dispatch' && inputs.run_public_eval == true
+    environment: public-eval
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CI: 'true'
+      LIFEPILOT_EVAL_OPENAI_BASE_URL: ${{ vars.LIFEPILOT_EVAL_OPENAI_BASE_URL }}
+      LIFEPILOT_EVAL_OPENAI_MODEL: ${{ vars.LIFEPILOT_EVAL_OPENAI_MODEL }}
+      LIFEPILOT_EVAL_PRICE_INPUT_PER_MTOK: ${{ vars.LIFEPILOT_EVAL_PRICE_INPUT_PER_MTOK }}
+      LIFEPILOT_EVAL_PRICE_OUTPUT_PER_MTOK: ${{ vars.LIFEPILOT_EVAL_PRICE_OUTPUT_PER_MTOK }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d # v4.1.0
+        with:
+          version: 10.33.0
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.18.0
+          cache: pnpm
+      - name: Frozen installation
+        run: pnpm install --frozen-lockfile
+      - name: Python scorer
+        run: pipx install uv==0.9.0
+      # Only datasets the registry permits are fetched; the rest are reported `blocked` (docs/evaluation/datasets.md).
+      - name: Public datasets
+        run: pnpm eval:datasets all
+      - name: Real-model information extraction
+        env:
+          LIFEPILOT_EVAL_OPENAI_API_KEY: ${{ secrets.LIFEPILOT_EVAL_OPENAI_API_KEY }}
+        run: pnpm eval:ie --system openai --allow-external --max-requests 200 --max-cost-usd 2 --time-limit-s 3000
+      - name: Collect the report
+        id: collect
+        if: ${{ !cancelled() }}
+        run: |
+          run=''
+          for dir in $(ls -td .ai/eval-runs/*/ 2>/dev/null); do
+            if [ -f "${dir}ie-report.json" ]; then run="$dir"; break; fi
+          done
+          if [ -z "$run" ]; then echo 'No ie-report.json: the public evaluation did not run.' >&2; exit 1; fi
+          mkdir -p .ai/public-eval
+          cp "${run}run.json" "${run}ie-report.json" .ai/public-eval/
+          echo "dir=$run" >> "$GITHUB_OUTPUT"
+      # Only the run record and the report leave the runner, after the leak check; gold, predictions and logs stay.
+      - name: Public evaluation leak check
+        id: public-leaks
+        if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
+        run: node scripts/ci/eval-gate.mjs --scan .ai/public-eval
+      - name: Public evaluation report
+        if: ${{ !cancelled() && steps.public-leaks.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: public-eval
+          path: .ai/public-eval/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+      - name: Public evaluation gate
+        if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
+        env:
+          RUN_DIR: ${{ steps.collect.outputs.dir }}
+        run: node scripts/ci/eval-gate.mjs --ie-run-dir "$RUN_DIR" --require-system openai

@@ -1,8 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import { GuardedLink as Link } from "./Shell";
 import type { TimelineView } from "./api";
-import { LoadState } from "./detail";
+import { AfterLoad, LoadState } from "./detail";
 import { Notices } from "./fields";
 import { FilterBar } from "./FilterBar";
 import { useLoad, useRoutineExtend, useTimelinePages, useView } from "./hooks";
@@ -23,6 +24,7 @@ export function CalendarView() {
   const { outcome, reload } = useLoad<TimelineView>(timelineUrl(state, pageSize));
   // New Routine occurrences of the next four weeks show up once they are created.
   useRoutineExtend(todayIn(state.tz), reload);
+  const [deadlinesSettled, setDeadlinesSettled] = useState(false);
   return (
     <div className="lp2-stack">
       <h1>予定</h1>
@@ -32,10 +34,12 @@ export function CalendarView() {
         <Link className="lp2-button lp2-primary" href={hrefWith("/records/new", state, { mode: "plan", return: here })}>予定を作る</Link>
         <Link className="lp2-button" href={hrefWith("/records/new", state, { return: here })}>活動を記録</Link>
       </div>
-      <Deadlines state={state} here={here} cursor={cursor} />
-      <LoadState outcome={outcome} noun="一覧" back={here} onReload={reload}>
-        {first => <Pages key={query} first={first} state={state} here={here} />}
-      </LoadState>
+      <Deadlines state={state} here={here} cursor={cursor} onSettled={setDeadlinesSettled} />
+      <AfterLoad settled={deadlinesSettled}>
+        <LoadState outcome={outcome} noun="一覧" back={here} onReload={reload}>
+          {first => <Pages key={query} first={first} state={state} here={here} />}
+        </LoadState>
+      </AfterLoad>
     </div>
   );
 }

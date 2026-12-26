@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { RefreshProblem, StatusBadge } from "../detail";
 import { Field, Notices } from "../fields";
 import { useCommand, useLoad, useView } from "../hooks";
 import { domainLabels, domains, domainText, formatDate, statuses, todayIn, type Domain, type Status } from "../model";
+import { Tabs } from "../primitives";
 import { GuardedLink as Link } from "../Shell";
 import { DateField, RoutineForm, TaskForm } from "./forms";
 import { ListState, Pager, PlanningStatus, StateBadge, usePlanningPages } from "./parts";
@@ -26,17 +27,11 @@ const tabOrder: WorkspaceTab[] = ["tasks", "routines"];
 export function PlanningView() {
   const { state, notices, params, now } = useView();
   const [tab, setTab] = useState<WorkspaceTab>(() => params.get("tab") === "routines" ? "routines" : "tasks");
-  const buttons = useRef<Partial<Record<WorkspaceTab, HTMLButtonElement | null>>>({});
   // "Today" of the shown page: the default start of a new Routine. Fixed per page across midnight (see ShownClock).
   const today = todayIn(state.tz, now);
-  const keys = (event: KeyboardEvent) => {
-    const index = tabOrder.indexOf(tab);
-    const next = event.key === "ArrowRight" ? tabOrder[(index + 1) % tabOrder.length] : event.key === "ArrowLeft" ? tabOrder[(index + tabOrder.length - 1) % tabOrder.length]
-      : event.key === "Home" ? tabOrder[0] : event.key === "End" ? tabOrder[tabOrder.length - 1] : null;
-    if (!next) return;
-    event.preventDefault();
-    setTab(next);
-    buttons.current[next]?.focus();
+  const panels: Record<WorkspaceTab, ReactNode> = {
+    tasks: <TaskWorkspace tz={state.tz} returnTo={workspaceHref(state.tz, "tasks")} />,
+    routines: <RoutineWorkspace tz={state.tz} today={today} returnTo={workspaceHref(state.tz, "routines")} />,
   };
   return (
     <div className="lp2-stack lp2-stack-loose">
@@ -48,18 +43,9 @@ export function PlanningView() {
         </div>
       </header>
       <Notices notices={notices} />
-      <div role="tablist" aria-label="表示するもの" className="lp2-plan-tabs" onKeyDown={keys}>
-        {tabOrder.map(item => (
-          <button key={item} ref={node => { buttons.current[item] = node; }} type="button" role="tab" id={`plan-tab-${item}`} aria-selected={tab === item}
-            aria-controls={`plan-panel-${item}`} tabIndex={tab === item ? 0 : -1} onClick={() => setTab(item)}>{tabLabels[item]}</button>
-        ))}
-      </div>
-      <div role="tabpanel" id="plan-panel-tasks" aria-labelledby="plan-tab-tasks" hidden={tab !== "tasks"}>
-        <TaskWorkspace tz={state.tz} returnTo={workspaceHref(state.tz, "tasks")} />
-      </div>
-      <div role="tabpanel" id="plan-panel-routines" aria-labelledby="plan-tab-routines" hidden={tab !== "routines"}>
-        <RoutineWorkspace tz={state.tz} today={today} returnTo={workspaceHref(state.tz, "routines")} />
-      </div>
+      {/* #231 B06: the Tabs primitive. Both panels stay mounted, so typed input survives a switch; each starts with its form. */}
+      <Tabs label="表示するもの" className="lp2-stack-loose" tablistClassName="lp2-plan-tabs" panelFocusable={false} selectedId={tab} onSelect={id => setTab(id as WorkspaceTab)}
+        items={tabOrder.map(item => ({ id: item, label: tabLabels[item], panel: panels[item] }))} />
     </div>
   );
 }

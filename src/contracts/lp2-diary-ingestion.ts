@@ -46,6 +46,8 @@ export interface DiaryCommandResult { id: string; refs: RecordRef[] }
 export interface DiaryRunResult { job_id: string; state: DiaryIngestionJobState; error: { kind: InferenceErrorKind | string; retryable: boolean; detail: string } | null;
   summary: DiaryJobSummary | null; source_item_ids: string[] }
 
+export { diaryConfirmationWarningCodes, diaryManualReviewWarningCodes } from "./lp2-ingestion-review";
+
 export interface DiarySpan { start: number; end: number; quote: string }
 export interface DiaryWarning { code: string; detail: string; candidate?: IngestionCandidate }
 /** One recordable diary event: a validated candidate, or (candidate null) a source item kept for manual entry. */

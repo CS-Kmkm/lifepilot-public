@@ -1,11 +1,11 @@
 "use client";
 
-import { SettingsProvider, useDisplaySettings } from "./settings/SettingsContext";
+import { SettingsProvider, useDisplaySettings, useSettingsReady } from "./settings/SettingsContext";
 import { RecordProvenance } from "./RecordProvenance";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import type { Area } from "@/contracts/lp2-settings";
+import type { Area, ManagementSection } from "@/contracts/lp2-settings";
 import { getJson, postJson } from "./api";
 import { Icon, type IconName } from "./Icon";
 import { QuickAdd, type QuickEntry } from "./QuickAdd";
@@ -125,18 +125,21 @@ export function GuardedLink({ onNavigate, ...props }: Omit<ComponentProps<typeof
  * and Domains, opening on today (Home).
  */
 type Carry = "view" | "filters" | "period" | "zone" | "none";
-interface NavItem { path: string; label: string; icon: IconName; carry: Carry; match(pathname: string): boolean }
+/** section: a whole-life entry the person may hide from the menu; its page stays reachable by URL. */
+interface NavItem { path: string; label: string; icon: IconName; carry: Carry; section?: ManagementSection; match(pathname: string): boolean }
 const home: NavItem = { path: "/home", label: "ホーム", icon: "home", carry: "zone", match: p => p === "/home" };
 const records: NavItem = { path: "/records", label: "記録", icon: "records", carry: "filters",
   match: p => p === "/records" || p.startsWith("/records/activity/") || (p.startsWith("/records/purchase/") && p !== "/records/purchase/new") };
 const reviewQueue: NavItem = { path: "/records/review", label: "確認待ち", icon: "inbox", carry: "none", match: p => p === "/records/review" };
+/** The day close (#217): confirms a day's estimated actuals in the shown zone, opening on today. */
+const dayClose: NavItem = { path: "/day-close", label: "1日の締め", icon: "arrow", carry: "zone", match: p => p === "/day-close" };
 const calendar: NavItem = { path: "/manage/calendar", label: "予定", icon: "calendar", carry: "view", match: p => p === "/manage/calendar" || p.startsWith("/records/schedule/") };
 /** A 生活領域 entry: one navigation area of the display settings, named as in areaLabels. */
 const area = (key: Area, icon: IconName, match: (pathname: string) => boolean): NavItem => ({ path: `/domains/${key}`, label: areaLabels[key], icon, carry: "period", match });
 // Whole-life screens are split by what they are for: looking back and across (見る), planning (計画), and bringing
 // records in and setting up the app (取り込みと設定). The mobile bar keeps the calendar as a shortcut.
 const groups: { label: string | null; items: NavItem[] }[] = [
-  { label: null, items: [home, records, reviewQueue] },
+  { label: null, items: [home, records, reviewQueue, dayClose] },
   { label: "生活領域", items: [
     area("food", "food", p => p === "/domains/food"),
     area("sleep", "sleep", p => p === "/domains/sleep" || p.startsWith("/records/sleep/") || p.startsWith("/records/measurement/")),
@@ -149,22 +152,22 @@ const groups: { label: string | null; items: NavItem[] }[] = [
   ] },
   { label: "見る", items: [
     calendar,
-    { path: "/manage/time", label: "時間", icon: "time", carry: "view", match: p => p === "/manage/time" },
+    { path: "/manage/time", label: "時間", icon: "time", carry: "view", section: "time", match: p => p === "/manage/time" },
     { path: "/manage/money", label: "お金", icon: "money", carry: "filters", match: p => p === "/manage/money" },
     { path: "/manage/inventory", label: "在庫", icon: "inventory", carry: "filters", match: p => p === "/manage/inventory" || p.startsWith("/manage/inventory/") },
-    { path: "/review", label: "振り返り", icon: "chart", carry: "view", match: p => p === "/review" },
+    { path: "/review", label: "振り返り", icon: "chart", carry: "view", section: "reviews", match: p => p === "/review" },
     { path: "/search", label: "検索", icon: "search", carry: "view", match: p => p === "/search" },
   ] },
   { label: "計画", items: [
     { path: "/manage/tasks", label: "タスク・習慣", icon: "task", carry: "zone", match: p => p === "/manage/tasks" || p.startsWith("/records/task/") || p.startsWith("/records/routine/") },
-    { path: "/manage/goals", label: "目標", icon: "target", carry: "zone", match: p => p === "/manage/goals" || p.startsWith("/records/goal/") },
-    { path: "/manage/procedures", label: "手続き", icon: "steps", carry: "zone", match: p => p === "/manage/procedures" || p.startsWith("/records/procedure/") },
-    { path: "/manage/contexts", label: "プロジェクト・文脈", icon: "folder", carry: "zone", match: p => p === "/manage/contexts" || p.startsWith("/records/context/") },
+    { path: "/manage/goals", label: "目標", icon: "target", carry: "zone", section: "goals", match: p => p === "/manage/goals" || p.startsWith("/records/goal/") },
+    { path: "/manage/procedures", label: "手続き", icon: "steps", carry: "zone", section: "procedures", match: p => p === "/manage/procedures" || p.startsWith("/records/procedure/") },
+    { path: "/manage/contexts", label: "プロジェクト・文脈", icon: "folder", carry: "zone", section: "projects", match: p => p === "/manage/contexts" || p.startsWith("/records/context/") },
   ] },
   { label: "取り込みと設定", items: [
     { path: "/capture", label: "取り込み", icon: "capture", carry: "none", match: p => p === "/capture" },
     { path: "/settings/connections", label: "取得元と許可", icon: "link", carry: "none", match: p => p === "/settings/connections" },
-    { path: "/manage/products", label: "品目の整理", icon: "tag", carry: "none", match: p => p === "/manage/products" },
+    { path: "/manage/products", label: "品目の整理", icon: "tag", carry: "none", section: "products", match: p => p === "/manage/products" },
     { path: "/settings", label: "表示と許可", icon: "sliders", carry: "none", match: p => p === "/settings" },
   ] },
 ];
@@ -204,11 +207,14 @@ function NavEntry({ item, pathname, state, onPick, className }: { item: NavItem;
 }
 
 function MenuList({ pathname, state, onPick }: { pathname: string; state: ViewState | null; onPick?: () => void }) {
-  const settings = useDisplaySettings();
+  const settings = useDisplaySettings(), ready = useSettingsReady();
   // Each 生活領域 entry is one area (its /domains/<area> path): chores is shown, ordered and pinned on its own.
-  const areaOf = (item: NavItem) => item.path.split("/")[2];
-  const displayGroups = groups.map(group => group.label !== "生活領域" ? group : ({ ...group, items: group.items.filter(item => settings.visible_domains.some(area => area === areaOf(item))).sort((a,b) => settings.domain_order.findIndex(area=>area===areaOf(a))-settings.domain_order.findIndex(area=>area===areaOf(b))) }));
+  const areaOf = (item: NavItem) => item.path.split("/")[2] as Area;
+  // An area at 使わない and a hidden whole-life entry leave the menu only: their pages stay reachable by URL and search.
+  const displayGroups = groups.map(group => group.label !== "生活領域" ? { ...group, items: group.items.filter(item => !item.section || settings.isManagementVisible(item.section)) } : ({ ...group, items: group.items.filter(item => settings.isAreaVisible(areaOf(item))).sort((a,b) => settings.domain_order.findIndex(area=>area===areaOf(a))-settings.domain_order.findIndex(area=>area===areaOf(b))) })).filter(group => group.items.length > 0);
   const pinned = settings.pinned_domains.flatMap(area => groups.flatMap(g=>g.items).filter(item=>item.path===`/domains/${area}`));
+  // Laid out once with the saved settings: entries never move or vanish under the person after the read answers.
+  if (!ready) return null;
   return (
     <>
       {/* Recording starts from 「＋」 (#212); the menu lists places. */}
@@ -221,6 +227,10 @@ function MenuList({ pathname, state, onPick }: { pathname: string; state: ViewSt
       ))}
     </>
   );
+}
+/** Below the menu, so it appears with it (never placed first and then moved down by the entries). */
+function SidebarNote() {
+  return useSettingsReady() ? <p className="lp2-sidebar-note">生活の記録を、領域別にも全体の時間・お金からも確かめられます。</p> : null;
 }
 function CarriedMenu({ onPick }: { onPick(): void }) {
   const { pathname, state } = useCarried();
@@ -238,18 +248,16 @@ function CarriedTabs({ onPick, add }: { onPick(): void; add: ReactNode }) {
 
 /**
  * 「記録を追加」 with its entry screens (#212): 活動 and 購入 carry what the menu's entries for them carried before (the
- * period and filters), and 食事 and 睡眠・体調 are offered only while those areas are shown in the menu.
+ * period and filters), and 食事 and 睡眠・体調 carry their area, so QuickAdd offers them only at 差分だけ and 詳しく (#218).
  */
 function CarriedQuickAdd({ suspended, onClose }: { suspended: boolean; onClose(): void }) {
   const { state } = useCarried();
-  const settings = useDisplaySettings();
   const entry = (item: NavItem, label: string): QuickEntry => ({ href: hrefFor(item, state), label, icon: item.icon });
-  const areas = groups.flatMap(group => group.items).filter(item => item.path === "/domains/food" || item.path === "/domains/sleep")
-    .filter(item => settings.visible_domains.some(area => `/domains/${area}` === item.path));
+  const areas = groups.flatMap(group => group.items).filter(item => item.path === "/domains/food" || item.path === "/domains/sleep");
   return <QuickAdd onClose={onClose} suspended={suspended} entries={[
     { ...entry(newActivity, "活動"), returnHere: true },
     { ...entry(newPurchase, "購入"), returnHere: true },
-    ...areas.map(item => entry(item, item.label)),
+    ...areas.map(item => ({ ...entry(item, item.label), area: item.path.split("/")[2] as Area })),
     { href: "/capture", label: "メモ・日記", icon: "inbox" },
   ]} />;
 }
@@ -525,6 +533,9 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
     : logoutState === "unknown" ? "ログアウトできたか確認できませんでした。入力中の内容は残っています。通信を確認して、もう一度お試しください。" : "";
 
   const signed = auth === "in" || auth === "expired";
+  // While the login is checked, the page is laid out as signed in (most visits are), so the frame does not move aside
+  // for the sidebar once the answer comes (layout shift, #231 B11). Only a signed-out answer changes the layout.
+  const framed = signed || auth === "checking";
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
@@ -546,20 +557,22 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
   return (
     <ShellContext.Provider value={api}>
       <NavigationContext.Provider value={navigation}>
-        <SettingsProvider enabled={auth === "in"} version={authVersion}>
-        <div className={signed ? "lp2 lp2-signed" : "lp2"} data-menu={menuOpen ? "open" : undefined} onKeyDown={escape}>
+        <SettingsProvider enabled={auth === "in"} early={auth === "checking"} version={authVersion}>
+        <div className={framed ? "lp2 lp2-signed" : "lp2"} data-menu={menuOpen ? "open" : undefined} onKeyDown={escape}>
           <a className="lp2-skip" href="#lp2-main">本文へ移動</a>
           <Suspense fallback={null}><LocationWatch onShown={onShown} /></Suspense>
-          {signed && (
+          {framed && (
             <div className="lp2-sidebar" id="lp2-menu-panel" ref={panel}>
               <div className="lp2-sidebar-brand">
                 <span className="lp2-brand"><Icon name="leaf" size={22} />LifePilot</span>
                 <span className="lp2-brand-caption">暮らしの記録と見通し</span>
               </div>
-              <nav className="lp2-nav" aria-label="メニュー">
-                <Suspense fallback={<MenuList pathname="" state={null} />}><CarriedMenu onPick={closeMenu} /></Suspense>
-              </nav>
-              <p className="lp2-sidebar-note">生活の記録を、領域別にも全体の時間・お金からも確かめられます。</p>
+              {signed && <>
+                <nav className="lp2-nav" aria-label="メニュー">
+                  <Suspense fallback={<MenuList pathname="" state={null} />}><CarriedMenu onPick={closeMenu} /></Suspense>
+                </nav>
+                <SidebarNote />
+              </>}
             </div>
           )}
           {signed && menuOpen && <div className="lp2-scrim" aria-hidden="true" onClick={closeMenu} />}

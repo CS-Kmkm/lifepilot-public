@@ -10,6 +10,9 @@
 //   pnpm eval:datasets [action] public dataset fetch/convert/verify via evaluation/ (uv); --offline, --full, --dataset id
 //   pnpm eval:scenarios [generate|seed]  scenario fixtures + IE diary corpus (seed: through Commands on a fresh server)
 //   pnpm eval:ie [--final]      IE evaluation: diary corpus + public gold, mock/replay systems, Python scorers (no DB)
+//   pnpm eval:compare           IE system comparison on dev/validation (--final-test: test, aggregates only); no DB
+//   pnpm eval:e2e               E2E benchmark: input -> extraction -> candidate -> correction -> apply -> query/undo through
+//                               the LP2 API on a fresh server (--driver in-memory: the unit-test model, no DB)
 //   pnpm eval:smoke [--python]  network-free checks of the evaluation tooling (CI runs it without --python)
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -27,8 +30,15 @@ import { DEFAULT_SYSTEMS, SYSTEMS, TASKS, readReplay } from "./ie/systems.mjs";
 import { MODEL_SYSTEMS, limitsOf, modelSystems } from "./ie/models.mjs";
 import { DEFAULT_SELECTION, reviewCaptures, selectCaptures } from "./vision.mjs";
 import { stopCliChildren } from "./adapters/cli.mjs";
+import { DEFAULT_COMPARE_SYSTEMS, METRICS, compareSystems, manifestTemperature, promptHash, resolveCompareSplits, runCompare } from "./compare.mjs";
+import { DEFAULT_EXPERIMENT, appendLedger, experimentState, readLedger, systemVariables, variableCheck } from "./compare-iterations.mjs";
+import { DEFAULT_BASELINE, DEFAULT_IMPROVED, E2E_REPLAY_SYSTEMS, E2E_SYSTEMS, ENTRY_PATHS, IN_MEMORY_DRIVER, POLICY_NAMES, runE2eBenchmark } from "./e2e-benchmark.mjs";
+import { createAppDriver } from "./e2e-app-driver.mjs";
+import { generateScenarioBackground } from "./e2e-scenarios.mjs";
 
 const node = process.execPath;
+/** The append-only iteration ledger of eval:compare (gitignored with the runs; compare-iterations.mjs). */
+const COMPARE_LEDGER = join(repoRoot, ".ai", "eval-runs", "compare-iterations.jsonl");
 const uvCommand = process.platform === "win32" ? "uv.exe" : "uv";
 const bin = { next: join(repoRoot, "node_modules/next/dist/bin/next"), playwright: join(repoRoot, "node_modules/@playwright/test/cli.js"), vitest: join(repoRoot, "node_modules/vitest/vitest.mjs") };
 
@@ -336,6 +346,143 @@ ${error.message}`); return 2; }
 }
 
 /**
+ * IE comparison (#231 A08, docs/evaluation/compare.md): diary systems on the same corpus and splits, scored in process,
+ * with a pinned manifest, an error taxonomy and one 1-variable iteration decision. No database, server or Python. The
+ * test split needs --final-test (aggregates only); a live model needs --max-requests; limits are never raised.
+ */
+async function commandCompare(options) {
+  const usage = "usage: pnpm eval:compare [--system rule,c02-rule,c02-staged-rule,c02-staged-verify-rule,<eval:ie model system>,c02-staged-[verify-]<model system>] [--split dev,validation] [--final-test] [--data-kind synthetic,semi-synthetic] [--seed n] [--data-dir dir] [--staged-max-retries n] [--baseline s --candidate s --hypothesis text [--experiment id] [--changed-variable name] [--metric attributes_f1|events_f1|strict_f1|exact_rate] [--min-improvement x] [--max-trials n] [--patience n] [--ledger file]] [--record store.jsonl] [--replay-store store.jsonl] [--allow-external] [--max-requests n] [--max-cost-usd x] [--time-limit-s s]";
+  const fail = message => { console.error(`${usage}\n${message}`); return 2; };
+  const list = value => [value].flat().flatMap(item => String(item).split(",")).filter(Boolean);
+  const text = name => (options[name] === undefined ? null : typeof options[name] === "string" && options[name] ? options[name] : undefined);
+  const integer = (name, fallback, min) => { if (options[name] === undefined) return fallback; const value = Number(options[name]); return typeof options[name] === "string" && Number.isInteger(value) && value >= min ? value : NaN; };
+  if (options.final !== undefined) return fail("eval:compare uses --final-test, not --final");
+  // --final-test is not a lib.mjs boolean option: a following value would be taken as its value, so it is refused.
+  if (options["final-test"] !== undefined && options["final-test"] !== true) return fail("--final-test takes no value");
+  const finalTest = options["final-test"] === true;
+  if (options.seed !== undefined && !(typeof options.seed === "string" && /^\d{1,15}$/.test(options.seed))) return fail("--seed needs a non-negative integer");
+  let splits;
+  try { splits = resolveCompareSplits({ split: options.split ?? null, finalTest }); } catch (error) { return fail(error.message); }
+  const dataKinds = options["data-kind"] === undefined ? DATA_KINDS : list(options["data-kind"]);
+  if (!dataKinds.length || dataKinds.some(kind => !DATA_KINDS.includes(kind))) return fail(`--data-kind: one or more of ${DATA_KINDS.join(", ")}`);
+  const names = options.system === undefined ? DEFAULT_COMPARE_SYSTEMS : [...new Set(list(options.system))];
+  // The trial number and the no-improvement streak come from the iteration ledger, never from the command line.
+  for (const name of ["trial", "no-improvement-streak"]) if (options[name] !== undefined) return fail(`--${name} is derived from the iteration ledger (${COMPARE_LEDGER}); it cannot be given`);
+  const maxRetries = integer("staged-max-retries", 1, 0), maxTrials = integer("max-trials", 5, 1), patience = integer("patience", 2, 1);
+  if ([maxRetries, maxTrials, patience].some(Number.isNaN) || maxRetries > 5) return fail("--staged-max-retries (0-5), --max-trials, --patience need positive integers");
+  const minImprovement = options["min-improvement"] === undefined ? 0 : Number(options["min-improvement"]);
+  if (!Number.isFinite(minImprovement) || minImprovement < 0) return fail("--min-improvement needs a non-negative number");
+  const metric = text("metric") ?? "attributes_f1";
+  if (!METRICS.includes(metric)) return fail(`--metric: one of ${METRICS.join(", ")}`);
+  const baseline = text("baseline"), candidate = text("candidate"), hypothesis = text("hypothesis"), changedVariable = text("changed-variable"), experiment = text("experiment") ?? DEFAULT_EXPERIMENT, ledgerPath = text("ledger") ?? COMPARE_LEDGER;
+  if ([baseline, candidate, hypothesis, changedVariable, experiment, ledgerPath].includes(undefined)) return fail("--baseline, --candidate, --hypothesis, --changed-variable, --experiment and --ledger need one value");
+  const selection = ["baseline", "candidate", "hypothesis", "changed-variable", "experiment", "ledger", "max-trials", "patience", "min-improvement", "metric"].filter(name => options[name] !== undefined);
+  if (finalTest && selection.length) return fail(`--final-test is never used for selection: drop ${selection.map(name => `--${name}`).join(", ")}`);
+  if ((baseline === null) !== (candidate === null)) return fail("--baseline and --candidate go together");
+  if (baseline !== null && (baseline === candidate || !names.includes(baseline) || !names.includes(candidate))) return fail("--baseline and --candidate must be two different systems of --system");
+  if (baseline !== null && hypothesis === null) return fail("--hypothesis is required with --baseline/--candidate (it is recorded in the manifest and the ledger)");
+  const seed = options.seed === undefined ? DEFAULT_SEED : Number(options.seed);
+  const settings = { metric, min_improvement: minImprovement, max_trials: maxTrials, patience, splits, data_kinds: dataKinds, seed };
+  let ledgerState = null;
+  if (baseline !== null) {
+    try { ledgerState = experimentState(readLedger(ledgerPath), experiment, settings); } catch (error) { return fail(error.message); }
+    if (ledgerState.refusal) return fail(`${ledgerState.refusal}; not run`);
+  }
+  let limits, built;
+  try {
+    limits = limitsOf(options);
+    built = compareSystems(names, options, { limits, maxRetries });
+  } catch (error) { return fail(error.message); }
+  // A live model spends calls: the run needs an explicit request cap (taken as given, never raised).
+  if (built.systems.some(system => system.kind === "model") && limits.state.max_requests === null) return fail("--max-requests is required when a live model system runs");
+  for (const { name, reason } of built.unevaluated) console.log(`${name}: unevaluated (${reason})`);
+  for (const warning of built.warnings) console.warn(`warning: ${warning}`);
+  if (!built.systems.length) return fail("no system can run");
+  let variables = null;
+  if (baseline !== null) {
+    const of = name => built.systems.find(system => system.name === name);
+    if (!of(baseline) || !of(candidate)) return fail(`${!of(baseline) ? baseline : candidate} cannot run (unevaluated): no iteration decision without both systems`);
+    const describe = system => systemVariables(system, { promptHash: promptHash(system), temperature: manifestTemperature(system) });
+    variables = variableCheck(describe(of(baseline)), describe(of(candidate)), changedVariable);
+    if (!variables.ok) return fail(`one-variable check: ${variables.error}`);
+  }
+  return withRun("compare", options, async context => {
+    const { dir, step, record } = context;
+    record.fixed = { timezone: null, seed, viewports: null, note: `diary corpus generated from the seed; splits ${splits.join(",")}${finalTest ? " (final test: aggregates only)" : ""}` };
+    context.cleanups.push(async () => { const left = await stopCliChildren(); if (left.length) throw new Error(`CLI folders left after stopping: ${left.join(", ")}`); });
+    context.cleanups.push(() => { const stored = built.finish(); if (stored) console.log(`replay store: ${stored.entries} recordings -> ${stored.path}`); });
+    const iteration = baseline === null ? null : { experiment, hypothesis, changedVariable: variables.changed_variable, variableCheck: variables, ledger: { path: ledgerPath, trial: ledgerState.trial, previous_run: ledgerState.previous?.run_id ?? null }, baselineSystem: baseline, candidateSystem: candidate, metric, minImprovement, trial: ledgerState.trial, maxTrials, patience, noImprovementStreak: ledgerState.noImprovementStreak };
+    const report = await step("compare", () => runCompare({ dir, runId: context.runId, seed, atus: loadAtus(dataDirOf(options)), splits, finalTest, dataKinds, systems: built.systems, unevaluated: built.unevaluated, limits, iteration, log: line => console.log(line) }));
+    record.results = { final_test: report.final_test, splits: report.splits, input_hash: report.input_hash, systems: report.systems.map(entry => ({ name: entry.name, evaluation_mode: entry.manifest.evaluation_mode, metrics: entry.aggregate.metrics, failures: entry.aggregate.failures })), unevaluated: report.unevaluated, iteration: report.iteration && { decision: report.iteration.decision, stop_reason: report.iteration.stop_reason, reason: report.iteration.reason }, limits: report.limits };
+    if (report.iteration) {
+      // Appended only after the run passed: a failed run decides nothing and takes no trial.
+      appendLedger(ledgerPath, { experiment, run_id: context.runId, recorded_at: new Date().toISOString(), git: record.git, settings, trial: report.iteration.trial, hypothesis, changed_variable: report.iteration.changed_variable, variable_check: variables, baseline_system: baseline, candidate_system: candidate, baseline_value: report.iteration.baseline_value, candidate_value: report.iteration.candidate_value, delta: report.iteration.delta, decision: report.iteration.decision, stop_reason: report.iteration.stop_reason, reason: report.iteration.reason, no_improvement_streak: report.iteration.no_improvement_streak });
+      record.results.iteration.ledger = { path: ledgerPath, experiment, trial: report.iteration.trial };
+    }
+    if (report.iteration) console.log(`iteration: ${report.iteration.decision}${report.iteration.stop_reason ? ` (${report.iteration.stop_reason})` : ""}: ${report.iteration.reason}`);
+    console.log(`compare report: ${join(dir, "compare-report.html")}`);
+    return 0;
+  });
+}
+
+/**
+ * E2E benchmark (#231 A07, docs/evaluation/e2e.md): manual, rerecord and natural_input (baseline and improved systems)
+ * under each correction policy on the same diary gold. Default driver `app`: production build, disposable PostgreSQL,
+ * `next start`, the #229 scenario set generated and its background scenarios seeded through Commands, then every
+ * configuration through the LP2 HTTP API, read back from the app and its database. `--driver in-memory`: the
+ * unit-test model (no DB). Correction actors are automated (never human data). Fails when a gate fails (an unapproved
+ * money/inventory write, an unrecovered misoperation, a lost pending candidate, an undo that does not restore the start
+ * state, an unattributed write), never because a score is low.
+ */
+async function commandE2e(options) {
+  const usage = `usage: pnpm eval:e2e [--driver app|in-memory] [--baseline s] [--improved s] [--replay-store store.jsonl] [--path ${ENTRY_PATHS.join(",")}] [--policy ${POLICY_NAMES.join(",")}] [--split dev,validation] [--data-kind synthetic,semi-synthetic] [--seed n] [--data-dir dir] [--reuse-build] [--keep]`;
+  const fail = message => { console.error(`${usage}\n${message}`); return 2; };
+  const list = value => [value].flat().flatMap(item => String(item).split(",")).filter(Boolean);
+  if (options.seed !== undefined && !(typeof options.seed === "string" && /^\d{1,15}$/.test(options.seed))) return fail("--seed needs a non-negative integer");
+  const driverName = options.driver ?? "app";
+  if (!["app", "in-memory"].includes(driverName)) return fail("--driver: app (default) or in-memory");
+  let splits;
+  try { splits = resolveCompareSplits({ split: options.split ?? null }); } catch (error) { return fail(error.message); }
+  const dataKinds = options["data-kind"] === undefined ? DATA_KINDS : list(options["data-kind"]);
+  if (!dataKinds.length || dataKinds.some(kind => !DATA_KINDS.includes(kind))) return fail(`--data-kind: one or more of ${DATA_KINDS.join(", ")}`);
+  const paths = options.path === undefined ? ENTRY_PATHS : list(options.path), policies = options.policy === undefined ? POLICY_NAMES : list(options.policy);
+  if (!paths.length || paths.some(path => !ENTRY_PATHS.includes(path))) return fail(`--path: one or more of ${ENTRY_PATHS.join(", ")}`);
+  if (!policies.length || policies.some(policy => !POLICY_NAMES.includes(policy))) return fail(`--policy: one or more of ${POLICY_NAMES.join(", ")}`);
+  const baseline = options.baseline ?? DEFAULT_BASELINE, improved = options.improved ?? DEFAULT_IMPROVED;
+  const allowed = [...E2E_SYSTEMS, ...E2E_REPLAY_SYSTEMS];
+  if (![baseline, improved].every(name => typeof name === "string" && allowed.includes(name))) return fail(`--baseline, --improved: one of ${allowed.join(", ")} (deterministic or replayed systems only: nothing is sent)`);
+  if (baseline === improved) return fail("--baseline and --improved must be two different systems");
+  // A replayed system is built as eval:compare builds it (nothing is sent); an unbuildable one is a usage error.
+  const resolved = {};
+  for (const name of [baseline, improved].filter(name => E2E_REPLAY_SYSTEMS.includes(name))) {
+    let built;
+    try { built = compareSystems([name], options); } catch (error) { return fail(error.message); }
+    if (!built.systems.length) return fail(`${name}: ${built.unevaluated[0]?.reason ?? "cannot run"}`);
+    resolved[name] = built.systems[0];
+  }
+  return withRun("e2e", options, async context => {
+    const { dir, step, record } = context;
+    const seed = options.seed === undefined ? DEFAULT_SEED : Number(options.seed);
+    const atus = loadAtus(dataDirOf(options));
+    let driver = IN_MEMORY_DRIVER;
+    record.fixed = { timezone: driverName === "app" ? "Asia/Tokyo" : null, seed, viewports: null, note: `diary corpus generated from the seed; splits ${splits.join(",")}; driver ${driverName}; automated correction actors, no human data` };
+    if (driverName === "app") {
+      await preflight(step, record, ["app", "postgres"]);
+      await build(context, options, { timezone: "Asia/Tokyo", seed });
+      const postgres = await startPostgres(context, Boolean(options.keep));
+      const { origin } = await startServer(context, postgres.urls.live, { timezone: "Asia/Tokyo", seed });
+      const scenarios = await step("scenarios", () => generateScenarioBackground({ dir, seed, atus, splits, dataKinds }));
+      driver = createAppDriver({ origin, databaseUrl: postgres.urls.live, runTag: context.runId, background: scenarios.seed, scenarioReport: scenarios.report });
+    }
+    const report = await step("e2e", () => runE2eBenchmark({ dir, runId: context.runId, seed, atus, splits, dataKinds, baseline: resolved[baseline] ?? baseline, improved: resolved[improved] ?? improved, paths, policies, driver, log: line => console.log(line) }));
+    record.results = { driver: report.driver, splits: report.splits, input_hash: report.input_hash, doc_count: report.doc_count, gold_record_count: report.gold_record_count, systems: { baseline: report.systems.baseline, improved: report.systems.improved }, human_measurement: report.human_measurement, configurations: report.configurations.map(config => ({ id: config.id, actor: config.actor, canonical_f1: config.canonical.f1, critical_misapplies: config.critical_misapplies.total, unapproved_writes: config.unapproved_writes.total, operations: config.burden.operations })), gates: report.gates };
+    console.log(`e2e comparison: ${join(dir, "e2e-comparison.md")}`);
+    if (!report.gates.passed) throw new Error(`gates failed: ${report.gates.checks.filter(entry => !entry.passed).map(entry => `${entry.name} (${entry.failed.join(", ")})`).join("; ")}`);
+    return 0;
+  });
+}
+
+/**
  * Vision review (#240): screenshots of an earlier capture run (`--from <run-id>`, its ui-report.json) reviewed by an
  * approved model through a subscription CLI. Needs --allow-external; the default selection is synthetic captures only. Auxiliary:
  * the run fails only on harness errors, never because of a score.
@@ -399,7 +546,7 @@ async function commandSetup() {
 
 const { options, positional } = parseArgs(process.argv.slice(2));
 const [name, ...rest] = positional;
-const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), ie: () => commandIe(options), vision: () => commandVision(options), scenarios: () => commandScenarios(options, rest), smoke: () => commandSmoke(options) };
+const commands = { doctor: () => commandDoctor(options), setup: commandSetup, env: () => commandEnv(options), test: () => commandTest(options, rest), ui: () => commandUi(options), datasets: () => commandDatasets(options, rest), ie: () => commandIe(options), compare: () => commandCompare(options), e2e: () => commandE2e(options), vision: () => commandVision(options), scenarios: () => commandScenarios(options, rest), smoke: () => commandSmoke(options) };
 if (!commands[name]) { console.error(`usage: node scripts/eval/cli.mjs <${Object.keys(commands).join("|")}> [options]`); process.exit(2); }
 // Explicit exit: a dependency's exit hook must not replace the run's exit code.
 process.exit(await commands[name]());

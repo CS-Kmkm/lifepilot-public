@@ -5,6 +5,7 @@ import type { Choice } from "../drafts";
 import { Field } from "../fields";
 import { formatDate, isLocalDate } from "../model";
 import { confirmDiscard, useUnsaved } from "../Shell";
+import { DepthDetails, useDepthFolded } from "../settings/SettingsContext";
 import { resolveLocalTime, splitZoned } from "../zoned";
 import {
   buildMeasurement, buildSleep, conditionLabels, metricLabels, metrics, metricUnits, qualityLabels, unitText,
@@ -90,6 +91,25 @@ export function SleepForm({ id, initial, startingDraft, submitLabel, locked, sav
   };
   const keeping = !!heldBed && draft.keepBed;
   const derivedDate = draft.withBed && isLocalDate(draft.endDate) ? draft.endDate : null;
+  // 差分だけ (#218): the quality and the note behind 「詳しく入力」; the quality keeps its place at 詳しく.
+  const folded = useDepthFolded("sleep");
+  const quality = (
+    <fieldset className="lp2-fieldset" disabled={locked}>
+      <legend>睡眠の質（任意）</legend>
+      <div className="lp2-segmented lp2-health-scale">
+        <label htmlFor={`${id}-quality-none`}>
+          <input id={`${id}-quality-none`} type="radio" name={`${id}-quality`} checked={draft.quality === ""} onChange={() => set({ quality: "" })} /><span>未記録</span>
+        </label>
+        {scale.map(value => (
+          <label key={value} htmlFor={`${id}-quality-${value}`}>
+            <input id={`${id}-quality-${value}`} type="radio" name={`${id}-quality`} checked={draft.quality === value} onChange={() => set({ quality: value as Quality })} />
+            <span>{value} {qualityLabels[Number(value)]}</span>
+          </label>
+        ))}
+      </div>
+      <p className="lp2-hint">自分で感じた5段階です。選ばなければ「未記録」として残します。</p>
+    </fieldset>
+  );
   return (
     <form ref={form} className="lp2-stack lp2-form" onSubmit={submit} noValidate>
       {keeping ? (
@@ -123,21 +143,7 @@ export function SleepForm({ id, initial, startingDraft, submitLabel, locked, sav
         {errors.sleep && <p id={`${id}-sleep-error`} className="lp2-error" role="alert">{errors.sleep}</p>}
       </fieldset>
 
-      <fieldset className="lp2-fieldset" disabled={locked}>
-        <legend>睡眠の質（任意）</legend>
-        <div className="lp2-segmented lp2-health-scale">
-          <label htmlFor={`${id}-quality-none`}>
-            <input id={`${id}-quality-none`} type="radio" name={`${id}-quality`} checked={draft.quality === ""} onChange={() => set({ quality: "" })} /><span>未記録</span>
-          </label>
-          {scale.map(value => (
-            <label key={value} htmlFor={`${id}-quality-${value}`}>
-              <input id={`${id}-quality-${value}`} type="radio" name={`${id}-quality`} checked={draft.quality === value} onChange={() => set({ quality: value as Quality })} />
-              <span>{value} {qualityLabels[Number(value)]}</span>
-            </label>
-          ))}
-        </div>
-        <p className="lp2-hint">自分で感じた5段階です。選ばなければ「未記録」として残します。</p>
-      </fieldset>
+      {!folded && quality}
 
       {heldBed ? (
         <fieldset className="lp2-fieldset lp2-stack lp2-stack-tight" disabled={locked} data-testid={`${id}-held-bed`}>
@@ -197,9 +203,12 @@ export function SleepForm({ id, initial, startingDraft, submitLabel, locked, sav
         </fieldset>
       )}
 
-      <Field id={`${id}-note`} label="メモ（任意）">
-        <textarea id={`${id}-note`} value={draft.note} disabled={locked} onChange={event => set({ note: event.target.value })} />
-      </Field>
+      <DepthDetails area="sleep" filled={!!initial.quality || !!initial.note.trim()}>
+        {folded && quality}
+        <Field id={`${id}-note`} label="メモ（任意）">
+          <textarea id={`${id}-note`} value={draft.note} disabled={locked} onChange={event => set({ note: event.target.value })} />
+        </Field>
+      </DepthDetails>
       <ZoneField id={id} value={draft.timezone} error={errors.timezone} disabled={locked || keeping} onChange={timezone => set({ timezone, startChoice: "", endChoice: "", unchangedBed: false })}
         hint={keeping ? "関連を残す就床区間に合わせて、記録したタイムゾーンのままにします。" : undefined} />
       {errors.content && <p className="lp2-error" role="alert" data-testid={`${id}-content-error`}>{errors.content}</p>}
@@ -276,9 +285,11 @@ export function MeasurementForm({ id, initial, submitLabel, locked, saved = fals
         </Field>
       </div>
       {draft.time && <RepeatChoice id={`${id}-choice`} label="測った時刻" date={draft.date} time={draft.time} timezone={draft.timezone} value={draft.choice} onChange={choice => set({ choice })} disabled={locked} />}
-      <Field id={`${id}-note`} label="計測のメモ（任意）">
-        <textarea id={`${id}-note`} value={draft.note} disabled={locked} onChange={event => set({ note: event.target.value })} />
-      </Field>
+      <DepthDetails area="sleep" filled={!!initial.note.trim()}>
+        <Field id={`${id}-note`} label="計測のメモ（任意）">
+          <textarea id={`${id}-note`} value={draft.note} disabled={locked} onChange={event => set({ note: event.target.value })} />
+        </Field>
+      </DepthDetails>
       <ZoneField id={id} value={draft.timezone} error={errors.timezone} disabled={locked} onChange={timezone => set({ timezone, choice: "" })} />
       {children}
       <FormActions submitLabel={submitLabel} locked={locked} dirty={dirty} cancelLabel={cancelLabel} onCancel={onCancel} />

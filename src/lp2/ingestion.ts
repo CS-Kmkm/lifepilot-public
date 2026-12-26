@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { batchApplyInput, connectionInput, coverageInput, receiveInput, sourceRuleInput, sourceActionInput, ingestionPreviewInput, ingestionListInput, type IngestionCandidate, type IngestionEffect, type IngestionItem, type IngestionPreview, type IngestionResult, type IngestionRuleApplication, type IngestionVersion, type IngestionCancelPreview } from "../contracts/lp2-ingestion";
+import { batchApplyInput, connectionInput, coverageInput, receiveInput, sourceRuleInput, sourceActionInput, ingestionPreviewInput, ingestionListInput, type IngestionCandidate, type IngestionEffect, type IngestionItem, type IngestionPreview, type IngestionResult, type IngestionRuleApplication, type IngestionVersion, type IngestionCancelPreview, type IngestionReview, type IngestionReviewFlag, ingestionReviewFlags, ingestionReviewPriority, ingestionReviewRank } from "../contracts/lp2-ingestion";
+import { diaryConfirmationWarningCodes, diaryManualReviewWarningCodes } from "../contracts/lp2-diary-ingestion";
 import { assertRevisions, canonical, fail, parse, registerRecord, runCommand, uuid } from "./kernel";
 import { assertRevisable, normalizeInterval } from "./fields";
 import { Lp2Service } from "./service";
@@ -47,6 +48,37 @@ function effectLines(candidate: IngestionCandidate): string[] {
 }
 /** Pending source-item states: received and not yet applied, reconciled or closed. */
 const pendingStates=['needs_review','ready','failed','parsed','received'];
+/**
+ * #231 B09: the review flags of a source item x (with its ingestion item i and current interpretation v), one boolean column
+ * per flag, read from stored structure as the preview reads it: identity peers by external id (or by content without one),
+ * effects and links of those peers, the latest waiting version by receipt, a payment's chosen expense and account, and the
+ * diary provenance's missing values and warnings. The codes are fixed constants, never input.
+ */
+const sqlList=(list:readonly string[])=>`ARRAY[${list.map(c=>`'${c}'`).join(',')}]::text[]`;
+const sqlPending=`(${pendingStates.map(c=>`'${c}'`).join(',')})`;
+const identityPeer="SELECT 1 FROM lp2.source_items p WHERE p.owner_id=x.owner_id AND p.connection_id=x.connection_id AND p.external_id=x.external_id AND p.id<>x.id";
+const hasFacts=(alias:string)=>`(EXISTS(SELECT 1 FROM lp2.ingestion_effects e WHERE e.owner_id=${alias}.owner_id AND e.source_item_id=${alias}.id) OR EXISTS(SELECT 1 FROM lp2.ingestion_links l WHERE l.owner_id=${alias}.owner_id AND l.source_item_id=${alias}.id))`;
+const diaryWarning=(codes:readonly string[])=>`EXISTS(SELECT 1 FROM lp2.diary_ingestion_provenance d CROSS JOIN LATERAL jsonb_array_elements(d.warnings) w WHERE d.owner_id=x.owner_id AND d.source_item_id=x.id AND w->>'code'=ANY(${sqlList(codes)}))`;
+const reviewFlagSql:Readonly<Record<IngestionReviewFlag,string>>={
+  applied_effects:"EXISTS(SELECT 1 FROM lp2.ingestion_effects e WHERE e.owner_id=x.owner_id AND e.source_item_id=x.id)",
+  superseded_version:`(x.external_id IS NOT NULL AND x.state IN ${sqlPending} AND EXISTS(${identityPeer} AND p.state IN ${sqlPending} AND ((SELECT pi.received_at FROM lp2.ingestion_items pi WHERE pi.owner_id=p.owner_id AND pi.id=p.id),p.id)>(i.received_at,x.id)))`,
+  prior_version_facts:`(x.external_id IS NOT NULL AND EXISTS(${identityPeer} AND ${hasFacts('p')}))`,
+  missing_match:"COALESCE(v.candidate->>'kind' IN ('payment','refund') AND (v.candidate->>'transaction_id' IS NULL OR v.candidate->>'account_id' IS NULL),false)",
+  changed_version:`(x.external_id IS NOT NULL AND EXISTS(${identityPeer}))`,
+  duplicate_content:"(x.external_id IS NULL AND EXISTS(SELECT 1 FROM lp2.source_items p WHERE p.owner_id=x.owner_id AND p.connection_id=x.connection_id AND p.content_hash=x.content_hash AND p.id<>x.id))",
+  diary_manual_review:diaryWarning(diaryManualReviewWarningCodes),
+  no_candidate:"(v.candidate IS NULL OR jsonb_typeof(v.candidate)='null')",
+  failed:"x.state='failed'",
+  diary_missing_fields:"EXISTS(SELECT 1 FROM lp2.diary_ingestion_provenance d WHERE d.owner_id=x.owner_id AND d.source_item_id=x.id AND jsonb_array_length(d.missing_fields)>0)",
+  diary_confirmation:diaryWarning(diaryConfirmationWarningCodes),
+};
+const reviewFlagNames=Object.keys(ingestionReviewFlags) as IngestionReviewFlag[];
+/** The flag columns as a lateral subquery f over x, i and v. */
+const reviewFlagsLateral=`CROSS JOIN LATERAL (SELECT ${reviewFlagNames.map(f=>`${reviewFlagSql[f]} AS ${f}`).join(',')}) f`;
+const reviewItemFrom="lp2.source_items x JOIN lp2.ingestion_items i USING(owner_id,id) JOIN lp2.ingestion_interpretations v ON v.owner_id=x.owner_id AND v.source_item_id=x.id AND v.revision=i.interpretation_revision";
+/** The review rank in SQL, folded from the same flag kinds as ingestionReviewPriority. */
+const reviewRankSql=(()=>{const of=(kind:string)=>reviewFlagNames.filter(f=>ingestionReviewFlags[f]===kind).map(f=>`f.${f}`).join(' OR ');
+  return `CASE WHEN x.state IN ('applied','reconciled','rejected') THEN ${ingestionReviewRank.settled} WHEN ${of('conflict')} THEN ${ingestionReviewRank.conflict} WHEN ${of('ambiguous')} THEN ${ingestionReviewRank.ambiguous} WHEN ${of('needs_review')} THEN ${ingestionReviewRank.needs_review} ELSE ${ingestionReviewRank.clear} END`;})();
 export class Lp2IngestionService {
   constructor(private readonly store: Lp2Store) {}
   private async connection(tx: SqlConnection, owner: string, id: string): Promise<Connection> {
@@ -67,8 +99,15 @@ export class Lp2IngestionService {
     const links = (await tx.query<Omit<IngestionEffect, "href" | "applied_revision"> & { linked_revision: number; decision_revision: number; transaction_id: string | null }>("SELECT r.id,r.record_type AS type,r.revision,r.status,l.linked_revision,l.decision_revision,p.transaction_id FROM lp2.ingestion_links l JOIN lp2.records r ON r.owner_id=l.owner_id AND r.id=l.record_id LEFT JOIN lp2.account_postings p ON p.owner_id=r.owner_id AND p.id=r.id WHERE l.owner_id=$1 AND l.source_item_id=$2 ORDER BY l.decision_revision,r.id",[owner,id])).rows;
     const rule = (await tx.query<IngestionRuleApplication>("SELECT rule_id,rule_revision,max_amount,max_quantity::float8 AS max_quantity,valid_from::text,valid_to::text,product_ids FROM lp2.ingestion_rule_applications WHERE owner_id=$1 AND source_item_id=$2",[owner,id])).rows[0] ?? null;
     const { revision, ...item } = row;
+    const review=await this.review(tx,owner,id,row.state);
     const history=links.map(l=>({...l,applied_revision:l.linked_revision,href:link(l)})), latest=decisions.at(-1);
-    return { ...item, ref: ref(id,revision), rule_application: rule, effects: effects.map(e=>({...e,href:link(e)})), links: latest?.action==='link'?history.filter(l=>l.decision_revision===latest.decision_revision):[], link_decisions:decisions, link_history:history };
+    return { ...item, ref: ref(id,revision), review, rule_application: rule, effects: effects.map(e=>({...e,href:link(e)})), links: latest?.action==='link'?history.filter(l=>l.decision_revision===latest.decision_revision):[], link_decisions:decisions, link_history:history };
+  }
+  /** #231 B09: the item's review priority and flags, from stored structure. */
+  private async review(tx: SqlConnection, owner: string, id: string, state: string): Promise<IngestionReview> {
+    const row=(await tx.query<Record<IngestionReviewFlag,boolean>>(`SELECT f.* FROM ${reviewItemFrom} ${reviewFlagsLateral} WHERE x.owner_id=$1 AND x.id=$2`,[owner,id])).rows[0];
+    const flags=row?reviewFlagNames.filter(f=>row[f]===true):[];
+    return {priority:ingestionReviewPriority(state,flags),flags};
   }
   /** A source item's state change raises its revision: checked before SQL so exhaustion is a settled refusal. */
   private async touch(tx: SqlConnection, owner: string, item: { id: string; ref: RecordRef }, state: string, reason: string) {
@@ -336,7 +375,8 @@ export class Lp2IngestionService {
   apply(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,"ingestion.apply",p,tx=>this.applyInTransaction(tx,owner,p));}
   /**
    * #200: candidates the owner checked together in one list, applied in one transaction. Each must preview exactly as listed,
-   * with no similar record, no changed version and nothing missing; any other refuses the whole batch for one-by-one review.
+   * with no similar record, no changed version and nothing missing, and must be clear by its review flags (#231 B09: no value
+   * the diary asks to check); any other refuses the whole batch for one-by-one review.
    */
   applyBatch(owner:string,raw:unknown) {const p=parse(batchApplyInput,raw);return runCommand(this.store,owner,"ingestion.apply_batch",p,async tx=>{
     assertRevisions([],p.expected_revisions);
@@ -345,6 +385,8 @@ export class Lp2IngestionService {
     for(const item of p.items) {
       const preview=await this.previewInTransaction(tx,owner,item.source_item_id);
       if(preview.conflict||preview.similar.length||preview.version_selection_required) fail("source_batch_review","似た記録・訂正版・不足のある候補は、1件ずつ確認してください。");
+      // #231 B09: only a clear candidate joins a batch; one whose values the diary asks to check, or with nothing to apply, is decided on its own.
+      if(preview.item.review.priority!=="clear") fail("source_batch_review","確認が必要な値・訂正版・不足のある候補は、1件ずつ確認してください。");
       results.push(await this.applyInTransaction(tx,owner,{operation_key:p.operation_key,source_item_id:item.source_item_id,expected_revisions:preview.refs,preview_digest:item.preview_digest,acknowledge_similar:false,acknowledge_versions:false}));
     }
     return {id:results[0].id,refs:results.flatMap(r=>r.refs)};
@@ -462,9 +504,9 @@ export class Lp2IngestionService {
   reject(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,"ingestion.reject",p,async tx=>{const item=await this.load(tx,owner,p.source_item_id);assertRevisions([item.ref],p.expected_revisions);if(item.state==='reconciled') fail('source_conflict','先に既存の記録との照合を解除してください。');if(item.state==='applied'||item.effects.length) fail("source_conflict","反映済みの事実は各記録の詳細から取り消してください。原文の削除とは別操作です。");await this.touch(tx,owner,item,'rejected','候補の反映を中止');return {id:item.id,refs:[ref(item.id,item.ref.revision+1)]};});}
   retry(owner:string,raw:unknown) {const p=parse(sourceActionInput,raw);return runCommand(this.store,owner,"ingestion.retry",p,async tx=>{const item=await this.load(tx,owner,p.source_item_id);assertRevisions([item.ref],p.expected_revisions);if(item.state==='applied'||item.state==='reconciled'||item.effects.length) fail("source_conflict","反映済みの結果を開いてください。");if(!(await this.connection(tx,owner,item.connection_id)).authorized) fail("source_stopped","取得元を再認可してください。");if(!p.candidate&&!item.raw_text&&!item.candidate) fail("source_empty","原文も候補も残っていないため、再処理できません。",409);if(p.candidate) await this.interpret(tx,owner,item,p.candidate);await this.touch(tx,owner,item,'needs_review','再処理の内容を確認してください');return {id:item.id,refs:[ref(item.id,item.ref.revision+1)]};});}
   get(owner:string,id:string) {parse(uuid,id);return this.store.read(owner,tx=>this.load(tx,owner,id));}
-  /** Received items page newest first, the other kinds by id; each cursor is query-bound and totals are exact counts, never a materialized owner list. */
+  /** Received items page newest first (or by review priority, #231 B09), the other kinds by id; each cursor is query-bound and totals are exact counts, never a materialized owner list. */
   list(owner:string,raw:unknown) {const p=parse(ingestionListInput,raw);return this.store.read(owner,async tx=>{
-    const scope=hash({owner,kind:p.kind,connection:p.connection_id??null,state:p.kind==='items'?p.state:null}),cursor=p.kind==='items'?null:this.cursor(p.cursor,scope);
+    const scope=hash({owner,kind:p.kind,connection:p.connection_id??null,state:p.kind==='items'?p.state:null,...(p.kind==='items'&&p.order==='review'?{order:'review'}:{})}),cursor=p.kind==='items'?null:this.cursor(p.cursor,scope);
     const page=async<T extends {id:string}>(from:string,where:string,select:string,values:unknown[])=>{
       const total=Number((await tx.query<{count:string}>(`SELECT count(*) FROM ${from} WHERE ${where}`,values)).rows[0].count);
       const rows=(await tx.query<T>(`SELECT ${select} FROM ${from} WHERE ${where} AND ($${values.length+1}::uuid IS NULL OR x.id>$${values.length+1}) ORDER BY x.id LIMIT $${values.length+2}`,[...values,cursor,p.limit+1])).rows;
@@ -481,13 +523,26 @@ export class Lp2IngestionService {
     if(p.kind==='rules') return page("lp2.source_rules x JOIN lp2.records r USING(owner_id,id)","x.owner_id=$1 AND ($2::uuid IS NULL OR x.connection_id=$2)",
       "x.*,r.revision,ARRAY(SELECT product_id FROM lp2.source_rule_products p WHERE p.owner_id=x.owner_id AND p.rule_id=x.id ORDER BY product_id) AS product_ids",[owner,p.connection_id??null]);
     // Received items read newest first (UX-02): keyset on the registry's creation time, then id, so pages never skip or repeat.
-    const after=this.itemCursor(p.cursor,scope),where="x.owner_id=$1 AND ($2::uuid IS NULL OR x.connection_id=$2) AND ($3='all' OR x.state=$3)",values=[owner,p.connection_id??null,p.state];
+    const where="x.owner_id=$1 AND ($2::uuid IS NULL OR x.connection_id=$2) AND ($3='all' OR x.state=$3)",values=[owner,p.connection_id??null,p.state];
     const total=Number((await tx.query<{count:string}>(`SELECT count(*) FROM lp2.source_items x WHERE ${where}`,values)).rows[0].count);
+    if(p.order==='review') {
+      // #231 B09: review priority first across the whole queue, newest first inside it; the keyset carries the rank too.
+      // Caveat: the rank is computed on each read, so an item whose rank changes between pages (a flag raised or cleared,
+      // an item settled) can be skipped or repeated by the next page. The total is exact per read; the review queue's
+      // client re-reads from the first page when it changes (usePaged restartOnTotalChange) and drops repeats by id.
+      const after=this.reviewCursor(p.cursor,scope);
+      const rows=(await tx.query<{id:string;at:string;rank:number}>(`SELECT q.id,q.at::text AS at,q.rank FROM (SELECT x.id,r.created_at AS at,${reviewRankSql} AS rank FROM ${reviewItemFrom} JOIN lp2.records r ON r.owner_id=x.owner_id AND r.id=x.id ${reviewFlagsLateral} WHERE ${where}) q WHERE ($4::int IS NULL OR q.rank>$4 OR (q.rank=$4 AND (q.at,q.id)<($5::timestamptz,$6::uuid))) ORDER BY q.rank,q.at DESC,q.id DESC LIMIT $7`,[...values,after?.rank??null,after?.at??null,after?.id??null,p.limit+1])).rows;
+      const has_more=rows.length>p.limit,shown=rows.slice(0,p.limit),last=shown.at(-1);
+      const items=[];for(const row of shown) items.push(await this.load(tx,owner,row.id));
+      return {items,total_count:total,has_more,next_cursor:has_more&&last?Buffer.from(JSON.stringify({scope,rank:last.rank,at:last.at,id:last.id})).toString('base64url'):null};
+    }
+    const after=this.itemCursor(p.cursor,scope);
     const rows=(await tx.query<{id:string;at:string}>(`SELECT x.id,r.created_at::text AS at FROM lp2.source_items x JOIN lp2.records r USING(owner_id,id) WHERE ${where} AND ($4::timestamptz IS NULL OR (r.created_at,x.id)<($4::timestamptz,$5::uuid)) ORDER BY r.created_at DESC,x.id DESC LIMIT $6`,[...values,after?.at??null,after?.id??null,p.limit+1])).rows;
     const has_more=rows.length>p.limit,shown=rows.slice(0,p.limit),last=shown.at(-1);
     const items=[];for(const row of shown) items.push(await this.load(tx,owner,row.id));
     return {items,total_count:total,has_more,next_cursor:has_more&&last?Buffer.from(JSON.stringify({scope,at:last.at,id:last.id})).toString('base64url'):null};
   });}
   private itemCursor(cursor:string|undefined,scope:string):{at:string;id:string}|null {if(!cursor)return null;try{const at=z.string().refine(storedInstant);return parse(z.strictObject({scope:z.literal(scope),at,id:uuid}),JSON.parse(Buffer.from(cursor,'base64url').toString()));}catch{return fail('invalid_input','一覧の続きを読み直してください。',422);}}
+  private reviewCursor(cursor:string|undefined,scope:string):{rank:number;at:string;id:string}|null {if(!cursor)return null;try{const at=z.string().refine(storedInstant);return parse(z.strictObject({scope:z.literal(scope),rank:z.number().int().min(0).max(4),at,id:uuid}),JSON.parse(Buffer.from(cursor,'base64url').toString()));}catch{return fail('invalid_input','一覧の続きを読み直してください。',422);}}
   private cursor(cursor:string|undefined,scope:string):string|null {if(!cursor)return null;try{return parse(z.strictObject({scope:z.literal(scope),id:uuid}),JSON.parse(Buffer.from(cursor,'base64url').toString())).id;}catch{return fail('invalid_input','一覧の続きを読み直してください。',422);}}
 }

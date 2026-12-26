@@ -28,6 +28,8 @@ pnpm eval:smoke      # 評価ツール自身の試験（ネットワーク不要
 | `eval:datasets` | 公開データの取得・変換・検証（[公開データ](datasets.md)） | `all`/`fetch`/`convert`/`verify`/`list`、`--dataset`、`--offline`、`--full` |
 | `eval:scenarios` | 合成生活シナリオの生成（`generate`）、または生成 → build → 使い捨てDBで起動 → Command で投入 → 読み取りで確認（`seed`）。[合成生活シナリオ](scenarios.md) | `generate`/`seed`、`--seed`、`--scenario`、`--data-dir`、`--reuse-build`、`--keep` |
 | `eval:ie` | 日記（A03 と challenge）と公開データの正解に対して、システム（mock・replay・モデルの adapter）の予測を Python の採点器で採点する。DB は使わない。[情報抽出の評価](ie.md)、[モデルの adapter](adapters.md) | `--final`、`--split`、`--task`、`--system`、`--predictions`、`--record`、`--replay-store`、`--allow-external`、`--max-requests`、`--max-cost-usd`、`--time-limit-s`、`--seed`、`--data-dir` |
+| `eval:compare` | 日記の抽出システム（規則・1回の構造化出力・段階抽出・検証つき段階抽出、mock・再生・モデル）を同じ dev/validation で比べ、manifest（モデルの seed を含む）と1変数の実験の判定を記録する。試行の番号と停止は台帳 `.ai/eval-runs/compare-iterations.jsonl` から決まる。`--final-test` は固定した test の版だけを集計で採点する。DB は使わない。[情報抽出の比較](compare.md) | `--system`、`--baseline`、`--candidate`、`--hypothesis`、`--experiment`、`--changed-variable`、`--final-test`、`--replay-store`、`--max-requests` |
+| `eval:e2e` | 入力 → 抽出 → 候補 → 訂正 → 反映 → 読み返し・取消を、production build・使い捨てDB・`next start` の上の LP2 の API で動かし、#229 のシナリオの集合の日記の gold と開始状態で、手入力・再記録・自然入力（baseline と improved）を比べる。`--driver in-memory` は試験用のモデル。[E2E ベンチマーク](e2e.md) | `--driver`、`--baseline`、`--improved`、`--replay-store`、`--path`、`--policy`、`--split`、`--reuse-build`、`--keep` |
 | `eval:vision` | 撮影の実行のスクリーンショットを、承認されたモデル（契約枠の CLI）でレビューする（補助、合否に使わない）。[UI の評価](ui.md) | `--from`、`--system`、`--allow-external`、`--route`、`--width`、`--max-requests`、`--time-limit-s` |
 | `eval:smoke` | `scripts/eval/*.test.mjs` を `node --test` で実行する。`--python` で `evaluation/tests` の pytest も | `--python` |
 

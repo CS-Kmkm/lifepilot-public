@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { measure } from "../burden";
 import { apiLogin } from "../login";
@@ -96,6 +98,42 @@ for (const [index, size] of widths.entries()) {
       });
       await report(`flow:F-NEW-ACTIVITY:${size.width}`, { kind: "flow", flow: "F-NEW-ACTIVITY", width: size.width, data_kind: "synthetic", counts: { ...counts, activations: counts.activations.length, activation_texts: counts.activations }, extras: more, target: null, target_met: null });
     });
+  });
+}
+
+/**
+ * #231 B11-3: operation response by data volume. F-PLAN-TO-ACTUAL on the dense day of the seeded server (SC-DENSE-DAY,
+ * 120 records in one day): the same flow as above, with its plan added to that day, reported as data_volume "many" so
+ * scripts/eval/perf.mjs pools it apart from the empty-day flows ("normal"). Without the scenario it is reported as
+ * unevaluated with the reason (counted by perf.mjs, never a pass), not skipped.
+ */
+function denseDay(): string | null {
+  const dir = process.env.LIFEPILOT_EVAL_SCENARIOS_DIR;
+  const file = dir ? join(dir, "fixtures", "SC-DENSE-DAY.json") : null;
+  if (!file || !existsSync(file)) return null;
+  const fixture = JSON.parse(readFileSync(file, "utf8")) as { status: string; window: { from: string } | null };
+  return fixture.status === "ready" ? fixture.window?.from ?? null : null;
+}
+
+for (const size of widths) {
+  test(`F-PLAN-TO-ACTUAL on the dense day (120 records, ${size.width}px)`, async ({ page, context }) => {
+    const day = denseDay();
+    if (!day) { await report(`flow:F-PLAN-TO-ACTUAL:${size.width}:many`, { kind: "flow", flow: "F-PLAN-TO-ACTUAL", width: size.width, data_kind: "synthetic", data_volume: "many", data_variant: "120-per-day", status: "unevaluated", reason: "SC-DENSE-DAY not seeded (LIFEPILOT_EVAL_SCENARIOS_DIR)" }); return; }
+    await observePerformance(context); await page.setViewportSize(size); await apiLogin(page, origin());
+    const title = `F1D-${crypto.randomUUID().slice(0, 8)}`;
+    await command(page, "schedule.create", { title, time: { kind: "date", local_date: day, estimated_minutes: 30 }, domains: ["household"] });
+    await page.goto(`/home?from=${day}&to=${day}&tz=${encodeURIComponent(zone)}`);
+    const start = page.getByTestId("home-today").getByRole("listitem").filter({ hasText: title }).getByRole("button", { name: "予定どおり", exact: true });
+    await expect(start).toBeVisible();
+    let counts!: Awaited<ReturnType<typeof measure>>;
+    const more = await extras(page, async () => {
+      counts = await measure(page, `F-PLAN-TO-ACTUAL-many-${size.width}-counts.json`, ["activity.record_from_schedule"], async () => {
+        await start.click();
+        await expect(page.getByText("予定どおりの実績を記録しました。", { exact: false })).toBeVisible();
+      });
+    });
+    await report(`flow:F-PLAN-TO-ACTUAL:${size.width}:many`, { kind: "flow", flow: "F-PLAN-TO-ACTUAL", width: size.width, data_kind: "synthetic", data_volume: "many", data_variant: "120-per-day", counts: { ...counts, activations: counts.activations.length, activation_texts: counts.activations }, extras: more,
+      target: TARGET, target_met: { fields: counts.input_fields + counts.choice_fields <= TARGET.max_fields, confirmations: counts.confirmations === TARGET.confirmations, page_transitions: counts.page_transitions === TARGET.page_transitions } });
   });
 }
 

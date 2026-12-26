@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Outcome, RecordRef } from "./api";
 import type { Phase } from "./hooks";
 import { exclusionNotes, recordStatusLabel, unconfirmedBadge } from "./model";
@@ -22,6 +22,49 @@ export function UnconfirmedBadge({ record }: { record: { status: string; certain
 export function Exclusions({ excluded, noun, testId }: { excluded: { cancelled: number; not_user_confirmed: number; background?: number }; noun: string; testId: string }) {
   const notes = exclusionNotes(excluded, noun);
   return notes.length ? <div className="lp2-hint" data-testid={testId}>{notes.map(note => <p key={note}>{note}</p>)}</div> : null;
+}
+/**
+ * How long AfterLoad waits for the part above before it lays out what sits below anyway (#231 B11 review): 1000 ms. Most
+ * reads answer well inside it, so the usual page still shows no shift; past about a second a person notices the wait
+ * (the common 1 s flow limit), and main content (今日やること, a list, a form) must not stay withheld behind a slow
+ * secondary read. A shift when such a read answers later is the accepted cost of that bound.
+ */
+export const afterLoadWaitMs = 1000;
+/** Calls reveal once after ms unless the returned cancel runs first (AfterLoad's bounded wait; a plain timer, testable alone). */
+export function revealAfter(reveal: () => void, ms = afterLoadWaitMs): () => void {
+  const timer = setTimeout(reveal, ms);
+  return () => clearTimeout(timer);
+}
+/**
+ * What sits below a part that is still loading: mounted at once, so its own reads start beside that part's, but laid
+ * out only once `settled` (that part's first read has answered), so the answer never pushes it down the screen (layout
+ * shift, #231 B11). The wait is bounded: after afterLoadWaitMs it is laid out even if the part above has not answered.
+ * Once shown it stays: a later reload of the part above never hides it again. The wrapper takes no box of its own
+ * (display: contents), so the page's spacing is unchanged. Nothing inside may take focus on mount.
+ * The location's #fragment could not be scrolled to while its target was hidden, so revealing a target scrolls to it once.
+ */
+export function AfterLoad({ settled, children }: { settled: boolean; children: ReactNode }) {
+  const [shown, setShown] = useState(settled);
+  if (settled && !shown) setShown(true);
+  const ref = useRef<HTMLDivElement>(null), hiddenAtFirst = useRef(!settled), visible = shown || settled;
+  useEffect(() => visible ? undefined : revealAfter(() => setShown(true)), [visible]);
+  useEffect(() => {
+    if (!visible || !hiddenAtFirst.current) return;
+    hiddenAtFirst.current = false;
+    revealFragment(ref.current);
+  }, [visible]);
+  return <div ref={ref} className="lp2-after-load" data-pending={visible ? undefined : ""}>{children}</div>;
+}
+/** Scrolls to the #fragment target when it is inside container and now laid out (a nested AfterLoad still hiding it does so itself). */
+export function revealFragment(container: HTMLElement | null) {
+  let id = "";
+  try { id = decodeURIComponent(window.location.hash.slice(1)); } catch { return; }
+  const target = id ? document.getElementById(id) : null;
+  if (target && container?.contains(target) && target.getClientRects().length > 0) target.scrollIntoView({ block: "start" });
+}
+/** Tells the page whether a part's read has answered (for the AfterLoad below it); report must be stable (a state setter). */
+export function useReportSettled(settled: boolean, report?: (settled: boolean) => void) {
+  useEffect(() => { report?.(settled); }, [settled, report]);
 }
 /** Loading, missing and failed states of a detail read; the record itself renders only on success. */
 export function LoadState<T>({ outcome, noun, back, onReload, children }: { outcome: Outcome<T> | null; noun: string; back: string; onReload(): void; children(data: T): ReactNode }) {

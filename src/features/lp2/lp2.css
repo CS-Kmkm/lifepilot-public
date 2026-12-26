@@ -15,6 +15,27 @@
   --lp2-radius: 14px; --lp2-radius-sm: 10px;
   --lp2-shadow: 0 1px 2px rgba(30, 60, 46, .05), 0 8px 22px -16px rgba(30, 60, 46, .28);
   --lp2-sidebar: 236px; --lp2-tabbar: max(64px, 4rem);
+  /* Semantic tokens (#231 B05). Aliases of the palette above, so every existing rule keeps its value; new code and the
+     primitives (src/features/lp2/primitives) use these names. Table and rules: docs/refactoring/design-system-patterns.md. */
+  --lp2-color-bg: var(--lp2-bg); --lp2-color-surface: var(--lp2-paper); --lp2-color-surface-subtle: var(--lp2-sage); --lp2-color-surface-tint: var(--lp2-tint);
+  --lp2-color-text: var(--lp2-text); --lp2-color-text-2: var(--lp2-text-2); --lp2-color-text-muted: var(--lp2-muted);
+  --lp2-color-border: var(--lp2-line); --lp2-color-border-strong: var(--lp2-line-strong); --lp2-color-border-control: var(--lp2-field);
+  --lp2-color-primary: var(--lp2-forest); --lp2-color-primary-strong: var(--lp2-forest-dark); --lp2-color-on-primary: var(--lp2-paper);
+  --lp2-color-info: var(--lp2-forest-dark); --lp2-color-info-soft: var(--lp2-sage); --lp2-color-info-line: #d3dccb;
+  --lp2-color-success: var(--lp2-ok); --lp2-color-success-soft: var(--lp2-ok-soft); --lp2-color-success-line: #c5dccb;
+  --lp2-color-warning: var(--lp2-warn); --lp2-color-warning-soft: var(--lp2-warn-soft); --lp2-color-warning-line: #ecd6b4; --lp2-color-warning-accent: #b27424;
+  --lp2-color-danger: var(--lp2-danger); --lp2-color-danger-soft: var(--lp2-danger-soft); --lp2-color-danger-line: #e6c4bf;
+  --lp2-color-disabled-surface: #f1f3ec;
+  --lp2-color-focus: var(--lp2-focus); --lp2-color-focus-on-dark: var(--lp2-focus-light);
+  /* One rule for every interactive state: a 3px focus outline (never removed), disabled = half opacity + not-allowed
+     cursor, error = danger border + the 「!」 mark + text, loading = aria-busy + a spinner shape + text. */
+  --lp2-focus-ring-width: 3px; --lp2-focus-ring-offset: 2px; --lp2-disabled-opacity: .5;
+  --lp2-space-1: .25rem; --lp2-space-2: .5rem; --lp2-space-3: .75rem; --lp2-space-4: 1rem; --lp2-space-5: 1.25rem; --lp2-space-6: 1.5rem; --lp2-space-8: 2rem;
+  --lp2-radius-xs: 6px; --lp2-radius-md: 12px; --lp2-radius-lg: var(--lp2-radius); --lp2-radius-xl: 18px; --lp2-radius-pill: 999px;
+  /* Type sizes are rem so the browser's text-size setting scales them (eval:ui text-200-setting). */
+  --lp2-font-xs: .8125rem; --lp2-font-sm: .875rem; --lp2-font-base: .9375rem; --lp2-font-md: 1rem; --lp2-font-lg: 1.22rem; --lp2-font-xl: 1.75rem;
+  --lp2-leading-tight: 1.3; --lp2-leading-snug: 1.5; --lp2-leading-body: 1.7;
+  --lp2-target-min: 44px; --lp2-target-min-fine: 24px;
   min-height: 100vh; background: var(--lp2-bg); color: var(--lp2-text);
   font-family: var(--lp2-sans); font-size: .9375rem; line-height: 1.7; letter-spacing: .01em;
   overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; text-size-adjust: 100%;
@@ -75,6 +96,11 @@
 .lp2:not(.lp2-signed) .lp2-main { max-width: 560px; padding-bottom: 48px; }
 .lp2-main:focus { outline: none; }
 .lp2-page { min-width: 0; transition: opacity .2s ease; }
+/* AfterLoad (#231 B11): no box of its own; not laid out until the part above it has loaded, or for at most afterLoadWaitMs (detail.tsx). */
+.lp2-after-load { display: contents; }
+.lp2-after-load[data-pending] { display: none; }
+/* A #fragment target revealed by AfterLoad is scrolled clear of the sticky top bar. */
+.lp2 .lp2-after-load [id] { scroll-margin-top: calc(58px + env(safe-area-inset-top, 0px) + 12px); }
 .lp2-page[aria-busy="true"] { opacity: .55; transition-delay: .3s; }
 
 .lp2-tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -90,13 +116,12 @@
 .lp2-tab-add-mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--lp2-forest); }
 .lp2 .lp2-tab-add .lp2-icon, .lp2 .lp2-tab-add[aria-expanded="true"] .lp2-icon { color: var(--lp2-paper); }
 .lp2 .lp2-topbar-add { display: none; }
-.lp2-quick-sheet { position: fixed; inset: auto 10px calc(var(--lp2-tabbar) + env(safe-area-inset-bottom) + 10px); margin: 0 auto;
-  width: min(100% - 20px, 34rem); max-height: calc(100dvh - var(--lp2-tabbar) - env(safe-area-inset-bottom) - 20px); overflow: auto;
-  padding: 14px 14px 18px; background: var(--lp2-paper); color: var(--lp2-text); border: 1px solid var(--lp2-field); border-radius: 18px; box-shadow: var(--lp2-shadow); }
-.lp2-quick-sheet:modal { overscroll-behavior: contain; }
-.lp2-quick-sheet::backdrop { background: rgba(20, 36, 28, .35); overflow: hidden; overscroll-behavior: contain; }
-.lp2-quick-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.lp2 .lp2-quick-close { padding-inline: 12px; }
+/* 「＋」 (記録を追加) on the Dialog primitive: a sheet above the tab bar, with the sheet's own spacing and colors. */
+.lp2-dialog.lp2-quick-sheet { position: fixed; inset: auto 10px calc(var(--lp2-tabbar) + env(safe-area-inset-bottom) + 10px); margin: 0 auto;
+  width: min(100% - 20px, 34rem); max-height: calc(100dvh - var(--lp2-tabbar) - env(safe-area-inset-bottom) - 20px);
+  background: var(--lp2-paper); color: var(--lp2-text); border: 1px solid var(--lp2-field); border-radius: 18px; box-shadow: var(--lp2-shadow); }
+.lp2-quick-sheet .lp2-dialog-head { align-items: center; gap: 12px; padding: 14px 14px 10px; }
+.lp2-quick-sheet .lp2-dialog-body { padding: 0 14px 18px; }
 .lp2 .lp2-quick-recent, .lp2 .lp2-quick-entries { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .lp2 .lp2-quick-entries { grid-template-columns: repeat(auto-fit, minmax(min(100%, 134px), 1fr)); }
 .lp2 .lp2-quick-entries a, .lp2 .lp2-quick-item { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--lp2-field);
@@ -116,6 +141,9 @@
   .lp2[data-menu="open"] .lp2-sidebar-brand { display: none; }
   .lp2[data-menu="open"] .lp2-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px 10px; }
   .lp2-sidebar-note { padding-top: 12px; }
+  /* Signed in, the bar holds a button (1.7em line, 9px padding and 1px border each side); it is that tall from the first
+     paint, before the controls arrive, so the page below never moves down (#231 B11). */
+  .lp2-signed .lp2-topbar { min-height: calc(max(8px, env(safe-area-inset-top, 0px)) + 1.7em + 29px); }
 }
 /* Desktop: fixed grouped sidebar beside a sticky top bar. */
 @media (min-width: 960px) {
@@ -125,6 +153,7 @@
   .lp2-signed .lp2-frame { margin-left: var(--lp2-sidebar); }
   .lp2-topbar { min-height: 73px; padding: 0 32px; }
   .lp2 .lp2-main :is(input, select, textarea, button, summary, a) { scroll-margin-top: 85px; scroll-margin-bottom: 12px; }
+  .lp2 .lp2-after-load [id] { scroll-margin-top: 85px; }
   .lp2-signed .lp2-topbar-brand { display: none; }
   .lp2-crumb { display: flex; flex-wrap: wrap; gap: 6px; font-size: .875rem; font-weight: 700; letter-spacing: .08em; color: var(--lp2-muted); }
   .lp2-crumb-current { color: var(--lp2-forest-dark); }
@@ -133,7 +162,7 @@
   .lp2-tabbar, .lp2-scrim { display: none; }
   .lp2 .lp2-topbar-add { display: inline-flex; margin-inline-start: auto; }
   .lp2 .lp2-topbar-add + .lp2-topbar-search { margin-inline-start: 0; }
-  .lp2-quick-sheet { inset: 84px 32px auto auto; width: min(100% - 64px, 34rem); max-height: calc(100dvh - 108px); }
+  .lp2-dialog.lp2-quick-sheet { inset: 84px 32px auto auto; width: min(100% - 64px, 34rem); max-height: calc(100dvh - 108px); }
 }
 @media (min-width: 1200px) {
   .lp2 { --lp2-sidebar: 236px; }
@@ -408,6 +437,72 @@
 .lp2-login-mark { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--lp2-sage); color: var(--lp2-forest); }
 .lp2-signed .lp2-login { margin-top: 4px; border-color: var(--lp2-amber-line); }
 
+/* ---------- Primitives (#231 B06, src/features/lp2/primitives) ----------
+   The primitives reuse the classes above (.lp2-button, .lp2-field, .lp2-card, .lp2-badge, .lp2-notice) and add only the
+   states and parts those classes did not have, so a screen moved to a primitive looks the same. */
+.lp2 .lp2-button-sm { min-height: 2rem; min-width: var(--lp2-target-min-fine); padding: 4px 12px; font-size: var(--lp2-font-sm); }
+.lp2 .lp2-button[aria-disabled="true"], .lp2 .lp2-button[aria-disabled="true"]:hover { opacity: var(--lp2-disabled-opacity); cursor: not-allowed; }
+.lp2 .lp2-button[aria-busy="true"], .lp2 .lp2-button[aria-busy="true"]:hover { opacity: 1; cursor: progress; }
+.lp2 .lp2-button:not(.lp2-primary)[aria-disabled="true"] { background: var(--lp2-color-surface); }
+.lp2 .lp2-primary[aria-disabled="true"] { background: var(--lp2-color-primary); }
+/* On the dark hero a secondary button keeps its light text, so its disabled state keeps the hero's own background. */
+.lp2 .lp2-hero .lp2-button:not(.lp2-primary)[aria-disabled="true"], .lp2 .lp2-hero .lp2-button:not(.lp2-primary)[aria-disabled="true"]:hover { background: transparent; color: #fffefa; }
+.lp2 .lp2-button[aria-busy="true"] .lp2-spinner { width: 1em; height: 1em; }
+.lp2-required { font-weight: 600; font-size: var(--lp2-font-sm); color: var(--lp2-color-text-2); margin-inline-start: 4px; }
+.lp2 .lp2-field[data-disabled] > label { color: var(--lp2-color-text-muted); }
+/* At least 16px so iOS does not zoom into the field; rem keeps it following the text-size setting. */
+.lp2 .lp2-control { font-size: max(1rem, 1em); }
+.lp2-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--lp2-space-2) var(--lp2-space-3); margin-bottom: var(--lp2-space-4); }
+.lp2-card-head > * { min-width: 0; }
+.lp2-card-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: var(--lp2-space-5); padding-top: var(--lp2-space-4); border-top: 1px solid var(--lp2-color-border); }
+.lp2-card.lp2-panel-quiet { box-shadow: none; }
+.lp2-card.lp2-panel-attention { box-shadow: none; }
+/* Status badges and notices always carry a mark of their own shape before the words, so the tone is never color alone. */
+.lp2-badge-mark, .lp2-notification-mark { flex: none; display: inline-grid; place-items: center; font-family: var(--lp2-sans); font-weight: 700; line-height: 1; }
+.lp2-status-badge { gap: 4px; }
+.lp2-status-badge .lp2-badge-mark { font-size: .9em; }
+.lp2-badge-neutral { background: var(--lp2-color-surface-tint); color: var(--lp2-color-text-2); box-shadow: inset 0 0 0 1px var(--lp2-color-border-strong); }
+.lp2-badge-info { background: var(--lp2-color-info-soft); color: var(--lp2-color-info); }
+.lp2 .lp2-notification { flex-direction: row; align-items: flex-start; gap: var(--lp2-space-3); }
+.lp2-notification-mark { width: 1.4em; height: 1.4em; margin-top: .15em; border-radius: 50%; font-size: .85em; color: var(--lp2-color-surface); background: var(--lp2-color-primary); }
+.lp2-success .lp2-notification-mark { background: var(--lp2-color-success); }
+.lp2-warn .lp2-notification-mark { background: var(--lp2-color-warning); }
+.lp2-notice-error { background: var(--lp2-color-danger-soft); border-color: var(--lp2-color-danger-line); border-left-color: var(--lp2-color-danger); color: var(--lp2-color-text); }
+.lp2-notice-error .lp2-notification-mark { background: var(--lp2-color-danger); }
+.lp2-notification-body { display: flex; flex-direction: column; gap: var(--lp2-space-2); flex: 1 1 auto; min-width: 0; }
+.lp2-notification-title { font-weight: 700; }
+.lp2 .lp2-notification-dismiss { flex: none; margin-inline-start: auto; }
+/* Tabs inside a page (role="tablist"); page-to-page navigation keeps .lp2-tabs links with aria-current. One row that
+   scrolls when it does not fit; the selected tab is marked by a border and an underline (a pseudo-element border, which
+   forced colors keep), never by color alone, and nothing changes the tab's size. */
+.lp2-tablist { display: flex; gap: 4px; max-width: 100%; padding: 4px; overflow-x: auto; background: var(--lp2-color-surface-subtle); border-radius: var(--lp2-radius-md); scroll-padding-inline: 4px; }
+.lp2 .lp2-tablist [role="tab"] { position: relative; flex: none; display: inline-flex; align-items: center; min-height: var(--lp2-target-min); margin: 0; padding: 7px 17px;
+  border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--lp2-color-text-2); font-weight: 700; line-height: var(--lp2-leading-tight); cursor: pointer; }
+.lp2 .lp2-tablist [role="tab"]:hover { background: rgba(255, 254, 250, .6); color: var(--lp2-color-primary-strong); }
+.lp2 .lp2-tablist [role="tab"][aria-selected="true"] { background: var(--lp2-color-surface); color: var(--lp2-color-primary-strong); border-color: var(--lp2-color-primary); }
+.lp2 .lp2-tablist [role="tab"][aria-selected="true"]::after { content: ""; position: absolute; inset: auto 10px 3px; border-block-end: 2px solid var(--lp2-color-primary); }
+.lp2 .lp2-tablist [role="tab"][aria-disabled="true"] { opacity: var(--lp2-disabled-opacity); cursor: not-allowed; }
+/* The strip's 4px padding holds the whole ring, so the scroller does not clip it. */
+.lp2 .lp2-tablist [role="tab"]:focus-visible { outline: var(--lp2-focus-ring-width) solid var(--lp2-color-focus); outline-offset: 1px; }
+.lp2 .lp2-tabpanel:focus-visible { outline: var(--lp2-focus-ring-width) solid var(--lp2-color-focus); outline-offset: var(--lp2-focus-ring-offset); }
+/* Native modal dialog. display is set only while open, so the closed dialog stays hidden. */
+.lp2-dialog { width: min(100% - 2rem, 36rem); max-height: calc(100dvh - 2rem); margin: auto; padding: 0; overflow: hidden;
+  background: var(--lp2-color-surface); color: var(--lp2-color-text); border: 1px solid var(--lp2-color-border-control); border-radius: var(--lp2-radius-xl); box-shadow: 0 18px 40px -18px rgba(20, 36, 28, .55); }
+.lp2-dialog[open] { display: flex; flex-direction: column; }
+.lp2-dialog:modal { overscroll-behavior: contain; }
+.lp2-dialog::backdrop { background: rgba(20, 36, 28, .35); overflow: hidden; overscroll-behavior: contain; }
+.lp2-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--lp2-space-3); padding: var(--lp2-space-5) var(--lp2-space-5) var(--lp2-space-3); }
+.lp2-dialog-head > div { display: flex; flex-direction: column; gap: var(--lp2-space-1); min-width: 0; }
+.lp2-dialog-description { color: var(--lp2-color-text-2); }
+.lp2-dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 var(--lp2-space-5) var(--lp2-space-4); }
+.lp2-dialog-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: var(--lp2-space-3) var(--lp2-space-5) var(--lp2-space-5); border-top: 1px solid var(--lp2-color-border); }
+/* Touch screens and phones: every primitive control keeps a 44px target, whatever its size. */
+@media (pointer: coarse), (max-width: 639.98px) {
+  .lp2 .lp2-button-sm { min-height: var(--lp2-target-min); }
+  .lp2 .lp2-button-sm { min-width: var(--lp2-target-min); }
+  .lp2-dialog { width: calc(100% - 1.25rem); max-height: calc(100dvh - 1.25rem); }
+}
+
 /* ---------- Small screens ---------- */
 @media (max-width: 639.98px) {
   .lp2 h1 { font-size: 1.5rem; }
@@ -438,4 +533,6 @@
 @media (forced-colors: active) {
   .lp2 .lp2-nav a[aria-current="page"], .lp2 .lp2-tab[aria-current="page"], .lp2 .lp2-tabs a[aria-current="page"] { outline: 2px solid CanvasText; outline-offset: -2px; }
   .lp2-hero, .lp2-glance-item { border: 1px solid CanvasText; }
+  .lp2-status-badge { outline: 1px solid CanvasText; }
+  .lp2-notification-mark { border: 1px solid CanvasText; }
 }

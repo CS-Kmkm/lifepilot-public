@@ -19,6 +19,8 @@ export type Route = {
   main?: boolean;
   /** The route reads from/to/tz (the shell carries them across screens). */
   dated?: boolean;
+  /** The route reads one day as date/tz instead of from/to/tz (/day-close). */
+  singleDay?: boolean;
   /** Extra states besides empty and normal. */
   states?: State[];
 };
@@ -45,6 +47,8 @@ export const ROUTES: Route[] = [
   { id: "goals", path: "/manage/goals", title: "目標" },
   { id: "procedures", path: "/manage/procedures", title: "手続き" },
   { id: "contexts", path: "/manage/contexts", title: "文脈" },
+  // #231 B10: the day close (one day as ?date=, today and the 7 days before it closable).
+  { id: "day-close", path: "/day-close", title: "1日の締め", main: true, dated: true, singleDay: true, states: ["error", "text-200", "text-200-setting"] },
   { id: "food", path: "/domains/food", title: "食事", main: true, dated: true, states: ["error", "text-200", "text-200-setting"] },
   { id: "sleep", path: "/domains/sleep", title: "睡眠", dated: true },
   { id: "exercise", path: "/domains/exercise", title: "運動", dated: true },
@@ -73,6 +77,12 @@ export const STATE_SCENARIO: Partial<Record<State, string>> = {
 export const MANY_SCENARIO: Record<string, { scenario: string; days: number }> = {
   home: { scenario: "SC-DENSE-DAY", days: 1 }, records: { scenario: "SC-DENSE-DAY", days: 1 }, calendar: { scenario: "SC-DENSE-DAY", days: 1 },
   time: { scenario: "SC-MONTHS-LEARNING", days: 91 }, learning: { scenario: "SC-MONTHS-LEARNING", days: 91 },
+};
+
+/** The path of a dated route showing from..to in a time zone (a single-day route shows `from`). */
+export const datedPath = (route: Route, from: string, to: string, zone: string) => {
+  const join = route.path.includes("?") ? "&" : "?";
+  return route.singleDay ? `${route.path}${join}date=${from}&tz=${encodeURIComponent(zone)}` : `${route.path}${join}from=${from}&to=${to}&tz=${encodeURIComponent(zone)}`;
 };
 
 export const viewportsOf = (route: Route, state: State): Viewport[] => {

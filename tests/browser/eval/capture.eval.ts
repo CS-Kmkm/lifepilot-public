@@ -4,7 +4,7 @@ import { expect, request, test, type APIRequestContext, type Browser, type Brows
 import { density } from "../burden";
 import { evaluateContrast } from "../../../scripts/eval/contrast.mjs";
 import { accessibility, controlSamples, layout, observePerformance, performance, screenshot, settled, textClipping, textSizes } from "./inspect";
-import { DETAILS, MANY_SCENARIO, ROUTES, STATE_SCENARIO, viewportsOf, type DataKind, type Route, type State, type Viewport } from "./manifest";
+import { DETAILS, MANY_SCENARIO, ROUTES, STATE_SCENARIO, datedPath, viewportsOf, type DataKind, type Route, type State, type Viewport } from "./manifest";
 
 // #229 A04 capture suite: every route of the manifest in each of its states and viewports, on two servers the runner
 // started: "empty" (a database nothing was written to) and "seeded" (the A03 scenarios, seeded through Commands).
@@ -28,7 +28,7 @@ function scenarioDay(id: string): string | null {
   if (!fixture || fixture.status !== "ready") return null;
   return fixture.window?.from && id !== "SC-ATUS-DAYS" ? fixture.window.from : (fixture.steps.map(step => step.payload?.time?.start ?? step.payload?.bed?.start).find(Boolean)?.slice(0, 10) ?? null);
 }
-const withRange = (path: string, from: string, to: string) => `${path}${path.includes("?") ? "&" : "?"}from=${from}&to=${to}&tz=${encodeURIComponent(zone)}`;
+const withRange = (route: Route, from: string, to: string) => datedPath(route, from, to, zone);
 
 /** Signs in once per origin and keeps the session cookie as storage state (the login limiter admits 10 a minute). */
 const sessions = new Map<string, Awaited<ReturnType<APIRequestContext["storageState"]>>>();
@@ -64,7 +64,7 @@ function target(route: Route, state: State): Target | { unevaluated: string } {
   if (state === "many") {
     const many = MANY_SCENARIO[route.id], day = many ? scenarioDay(many.scenario) : null;
     if (!many || !day) return { unevaluated: `scenario ${many?.scenario ?? "-"} not seeded` };
-    return { origin: seededOrigin, path: route.dated ? withRange(route.path, day, addDays(day, many.days - 1)) : route.path, data_kind: "synthetic", scenario: many.scenario, expected_titles: [] };
+    return { origin: seededOrigin, path: route.dated ? withRange(route, day, addDays(day, many.days - 1)) : route.path, data_kind: "synthetic", scenario: many.scenario, expected_titles: [] };
   }
   const scenario = STATE_SCENARIO[state]!, day = scenarioDay(scenario);
   if (!day) return { unevaluated: `scenario ${scenario} not seeded (ATUS needs pnpm eval:datasets)` };
@@ -75,7 +75,7 @@ function target(route: Route, state: State): Target | { unevaluated: string } {
   const expected = state === "normal" && ["records", "calendar"].includes(route.id) ? (fixture.checks[0]?.titles ?? []) : [];
   // A route without a date range shows every seeded scenario (synthetic and ATUS semi-synthetic): its own series, "mixed".
   if (!route.dated) return { origin: seededOrigin, path: route.path, data_kind: "mixed", scenario: null, expected_titles: [] };
-  return { origin: seededOrigin, path: withRange(route.path, day, day), data_kind: fixture.data_kind, scenario, expected_titles: expected };
+  return { origin: seededOrigin, path: withRange(route, day, day), data_kind: fixture.data_kind, scenario, expected_titles: expected };
 }
 
 async function report(name: string, value: object) { await test.info().attach(name, { body: JSON.stringify(value), contentType: "application/json" }); }
@@ -124,8 +124,10 @@ async function capture(browser: Browser, route: Route, state: State, viewport: V
       observed.text_scale = await textSizes(page, "after");
       observed.text_clipping = await textClipping(page);
     }
-    // Lab values first: layout() and density() scroll, which would add entries to LCP and layout shifts.
-    const perf = state === "normal" || state === "empty" ? await performance(page) : null;
+    // Lab values first: layout() and density() scroll, which would add entries to LCP and layout shifts. Every data-volume
+    // state is measured (#231 B11: empty, normal, many and semi-synthetic are separate buckets); loading, error and the text
+    // enlargements change the screen on purpose and stay unmeasured.
+    const perf = state === "normal" || state === "empty" || state === "many" || state === "semi-synthetic" ? await performance(page) : null;
     const shot = await screenshot(page, `${route.id}--${state}--${viewport.width}`);
     const value = {
       kind: "capture", route: route.id, path: where.path, state, width: viewport.width, height: viewport.height, data_kind: where.data_kind, scenario: where.scenario, status: "captured",
@@ -198,8 +200,10 @@ test("capture record details", async ({ browser }) => {
         const response = await page.goto(route.path);
         expect(response?.status() ?? 0).toBeLessThan(400);
         await settled(page);
+        // Read the timings before axe runs: its own long tasks would otherwise count as the page's (#231 B11).
+        const perf = await performance(page);
         await report(`capture:${route.id}:normal:${viewport.width}`, { kind: "capture", route: route.id, path: route.path, state: "normal", width: viewport.width, height: viewport.height, data_kind: "synthetic", scenario: kind === "purchase" ? "SC-MANY-ITEM-PURCHASE" : "SC-DAY-ALL-AREAS", status: "captured",
-          layout: await layout(page), axe: await accessibility(page), density: await density(page).catch(error => ({ error: String(error).slice(0, 120) })), performance: await performance(page), cross_check: null,
+          layout: await layout(page), axe: await accessibility(page), density: await density(page).catch(error => ({ error: String(error).slice(0, 120) })), performance: perf, cross_check: null,
           screenshot: await screenshot(page, `${route.id}--normal--${viewport.width}`), errors: errors.slice(0, 10) });
       } finally { await context.close(); }
     }

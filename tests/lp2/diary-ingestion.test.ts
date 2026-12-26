@@ -74,7 +74,7 @@ describe("permissioned diary ingestion bridge (#230 C05)", () => {
   it("installs the diary tables at physical version 36", async () => {
     const owner = key();
     expect((await store.query<{ version: number }>(owner, "SELECT version FROM lp2.schema_version")).rows).toEqual([{ version: physicalSchemaVersion }]);
-    expect(physicalSchemaVersion).toBe(36);
+    expect(physicalSchemaVersion).toBe(37);
     for (const table of ["diary_ingestion_permissions", "diary_ingestion_sources", "diary_ingestion_jobs", "diary_ingestion_provenance"]) expect(await count(owner, table)).toBe(0);
   });
 

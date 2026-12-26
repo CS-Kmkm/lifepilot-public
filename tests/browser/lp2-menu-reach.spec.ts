@@ -136,14 +136,14 @@ for (const width of [1440, 360] as const) {
       const menu = page.getByRole("navigation", { name: "メニュー", exact: true });
       const group = (heading: string) => menu.locator(".lp2-nav-group").filter({ has: page.getByText(heading, { exact: true }) }).getByRole("link");
       await expect(menu.locator(".lp2-nav-heading")).toHaveText(["生活領域", "見る", "計画", "取り込みと設定"]);
-      await expect(menu.locator(".lp2-nav-group").first().getByRole("link")).toHaveText(["ホーム", "記録", "確認待ち"]);
+      await expect(menu.locator(".lp2-nav-group").first().getByRole("link")).toHaveText(["ホーム", "記録", "確認待ち", "1日の締め"]);
       await expect(group("生活領域")).toHaveText(["食事", "睡眠・体調", "運動", "日用品", "家事", "衣服・所有物", "仕事", "学習"]);
       await expect(group("見る")).toHaveText(["予定", "時間", "お金", "在庫", "振り返り", "検索"]);
       await expect(group("計画")).toHaveText(["タスク・習慣", "目標", "手続き", "プロジェクト・文脈"]);
       await expect(group("取り込みと設定")).toHaveText(["取り込み", "取得元と許可", "品目の整理", "表示と許可"]);
       const icons = await menu.getByRole("link").evaluateAll(links => links.map(link => link.querySelector("svg path")?.getAttribute("d") ?? ""));
-      // #212: 活動を記録 and 購入を記録 moved from the menu to 「＋」.
-      expect(icons.length).toBe(25);
+      // #212: 活動を記録 and 購入を記録 moved from the menu to 「＋」; #231 B10 added 1日の締め.
+      expect(icons.length).toBe(26);
       expect(icons.filter(d => !d)).toEqual([]);
       expect(new Set(icons).size).toBe(icons.length);
       if (width < 960) await page.keyboard.press("Escape");

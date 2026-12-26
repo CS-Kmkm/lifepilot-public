@@ -8,6 +8,7 @@ import { Field, TimeFields } from "../fields";
 import { formatDate } from "../model";
 import { DateField } from "../planning/forms";
 import { confirmDiscard, useUnsaved } from "../Shell";
+import { DepthDetails } from "../settings/SettingsContext";
 import { statusOf, type useFlow } from "../wardrobe/flow";
 import { FocusedStatus } from "../wardrobe/parts";
 import { focusInvalid } from "./ChoreCreate";
@@ -281,30 +282,33 @@ export function RecordPanel({ flow, current, asOf, tz, pick, reload, onRecorded 
           {draft.activity === "existing" && (
             <ActivityPicker id="record-existing" selected={draft.existing} onChange={existing => set({ existing })} locked={busy} tz={tz} around={draft.completedOn} error={errors.existing} />
           )}
-          <ProductPicker id="record-products" selected={draft.products} onChange={products => { set({ products }); setConsumptionDrafts(values => Object.fromEntries(Object.entries(values).filter(([id]) => products.some(p => p.id === id)))); }} locked={busy} retained={retained} error={errors.products}
-            legend={`${consumableNote}（任意）`} hint="品目を選ぶだけでは在庫は変わりません。実際に使った場合は下で実消費を選んでください。" />
-          {draft.products.map(product => {
-            const consumption = consumptionDrafts[product.id] ?? emptyConsumptionDraft();
-            const update = (patch: Partial<ConsumptionDraft>) => setConsumptionDrafts(values => ({ ...values, [product.id]: { ...(values[product.id] ?? emptyConsumptionDraft()), ...patch } }));
-            return <fieldset key={product.id} className="lp2-fieldset lp2-stack lp2-stack-tight" disabled={busy}>
-              <legend>{product.name}の実消費（任意）</legend>
-              <label><input type="checkbox" checked={consumption.enabled} onChange={event => update({ enabled: event.target.checked })} />実際に使ったことを在庫へ記録する</label>
-              {consumption.enabled && <>
-                <label htmlFor={`consume-quantity-${product.id}`}>使った量（{product.unit}、量不明なら空欄）</label>
-                <input id={`consume-quantity-${product.id}`} type="text" inputMode="decimal" value={consumption.quantity} onChange={event => update({ quantity: event.target.value })} />
-                <label htmlFor={`consume-position-${product.id}`}>残量確認との前後関係</label>
-                <select id={`consume-position-${product.id}`} value={consumption.position} onChange={event => update({ position: event.target.value as ConsumptionDraft["position"] })}>
-                  <option value="unresolved">確認との前後が不明</option><option value="after_latest">最新の残量確認より後に使った</option><option value="before_first">最初の残量確認より前に使った</option>
-                </select>
-              </>}
-            </fieldset>;
-          })}
-          {defaults.length > 0 && (
-            <div className="lp2-stack lp2-stack-tight">
-              <div><button type="button" className="lp2-button lp2-quiet" onClick={addDefaults} disabled={busy}>この家事の既定の消耗品を加える（{defaults.length}件）</button></div>
-              {defaultsNote && <p role="status" className="lp2-hint" data-testid="record-defaults-note">{defaultsNote}</p>}
-            </div>
-          )}
+          {/* 差分だけ (#218): the consumables and their use behind 「詳しく入力」. */}
+          <DepthDetails area="chores" filled={initial.products.length > 0}>
+            <ProductPicker id="record-products" selected={draft.products} onChange={products => { set({ products }); setConsumptionDrafts(values => Object.fromEntries(Object.entries(values).filter(([id]) => products.some(p => p.id === id)))); }} locked={busy} retained={retained} error={errors.products}
+              legend={`${consumableNote}（任意）`} hint="品目を選ぶだけでは在庫は変わりません。実際に使った場合は下で実消費を選んでください。" />
+            {draft.products.map(product => {
+              const consumption = consumptionDrafts[product.id] ?? emptyConsumptionDraft();
+              const update = (patch: Partial<ConsumptionDraft>) => setConsumptionDrafts(values => ({ ...values, [product.id]: { ...(values[product.id] ?? emptyConsumptionDraft()), ...patch } }));
+              return <fieldset key={product.id} className="lp2-fieldset lp2-stack lp2-stack-tight" disabled={busy}>
+                <legend>{product.name}の実消費（任意）</legend>
+                <label><input type="checkbox" checked={consumption.enabled} onChange={event => update({ enabled: event.target.checked })} />実際に使ったことを在庫へ記録する</label>
+                {consumption.enabled && <>
+                  <label htmlFor={`consume-quantity-${product.id}`}>使った量（{product.unit}、量不明なら空欄）</label>
+                  <input id={`consume-quantity-${product.id}`} type="text" inputMode="decimal" value={consumption.quantity} onChange={event => update({ quantity: event.target.value })} />
+                  <label htmlFor={`consume-position-${product.id}`}>残量確認との前後関係</label>
+                  <select id={`consume-position-${product.id}`} value={consumption.position} onChange={event => update({ position: event.target.value as ConsumptionDraft["position"] })}>
+                    <option value="unresolved">確認との前後が不明</option><option value="after_latest">最新の残量確認より後に使った</option><option value="before_first">最初の残量確認より前に使った</option>
+                  </select>
+                </>}
+              </fieldset>;
+            })}
+            {defaults.length > 0 && (
+              <div className="lp2-stack lp2-stack-tight">
+                <div><button type="button" className="lp2-button lp2-quiet" onClick={addDefaults} disabled={busy}>この家事の既定の消耗品を加える（{defaults.length}件）</button></div>
+                {defaultsNote && <p role="status" className="lp2-hint" data-testid="record-defaults-note">{defaultsNote}</p>}
+              </div>
+            )}
+          </DepthDetails>
           <div className="lp2-actions">
             <button ref={reviewButton} type="submit" className="lp2-button lp2-primary" disabled={busy || moved}>{flow.reads.busy ? "最新の内容を確認しています…" : "内容を確認"}</button>
             <button type="button" className="lp2-button lp2-quiet" onClick={close} disabled={flow.command.locked}>記録をやめる</button>

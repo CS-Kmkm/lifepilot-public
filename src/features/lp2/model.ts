@@ -255,7 +255,7 @@ const destinations: [RegExp, string][] = [
   [/^\/domains\/work$/, "仕事"], [/^\/domains\/learning$/, "学習"], [/^\/records\/work\//, "仕事の詳細"], [/^\/records\/learning\//, "学習の詳細"], [/^\/records\/learning-material\//, "教材の詳細"], [/^\/manage\/contexts$/, "プロジェクト・文脈"], [/^\/records\/context\//, "文脈の詳細"],
   [/^\/manage\/tasks$/, "タスク・習慣"], [/^\/records\/task\//, "タスクの詳細"], [/^\/records\/routine\//, "繰返しの詳細"],
   [/^\/domains\/wardrobe$/, "衣服・所有物"], [/^\/records\/owned-item\//, "所有物の詳細"], [/^\/records\/outfit\//, "組合せの詳細"], [/^\/records\/wear\//, "着用の詳細"], [/^\/records\/care\//, "手入れの詳細"],
-  [/^\/home$/, "ホーム"], [/^\/records$/, "記録"], [/^\/records\/new$/, "記録の入力"], [/^\/records\/purchase\/new$/, "購入の記録"],
+  [/^\/home$/, "ホーム"], [/^\/day-close$/, "1日の締め"], [/^\/records$/, "記録"], [/^\/records\/new$/, "記録の入力"], [/^\/records\/purchase\/new$/, "購入の記録"],
   [/^\/records\/purchase\//, "購入の詳細"], [/^\/records\/activity\//, "活動の詳細"], [/^\/records\/schedule\//, "予定の詳細"],
   [/^\/manage\/calendar$/, "予定"], [/^\/manage\/time$/, "時間"], [/^\/manage\/money$/, "お金"], [/^\/manage\/inventory$/, "在庫"], [/^\/manage\/inventory\//, "在庫の品目"],
   [/^\/domains\/food$/, "食事"], [/^\/domains\/household$/, "日用品"], [/^\/search$/, "検索"], [/^\/review$/, "振り返り"],

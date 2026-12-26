@@ -7,6 +7,7 @@ import { healthMetrics, measurementContent } from "../lp2/health-schema";
 import { purchaseInputSchema } from "../lp2/service";
 import { expectedRevisions, operationKey, text, uuid } from "../lp2/kernel";
 import type { RecordRef } from "../lp2/types";
+import { ingestionReviewFlags, type IngestionReviewFlag } from "./lp2-ingestion-review";
 import { quantityToScaled } from "../lp2/quantities";
 import type { FoodPreview } from "./lp2-food";
 
@@ -48,10 +49,30 @@ export const coverageInput = z.strictObject({ ...key, connection_id: uuid, perio
  */
 export const batchApplyInput = z.strictObject({ ...key, items: z.array(z.strictObject({ source_item_id: uuid, preview_digest: z.string().regex(/^[a-f0-9]{64}$/) })).min(1).max(100) });
 export const ingestionPreviewInput = z.strictObject({ source_item_id: uuid, candidate: ingestionCandidate.optional() });
-export const ingestionListInput = z.strictObject({ kind: z.enum(["items", "connections", "rules", "coverage", "periods"]).default("items"), id: uuid.optional(), connection_id: uuid.optional(), state: z.enum(["received", "parsed", "needs_review", "ready", "applied", "reconciled", "rejected", "failed", "all"]).default("all"), limit: z.coerce.number().int().min(1).max(100).default(30), cursor: z.string().max(2000).optional() });
+/**
+ * Received items page newest first (order "received"); order "review" (#231 B09) pages them by review priority first
+ * (conflict, ambiguous, needs review, clear, settled), newest first inside a priority, so the first page of a queue holds
+ * what must be decided by hand.
+ */
+export const ingestionListInput = z.strictObject({ kind: z.enum(["items", "connections", "rules", "coverage", "periods"]).default("items"), id: uuid.optional(), connection_id: uuid.optional(), state: z.enum(["received", "parsed", "needs_review", "ready", "applied", "reconciled", "rejected", "failed", "all"]).default("all"), order: z.enum(["received", "review"]).default("received"), limit: z.coerce.number().int().min(1).max(100).default(30), cursor: z.string().max(2000).optional() });
+// The review flags live in a module without schemas, so the browser can use them without the server schema graph.
+export { ingestionReviewFlags, type IngestionReviewFlag } from "./lp2-ingestion-review";
+export type IngestionReviewPriority = "conflict" | "ambiguous" | "needs_review" | "clear" | "settled";
+export interface IngestionReview { priority: IngestionReviewPriority; flags: IngestionReviewFlag[] }
+/** Review order, most urgent first; the list's order "review" sorts by the same ranks. */
+export const ingestionReviewRank: Readonly<Record<IngestionReviewPriority, number>> = { conflict: 0, ambiguous: 1, needs_review: 2, clear: 3, settled: 4 };
+const settledItemStates = new Set(["applied", "reconciled", "rejected"]);
+/** The priority a state and its flags fold into: settled items last, otherwise the most urgent flag. */
+export function ingestionReviewPriority(state: string, flags: readonly IngestionReviewFlag[]): IngestionReviewPriority {
+  if (settledItemStates.has(state)) return "settled";
+  const kinds = new Set(flags.map(f => ingestionReviewFlags[f]));
+  return kinds.has("conflict") ? "conflict" : kinds.has("ambiguous") ? "ambiguous" : kinds.has("needs_review") ? "needs_review" : "clear";
+}
 export interface IngestionResult { id: string; source_item_id?: string; duplicate?: boolean; state?: string; refs: RecordRef[] }
 export interface IngestionEffect { id: string; type: string; revision: number; status: string; applied_revision: number; href: string | null }
 export interface IngestionItem { id: string; connection_id: string; connection_name: string; method: string; state: string; external_id: string | null; source_revision: string | null; content_hash: string; raw_text: string; observed_on: string | null; received_at: string; candidate: IngestionCandidate | null; interpretation_revision: number; reason: string; effects: IngestionEffect[]; ref: RecordRef;
+  /** #231 B09: the review priority and why, from stored structure. */
+  review: IngestionReview;
   /** The rule version and conditions that applied this item without confirmation, when one did. */
   rule_application: IngestionRuleApplication | null;
   /** Facts a reviewed changed version was linked to, with the revisions compared. */

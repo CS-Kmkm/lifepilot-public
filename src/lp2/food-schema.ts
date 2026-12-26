@@ -24,13 +24,19 @@ export const foodImpactAcknowledgement = z.string().regex(/^[0-9a-f]{32}$/).null
  */
 export const foodActivityChoice = householdActivityChoice;
 export type FoodActivityChoice = z.infer<typeof foodActivityChoice>;
-export const foodRecordInput = foodContentInput.extend({ operation_key: operationKey, expected_revisions: expectedRevisions, activity: foodActivityChoice.optional() });
+/**
+ * #231 B07: the active records carrying out plan_id as the person was shown them (a quick record from an open plan sends
+ * []). When given, a plan carried out since, or no longer as shown, is refused: an old plan is never recorded silently and
+ * its materials are not used twice. Optional with no default, so a request without it parses and hashes as before.
+ */
+export const foodPlanFulfilledBy = uuid.array().max(50).refine(ids => new Set(ids).size === ids.length);
+export const foodRecordInput = foodContentInput.extend({ operation_key: operationKey, expected_revisions: expectedRevisions, activity: foodActivityChoice.optional(), plan_fulfilled_by: foodPlanFulfilledBy.optional() });
 export const foodCorrectInput = foodRecordInput.extend({ entry_id: uuid, impact_acknowledgement: foodImpactAcknowledgement });
 /** Omitted or keep leaves the linked Activity as it is; cancel also cancels it while it is active. */
 export const foodCancelInput = z.strictObject({ operation_key: operationKey, expected_revisions: expectedRevisions, entry_id: uuid, impact_acknowledgement: foodImpactAcknowledgement, activity_action: z.enum(["keep", "cancel"]).optional() });
 // Basis: the entry, its plan, up to 100 Products and the linked and chosen Activities.
 const basisRefs = recordRef.array().max(104).default([]);
-export const foodPreviewInput = z.union([foodContentInput.extend({ action: z.enum(["record", "correct"]).default("record"), entry_id: uuid.optional(), basis_refs: basisRefs, activity: foodActivityChoice.optional() }), z.strictObject({ action: z.literal("cancel"), entry_id: uuid, basis_refs: basisRefs })]);
+export const foodPreviewInput = z.union([foodContentInput.extend({ action: z.enum(["record", "correct"]).default("record"), entry_id: uuid.optional(), basis_refs: basisRefs, activity: foodActivityChoice.optional(), plan_fulfilled_by: foodPlanFulfilledBy.optional() }), z.strictObject({ action: z.literal("cancel"), entry_id: uuid, basis_refs: basisRefs })]);
 export const foodDetailTypes = { food_entries: "food_entry" } as const;
 export const foodRecoveryTables = ["food_entries", "food_versions", "food_parts", "food_nutrition"] as const;
 const fk = (col: string, table: string) => `FOREIGN KEY(owner_id,${col}) REFERENCES lp2.${table}(owner_id,id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED`;

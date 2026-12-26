@@ -143,6 +143,7 @@ function NewRecordAction({ plan, state, now, back, here, occupancy, onOccupancy,
           <p id="plan-occupancy-hint" className="lp2-hint">{occupancyHints[occupancy]}</p>
         </fieldset>
       )}
+      depthArea={state.domains.length === 1 ? state.domains[0] : undefined}
       domainNote={state.domains.length > 0 && <p className="lp2-muted" data-testid="new-domains-preset">領域「{domainText(state.domains)}」を選んだ状態で始めています。入力欄で変えられます。</p>}
       timeNotice={plan && occupancy === "reserved" ? time => <ProtectedOverlapNotice url={entryProtectedOverlapUrl(time, { variant: "plan" })} testId="plan-protected-overlap" /> : undefined}>
       <CommandStatus phase={command.phase} onRetry={() => void command.retry()} onResolve={() => void command.resolveUnknown()} />

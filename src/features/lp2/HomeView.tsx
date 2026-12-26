@@ -1,11 +1,10 @@
 "use client";
-import type { SettingsView } from "@/contracts/lp2-settings";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ResourceInventory, ResourcePurchase, ResourceView } from "@/contracts/lp2-resources";
 import type { Outcome, TimeSummary, TimelineItem, TimelineView } from "./api";
 import { timelineUrl } from "./CalendarView";
-import { Exclusions, LoadState, UnconfirmedBadge } from "./detail";
+import { AfterLoad, Exclusions, LoadState, UnconfirmedBadge } from "./detail";
 import { Notices } from "./fields";
 import { useLoad, useRoutineExtend, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
@@ -13,10 +12,12 @@ import { detailHref, occupiesNoTime, planOccupancyLabel, domainText, formatDate,
 import { currentStockText, recordedChangeText, resourcesUrl } from "./resources/resourceApi";
 import { ProtectedOverlapMark } from "./ProtectedOverlap";
 import { GuardedLink as Link } from "./Shell";
+import { useSavedSettings } from "./settings/useSavedSettings";
 import { itemTimeLabel, TimelineDays } from "./Timeline";
 import { ActualNumbers, actualDefinitions, summaryUrl } from "./TimeView";
 import { HeadingHelp } from "./HeadingHelp";
 import { TodayList } from "./TodayList";
+import { DayCloseHomeLine } from "./day-close/DayCloseHomeLine";
 
 const homeLimit = 100;
 const resourceLimit = 6;
@@ -30,7 +31,9 @@ const nextPlanCount = 4;
  * and unknown values stay apart from zero. Nothing here sums, scores or stores anything of its own.
  */
 export function HomeView() {
-  const settings = useLoad<SettingsView>("/api/lp2/settings");
+  // The shell's read of the saved settings for this page decides the Home shown: a read of Home's own would start every
+  // read below one round trip later (#231 B11).
+  const settings = useSavedSettings();
   return <LoadState outcome={settings.outcome} noun="表示設定" back="/home" onReload={settings.reload}>{view => !view.config.home_health || !view.config.home_work ? <RestrictedHome /> : <HomeBody />}</LoadState>;
 }
 function HomeBody() {
@@ -46,7 +49,13 @@ function HomeBody() {
   const onExtended = useCallback(() => { timelineReload(); setExtended(n => n + 1); }, [timelineReload]);
   useRoutineExtend(todayIn(state.tz, now), onExtended);
   const summary = useLoad<TimeSummary>(summaryUrl(state));
+  // A row finished in 「今日やること」 also changes the day's estimated actuals (#216).
+  const [changed, setChanged] = useState(0);
+  const summaryReload = summary.reload;
+  const onChanged = useCallback(() => { summaryReload(); setChanged(n => n + 1); }, [summaryReload]);
   const resources = useLoad<ResourceView>(resourcesUrl(state, resourceLimit));
+  // One day: the parts below the day-close line and below 「今日やること」 are laid out once those have loaded (#231 B11).
+  const [lineSettled, setLineSettled] = useState(false), [todaySettled, setTodaySettled] = useState(false);
   const filters = { ...state, status: "active" as const };
   const purchaseHref = (id: string) => hrefWith(`/records/purchase/${id}`, filters, { return: here });
   const glance = (
@@ -81,9 +90,14 @@ function HomeBody() {
     <div className="lp2-home">
       {head(false)}
       <Notices notices={notices} />
-      <TodayList key={`${day}|${state.tz}`} day={day} today={today} state={state} here={here} title={today ? "今日やること" : "この日にやること"} onChanged={summary.reload} refresh={extended} />
-      <section className="lp2-hero lp2-hero-figures" aria-label="時間・支出・在庫">{glance}</section>
-      {attention}
+      <DayCloseHomeLine day={day} tz={state.tz} refresh={changed} onSettled={setLineSettled} />
+      <AfterLoad settled={lineSettled}>
+        <TodayList key={`${day}|${state.tz}`} day={day} today={today} state={state} here={here} title={today ? "今日やること" : "この日にやること"} onChanged={onChanged} refresh={extended} onSettled={setTodaySettled} />
+        <AfterLoad settled={todaySettled}>
+          <section className="lp2-hero lp2-hero-figures" aria-label="時間・支出・在庫">{glance}</section>
+          {attention}
+        </AfterLoad>
+      </AfterLoad>
     </div>
   );
   return (

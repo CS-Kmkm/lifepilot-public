@@ -1,5 +1,5 @@
 "use client";
-import { LoadState } from "../detail";
+import { LoadState, useReportSettled } from "../detail";
 import { useLoad } from "../hooks";
 import { planOccupancyLabel, type ViewState, viewQuery } from "../model";
 import { procedureStateLabels } from "../advanced-planning/planningApi";
@@ -17,10 +17,12 @@ const kindLabel = (item: Deadline) => occupancyOf(item) ?? kindLabels[item.type]
 // Instants are shown in the same view timezone the server used to select the period, not the browser's.
 const instant = (value: string, timeZone: string) => new Date(value).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short", timeZone });
 const when = (item: Deadline, timeZone: string) => item.kind === "unknown" ? "期限不明" : item.due_on ?? (item.due_at ? instant(item.due_at, timeZone) : "日時不明");
-export function Deadlines({ state, here, cursor }: { state: ViewState; here: string; cursor?: string }) {
+/** onSettled: whether the first read has answered, for what the page shows below (AfterLoad). */
+export function Deadlines({ state, here, cursor, onSettled }: { state: ViewState; here: string; cursor?: string; onSettled?(settled: boolean): void }) {
   const query = new URLSearchParams({ from: state.from, to: state.to, tz: state.tz });
   if (cursor) query.set("cursor", cursor);
   const load = useLoad<DeadlinesPage>(`/api/lp2/deadlines?${query}`);
+  useReportSettled(load.current !== null, onSettled);
   return <section className="lp2-card lp2-stack" aria-labelledby="deadlines-heading"><h2 id="deadlines-heading">期限と確保した時間</h2><LoadState outcome={load.outcome} noun="期限" back={here} onReload={load.reload}>{page => <>
     <p className="lp2-hint">{page.note} 領域・状態の上部フィルタにかかわらず、有効な全領域の期限と予定を表示します。期限を過ぎた未照合の請求も表示します。</p>
     {!page.items.length && <p>この期間の期限・保護時間はありません。</p>}

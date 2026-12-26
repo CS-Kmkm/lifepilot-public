@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { DomainPicker, Field } from "../fields";
 import { todayIn } from "../model";
+import { DepthDetails, useDepthFolded } from "../settings/SettingsContext";
 import { ActivityPicker, ItemPicker, OutfitPicker, ProofPicker, TaskPicker, TransactionPicker } from "./pickers";
 import { ItemFacts } from "./parts";
 import {
@@ -54,24 +55,29 @@ export function ItemFields({ id, draft, set, errors, locked, stored, tz, now, in
   const storedClothing = stored?.clothing && (clothingAttributes.some(key => stored.clothing![key] !== null) || stored.clothing.seasons.length > 0);
   const attention = !!(errors.disposed_on || errors.acquired_on || errors.location || errors.clothing || errors.images || errors.note || errors.proof);
   const storedProof = stored ? proofOf(stored) : null;
+  // 差分だけ (#218): the kind joins the other fields behind the disclosure; at 詳しく it keeps its place.
+  const folded = useDepthFolded("wardrobe");
+  const kindField = (
+    <fieldset className="lp2-fieldset" disabled={locked}>
+      <legend>種類</legend>
+      <div className="lp2-segmented">
+        {itemKinds.map(kind => (
+          <label key={kind} htmlFor={`${id}-kind-${kind}`}>
+            <input id={`${id}-kind-${kind}`} type="radio" name={`${id}-kind`} checked={draft.item_kind === kind} onChange={() => set("item_kind", kind)} />
+            <span>{itemKindLabels[kind]}</span>
+          </label>
+        ))}
+      </div>
+      <p className="lp2-hint">{itemKindHints[draft.item_kind]}</p>
+    </fieldset>
+  );
   return (
     <div className="lp2-stack">
       <Field id={`${id}-name`} label="名前" error={errors.name} hint={stored ? undefined : "名前だけで登録できます。日付・購入・写真は分かる時だけで構いません。"}>
         <input id={`${id}-name`} type="text" required autoComplete="off" value={draft.name} disabled={locked} onChange={event => set("name", event.target.value)}
           aria-describedby={described(`${id}-name`, !stored, errors.name)} aria-invalid={!!errors.name} />
       </Field>
-      <fieldset className="lp2-fieldset" disabled={locked}>
-        <legend>種類</legend>
-        <div className="lp2-segmented">
-          {itemKinds.map(kind => (
-            <label key={kind} htmlFor={`${id}-kind-${kind}`}>
-              <input id={`${id}-kind-${kind}`} type="radio" name={`${id}-kind`} checked={draft.item_kind === kind} onChange={() => set("item_kind", kind)} />
-              <span>{itemKindLabels[kind]}</span>
-            </label>
-          ))}
-        </div>
-        <p className="lp2-hint">{itemKindHints[draft.item_kind]}</p>
-      </fieldset>
+      {!folded && kindField}
       {stored?.item_kind === "clothing" && !clothing && (
         <div className="lp2-notice lp2-warn" data-testid={`${id}-clear-warning`}>
           <p>衣服以外に変えると、着用や組合せには選べなくなります。使用中の組合せに入っている場合は、先にその組合せから外すか組合せを取消してください。過去の着用・手入れの記録はそのまま残ります。</p>
@@ -88,6 +94,7 @@ export function ItemFields({ id, draft, set, errors, locked, stored, tz, now, in
         </div>
       )}
       <Optional summary={stored ? "状態・日付・属性・取得元" : "詳しく入力する（任意）"} initiallyOpen={initiallyOpen} attention={attention} testId={`${id}-details`}>
+        {folded && kindField}
         <fieldset className="lp2-fieldset" disabled={locked}>
           <legend>物の状態</legend>
           <div className="lp2-segmented">
@@ -255,8 +262,11 @@ export function WearFields({ id, draft, set, errors, locked, tz, correcting, kee
           {historical && <HistoricalConsent id={`${id}-historical`} checked={draft.include_unavailable} onChange={next => set("include_unavailable", next)} error={errors.include_unavailable} locked={locked} noun="服" />}
         </div>
       )}
-      <NoteField id={`${id}-note`} value={draft.note} onChange={next => set("note", next)} error={errors.note} disabled={locked} />
-      <ActivityPicker id={`${id}-activity`} selected={draft.activity} onChange={next => set("activity", next)} locked={locked} tz={tz} around={draft.worn_on} />
+      {/* 差分だけ (#218): the note and the linked Activity behind 「詳しく入力」. */}
+      <DepthDetails area="wardrobe" filled={!!draft.note.trim() || draft.activity !== null}>
+        <NoteField id={`${id}-note`} value={draft.note} onChange={next => set("note", next)} error={errors.note} disabled={locked} />
+        <ActivityPicker id={`${id}-activity`} selected={draft.activity} onChange={next => set("activity", next)} locked={locked} tz={tz} around={draft.worn_on} />
+      </DepthDetails>
     </div>
   );
 }
@@ -302,10 +312,13 @@ export function CareFields({ id, draft, set, errors, locked, tz, now, priorItem 
         </div>
         <ZoneField id={`${id}-zone`} value={draft.timezone} onChange={next => set("timezone", next)} disabled={locked} error={errors.timezone} hint="実施日をこの地域の日付として記録します。" />
       </div>
-      <NoteField id={`${id}-note`} value={draft.note} onChange={next => set("note", next)} error={errors.note} disabled={locked} />
-      <TaskPicker id={`${id}-task`} selected={draft.task} onChange={next => set("task", next)} locked={locked} />
-      <ActivityPicker id={`${id}-activity`} selected={draft.activity} onChange={next => set("activity", next)} locked={locked} tz={tz} around={around} />
-      <TransactionPicker id={`${id}-transaction`} selected={draft.transaction} onChange={next => set("transaction", next)} locked={locked} tz={tz} around={around} />
+      {/* 差分だけ (#218): the note and the evidence links behind 「詳しく入力」. */}
+      <DepthDetails area="wardrobe" filled={!!draft.note.trim() || draft.task !== null || draft.activity !== null || draft.transaction !== null}>
+        <NoteField id={`${id}-note`} value={draft.note} onChange={next => set("note", next)} error={errors.note} disabled={locked} />
+        <TaskPicker id={`${id}-task`} selected={draft.task} onChange={next => set("task", next)} locked={locked} />
+        <ActivityPicker id={`${id}-activity`} selected={draft.activity} onChange={next => set("activity", next)} locked={locked} tz={tz} around={around} />
+        <TransactionPicker id={`${id}-transaction`} selected={draft.transaction} onChange={next => set("transaction", next)} locked={locked} tz={tz} around={around} />
+      </DepthDetails>
     </div>
   );
 }

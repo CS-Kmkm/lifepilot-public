@@ -2,7 +2,7 @@ import type { ActivityTime, RecordRef } from "../api";
 import type { Domain } from "../model";
 import { buildContent, describeTime, emptyTimeDraft, type DiffRow, type FieldErrors, type TimeDraft, type TimeInput } from "../drafts";
 import type { ActivityChoice } from "../household/model";
-import type { StockPosition } from "@/contracts/lp2-inventory";
+import type { InventoryProjection, StockPosition } from "@/contracts/lp2-inventory";
 import type { FoodEntryHistory, FoodLink, FoodPreview, FoodShoppingProposal, FoodStockImpact } from "@/contracts/lp2-food";
 import type { ProductDto } from "@/contracts/lp2-products";
 
@@ -107,3 +107,113 @@ export function foodTimeRow(entry: FoodEntry | undefined, draft: FoodTimeDraft, 
 /** The Activity's ref joins the preview basis: a linked or chosen Activity changed since it was shown is refused. */
 export const foodActivityBasis = (entry: FoodEntry | undefined, payload: FoodActivityPayload | undefined): RecordRef[] => [...(entry?.activity ? [entry.activity.ref] : []), ...(payload?.action === "existing" && payload.activity.id !== entry?.activity?.ref.id ? [payload.activity] : [])];
 export const foodTimeText = linkedText;
+
+// ---------- すばやく記録（#223 B07） ----------
+/** The four quick-start sources. Each only builds food.record content; the stock and nutrition results stay the server's. */
+export type QuickFoodSource = "plan" | "template" | "recent" | "eating_out";
+export const quickFoodSourceLabels: Record<QuickFoodSource, string> = { plan: "今日の献立", template: "定番・レシピ", recent: "最近の摂取", eating_out: "外食・惣菜（名称のみ）" };
+/**
+ * How a quick record is made, behind the 「？」 of すばやく記録 on the food screen and of 食事をすばやく記録 in 「＋」 (#231):
+ * one text, so both say it the same way. A source that one click cannot record (a draft with `blocked`) says why under it.
+ */
+export const quickFoodHowTo = (today: string) => `今日（${today}）の日付で、元の内容・数量・在庫の扱いのまま記録します。時間は記録しません。ワンクリックで記録できない候補は、その理由を候補の下に表示します。日付や量、時間、栄養を変えるときや、ワンクリックで記録できない候補は「変えて記録」から入力してください。`;
+/**
+ * One quick record: the full content derived from its source (contents, quantities and stock rows as the source has
+ * them, dated today, no time), the refs it was derived from for the preview basis, and why it needs the full form first.
+ */
+export interface QuickFoodDraft {
+  key: string; source: QuickFoodSource; content: FoodContent; basis: RecordRef[]; blocked: string | null;
+  /** For a plan: the active records that had carried it out when shown. Sent with the record, so a plan carried out since is refused (#231). */
+  plan_fulfilled_by: string[] | null;
+}
+const quickBlocked = (content: FoodContent) => content.kind === "intake" && !content.items.length ? "食べた内容が決まっていないため、「変えて記録」から入力してください。"
+  : content.kind === "cooking" && !content.outputs.length ? "出来上がり品が決まっていないため、「変えて記録」から入力してください。" : null;
+/**
+ * #231 B07-01: a cooking records only what it eats from its own outputs (food.record refuses other eaten stock in a
+ * cooking). A source that also eats other stock is not recorded by one click, so nothing it lists is dropped silently.
+ */
+function leftOutStock(source: FoodEntry, content: FoodContent): string | null {
+  if (content.kind !== "cooking") return null;
+  const left = contentOf(source).items.filter(item => item.kind === "stock" && !source.outputs.some(o => o.product_id === item.product_id));
+  if (!left.length) return null;
+  const names = [...new Set(left.map(item => item.kind === "stock" ? item.product_basis?.name ?? "品目" : item.description))].join("、");
+  return `出来上がり以外に在庫から食べる品目（${names}）は調理の記録に含められないため、ワンクリックでは記録しません。「変えて記録」で調理を記録し、残りは摂取として記録してください。`;
+}
+const quickDraft = (key: string, source: QuickFoodSource, content: FoodContent, basis: RecordRef[], extra: { blocked?: string | null; plan_fulfilled_by?: string[] } = {}): QuickFoodDraft =>
+  ({ key, source, content, basis, blocked: quickBlocked(content) ?? extra.blocked ?? null, plan_fulfilled_by: extra.plan_fulfilled_by ?? null });
+/** Cooks a plan that makes something (its same-time servings are eaten from this cooking), else eats it; never both. */
+export function quickFromPlan(plan: FoodEntry, today: string): QuickFoodDraft {
+  const content = { ...fromPlan(plan, plan.outputs.length ? "cooking" : "intake"), occurred_on: today };
+  return quickDraft(`plan/${plan.id}/${plan.ref.revision}`, "plan", content, [plan.ref], { blocked: leftOutStock(plan, content), plan_fulfilled_by: plan.fulfilled_by.filter(link => link.status === "active").map(link => link.id) });
+}
+/** A preset with eaten contents is eaten; a recipe (or a preset without them) is cooked. The template version is pinned. */
+export function quickFromTemplate(template: FoodEntry, today: string): QuickFoodDraft {
+  const kind = template.kind === "preset" && !template.outputs.length && template.items.length ? "intake" : "cooking";
+  const content = fromTemplate(template, kind, today);
+  const items = kind === "cooking" ? content.items.filter(item => item.kind === "external" || template.outputs.some(o => o.product_id === item.product_id)) : content.items;
+  const cooked = { ...content, items };
+  return quickDraft(`template/${template.id}/${template.ref.revision}`, "template", cooked, [template.ref], { blocked: leftOutStock(template, cooked) });
+}
+/** The food.record (and preview) content of a quick draft; a plan's draft also states the fulfilment it was shown. */
+export const quickCommandContent = (draft: QuickFoodDraft) => ({ ...foodCommandContent(draft.content), ...(draft.plan_fulfilled_by && draft.content.plan_id ? { plan_fulfilled_by: draft.plan_fulfilled_by } : {}) });
+/** The same meal again today: contents and nutrition kept, stock rows unresolved and without a cooking allocation. */
+export const quickFromRecent = (entry: FoodEntry, today: string): QuickFoodDraft => quickDraft(`recent/${entry.id}/${entry.ref.revision}`, "recent", duplicateOf(entry, today), []);
+/** A meal eaten out or a prepared dish by its name only: no stock, no quantity, nutrition unknown (null, never 0). */
+export function quickEatingOut(name: string, today: string): QuickFoodDraft {
+  const title = name.trim();
+  return quickDraft(`eating-out/${title}`, "eating_out", { ...emptyFood(today, "intake"), title, items: [{ kind: "external", description: title, quantity: null, unit: null }] }, []);
+}
+/** The full intake form for an eating-out name, for nutrition, memo or time. */
+export const quickEatingOutForm = (name: string, today: string): FoodContent => name.trim() ? quickEatingOut(name, today).content : emptyFood(today, "intake");
+/** A preset that only names meals eaten out or prepared dishes: listed with eating out, not with the stock templates. */
+export const isEatingOutStaple = (entry: FoodEntry) => entry.kind === "preset" && entry.items.length > 0 && entry.items.every(item => item.kind === "external") && !entry.ingredients.length && !entry.outputs.length;
+/** Active dated intakes up to today, newest first, one per title. */
+export const quickRecent = (entries: FoodEntry[], today: string, limit: number): FoodEntry[] => {
+  const seen = new Set<string>();
+  return entries.filter(entry => entry.kind === "intake" && entry.status === "active" && entry.occurred_on !== null && entry.occurred_on <= today)
+    .sort((a, b) => b.occurred_on!.localeCompare(a.occurred_on!) || a.id.localeCompare(b.id))
+    .filter(entry => !seen.has(entry.title) && !!seen.add(entry.title)).slice(0, limit);
+};
+/** The first day of the 最近の摂取 window ending today. */
+export const quickRecentFrom = (today: string, days = 14) => new Date(Date.parse(`${today}T00:00:00Z`) - days * 86400000).toISOString().slice(0, 10);
+export const quickActionLabel = (draft: QuickFoodDraft) => draft.source === "recent" ? `「${draft.content.title}」をもう一度記録` : `「${draft.content.title}」を${foodLabels[draft.content.kind]}として記録`;
+export function quickSummary(content: FoodContent): string {
+  const stock = content.items.filter(item => item.kind === "stock").length, external = content.items.length - stock;
+  return [foodLabels[content.kind], content.ingredients.length && `材料${content.ingredients.length}件`, content.outputs.length && `出来上がり${content.outputs.length}件`, stock && `在庫から${stock}件`, external && `外食・惣菜${external}件`, content.nutrition ? "栄養あり" : "栄養は不明"].filter(Boolean).join(" · ");
+}
+/** Signed stock rows exactly as the content lists them; food.record alone turns them into movements. */
+export function quickStockMoves(content: FoodContent): { product_id: string; sign: 1 | -1; quantity: number | null }[] {
+  if (!timedFood(content.kind)) return [];
+  const row = (sign: 1 | -1) => (r: StockInput) => ({ product_id: r.product_id, sign, quantity: r.quantity });
+  return [...content.ingredients.map(row(-1)), ...content.outputs.map(row(1)), ...stockRows({ ...content, ingredients: [], outputs: [] }).map(row(-1))];
+}
+export const quickStockProducts = (content: FoodContent) => [...new Set(quickStockMoves(content).map(move => move.product_id))];
+/**
+ * unobserved: no stock check exists, so the amount stays unknown either way. observed: a stock check exists, so a new row
+ * with an unresolved placement changes what it explains. short: the exact current stock is less than the known use.
+ */
+export type QuickStockState = "unobserved" | "observed" | "short";
+export interface QuickStockCheck { product_id: string; name: string; unit: string; use: string | null; receive: string | null; projection: InventoryProjection; state: QuickStockState }
+const micro = (value: number | string) => Math.round(Number(value) * 1e6);
+const amountText = (moves: { quantity: number | null }[], unit: string) => {
+  if (!moves.length) return null;
+  const known = moves.filter(move => move.quantity !== null), unknown = moves.length - known.length;
+  const sum = `${known.reduce((total, move) => total + micro(move.quantity!), 0) / 1e6}${unit}`;
+  return !unknown ? sum : known.length ? `${sum}＋量が不明な行${unknown}件` : "量は不明";
+};
+/** Each Product the content moves, against its canonical current projection (read, never recomputed here). */
+export function quickStockChecks(content: FoodContent, details: { product: { id: string; name: string; unit: string }; projection: InventoryProjection }[]): QuickStockCheck[] {
+  const moves = quickStockMoves(content);
+  return quickStockProducts(content).flatMap(id => {
+    const detail = details.find(d => d.product.id === id);
+    if (!detail) return [];
+    const own = moves.filter(move => move.product_id === id), uses = own.filter(move => move.sign < 0), receives = own.filter(move => move.sign > 0);
+    const { current, base } = detail.projection;
+    const known = (list: typeof own) => list.every(move => move.quantity !== null);
+    const net = (list: typeof own) => list.reduce((total, move) => total + micro(move.quantity!), 0);
+    const short = current.status === "exact" && known(uses) && known(receives) && micro(current.quantity!) + net(receives) - net(uses) < 0;
+    return [{ product_id: id, name: detail.product.name, unit: detail.product.unit, use: amountText(uses, detail.product.unit), receive: amountText(receives, detail.product.unit), projection: detail.projection, state: base === null ? "unobserved" : short ? "short" : "observed" }];
+  });
+}
+/** A quick record saves on its one click only when nothing needs the person's review. */
+export const quickNeedsReview = (preview: Pick<FoodPreview, "acknowledgement" | "blocking">, checks: QuickStockCheck[]) => !!preview.acknowledgement || !!preview.blocking || checks.some(check => check.state !== "unobserved");
