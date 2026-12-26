@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { apiLogin } from "./login";
+import { unusedDay } from "./own-data";
 
 // #230 B04: wide mobile and contrast checks. Narrow widths (320/360/390px) never scroll sideways, a focused field on a
 // short (keyboard-sized) viewport is not hidden under the top bar or bottom bar, long unbroken text and a failed read
@@ -160,7 +161,9 @@ test("320px: a failed read on /manage/time shows its alert inside the screen", a
 test("360px: a filtered list keeps its URL filters and position through a detail and Back", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await useSession(page);
-  const day = dayAt(2);
+  // A past day: the calendar lists every unpaid bill due before the period too, so a far-future one shows all of the
+  // server's bills above this list, and Back then starts at the top before they are read.
+  const day = await unusedDay(page);
   const walk = await command<{ activity_id: string }>(page, "activity.create", { title: `朝の散歩 ${tag}`, time: { kind: "interval", start: `${day}T08:00:00+09:00`, end: `${day}T08:30:00+09:00`, timezone: zone }, domains: ["exercise"] });
   await command(page, "activity.create", { title: `学習 ${tag}`, time: { kind: "duration", local_date: day, duration_minutes: 40 }, domains: ["learning"] });
   const listUrl = `/manage/calendar?${view(day, "&domains=exercise")}`;
