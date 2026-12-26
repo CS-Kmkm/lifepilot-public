@@ -73,6 +73,15 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(together.get(past[0])!.rows.find(row => row.title === "皿洗い")).toMatchObject({ minutes: 20, time: { kind: "interval", start: `${past[0]}T19:00:00+09:00` } });
       expect(titles(past[0])).toContain(`夜更かし ${past[0]}`);
       expect(titles(addDays(today, 1))).toEqual([]);
+      // One past day in full, written out: the single read shares the code, so equality alone would not show a common error.
+      const monday = together.get("2026-10-19")!;
+      expect(monday.rows.map(row => [row.title, row.category, row.source, row.ref.type, row.date, row.time.kind, row.minutes, row.actions.length])).toEqual([
+        ["散歩 2026-10-19", "exercise", "schedule", "schedule", "2026-10-19", "interval", 30, 3], ["夜更かし 2026-10-19", "activity", "schedule", "schedule", "2026-10-19", "interval", 60, 3],
+        ["用事 2026-10-19", "activity", "schedule", "schedule", "2026-10-19", "date", null, 3],
+        ["毎日の習慣", "activity", "habit", "routine", "2026-10-19", "date", null, 2], ["週2の習慣", "exercise", "habit", "routine", "2026-10-19", "date", null, 2],
+        ["皿洗い", "chore", "chore", "routine", "2026-10-19", "interval", 20, 3], ["献立 2026-10-19", "food", "meal_plan", "food_entry", "2026-10-19", "date", null, 3],
+      ]);
+      expect(monday.totals).toMatchObject({ count: 7, minutes: 110, unknown_minutes_count: 4 });
       for (const date of [today, past[2], addDays(today, -30)]) {
         const { result } = await view(owner, date);
         expect(result.estimated).toStrictEqual(together.get(date));
@@ -88,6 +97,14 @@ function suite(name: string, factory: () => Lp2Store) {
       expect(large.statements).toBe(small.statements);
       // Plans, Routines, their three state reads, occurrence plans, meals and the review count.
       expect(large.statements).toBeLessThanOrEqual(8);
+    }, 120000);
+
+    it("reads more than one batch of Routines (100) completely", async () => {
+      const owner = randomUUID(), tasks = new Lp2TaskService(store), count = 101;
+      for (let n = 0; n < count; n++) await tasks.createRoutine(owner, { ...key(), title: `習慣${String(n).padStart(3, "0")}`, note: "", domains: [], rule: { kind: "weekly", timezone: zone, anchor_on: past.at(-1)!, weekdays: everyDay } });
+      const { result } = await view(owner);
+      expect(result.estimated.rows.map(row => row.title)).toEqual(Array.from({ length: count }, (_, n) => `習慣${String(n).padStart(3, "0")}`));
+      expect(result.unclosed.days).toEqual(past.map(date => ({ date, count })));
     }, 120000);
   });
 }
