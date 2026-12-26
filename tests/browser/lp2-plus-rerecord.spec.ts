@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { apiLogin } from "./login";
+import { apiLogin, formLogin } from "./login";
 import { measure, type Counts } from "./burden";
 
 // #212: one entry point 「＋」 (記録を追加) and re-recording from recent records. Real Commands and reads against a
@@ -331,11 +331,24 @@ test("a lost save response survives repeated Escape and retries the same operati
   await page.route("**/api/lp2/operations?*", route => route.fulfill({ status: 401, json: {} }), { times: 1 });
   await dialog(page).getByRole("button", { name: "保存されたか確認する" }).click();
   await expect(dialog(page)).toBeHidden();
-  await page.getByLabel("パスワード", { exact: true }).fill(process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await formLogin(page);
   await expect(retry).toBeVisible();
   await retry.click();
   await expect(savedNotice(page, title)).toBeVisible();
   expect(keys).toEqual([keys[0], keys[0]]);
   expect(await activitiesTitled(page, title)).toHaveLength(2);
+});
+
+test("a login that expired while the recent list was read brings the list back after the login", async ({ page }) => {
+  await apiLogin(page, origin());
+  await command(page, "activity.create", { title: `読み直し-${tag}`, time: { kind: "duration", local_date: today(), duration_minutes: 5 }, domains: [] });
+  await page.goto("/home");
+  await page.route("**/api/lp2/work?*", route => route.fulfill({ status: 401, json: {} }));
+  await plus(page).click();
+  await expect(page.getByLabel("パスワード", { exact: true })).toBeVisible();
+  await expect(dialog(page)).toBeHidden();
+  await page.unroute("**/api/lp2/work?*");
+  await formLogin(page);
+  // The list itself, not this record: same-day records without a start time have no fixed order, and only six are shown.
+  await expect(dialog(page).getByTestId("quick-recent").getByRole("button").first()).toBeVisible();
 });
