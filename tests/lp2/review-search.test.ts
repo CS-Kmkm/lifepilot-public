@@ -64,7 +64,7 @@ describe("structured search and canonical review", () => {
     expect(new Set(all.map(i => i.id))).toEqual(new Set([id, procedure.procedure_id, schedule.schedule_id]));
     // #231: by when they fall (a date at the start of its day in the view timezone), an unknown deadline last.
     expect(all.map(i => i.id)).toEqual([procedure.procedure_id, schedule.schedule_id, id]);
-    // Equal times keep one order across pages: by id, and a page boundary between them loses or repeats nothing.
+    // Equal times of one type keep one order across pages: by id, and a page boundary between them loses or repeats nothing.
     const twin = await schedules.createSchedule(owner, { operation_key: key(), title: "同じ時刻の予定", domains: [], time: { kind: "interval", start: `${day}T23:30:00+09:00`, end: "2026-10-21T00:30:00+09:00", timezone: "Asia/Tokyo" } });
     const paged: string[] = []; let cursor: string | undefined;
     do { const page = await service.deadlines(owner, { from: day, to: day, limit: 1, ...(cursor ? { cursor } : {}) }); paged.push(...page.items.map(i => i.id)); cursor = page.next_cursor ?? undefined; } while (cursor);
@@ -73,6 +73,39 @@ describe("structured search and canonical review", () => {
     await expect(service.deadlines(key(), { from: day, to: day, limit: 2, cursor: first.next_cursor })).rejects.toMatchObject({ code: "invalid_cursor" });
     expect((await service.search(owner, { type: "activity" })).items).toHaveLength(0);
     expect((await service.deadlines(key(), { from: day, to: day })).items).toHaveLength(0);
+  });
+  it("orders deadlines of one day by type before id, on one page and across pages", async () => {
+    const owner = key(), schedules = new Lp2ScheduleService(store), procedures = new Lp2ProcedureService(store);
+    const expected: Record<"procedure" | "schedule" | "task", string[]> = { procedure: [], schedule: [], task: [] };
+    const unknown: Record<"procedure" | "task", string[]> = { procedure: [], task: [] };
+    for (let n = 0; n < 3; n++) {
+      const task = key(); expected.task.push(task);
+      await store.transact(owner, async tx => {
+        await tx.query("INSERT INTO lp2.records(owner_id,id,record_type) VALUES($1,$2,'task')", [owner, task]);
+        await tx.query("INSERT INTO lp2.tasks(owner_id,id,title,state) VALUES($1,$2,'同じ日のタスク','todo')", [owner, task]);
+        await tx.query("INSERT INTO lp2.task_deadlines(owner_id,task_id,kind,due_on) VALUES($1,$2,'date',$3)", [owner, task, day]);
+      });
+      expected.schedule.push((await schedules.createSchedule(owner, { operation_key: key(), title: "同じ日の予定", domains: [], time: { kind: "date", local_date: day } })).schedule_id);
+      expected.procedure.push((await procedures.createProcedure(owner, { operation_key: key(), title: "同じ日の手続き", deadline: { kind: "date", due_on: day } })).procedure_id);
+      const undated = key(); unknown.task.push(undated);
+      await store.transact(owner, async tx => {
+        await tx.query("INSERT INTO lp2.records(owner_id,id,record_type) VALUES($1,$2,'task')", [owner, undated]);
+        await tx.query("INSERT INTO lp2.tasks(owner_id,id,title,state) VALUES($1,$2,'期限不明のタスク','todo')", [owner, undated]);
+        await tx.query("INSERT INTO lp2.task_deadlines(owner_id,task_id,kind) VALUES($1,$2,'unknown')", [owner, undated]);
+      });
+      unknown.procedure.push((await procedures.createProcedure(owner, { operation_key: key(), title: "期限不明の手続き", deadline: { kind: "unknown" } })).procedure_id);
+    }
+    const ids = [...expected.procedure.sort(), ...expected.schedule.sort(), ...expected.task.sort(), ...unknown.procedure.sort(), ...unknown.task.sort()];
+    expect((await service.deadlines(owner, { from: day, to: day })).items.map(i => i.id)).toEqual(ids);
+    for (const limit of [1, 2, 4]) {
+      const paged: string[] = []; let cursor: string | undefined;
+      do { const page = await service.deadlines(owner, { from: day, to: day, limit, ...(cursor ? { cursor } : {}) }); paged.push(...page.items.map(i => i.id)); cursor = page.next_cursor ?? undefined; } while (cursor);
+      expect(paged).toEqual(ids);
+    }
+    // A cursor issued before the type was part of the order is refused, never read as a position.
+    const { next_cursor } = await service.deadlines(owner, { from: day, to: day, limit: 2 });
+    const { type: _type, ...old } = JSON.parse(Buffer.from(next_cursor!, "base64url").toString());
+    await expect(service.deadlines(owner, { from: day, to: day, limit: 2, cursor: Buffer.from(JSON.stringify(old)).toString("base64url") })).rejects.toMatchObject({ code: "invalid_cursor" });
   });
   it("searches overlapping intervals at local-day boundaries and reviews only progress known by period end", async () => {
     const owner = key();
