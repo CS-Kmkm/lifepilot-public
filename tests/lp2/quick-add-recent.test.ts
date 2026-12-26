@@ -46,6 +46,12 @@ describe("newestRows", () => {
     const data = await rowsOf(server({ timeline: [...many(900, addDays(today, -20)), ...many(900, addDays(today, -19))] }));
     expect(new Set(data!.activities.map(item => item.id.slice(0, 10)))).toEqual(new Set([addDays(today, -19)]));
   });
+  it("goes back too when the newer half holds only records the list never offers", async () => {
+    const sleep = (id: string, day: string) => ({ ...activity(id, day), activity_kind: "bed_interval" });
+    const old = addDays(today, -20);
+    const data = await rowsOf(server({ timeline: [...many(600, old), ...many(600, addDays(today, -28)), ...many(5, today, sleep)] }));
+    expect(data!.activities.some(item => item.id.startsWith(old))).toBe(true);
+  });
   it("shortens the Activities with the sessions, so a session's Activity never comes without it", async () => {
     const old = addDays(today, -20);
     const data = await rowsOf(server({ work: [...many(1500, old, work), ...many(1, today, work)], timeline: [{ day: old, row: activity(`${old}-0-activity`, old) }, { day: today, row: activity("new") }] }));
@@ -113,6 +119,18 @@ describe("useRecent", () => {
     await settle();
     expect(expire).toHaveBeenCalledTimes(1);
     expect(view.current).toEqual({ kind: "loading" });
+  });
+  it("asks for no further page once the list is closed", async () => {
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const urls: string[] = [];
+    env.getJson = async url => { urls.push(url); await held; return { kind: "ok", data: { items: [], has_more: true, next_cursor: "next" } }; };
+    const view = renderHook(() => useRecent({ tz }, today));
+    await settle();
+    expect(urls).toHaveLength(4);
+    view.unmount(); release();
+    await settle();
+    expect(urls).toHaveLength(4);
   });
   it("drops the answer of an earlier time zone that arrives after the current one", async () => {
     let zone = tz, release = () => {};

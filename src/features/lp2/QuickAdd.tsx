@@ -209,7 +209,7 @@ async function allPages<T>(url: string, read: Read): Promise<Outcome<T[] | null>
 
 /**
  * The newest Activities and sessions of the period. No list is ordered newest first, so a period that cannot be read
- * to its end is split, and the newer half that holds anything is used. The three lists always share one period: a
+ * to its end is split, and the newer half that holds a record to offer (not only bed intervals) is used. The three lists always share one period: a
  * session's own Activity is then never read without its session. null when a single day cannot be read to its end.
  */
 export async function newestRows(period: { from: string; to: string; tz: string }, read: Read = getJson): Promise<Outcome<RecentRows | null>> {
@@ -226,7 +226,7 @@ export async function newestRows(period: { from: string; to: string; tz: string 
   const days = Math.round((Date.parse(period.to) - Date.parse(period.from)) / 86_400_000);
   const middle = addDays(period.from, Math.floor(days / 2));
   const newer = await newestRows({ ...period, from: addDays(middle, 1) }, read);
-  if (newer.kind !== "ok" || !newer.data || newer.data.activities.length + newer.data.work.length + newer.data.learning.length > 0) return newer;
+  if (newer.kind !== "ok" || !newer.data || recentRecords({ ...newer.data, purchases: [] }, 1).length > 0) return newer;
   return newestRows({ ...period, to: middle }, read);
 }
 
@@ -245,7 +245,9 @@ export function useRecent(state: Pick<ViewState, "tz">, today: string): Loaded {
     let live = true, refused = false;
     const period = { from: recentFrom(today), to: today, tz: state.tz };
     // The first 401 asks for the login at once, whatever the other reads answer.
-    const read: Read = async <T,>(url: string) => {
+    const read: Read = async <T,>(url: string): Promise<Outcome<T>> => {
+      // Closed, or reading for another day or login: the remaining pages are not asked for.
+      if (!live) return { kind: "unknown", message: "" };
       const outcome = await getJson<T>(url);
       if (outcome.kind === "unauthenticated" && live && !refused) { refused = true; expire(); }
       return outcome;
