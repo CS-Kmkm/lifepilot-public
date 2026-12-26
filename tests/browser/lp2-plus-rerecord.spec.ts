@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { apiLogin } from "./login";
+import { apiLogin, formLogin } from "./login";
 import { measure, type Counts } from "./burden";
 
 // #212: one entry point 「＋」 (記録を追加) and re-recording from recent records. Real Commands and reads against a
@@ -338,4 +338,16 @@ test("a lost save response survives repeated Escape and retries the same operati
   await expect(savedNotice(page, title)).toBeVisible();
   expect(keys).toEqual([keys[0], keys[0]]);
   expect(await activitiesTitled(page, title)).toHaveLength(2);
+});
+
+test("a login that expired while the recent list was read brings the list back after the login", async ({ page }) => {
+  await apiLogin(page, origin());
+  const title = `読み直し-${tag}`;
+  await command(page, "activity.create", { title, time: { kind: "duration", local_date: today(), duration_minutes: 5 }, domains: [] });
+  await page.goto("/home");
+  await page.route("**/api/lp2/work?*", route => route.fulfill({ status: 401, json: {} }), { times: 1 });
+  await plus(page).click();
+  await expect(dialog(page)).toBeHidden();
+  await formLogin(page);
+  await expect(recentItem(page, title)).toBeVisible();
 });

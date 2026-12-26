@@ -9,10 +9,10 @@ import { announceFoodChanged, offerFoodDraft, stashFoodDraft, withFoodDraft } fr
 import { foodProductBasis, quickCommandContent, quickFoodHowTo, quickNeedsReview, quickStockChecks, quickStockProducts, type FoodContent, type FoodPreview, type QuickFoodDraft } from "./food/model";
 import { useCommand, useView } from "./hooks";
 import { Icon, type IconName } from "./Icon";
-import { domainText, formatDate, formatMinutes, todayIn, type ViewState } from "./model";
+import { addDays, domainText, formatDate, formatMinutes, todayIn, type ViewState } from "./model";
 import { againEntryHref, RerecordPanel } from "./AgainPanel";
 import { List, Dialog, Notification } from "./primitives";
-import { recentFrom, recentLimit, recentRecords, type Recent } from "./rerecord";
+import { recentDays, recentFrom, recentLimit, recentRecords, type Recent } from "./rerecord";
 import { formatYen, resourcesUrl, type ResourceView } from "./resources/resourceApi";
 import { GuardedLink as Link, useGuardedNavigate, useSameView, useShell } from "./Shell";
 import { useDisplaySettings } from "./settings/SettingsContext";
@@ -191,32 +191,55 @@ function QuickFood({ today, href, follow, mayDismiss, onSaved, settledRef }: {
 type Loaded = { kind: "loading" } | { kind: "failed" } | { kind: "ok"; items: Recent[] };
 const maximumTimelinePages = 10;
 
-async function recentActivities(period: { from: string; to: string; tz: string }): Promise<Outcome<TimelineView["items"]>> {
+/** How many days back the Activities are read when the longer period does not fit in maximumTimelinePages. */
+const activityWindows = [recentDays, 7, 1] as const;
+
+/**
+ * The Activities of the longest recent period that can be read to its end. The endpoint orders by oldest first, so a
+ * truncated result misses the newest: it is dropped and a shorter period ending today is read instead.
+ */
+export async function recentActivities(today: string, tz: string, read: (url: string) => Promise<Outcome<TimelineView>> = getJson): Promise<Outcome<TimelineView["items"]>> {
+  for (const days of activityWindows) {
+    const outcome = await activitiesOf({ from: addDays(today, 1 - days), to: today, tz }, read);
+    if (outcome.kind !== "ok") return outcome;
+    if (outcome.data !== null) return { kind: "ok", data: outcome.data };
+  }
+  return { kind: "ok", data: [] };
+}
+
+/** Every Activity of the period, or null when it holds more than maximumTimelinePages pages. */
+async function activitiesOf(period: { from: string; to: string; tz: string }, read: (url: string) => Promise<Outcome<TimelineView>>): Promise<Outcome<TimelineView["items"] | null>> {
   const items: TimelineView["items"] = [];
   let cursor: string | null = null;
   for (let page = 0; page < maximumTimelinePages; page++) {
     const params = new URLSearchParams({ ...period, status: "active", types: "activity", limit: "100" });
     if (cursor) params.set("cursor", cursor);
-    const outcome: Outcome<TimelineView> = await getJson<TimelineView>(`/api/lp2/timeline?${params}`);
+    const outcome: Outcome<TimelineView> = await read(`/api/lp2/timeline?${params}`);
     if (outcome.kind !== "ok") return outcome;
     items.push(...outcome.data.items);
     cursor = outcome.data.has_more ? outcome.data.next_cursor : null;
-    if (!cursor) break;
+    if (!cursor) return { kind: "ok", data: items };
   }
-  // The endpoint orders by oldest first. A truncated result cannot establish what is newest.
-  return { kind: "ok", data: cursor ? [] : items };
+  return { kind: "ok", data: null };
 }
 
-/** The recent records of the last 30 days, read once when the list opens. */
-function useRecent(state: ViewState, today: string): Loaded {
-  const { expire } = useShell();
+/**
+ * The recent records of the last 30 days, read once when the list opens. A read refused by an expired login is made
+ * again after the login; a list already read stays as it is, with the record opened in it.
+ */
+export function useRecent(state: Pick<ViewState, "tz">, today: string): Loaded {
+  const { expire, authVersion } = useShell();
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
+  const readFor = useRef<string | null>(null);
   useEffect(() => {
+    const key = `${state.tz}#${today}`;
+    if (readFor.current === key) return;
+    readFor.current = null;
     let live = true;
     const period = { from: recentFrom(today), to: today, tz: state.tz };
     const read = async () => {
       const [activities, work, learning, resources] = await Promise.all([
-        recentActivities(period),
+        recentActivities(today, state.tz),
         getJson<Page<WorkView>>(sessionListUrl("work", { ...period, status: "active" }, 100)),
         getJson<Page<LearningView>>(sessionListUrl("learning", { ...period, status: "active" }, 100)),
         getJson<ResourceView>(resourcesUrl({ ...period, domains: [] }, 100)),
@@ -230,11 +253,13 @@ function useRecent(state: ViewState, today: string): Loaded {
     };
     void read().then(outcome => {
       if (!live) return;
-      if (outcome.kind === "unauthenticated") expire();
+      // The login covers the list; the read after it settles what is shown.
+      if (outcome.kind === "unauthenticated") { expire(); return; }
+      if (outcome.kind === "ok") readFor.current = key;
       setLoaded(outcome.kind === "ok" && "items" in outcome ? { kind: "ok", items: outcome.items } : { kind: "failed" });
     });
     return () => { live = false; };
-  }, [state.tz, today, expire]);
+  }, [state.tz, today, expire, authVersion]);
   return loaded;
 }
 
