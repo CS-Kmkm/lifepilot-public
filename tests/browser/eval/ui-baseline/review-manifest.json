@@ -18,16 +18,16 @@
     },
     {
       "baseline_id": "calendar--normal--1440",
-      "sha256": "4e872920436b8586fcdca7ab1cb38b482fc1397b081c5d11d9c22425eb64880e",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: deadlines, plans and actuals of the seeded day. No error, loading state or broken text.",
+      "sha256": "c9cacbee8df5ada9c90683449b8b62c85f01c2d5b8cf020ad7e3b840407f9f5a",
+      "diff_summary": "changed: 0.003146 of the pixels differ (diff image in the evidence artifact: diffs/calendar--normal--1440.png)",
+      "reason": "Deadlines of one day are now ordered by type before the random id (#3); image of CI run 51912227257, which has that order. Compared side by side with the earlier image: only the two rows of 2105-04-01 changed places.",
       "reviewed_by": "Claude"
     },
     {
       "baseline_id": "calendar--normal--360",
-      "sha256": "eb6e189b80e44ff9685d38ca757c90600b396222279aa89f71c6968c5c0ee540",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: deadlines, plans and actuals of the seeded day. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "sha256": "37c31f41a4b7d0c35688c4265ac9c2ff886c86b1c46608b4cddc49e2d6977fda",
+      "diff_summary": "changed: 0.006919 of the pixels differ (diff image in the evidence artifact: diffs/calendar--normal--360.png)",
+      "reason": "Deadlines of one day are now ordered by type before the random id (#3); image of CI run 51912227257, which has that order. Compared side by side with the earlier image: only the two rows of 2105-04-01 changed places.",
       "reviewed_by": "Claude"
     },
     {

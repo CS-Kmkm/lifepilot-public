@@ -1,6 +1,6 @@
 {
   "schema": "lifepilot.eval.run/v1",
-  "run_id": "ci-51910366255-1",
+  "run_id": "ci-51912227257-1",
   "command": "ci-ui-gate",
   "options": {
     "spec": "lp2-a11y-smoke.spec.ts",
@@ -9,9 +9,9 @@
   "status": "passed",
   "exit_code": 0,
   "started_at": null,
-  "finished_at": "2026-12-26T06:55:16.435Z",
+  "finished_at": "2026-12-26T07:10:33.682Z",
   "git": {
-    "commit": "0d8ea09b15b7677d2c5e9a830246952ba8b47602",
+    "commit": "70f7ab6725e59f3c300e5ba74386fbfaa431253b",
     "ref": "refs/pull/5/merge"
   },
   "environment": {
