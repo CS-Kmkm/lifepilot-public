@@ -3,11 +3,11 @@ import { expect, type Page } from "@playwright/test";
 /**
  * #266 A4: a spec's own part of a server other specs (or its own earlier runs) already wrote to. Lists there hold any
  * number of other records, so a spec that reads "today", a first page or a whole queue takes one of these instead of
- * asking for a fresh database. The reads stay the server's: only the day the browser is on, or the condition of a list
- * request, changes.
+ * asking for a fresh database. The reads stay the server's: only the day the browser is on or the condition of a list
+ * request changes, or, where the read has no such condition, other records are left out of its answer.
  */
 
-/** Years no other spec writes to: fixtures are on the real today or in the far future. */
+/** Where unused days are drawn: before the real today, where a diary's events and records of "today" are ordinary past ones. */
 const firstDay = Date.UTC(1985, 0, 1), days = 30 * 365;
 const shift = (day: string, by: number) => new Date(Date.parse(`${day}T00:00:00Z`) + by * 86_400_000).toISOString().slice(0, 10);
 
@@ -39,6 +39,15 @@ export async function onlyQueueOf(page: Page, connectionId: string) {
     const url = new URL(route.request().url());
     url.searchParams.set("connection_id", connectionId);
     return route.continue({ url: url.href });
+  });
+}
+
+/** 期限と確保した時間 lists only the items whose title has `word`: the read has no condition that leaves other records out. */
+export async function onlyDeadlinesNamed(page: Page, word: string) {
+  await page.route(url => url.pathname === "/api/lp2/deadlines", async route => {
+    const response = await route.fetch(), body = await response.json() as { items: { title: string }[] };
+    if (!response.ok()) return route.fulfill({ response });
+    return route.fulfill({ response, json: { ...body, items: body.items.filter(item => item.title.includes(word)), has_more: false, next_cursor: null } });
   });
 }
 
