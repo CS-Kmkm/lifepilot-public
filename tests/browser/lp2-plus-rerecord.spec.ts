@@ -341,8 +341,7 @@ test("a lost save response survives repeated Escape and retries the same operati
 
 test("a login that expired while the recent list was read brings the list back after the login", async ({ page }) => {
   await apiLogin(page, origin());
-  const title = `読み直し-${tag}`;
-  await command(page, "activity.create", { title, time: { kind: "duration", local_date: today(), duration_minutes: 5 }, domains: [] });
+  await command(page, "activity.create", { title: `読み直し-${tag}`, time: { kind: "duration", local_date: today(), duration_minutes: 5 }, domains: [] });
   await page.goto("/home");
   await page.route("**/api/lp2/work?*", route => route.fulfill({ status: 401, json: {} }));
   await plus(page).click();
@@ -350,5 +349,6 @@ test("a login that expired while the recent list was read brings the list back a
   await expect(dialog(page)).toBeHidden();
   await page.unroute("**/api/lp2/work?*");
   await formLogin(page);
-  await expect(recentItem(page, title)).toBeVisible();
+  // The list itself, not this record: same-day records without a start time have no fixed order, and only six are shown.
+  await expect(dialog(page).getByTestId("quick-recent").getByRole("button").first()).toBeVisible();
 });
