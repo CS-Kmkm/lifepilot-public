@@ -37,7 +37,7 @@ const base = `WITH facts AS (${branches}), searchable AS (
  LEFT JOIN lp2.purchases tp ON f.type='transaction' AND tp.owner_id=f.owner_id AND tp.id=(f.data->>'purchase_id')::uuid
 )`;
 const cursorSchema = z.object({ f: z.string(), id: z.uuid() }).strict();
-/** Deadlines page by when they fall (an unknown deadline last), then id, so equal times keep one order across runs (#231 A09). */
+/** Deadlines page by when they fall (an unknown deadline last), then type, then id, so equal times keep one order across runs (#231 A09). */
 const deadlineCursorSchema = z.object({ f: z.string(), at: z.string().max(64), type: z.enum(["task", "procedure", "schedule", "finance_bill"]), id: z.uuid() }).strict();
 function invalidCursor(): never { return fail("invalid_cursor", "検索条件が変わりました。最初から読み直してください。", 422); }
 export function reviewPeriod(anchor: string, period: "week" | "month") {
