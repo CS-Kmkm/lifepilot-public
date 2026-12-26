@@ -1,18 +1,19 @@
 import { expect, test, type Page } from "@playwright/test";
 import { apiLogin } from "./login";
+import { unusedDay } from "./own-data";
 
 // #230 C06: the diary on /capture. A diary is saved with no AI permission and survives a reload; with the diary's own
 // local permission a mixed diary is extracted by the in-process local model, only recordable events become items (a stock
 // change stays manual-only), one is excluded, the clear ones are batch-applied (a payment with no linked expense is a conflict decided on its own),
 // an applied one links to its canonical record and is undone with the diary text and provenance kept; a failed run is
 // retried. Real reads and Commands against a synthetic LP2 database. The diary permission is per owner, so tests run serially.
+// Each diary is dated on an unused day (own-data.ts): records of the same day would be similar ones, held back from a batch.
 test.describe.configure({ mode: "serial" });
 const zone = "Asia/Tokyo";
 const origin = () => new URL(test.info().project.use.baseURL!).origin;
 // Letters only: digits next to the local model's unit words (g, L, 本…) would be read as quantities.
 const letters = "abcdefhjkmnprstuvwxyz";
 const tagOf = () => Array.from({ length: 6 }, () => letters[Math.floor(Math.random() * letters.length)]).join("");
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 type Ref = { type: string; id: string; revision: number };
 type Overview = { permission: { enabled: boolean; expires_at: string | null; ref: Ref } | null; selected_source?: { raw_text: string };
   provenance?: { source_item_id: string; event_classification: string; evidence_spans: { quote: string }[] }[] };
@@ -69,7 +70,7 @@ test("a mixed diary is extracted locally, reviewed, batch-applied and undone wit
   await useSession(page);
   await revokeDiaryPermission(page);
   const tag = tagOf(), amount = 1000 + Math.floor(Math.random() * 8000), item = `牛乳${tag}`;
-  const diary = [today(), `散歩${tag}をした。`, `朝食にトースト${tag}を食べた。`, `スーパーで${item}を1本${amount}円で買った。`, `現金で${amount}円支払った。`,
+  const diary = [await unusedDay(page), `散歩${tag}をした。`, `朝食にトースト${tag}を食べた。`, `スーパーで${item}を1本${amount}円で買った。`, `現金で${amount}円支払った。`,
     `${item}の在庫を1本増やした。`, "明日は映画に行く予定。", "ジムに行かなかった。", "友人がケーキを食べた。"].join("\n");
   await page.goto("/capture");
   await page.getByTestId("diary-raw-text").fill(diary);
@@ -125,7 +126,7 @@ test("a mixed diary is extracted locally, reviewed, batch-applied and undone wit
 test("a failed extraction run shows an alert and a retry that completes it", async ({ page }) => {
   await useSession(page);
   await grantDiaryPermission(page);
-  const tag = tagOf(), diary = `${today()}\n読書${tag}をした。`;
+  const tag = tagOf(), diary = `${await unusedDay(page)}\n読書${tag}をした。`;
   const saved = await command<{ source_id: string }>(page, "diary.source.save", { expected_revisions: [], raw_text: diary, observed_at: new Date().toISOString(), timezone: zone });
   let failNext = true;
   await page.route("**/api/lp2/diary-ingestion", async route => {

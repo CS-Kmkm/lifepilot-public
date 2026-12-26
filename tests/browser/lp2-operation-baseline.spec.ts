@@ -1,11 +1,12 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { apiLogin } from "./login";
 import { density, measure, visibleHintTexts, type Counts, type Density } from "./burden";
+import { onlyProductsNamed, onlyQueueOf, onUnusedToday } from "./own-data";
 
 // #210 baseline. Scenes, fixtures, completion conditions and counting rules are fixed in
 // docs/refactoring/operation-baseline-20261113.md; later issues may change only the path (which controls are used).
-// Real canonical Commands and reads against a fresh synthetic LP2 database; no mocked DTOs.
-// Tests run in this file's order (workers: 1): the density test runs first so that no scene's records reach Home or 確認待ち.
+// Real canonical Commands and reads against a synthetic LP2 database; no mocked DTOs. The screens show what they show on a
+// fresh one (own-data.ts, #266): unused days, this run's queue and this run's products, whatever the server already holds.
 type Ref = { id: string; type: string; revision: number };
 const zone = "Asia/Tokyo";
 const widths = [{ width: 1440, height: 900 }, { width: 360, height: 800 }] as const;
@@ -44,7 +45,6 @@ async function freeDay(page: Page, base: number, digits?: Digits): Promise<strin
   }
   throw new Error("no unused synthetic day");
 }
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const at = (day: string, time: string) => `${day}T${time}:00+09:00`;
 
 /** Waits until the screen's own data is shown: the given elements are visible and nothing in main is still loading, computing or failed. */
@@ -72,7 +72,8 @@ test("density of the five screens at 1440px and 360px", async ({ page }) => {
   test.setTimeout(240_000);
   await apiLogin(page, origin());
   const tag = crypto.randomUUID().slice(0, 8);
-  // 活動の記録 and 購入の記録 are measured first, on the fresh database with no product yet, from their bare URLs.
+  // 活動の記録 and 購入の記録 are measured first, with no product yet, from their bare URLs.
+  await onlyProductsNamed(page, tag);
   await measureScreen(page, "activity-new", "/records/new", p => [p.getByLabel("内容", { exact: true }), p.getByRole("button", { name: "記録を保存", exact: true })]);
   await measureScreen(page, "purchase-new", "/records/purchase/new", p => [p.getByTestId("catalog-note"), p.getByRole("button", { name: "購入を保存", exact: true })]);
   // Home: one day with two reserved plans with times and one recorded activity with its minutes, all user-confirmed.
@@ -106,6 +107,7 @@ test("density of the five screens at 1440px and 360px", async ({ page }) => {
     p.getByRole("region", { name: "買い足しの候補" }).getByText(`米-${tag}`, { exact: true })]);
   // 確認待ち: two received short-text purchase memos waiting for review, each with a known date, quantity and amount.
   const connection = await command<{ id: string }>(page, "ingestion.connection.save", { expected_revisions: [], name: `メモ-${tag}`, method: "manual", authorized: true, auto_apply: false, external_send: false });
+  await onlyQueueOf(page, connection.id);
   for (const [name, amount] of [["牛乳", 200], ["卵", 300]] as const) {
     const title = `${name}-${tag}`;
     const received = await command<{ state: string }>(page, "ingestion.receive", { expected_revisions: [], connection_id: connection.id, external_id: null, source_revision: null, raw_text: `${title} ${amount}円 1個`, observed_on: foodDay,
@@ -153,7 +155,7 @@ for (const size of widths) {
     type ActivityBody = { activity: { title: string; status: string; domains: string[]; time: { kind: string; local_date?: string; duration_minutes?: number; start?: string; end?: string } } };
 
     test(`S1 a duration-only activity (${width}px)`, async ({ page }) => {
-      const title = `S1-${crypto.randomUUID().slice(0, 8)}`, ids = created(page);
+      const title = `S1-${crypto.randomUUID().slice(0, 8)}`, ids = created(page), today = await onUnusedToday(page);
       await page.goto("/records");
       await expect(page.getByRole("heading", { name: "記録", level: 1, exact: true })).toBeVisible();
       await scene(page, "S1", width, ["activity.create"], async () => {
@@ -167,11 +169,11 @@ for (const size of widths) {
       });
       if (!literal) await openSaved(page, title);
       await expect.poll(() => ids.length).toBe(1);
-      expect((await read<ActivityBody>(page, `/api/lp2/activities?id=${ids[0]}`)).activity).toMatchObject({ title, status: "active", time: { kind: "duration", local_date: today(), duration_minutes: 30 } });
+      expect((await read<ActivityBody>(page, `/api/lp2/activities?id=${ids[0]}`)).activity).toMatchObject({ title, status: "active", time: { kind: "duration", local_date: today, duration_minutes: 30 } });
     });
 
     test(`S2 an activity with start and end times (${width}px)`, async ({ page }) => {
-      const title = `S2-${crypto.randomUUID().slice(0, 8)}`, ids = created(page);
+      const title = `S2-${crypto.randomUUID().slice(0, 8)}`, ids = created(page), today = await onUnusedToday(page);
       await page.goto("/records");
       await expect(page.getByRole("heading", { name: "記録", level: 1, exact: true })).toBeVisible();
       await scene(page, "S2", width, ["activity.create"], async () => {
@@ -189,12 +191,12 @@ for (const size of widths) {
       const time = (await read<ActivityBody>(page, `/api/lp2/activities?id=${ids[0]}`)).activity.time;
       expect(time.kind).toBe("interval");
       const local = (value: string) => new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value));
-      expect(local(time.start!)).toBe(`${today()} 09:00`);
-      expect(local(time.end!)).toBe(`${today()} 10:00`);
+      expect(local(time.start!)).toBe(`${today} 09:00`);
+      expect(local(time.end!)).toBe(`${today} 10:00`);
     });
 
     test(`S3 three activities with the same content in a row (${width}px)`, async ({ page }) => {
-      const title = `S3-${crypto.randomUUID().slice(0, 8)}`, ids = created(page);
+      const title = `S3-${crypto.randomUUID().slice(0, 8)}`, ids = created(page), today = await onUnusedToday(page);
       await page.goto("/records");
       await expect(page.getByRole("heading", { name: "記録", level: 1, exact: true })).toBeVisible();
       await scene(page, "S3", width, ["activity.create"], async () => {
@@ -213,7 +215,7 @@ for (const size of widths) {
       });
       if (!literal) await openSaved(page, title);
       expect(new Set(ids).size).toBe(3);
-      for (const id of ids) expect((await read<ActivityBody>(page, `/api/lp2/activities?id=${id}`)).activity).toMatchObject({ title, status: "active", domains: ["exercise"], time: { kind: "duration", local_date: today(), duration_minutes: 20 } });
+      for (const id of ids) expect((await read<ActivityBody>(page, `/api/lp2/activities?id=${id}`)).activity).toMatchObject({ title, status: "active", domains: ["exercise"], time: { kind: "duration", local_date: today, duration_minutes: 20 } });
     });
 
     test(`S4 an actual as planned, from Home (${width}px)`, async ({ page }) => {
@@ -262,7 +264,8 @@ for (const size of widths) {
     });
 
     test(`S6 a purchase of two existing products (${width}px)`, async ({ page }) => {
-      const tag = crypto.randomUUID().slice(0, 8), title = `S6-${tag}`;
+      const tag = crypto.randomUUID().slice(0, 8), title = `S6-${tag}`, today = await onUnusedToday(page);
+      await onlyProductsNamed(page, tag);
       const product = async (name: string) => (await command<{ product_id: string }>(page, "product.create", { name: `${name}-${tag}`, unit: "個", product_kind: "material", domains: ["household"] })).product_id;
       const soap = await product("洗剤"), sponge = await product("スポンジ");
       await page.goto("/records");
@@ -288,7 +291,7 @@ for (const size of widths) {
       await expect(page).toHaveURL(/\/records\/purchase\/[0-9a-f-]{36}\?/);
       const id = /\/records\/purchase\/([0-9a-f-]{36})/.exec(page.url())![1];
       const stored = await read<{ purchase: { title: string; purchased_on: string | null }; lines: { status: string; product_id: string; quantity: number | string; amount: number | string }[]; refs: Ref[] }>(page, `/api/lp2/purchases?id=${id}`);
-      expect(stored.purchase).toMatchObject({ title, purchased_on: today() });
+      expect(stored.purchase).toMatchObject({ title, purchased_on: today });
       const lines = stored.lines.filter(line => line.status === "active");
       expect(lines).toHaveLength(2);
       expect(lines.find(line => line.product_id === soap)).toMatchObject({ amount: 300 });

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { apiLogin } from "./login";
+import { onlyDeadlinesNamed } from "./own-data";
 
 // #230 B04: wide mobile and contrast checks. Narrow widths (320/360/390px) never scroll sideways, a focused field on a
 // short (keyboard-sized) viewport is not hidden under the top bar or bottom bar, long unbroken text and a failed read
@@ -161,6 +162,9 @@ test("360px: a filtered list keeps its URL filters and position through a detail
   await page.setViewportSize({ width: 360, height: 800 });
   await useSession(page);
   const day = dayAt(2);
+  // The calendar lists every unpaid bill due before the period above this list. A long one is read after Back has placed
+  // the page, which then stays at the top; that is not what this test is about.
+  await onlyDeadlinesNamed(page, tag);
   const walk = await command<{ activity_id: string }>(page, "activity.create", { title: `朝の散歩 ${tag}`, time: { kind: "interval", start: `${day}T08:00:00+09:00`, end: `${day}T08:30:00+09:00`, timezone: zone }, domains: ["exercise"] });
   await command(page, "activity.create", { title: `学習 ${tag}`, time: { kind: "duration", local_date: day, duration_minutes: 40 }, domains: ["learning"] });
   const listUrl = `/manage/calendar?${view(day, "&domains=exercise")}`;
