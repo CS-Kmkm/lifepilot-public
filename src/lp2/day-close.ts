@@ -2,7 +2,7 @@ import { z } from "zod";
 import { dayCloseActions, dayCloseChangeFields, dayCloseRefTypes, dayCloseWindowDays, type DayCloseChanges, type DayCloseItem, type DayCloseResult, type DayCloseView, type EstimatedRow } from "../contracts/lp2-day-close";
 import { Lp2ActivityService } from "./activity";
 import { bumpPlanning, planningRef } from "./contexts";
-import { clockAt, estimatedDayInTransaction, occurrencePlansInTransaction, type EstimationClock } from "./estimated-actuals";
+import { clockAt, estimatedDayInTransaction, estimatedDaysInTransaction, occurrencePlanInTransaction, type EstimationClock } from "./estimated-actuals";
 import { Lp2FoodService } from "./food";
 import { Lp2HouseholdService } from "./household";
 import { fail, operationKey, parse, requestLabels, runCommand, text, uuid } from "./kernel";
@@ -89,14 +89,10 @@ export class Lp2DayCloseService {
     const timezone = canonicalTimezone(query.tz), clock = clockAt(this.now(), timezone);
     const date = query.date === undefined ? clock.today : checkLocalDate(query.date), window = windowOf(clock);
     return this.store.read(owner, async tx => {
-      const estimated = await estimatedDayInTransaction(tx, owner, this.tasks, date, timezone, clock);
       // Past days of the window only: today is still going on, and an older day is never asked about again.
-      const days: { date: string; count: number }[] = [];
-      for (let back = 1; back <= dayCloseWindowDays; back++) {
-        const day = addDays(clock.today, -back);
-        const count = day === date ? estimated.rows.length : (await estimatedDayInTransaction(tx, owner, this.tasks, day, timezone, clock)).rows.length;
-        if (count) days.push({ date: day, count });
-      }
+      const past = Array.from({ length: dayCloseWindowDays }, (_, index) => addDays(clock.today, -(index + 1)));
+      const estimates = await estimatedDaysInTransaction(tx, owner, this.tasks, [date, ...past], timezone, clock), estimated = estimates.get(date)!;
+      const days = past.map(day => ({ date: day, count: estimates.get(day)!.rows.length })).filter(day => day.count > 0);
       // Received items of the day still waiting for review: observed on the day, or with no observed day received in it.
       const bounds = dayWindows(date, date, timezone)[0];
       const review = Number((await tx.query<{ n: string | number }>(`SELECT count(*) AS n FROM lp2.source_items x LEFT JOIN lp2.ingestion_items i ON i.owner_id=x.owner_id AND i.id=x.id
@@ -176,7 +172,7 @@ export class Lp2DayCloseService {
    * Activity): the completion is recorded, and the time stays unknown, never 0. Returns the Activity to link, or null.
    */
   private async occurrenceTime(tx: SqlConnection, owner: string, row: EstimatedRow, date: string, changes: DayCloseChanges, domains: Domain[]): Promise<RecordRef | null> {
-    const plan = (await occurrencePlansInTransaction(tx, owner, [row.routine_id!], date)).get(row.routine_id!);
+    const plan = await occurrencePlanInTransaction(tx, owner, row.routine_id!, date);
     if (plan && !plan.has_actual) {
       const shown = plan.time_kind !== "interval" && plan.estimated_minutes === null ? row.minutes : null;
       const minutes = changes.duration_minutes ?? shown;

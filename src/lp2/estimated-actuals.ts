@@ -32,36 +32,43 @@ const noActual = (schedule: string) => `NOT EXISTS(SELECT 1 FROM lp2.schedule_ac
 export interface EstimationClock { now: number; today: string }
 export const clockAt = (now: Date, timezone: string): EstimationClock => { const minute = Math.floor(now.getTime() / minuteMs); return { now: minute, today: localDateAt(minute, timezone) }; };
 
-interface PlanRow { id: string; title: string; time_kind: "interval" | "date"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; estimated_minutes: number | null; revision: number; exercise: boolean; exercise_plan: boolean }
-interface MealRow { id: string; title: string; revision: number }
+interface PlanRow { day: string; id: string; title: string; time_kind: "interval" | "date"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; estimated_minutes: number | null; revision: number; exercise: boolean; exercise_plan: boolean }
+interface MealRow { day: string; id: string; title: string; revision: number }
 interface RoutineCandidate { id: string; title: string; chore_id: string | null; chore_name: string | null; exercise: boolean }
-interface OccurrenceRow { routine_id: string; schedule_id: string; revision: number; time_kind: "interval" | "date"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; estimated_minutes: number | null; has_actual: boolean }
+interface OccurrenceRow { routine_id: string; occurrence_on: string; schedule_id: string; revision: number; time_kind: "interval" | "date"; start_epoch: number | null; end_epoch: number | null; timezone: string | null; estimated_minutes: number | null; has_actual: boolean }
 /** A Routine's own reserved occurrence plan on one day: the time its habit or chore row is estimated from. */
 export interface OccurrencePlan extends OccurrenceRow { ref: RecordRef }
-type Projections = Awaited<ReturnType<Lp2TaskService["getRoutineProjectionsInTransaction"]>>;
+/** Rows of many days, by day. Every read below takes all the days at once, so more days never mean more statements. */
+type RowsByDay = Map<string, EstimatedRow[]>;
+const byDay = <T extends { day: string }>(rows: T[], toRow: (row: T) => EstimatedRow): RowsByDay => {
+  const days: RowsByDay = new Map();
+  for (const row of rows) { const day = days.get(row.day); if (day) day.push(toRow(row)); else days.set(row.day, [toRow(row)]); }
+  return days;
+};
 
 const intervalTime = (start: number, end: number, timezone: string) => ({ kind: "interval" as const, start: formatZonedMinute(start / 60, timezone), end: formatZonedMinute(end / 60, timezone), timezone });
 
 /**
- * Active reserved plans starting on the day: an interval whose end has passed, or a date plan of a day that has begun
+ * Active reserved plans starting on each day: an interval whose end has passed, or a date plan of a day that has begun
  * (it has no time inside the day). Meal plans and Routine occurrences are their own rows; an exercise plan counts only
  * while its outcome is pending.
  */
-async function plans(tx: SqlConnection, owner: string, window: DayWindow, clock: EstimationClock): Promise<EstimatedRow[]> {
-  const rows = (await tx.query<PlanRow>(`SELECT s.id,s.title,s.time_kind,extract(epoch FROM s.start_at)::float8 AS start_epoch,extract(epoch FROM s.end_at)::float8 AS end_epoch,s.timezone,s.estimated_minutes,r.revision,
+async function plans(tx: SqlConnection, owner: string, windows: DayWindow[], clock: EstimationClock): Promise<RowsByDay> {
+  const rows = (await tx.query<PlanRow>(`SELECT to_char(w.day,'YYYY-MM-DD') AS day,s.id,s.title,s.time_kind,extract(epoch FROM s.start_at)::float8 AS start_epoch,extract(epoch FROM s.end_at)::float8 AS end_epoch,s.timezone,s.estimated_minutes,r.revision,
       ${exercise("s")} AS exercise,EXISTS(SELECT 1 FROM lp2.exercise_entries e WHERE e.owner_id=s.owner_id AND e.schedule_id=s.id AND e.kind='plan') AS exercise_plan
-    FROM lp2.schedules s JOIN lp2.records r ON r.owner_id=s.owner_id AND r.id=s.id
+    FROM unnest($2::date[],$3::timestamptz[],$4::timestamptz[]) AS w(day,start_at,end_at)
+      JOIN lp2.schedules s ON (s.time_kind='interval' AND s.start_at>=w.start_at AND s.start_at<w.end_at AND s.end_at<=$5::timestamptz) OR (s.time_kind='date' AND s.local_date=w.day AND w.day<=$6::date)
+      JOIN lp2.records r ON r.owner_id=s.owner_id AND r.id=s.id
     WHERE s.owner_id=$1 AND r.status='active' AND s.occupancy='reserved'
-      AND ((s.time_kind='interval' AND s.start_at>=$2::timestamptz AND s.start_at<$3::timestamptz AND s.end_at<=$4::timestamptz) OR (s.time_kind='date' AND s.local_date=$5::date AND $6::boolean))
       AND ${notExcluded("s")} AND ${noActual("s.id")}
       AND NOT EXISTS(SELECT 1 FROM lp2.food_entries f WHERE f.owner_id=s.owner_id AND f.schedule_id=s.id)
       AND NOT EXISTS(SELECT 1 FROM lp2.routine_schedules l WHERE l.owner_id=s.owner_id AND l.schedule_id=s.id)
       AND NOT EXISTS(SELECT 1 FROM lp2.exercise_entries e WHERE e.owner_id=s.owner_id AND e.schedule_id=s.id AND e.kind='plan' AND e.outcome<>'pending')
-    ORDER BY s.time_kind='date',s.start_at,s.title COLLATE "C",s.id`, [owner, iso(window.start), iso(window.end), iso(clock.now), window.date, window.date <= clock.today])).rows;
-  return rows.map((row): EstimatedRow => {
+    ORDER BY s.time_kind='date',s.start_at,s.title COLLATE "C",s.id`, [owner, windows.map(window => window.date), windows.map(window => iso(window.start)), windows.map(window => iso(window.end)), iso(clock.now), clock.today])).rows;
+  return byDay(rows, row => {
     const interval = row.time_kind === "interval", exercisePlan = row.exercise_plan === true;
     return {
-      key: `schedule:${row.id}`, category: exercisePlan || row.exercise === true ? "exercise" : "activity", source: exercisePlan ? "exercise_plan" : "schedule", title: row.title, date: window.date,
+      key: `schedule:${row.id}`, category: exercisePlan || row.exercise === true ? "exercise" : "activity", source: exercisePlan ? "exercise_plan" : "schedule", title: row.title, date: row.day,
       ref: { type: "schedule", id: row.id, revision: Number(row.revision) },
       time: interval ? intervalTime(row.start_epoch!, row.end_epoch!, row.timezone!) : { kind: "date" },
       minutes: interval ? Math.round((row.end_epoch! - row.start_epoch!) / 60) : row.estimated_minutes === null ? null : Number(row.estimated_minutes),
@@ -72,42 +79,48 @@ async function plans(tx: SqlConnection, owner: string, window: DayWindow, clock:
   });
 }
 
-/** Active meal plans of a day that has begun, carried out by no active cooking or intake and with no linked actual. */
-async function meals(tx: SqlConnection, owner: string, date: string, clock: EstimationClock): Promise<EstimatedRow[]> {
-  if (date > clock.today) return [];
-  const rows = (await tx.query<MealRow>(`SELECT e.id,v.title,r.revision FROM lp2.food_entries e JOIN lp2.records r ON r.owner_id=e.owner_id AND r.id=e.id
+/** Active meal plans of each day that has begun, carried out by no active cooking or intake and with no linked actual. */
+async function meals(tx: SqlConnection, owner: string, begun: string[]): Promise<RowsByDay> {
+  if (!begun.length) return new Map();
+  const rows = (await tx.query<MealRow>(`SELECT to_char(v.occurred_on,'YYYY-MM-DD') AS day,e.id,v.title,r.revision FROM lp2.food_entries e JOIN lp2.records r ON r.owner_id=e.owner_id AND r.id=e.id
       JOIN lp2.food_versions v ON v.owner_id=e.owner_id AND v.entry_id=e.id AND v.revision=r.revision
-    WHERE e.owner_id=$1 AND e.kind='plan' AND r.status='active' AND v.occurred_on=$2::date AND ${noActual("e.schedule_id")}
+    WHERE e.owner_id=$1 AND e.kind='plan' AND r.status='active' AND v.occurred_on=ANY($2::date[]) AND ${noActual("e.schedule_id")}
       AND NOT EXISTS(SELECT 1 FROM lp2.food_entries f JOIN lp2.records fr ON fr.owner_id=f.owner_id AND fr.id=f.id JOIN lp2.food_versions fv ON fv.owner_id=f.owner_id AND fv.entry_id=f.id AND fv.revision=fr.revision
         WHERE f.owner_id=e.owner_id AND fr.status='active' AND fv.plan_id=e.id)
-    ORDER BY v.title COLLATE "C",e.id`, [owner, date])).rows;
+    ORDER BY v.title COLLATE "C",e.id`, [owner, begun])).rows;
   // Food is counted, never timed: a meal plan has no minutes of its own.
-  return rows.map(row => ({ key: `food_entry:${row.id}`, category: "food", source: "meal_plan", title: row.title, date, ref: { type: "food_entry", id: row.id, revision: Number(row.revision) },
+  return byDay(rows, row => ({ key: `food_entry:${row.id}`, category: "food", source: "meal_plan", title: row.title, date: row.day, ref: { type: "food_entry", id: row.id, revision: Number(row.revision) },
     time: { kind: "date" }, minutes: null, chore_id: null, routine_id: null, actions: ["as_planned", "modified", "not_done"] }));
 }
 
+const occurrenceKey = (routineId: string, date: string) => `${routineId}:${date}`;
+/** The occurrence plans of many (Routine, day) pairs, by occurrenceKey. */
+async function occurrencePlans(tx: SqlConnection, owner: string, pairs: { routine_id: string; date: string }[]): Promise<Map<string, OccurrencePlan>> {
+  if (!pairs.length) return new Map();
+  const rows = (await tx.query<OccurrenceRow>(`SELECT DISTINCT ON (l.routine_id,l.occurrence_on) l.routine_id,to_char(l.occurrence_on,'YYYY-MM-DD') AS occurrence_on,s.id AS schedule_id,r.revision,s.time_kind,extract(epoch FROM s.start_at)::float8 AS start_epoch,extract(epoch FROM s.end_at)::float8 AS end_epoch,s.timezone,s.estimated_minutes,
+      NOT ${noActual("s.id")} AS has_actual
+    FROM unnest($2::uuid[],$3::date[]) AS w(routine_id,day)
+      JOIN lp2.routine_schedules l ON l.routine_id=w.routine_id AND l.occurrence_on=w.day JOIN lp2.schedules s ON s.owner_id=l.owner_id AND s.id=l.schedule_id JOIN lp2.records r ON r.owner_id=s.owner_id AND r.id=s.id
+    WHERE l.owner_id=$1 AND r.status='active' AND s.occupancy='reserved'
+    ORDER BY l.routine_id,l.occurrence_on,s.start_at NULLS LAST,s.id`, [owner, pairs.map(pair => pair.routine_id), pairs.map(pair => pair.date)])).rows;
+  return new Map(rows.map(row => [occurrenceKey(row.routine_id, row.occurrence_on), { ...row, ref: { type: "schedule", id: row.schedule_id, revision: Number(row.revision) } }]));
+}
 /**
- * Each Routine's own active reserved occurrence plan on the day (the earliest when there are several), with whether an
+ * The Routine's own active reserved occurrence plan on the day (the earliest when there are several), with whether an
  * actual is already linked to it. The estimate takes a habit or chore row's time from it, and the day close records the
  * confirmed actual on the same plan, so both read it through this one query.
  */
-export async function occurrencePlansInTransaction(tx: SqlConnection, owner: string, routineIds: string[], date: string): Promise<Map<string, OccurrencePlan>> {
-  if (!routineIds.length) return new Map();
-  const rows = (await tx.query<OccurrenceRow>(`SELECT DISTINCT ON (l.routine_id) l.routine_id,s.id AS schedule_id,r.revision,s.time_kind,extract(epoch FROM s.start_at)::float8 AS start_epoch,extract(epoch FROM s.end_at)::float8 AS end_epoch,s.timezone,s.estimated_minutes,
-      NOT ${noActual("s.id")} AS has_actual
-    FROM lp2.routine_schedules l JOIN lp2.schedules s ON s.owner_id=l.owner_id AND s.id=l.schedule_id JOIN lp2.records r ON r.owner_id=s.owner_id AND r.id=s.id
-    WHERE l.owner_id=$1 AND l.routine_id=ANY($2::uuid[]) AND l.occurrence_on=$3::date AND r.status='active' AND s.occupancy='reserved'
-    ORDER BY l.routine_id,s.start_at NULLS LAST,s.id`, [owner, routineIds, date])).rows;
-  return new Map(rows.map(row => [row.routine_id, { ...row, ref: { type: "schedule", id: row.schedule_id, revision: Number(row.revision) } }]));
+export async function occurrencePlanInTransaction(tx: SqlConnection, owner: string, routineId: string, date: string): Promise<OccurrencePlan | undefined> {
+  return (await occurrencePlans(tx, owner, [{ routine_id: routineId, date }])).get(occurrenceKey(routineId, date));
 }
 
 /**
- * Habit and chore occurrences of a day that has begun: a pending occurrence intended (or, with no intended day,
+ * Habit and chore occurrences of each day that has begun: a pending occurrence intended (or, with no intended day,
  * occurring) on the day, or, with none pending, the occurrence the Routine asks for on the day. A weekly Routine asks
  * for each of its days; an after-completion Routine only for the day it falls due, not again on every later day.
  */
-async function occurrences(tx: SqlConnection, owner: string, tasks: Lp2TaskService, date: string, clock: EstimationClock): Promise<EstimatedRow[]> {
-  if (date > clock.today) return [];
+async function occurrences(tx: SqlConnection, owner: string, tasks: Lp2TaskService, begun: string[], clock: EstimationClock): Promise<RowsByDay> {
+  if (!begun.length) return new Map();
   const candidates = (await tx.query<RoutineCandidate>(`SELECT rt.id,rt.title,c.id AS chore_id,c.name AS chore_name,${exercise("rt")} AS exercise
     FROM lp2.routines rt JOIN lp2.records rr ON rr.owner_id=rt.owner_id AND rr.id=rt.id
       LEFT JOIN lp2.household_chores c ON c.owner_id=rt.owner_id AND c.current_routine_id=rt.id LEFT JOIN lp2.records cr ON cr.owner_id=c.owner_id AND cr.id=c.id
@@ -115,42 +128,41 @@ async function occurrences(tx: SqlConnection, owner: string, tasks: Lp2TaskServi
       AND (c.id IS NOT NULL OR NOT EXISTS(SELECT 1 FROM lp2.household_chore_routines a WHERE a.owner_id=rt.owner_id AND a.routine_id=rt.id))
       AND NOT EXISTS(SELECT 1 FROM lp2.routine_schedule_templates t WHERE t.owner_id=rt.owner_id AND t.routine_id=rt.id AND t.occupancy<>'reserved')
     ORDER BY rt.id`, [owner])).rows;
-  if (!candidates.length) return [];
-  const due: { routine: RoutineCandidate; ref: EstimatedRow["ref"]; estimated: number | null }[] = [];
+  if (!candidates.length) return new Map();
+  const due: { date: string; routine: RoutineCandidate; ref: EstimatedRow["ref"]; estimated: number | null }[] = [];
   for (let index = 0; index < candidates.length; index += projectionBatch) {
-    const batch = candidates.slice(index, index + projectionBatch), ids = batch.map(routine => routine.id);
-    const views = await tasks.getRoutineProjectionsInTransaction(tx, owner, ids, date);
-    let before: Projections | null = null;
+    const batch = candidates.slice(index, index + projectionBatch);
+    const states = await tasks.routineCandidatesInTransaction(tx, owner, batch.map(routine => routine.id));
     for (const routine of batch) {
-      const view = views.get(routine.id)!, pending = view.pending_task;
+      const state = states.get(routine.id)!, pending = state.pending_task;
       if (pending) {
-        if ((pending.intended_on ?? pending.occurrence_on) === date) due.push({ routine, ref: { type: "task", id: pending.id, revision: Number(pending.revision) }, estimated: pending.estimated_minutes === null ? null : Number(pending.estimated_minutes) });
+        const date = pending.intended_on ?? pending.occurrence_on;
+        if (date !== null && begun.includes(date)) due.push({ date, routine, ref: { type: "task", id: pending.id, revision: Number(pending.revision) }, estimated: pending.estimated_minutes === null ? null : Number(pending.estimated_minutes) });
         continue;
       }
-      if (view.next_candidate !== date) continue;
-      if (view.routine.rule_kind === "after_completion") {
-        before ??= await tasks.getRoutineProjectionsInTransaction(tx, owner, ids, addDays(date, -1));
-        if (before.get(routine.id)!.next_candidate !== date) continue;
+      for (const date of begun) {
+        if (state.candidateOn(date) !== date) continue;
+        if (state.routine.rule_kind === "after_completion" && state.candidateOn(addDays(date, -1)) !== date) continue;
+        due.push({ date, routine, ref: { type: "routine", id: routine.id, revision: Number(state.routine.revision) }, estimated: null });
       }
-      due.push({ routine, ref: { type: "routine", id: routine.id, revision: Number(view.routine.revision) }, estimated: null });
     }
   }
-  if (!due.length) return [];
   // The Routine's own occurrence plan on the day, if it made one, gives the time; an actual on it means it happened.
-  const plans = await occurrencePlansInTransaction(tx, owner, due.map(row => row.routine.id), date);
-  const rows: EstimatedRow[] = [];
-  for (const { routine, ref, estimated } of due) {
-    const plan = plans.get(routine.id);
+  const plans = await occurrencePlans(tx, owner, due.map(row => ({ routine_id: row.routine.id, date: row.date })));
+  const days: RowsByDay = new Map(begun.map(date => [date, []]));
+  for (const { date, routine, ref, estimated } of due) {
+    const plan = plans.get(occurrenceKey(routine.id, date));
     if (plan?.has_actual) continue;
     const interval = plan?.time_kind === "interval";
     if (interval && plan.end_epoch! / 60 > clock.now) continue;
     const chore = routine.chore_id !== null;
-    rows.push({ key: `${ref.type}:${ref.id}`, category: chore ? "chore" : routine.exercise ? "exercise" : "activity", source: chore ? "chore" : "habit", title: chore ? routine.chore_name! : routine.title, date, ref,
+    days.get(date)!.push({ key: `${ref.type}:${ref.id}`, category: chore ? "chore" : routine.exercise ? "exercise" : "activity", source: chore ? "chore" : "habit", title: chore ? routine.chore_name! : routine.title, date, ref,
       time: interval ? intervalTime(plan.start_epoch!, plan.end_epoch!, plan.timezone!) : { kind: "date" },
       minutes: interval ? Math.round((plan.end_epoch! - plan.start_epoch!) / 60) : plan?.estimated_minutes != null ? Number(plan.estimated_minutes) : estimated,
       chore_id: routine.chore_id, routine_id: routine.id, actions: chore ? ["as_planned", "modified", "not_done"] : ["as_planned", "not_done"] });
   }
-  return rows.sort((a, b) => a.source !== b.source ? (a.source === "habit" ? -1 : 1) : a.title < b.title ? -1 : a.title > b.title ? 1 : a.ref.id < b.ref.id ? -1 : 1);
+  for (const rows of days.values()) rows.sort((a, b) => a.source !== b.source ? (a.source === "habit" ? -1 : 1) : a.title < b.title ? -1 : a.title > b.title ? 1 : a.ref.id < b.ref.id ? -1 : 1);
+  return days;
 }
 
 const figures = (rows: EstimatedRow[]): EstimatedFigures => ({ count: rows.length, minutes: rows.reduce((sum, row) => sum + (row.minutes ?? 0), 0), unknown_minutes_count: rows.filter(row => row.minutes === null).length });
@@ -159,11 +171,20 @@ export function estimatedTotals(rows: EstimatedRow[]): EstimatedTotals {
   return { ...figures(rows), by_category: Object.fromEntries(estimatedCategories.map(category => [category, figures(rows.filter(row => row.category === category))])) as Record<EstimatedCategory, EstimatedFigures> };
 }
 
-/** The estimated rows of one local day in one snapshot (read or the caller's owner transaction). */
+/**
+ * The estimated rows of many local days in one snapshot (read or the caller's owner transaction), by day. The number of
+ * statements does not depend on the number of days (#266): only the next Routine occurrence is worked out per day.
+ */
+export async function estimatedDaysInTransaction(tx: SqlConnection, owner: string, tasks: Lp2TaskService, dates: string[], timezone: string, clock: EstimationClock): Promise<Map<string, EstimatedDay>> {
+  const days = [...new Set(dates)], begun = days.filter(date => date <= clock.today);
+  const planned = await plans(tx, owner, days.map(date => dayWindows(date, date, timezone)[0]), clock), occurring = await occurrences(tx, owner, tasks, begun, clock), eaten = await meals(tx, owner, begun);
+  return new Map(days.map(date => {
+    const rows = [planned, occurring, eaten].flatMap(source => source.get(date) ?? []);
+    return [date, { date, timezone, basis: "estimated" as const, rows, totals: estimatedTotals(rows) }];
+  }));
+}
 export async function estimatedDayInTransaction(tx: SqlConnection, owner: string, tasks: Lp2TaskService, date: string, timezone: string, clock: EstimationClock): Promise<EstimatedDay> {
-  const window = dayWindows(date, date, timezone)[0];
-  const rows = [...await plans(tx, owner, window, clock), ...await occurrences(tx, owner, tasks, date, clock), ...await meals(tx, owner, date, clock)];
-  return { date, timezone, basis: "estimated", rows, totals: estimatedTotals(rows) };
+  return (await estimatedDaysInTransaction(tx, owner, tasks, [date], timezone, clock)).get(date)!;
 }
 
 export class Lp2EstimatedActualsService {
