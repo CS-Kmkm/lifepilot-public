@@ -180,6 +180,8 @@ test('the PR Checks job runs the UI gate on its own database and uploads leak-ch
   assert.match(ci, /"lp2-a11y-smoke\.spec\.ts"/);
   assert.match(ci, /trace: "off", video: "off", screenshot: "off"/);
   assert.match(ci, /LIFEPILOT_LP2_DATABASE_URL: uiGateDatabase/);
+  // Only the gate's server runs on the synthetic day's clock.
+  assert.equal(ci.match(/LIFEPILOT_UI_GATE_CLOCK/g).length, 1);
   const allowlist = JSON.parse(readFileSync(new URL('../../tests/browser/eval/ui-baseline/axe-allowlist.json', import.meta.url), 'utf8'));
   assert.ok(Array.isArray(allowlist.ui), 'axe allowlist { ui: [...] }');
   for (const entry of allowlist.ui) assert.ok(entry.check === 'axe_rule' && entry.rule && entry.reason?.trim(), JSON.stringify(entry));

@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { defineConfig } from "@playwright/test";
 import base from "./playwright.config";
 
@@ -7,6 +9,7 @@ import base from "./playwright.config";
 // refusal out (#198).
 // #231 A09: lp2-a11y-smoke.spec.ts (axe and the visual comparison of the main screens) runs on a second server with its
 // own fresh database (LIFEPILOT_LP2_UI_DATABASE_URL), so what it shows does not depend on what the other specs wrote.
+// #266 A1: that server's clock starts at the gate's synthetic day (scripts/ci/ui-gate-clock.mjs), so the day has begun.
 export const smokeSpecs = [
   "lp2-a11y-smoke.spec.ts",
   "lp2-ai-context.spec.ts",
@@ -22,6 +25,7 @@ const smokePort = process.env.LIFEPILOT_CI_PORT ?? "3100";
 const uiGatePort = process.env.LIFEPILOT_UI_GATE_PORT ?? "3101";
 process.env.LIFEPILOT_UI_GATE_ORIGIN ??= `http://127.0.0.1:${uiGatePort}`;
 const uiGateDatabase = process.env.LIFEPILOT_LP2_UI_DATABASE_URL;
+const uiGateClock = `--import=${pathToFileURL(join(__dirname, "scripts/ci/ui-gate-clock.mjs")).href}`;
 
 export default defineConfig(base, {
   testMatch: smokeSpecs,
@@ -41,7 +45,7 @@ export default defineConfig(base, {
       url: `http://127.0.0.1:${uiGatePort}`,
       reuseExistingServer: false,
       timeout: 120_000,
-      ...(uiGateDatabase ? { env: { LIFEPILOT_LP2_DATABASE_URL: uiGateDatabase } } : {}),
+      env: { LIFEPILOT_UI_GATE_CLOCK: "1", NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} ${uiGateClock}`.trim(), ...(uiGateDatabase ? { LIFEPILOT_LP2_DATABASE_URL: uiGateDatabase } : {}) },
     },
   ],
 });
