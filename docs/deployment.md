@@ -105,7 +105,7 @@ AI相談のPCの常駐プログラム用の値は、この方法では作りま�
 
 既存のHobbyアカウント（本人のホームページと同じアカウント）にプロジェクトを追加します。Hobbyは非商用利用に限られ、関数の実行時間・通信量などの無料枠はホームページと共有します。Usage画面で両方の合計を時々確認します。
 
-1. 「Add New → Project」でGitHubの `CS-Kmkm/lifepilot` をImportします。GitHub Appのアクセス許可は、このリポジトリだけに限定します。
+1. 「Add New → Project」でGitHubの `CS-Kmkm/lifepilot-public` をImportします。GitHub Appのアクセス許可は、このリポジトリだけに限定します。
 2. Framework PresetはNext.js、Root Directoryはリポジトリ直下のままにします。Install・Buildコマンドは既定（lockfileからpnpmを検出）を使います。ビルドログでpnpm 10とNode.js 22が使われたことを確認します（初回デプロイ時に確認）。
 3. 関数リージョンは `vercel.json` の `regions: ["hnd1"]` で指定済みです。デプロイ後、Settings → Functionsで「Tokyo, Japan (hnd1)」になっていることを確認します。
 4. Deployment Checksを設定し、環境変数を登録してから再デプロイします（次の2つの節）。最初のImport時のデプロイは環境変数がないため、ログインが503になっても問題ありません。
@@ -116,7 +116,7 @@ AI相談のPCの常駐プログラム用の値は、この方法では作りま�
 
 mainへのpushでVercelは本番ビルドを作りますが、CIの `Quality gate`（`.github/workflows/quality.yml`）が同じコミットで成功するまで、本番ドメインを新しいデプロイへ切り替えないようにします（Issue #18）。[VercelのDeployment Checks](https://vercel.com/docs/deployment-checks)を使い、トークンなどの秘密値はGitHubへ置きません。
 
-1. Settings → Gitで、`CS-Kmkm/lifepilot` に接続していることを確認します。
+1. Settings → Gitで、`CS-Kmkm/lifepilot-public` に接続していることを確認します。
 2. Settings → Environments → Productionで、本番ドメインへの自動割り当て（automatic aliasing）が有効なことを確認します。
 3. Settings → Build and Deployment → Deployment Checksで「Add Checks」を選び、Providerに「GitHub」を選びます。「Select checks to add」を開き、一覧が空なら「Show All Checks」をオンにして、`Quality gate` だけを選んで「Add」を押します。それでも見つからない場合は「Enter a GitHub SHA」に、CIが実行されたコミットのSHAを入れて探します。「Send workflow updates to Vercel」のコードは、現在のpushトリガー方式では追加しません。2026-10-10、ユーザーはこの画面から `Quality gate` を追加できたと報告しています。本番URLへの切り替え保留はまだ未確認です。
 4. 環境変数はまだ登録せず、無害な変更（文書の修正など）をPRからmainへ入れます。その本番デプロイが `Quality gate` の完了まで `https://<project>.vercel.app` に割り当てられず、成功後に割り当てられることをDeploymentsで確認します。ビルドが完了（Ready）した時点で `Quality gate` がまだ実行中で、その間は割り当てられていなかったことを見ます。`Quality gate` がビルドより先に終わった場合は保留を観察できないため、成否と扱わず、別の無害な変更でやり直します。環境変数がない間のデプロイは503を返すだけなので、この確認に秘密値は要りません。Vercelの説明は保留の対象を独自ドメインとして書いているため、`<project>.vercel.app` でも保留されることをこの方式の採用条件にします。
