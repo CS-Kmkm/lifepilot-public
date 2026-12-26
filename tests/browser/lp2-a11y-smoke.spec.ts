@@ -32,7 +32,7 @@ export const GATE_STATES = ["empty", "normal"] as const;
 /**
  * Regions left out of the visual comparison (masked in the screenshot; axe and the layout checks still see them), each
  * with its reason. None today: the calendar's deadline list, once masked because equal times swapped between runs, is
- * ordered by time then id since #231 (GET /api/lp2/deadlines).
+ * ordered by time, type and id (GET /api/lp2/deadlines).
  */
 export const GATE_MASKS: Record<string, { selector: string; reason: string }[]> = {};
 const routes = GATE_ROUTES.map(id => { const route = ROUTES.find(item => item.id === id); if (!route) throw new Error(`gate route ${id} is not in the manifest`); return route; });

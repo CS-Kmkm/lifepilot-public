@@ -38,7 +38,7 @@ const base = `WITH facts AS (${branches}), searchable AS (
 )`;
 const cursorSchema = z.object({ f: z.string(), id: z.uuid() }).strict();
 /** Deadlines page by when they fall (an unknown deadline last), then id, so equal times keep one order across runs (#231 A09). */
-const deadlineCursorSchema = z.object({ f: z.string(), at: z.string().max(64), id: z.uuid() }).strict();
+const deadlineCursorSchema = z.object({ f: z.string(), at: z.string().max(64), type: z.enum(["task", "procedure", "schedule", "finance_bill"]), id: z.uuid() }).strict();
 function invalidCursor(): never { return fail("invalid_cursor", "検索条件が変わりました。最初から読み直してください。", 422); }
 export function reviewPeriod(anchor: string, period: "week" | "month") {
   checkLocalDate(anchor);
@@ -173,8 +173,9 @@ export class Lp2ReviewSearchService {
     if (q.from > q.to || (dateToMinute(q.to) - dateToMinute(q.from)) / 1440 + 1 > maximumPeriodDays) fail("invalid_period", "期間は開始日から366日以内にしてください。", 422);
     const windows = dayWindows(q.from, q.to, tz), start = new Date(windows[0].start * minuteMs).toISOString(), end = new Date(windows.at(-1)!.end * minuteMs).toISOString();
     const f = createHash("sha256").update(canonical({ owner, ...q, cursor: undefined })).digest("hex");
-    let after: string | null = null, afterAt: string | null = null;
-    if (q.cursor) { try { const c = deadlineCursorSchema.parse(JSON.parse(Buffer.from(q.cursor, "base64url").toString())); if (c.f !== f) invalidCursor(); after = c.id; afterAt = c.at; } catch { invalidCursor(); } }
+    let after: string | null = null, afterAt: string | null = null, afterType: string | null = null;
+    if (q.cursor) { try { const c = deadlineCursorSchema.parse(JSON.parse(Buffer.from(q.cursor, "base64url").toString())); if (c.f !== f) invalidCursor(); after = c.id; afterAt = c.at; afterType = c.type; } catch { invalidCursor(); } }
+    // Ordered by (time, type, id) as the timeline is: ids are random, so equal times would otherwise differ between databases.
     // An outstanding bill is a money deadline with its own payment state; it never reserves time or changes a Task.
     const rows = (await this.store.read(owner, tx => tx.query<{ type: string; id: string; title: string; state: string; revision: number; kind: string; due_on: string | null; due_at: string | null; end_at: string | null; outstanding_amount: string | null; occupancy: string | null; sort_at: string }>(`
       WITH due AS (
@@ -186,10 +187,10 @@ export class Lp2ReviewSearchService {
        WHERE b.owner_id=$1 AND b.state='open' AND b.amount::bigint::numeric>m.paid),
       sorted AS (SELECT d.*,CASE WHEN d.kind='unknown' THEN 'infinity'::timestamptz ELSE COALESCE(d.due_at,d.due_on::timestamp AT TIME ZONE $8,'infinity'::timestamptz) END AS sort_at FROM due d)
       SELECT d.type,d.id,d.title,d.state,r.revision,d.kind,d.due_on::text,d.due_at::text,d.end_at::text,d.outstanding_amount,d.occupancy,d.sort_at::text AS sort_at FROM sorted d JOIN lp2.records r ON r.owner_id=$1 AND r.id=d.id
-      WHERE r.status='active' AND ($7::uuid IS NULL OR (d.sort_at,d.id)>($9::timestamptz,$7::uuid)) AND (d.kind='unknown' OR (d.due_on BETWEEN $2::date AND $3::date) OR (d.type='finance_bill' AND d.due_on<$2::date) OR (d.due_at<$5::timestamptz AND ((d.end_at IS NULL AND d.due_at>=$4::timestamptz) OR d.end_at>$4::timestamptz)))
-      ORDER BY d.sort_at,d.id LIMIT $6::int`, [owner, q.from, q.to, start, end, q.limit + 1, after, tz, afterAt]))).rows;
+      WHERE r.status='active' AND ($7::uuid IS NULL OR (d.sort_at,d.type COLLATE "C",d.id)>($9::timestamptz,$10::text,$7::uuid)) AND (d.kind='unknown' OR (d.due_on BETWEEN $2::date AND $3::date) OR (d.type='finance_bill' AND d.due_on<$2::date) OR (d.due_at<$5::timestamptz AND ((d.end_at IS NULL AND d.due_at>=$4::timestamptz) OR d.end_at>$4::timestamptz)))
+      ORDER BY d.sort_at,d.type COLLATE "C",d.id LIMIT $6::int`, [owner, q.from, q.to, start, end, q.limit + 1, after, tz, afterAt, afterType]))).rows;
     const last = rows.length > q.limit ? rows[q.limit - 1] : null;
     const items = rows.slice(0, q.limit).map(({ sort_at: _sortAt, ...r }) => ({ ...r, overdue: r.type === "finance_bill" && r.due_on !== null && r.due_on < q.from, href: paths[r.type] + r.id }));
-    return { items, has_more: rows.length > q.limit, next_cursor: last ? Buffer.from(JSON.stringify({ f, at: last.sort_at, id: last.id })).toString("base64url") : null, period: { from: q.from, to: q.to, timezone: tz }, note: "期限は時間を予約しません。予定は独立した保護時間です。請求の支払状態はタスクとは別に管理します。期限不明も表示します。" };
+    return { items, has_more: rows.length > q.limit, next_cursor: last ? Buffer.from(JSON.stringify({ f, at: last.sort_at, type: last.type, id: last.id })).toString("base64url") : null, period: { from: q.from, to: q.to, timezone: tz }, note: "期限は時間を予約しません。予定は独立した保護時間です。請求の支払状態はタスクとは別に管理します。期限不明も表示します。" };
   }
 }
