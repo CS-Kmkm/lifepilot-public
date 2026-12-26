@@ -331,8 +331,7 @@ test("a lost save response survives repeated Escape and retries the same operati
   await page.route("**/api/lp2/operations?*", route => route.fulfill({ status: 401, json: {} }), { times: 1 });
   await dialog(page).getByRole("button", { name: "保存されたか確認する" }).click();
   await expect(dialog(page)).toBeHidden();
-  await page.getByLabel("パスワード", { exact: true }).fill(process.env.LIFEPILOT_TEST_PASSWORD ?? "lifepilot-local");
-  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await formLogin(page);
   await expect(retry).toBeVisible();
   await retry.click();
   await expect(savedNotice(page, title)).toBeVisible();
