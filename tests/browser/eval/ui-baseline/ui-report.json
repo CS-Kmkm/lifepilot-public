@@ -1,6 +1,6 @@
 {
   "schema": "lifepilot.eval.ui-report/v1",
-  "run_id": "ci-51522557591-1",
+  "run_id": "ci-51910366255-1",
   "seed": 229,
   "targets": {
     "page_overflow_px": 0,
@@ -95,10 +95,10 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 7,
-        "dom_content_loaded_ms": 40,
-        "load_ms": 131,
-        "lcp_ms": 224,
+        "ttfb_ms": 8,
+        "dom_content_loaded_ms": 36,
+        "load_ms": 142,
+        "lcp_ms": 268,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
@@ -107,17 +107,22 @@
         "total_blocking_ms": 0,
         "long_frames": 1,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 268,
+        "dom_nodes": 274,
         "api_reads": 6,
-        "api_read_max_ms": 170,
-        "api_read_total_ms": 688,
+        "api_read_max_ms": 160,
+        "api_read_total_ms": 569,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/home--empty--360.png",
         "sha256": "9225eb77830420bbc4f9a020854f255cf29131f1b85b8a68f5df49988c971edc",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/home--empty--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -174,28 +179,33 @@
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
         "ttfb_ms": 4,
-        "dom_content_loaded_ms": 37,
-        "load_ms": 126,
-        "lcp_ms": 80,
+        "dom_content_loaded_ms": 68,
+        "load_ms": 110,
+        "lcp_ms": 76,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 16,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
         "long_frames": 1,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 266,
+        "dom_nodes": 267,
         "api_reads": 6,
-        "api_read_max_ms": 163,
-        "api_read_total_ms": 649,
+        "api_read_max_ms": 115,
+        "api_read_total_ms": 422,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/home--empty--1440.png",
         "sha256": "828657cf5b46c30ffde265fed5bab08643ea59f27b1f875245f989f1a3b334fa",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/home--empty--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -251,10 +261,10 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 5,
-        "dom_content_loaded_ms": 65,
-        "load_ms": 117,
-        "lcp_ms": 64,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 27,
+        "load_ms": 106,
+        "lcp_ms": 68,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
@@ -265,15 +275,20 @@
         "max_frame_blocking_ms": 0,
         "dom_nodes": 303,
         "api_reads": 1,
-        "api_read_max_ms": 10,
-        "api_read_total_ms": 10,
+        "api_read_max_ms": 7,
+        "api_read_total_ms": 7,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/record-new--empty--360.png",
         "sha256": "85565aacb0f948d3124d026b7b37d9b3a80604ea615782dbcea131130f50ba8e",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/record-new--empty--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -330,28 +345,33 @@
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
         "ttfb_ms": 5,
-        "dom_content_loaded_ms": 25,
-        "load_ms": 191,
-        "lcp_ms": 152,
+        "dom_content_loaded_ms": 39,
+        "load_ms": 115,
+        "lcp_ms": 80,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": null,
+        "inp_proxy_ms": 16,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
-        "long_tasks": 1,
-        "total_blocking_ms": 52,
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
         "long_frames": 1,
-        "max_frame_blocking_ms": 59,
+        "max_frame_blocking_ms": 0,
         "dom_nodes": 303,
         "api_reads": 1,
-        "api_read_max_ms": 14,
-        "api_read_total_ms": 14,
+        "api_read_max_ms": 9,
+        "api_read_total_ms": 9,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/record-new--empty--1440.png",
         "sha256": "bff3b05920bd2ea1874fd6b2bdaeaa61fa9ba947bf21c47df9ea3d5d51462513",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/record-new--empty--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -407,9 +427,9 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 8,
-        "dom_content_loaded_ms": 100,
-        "load_ms": 154,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 29,
+        "load_ms": 103,
         "lcp_ms": 236,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
@@ -417,19 +437,24 @@
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
+        "long_frames": 0,
         "max_frame_blocking_ms": 0,
         "dom_nodes": 343,
         "api_reads": 2,
-        "api_read_max_ms": 26,
-        "api_read_total_ms": 38,
+        "api_read_max_ms": 22,
+        "api_read_total_ms": 30,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/purchase-new--empty--360.png",
         "sha256": "bad04530a717432a472167d4df2b380bb48897e716dc9f00723682744f416b47",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/purchase-new--empty--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -485,10 +510,10 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 5,
-        "dom_content_loaded_ms": 26,
-        "load_ms": 157,
-        "lcp_ms": 284,
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 67,
+        "load_ms": 111,
+        "lcp_ms": 288,
         "cls": 0.004,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
@@ -496,18 +521,23 @@
         "long_tasks": 0,
         "total_blocking_ms": 0,
         "long_frames": 1,
-        "max_frame_blocking_ms": 3,
+        "max_frame_blocking_ms": 2,
         "dom_nodes": 342,
         "api_reads": 2,
         "api_read_max_ms": 13,
-        "api_read_total_ms": 21,
+        "api_read_total_ms": 20,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/purchase-new--empty--1440.png",
         "sha256": "a7785b5a6251faaee77f3603f68473f5eee7952c22074e120e34b5004e7908c6",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/purchase-new--empty--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -563,29 +593,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 4,
-        "dom_content_loaded_ms": 41,
-        "load_ms": 142,
-        "lcp_ms": 212,
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 91,
+        "load_ms": 139,
+        "lcp_ms": 252,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": null,
+        "inp_proxy_ms": 16,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
-        "long_tasks": 0,
-        "total_blocking_ms": 0,
+        "long_tasks": 1,
+        "total_blocking_ms": 15,
         "long_frames": 1,
-        "max_frame_blocking_ms": 0,
+        "max_frame_blocking_ms": 16,
         "dom_nodes": 303,
         "api_reads": 3,
-        "api_read_max_ms": 47,
-        "api_read_total_ms": 87,
+        "api_read_max_ms": 59,
+        "api_read_total_ms": 92,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/records--empty--360.png",
         "sha256": "803fa36e07790285a5461ec5eaf4249eb4e6470db3e62120ffe99e2a044b9695",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/records--empty--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -641,29 +676,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 5,
-        "dom_content_loaded_ms": 24,
-        "load_ms": 125,
-        "lcp_ms": 232,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 64,
+        "load_ms": 110,
+        "lcp_ms": 244,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": 16,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
+        "long_frames": 0,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 304,
+        "dom_nodes": 328,
         "api_reads": 3,
-        "api_read_max_ms": 59,
-        "api_read_total_ms": 95,
+        "api_read_max_ms": 70,
+        "api_read_total_ms": 99,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/records--empty--1440.png",
         "sha256": "2fbda30ee1ada5701fa8bf47fc590d80d6edf1eb6001b9506ac4034281db96bf",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/records--empty--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -719,10 +759,10 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 6,
-        "dom_content_loaded_ms": 33,
-        "load_ms": 133,
-        "lcp_ms": 192,
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 63,
+        "load_ms": 106,
+        "lcp_ms": 256,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
@@ -731,17 +771,22 @@
         "total_blocking_ms": 0,
         "long_frames": 1,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 246,
+        "dom_nodes": 240,
         "api_reads": 3,
-        "api_read_max_ms": 29,
-        "api_read_total_ms": 66,
+        "api_read_max_ms": 26,
+        "api_read_total_ms": 57,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/review-queue--empty--360.png",
         "sha256": "40987fe07ccfe67df12b0411d8339b29af2ebc9c794cc4d6d0975a2c96733589",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/review-queue--empty--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -797,29 +842,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 6,
-        "dom_content_loaded_ms": 35,
-        "load_ms": 126,
-        "lcp_ms": 224,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 27,
+        "load_ms": 112,
+        "lcp_ms": 268,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
+        "long_frames": 2,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 250,
+        "dom_nodes": 240,
         "api_reads": 3,
-        "api_read_max_ms": 27,
-        "api_read_total_ms": 62,
+        "api_read_max_ms": 10,
+        "api_read_total_ms": 26,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/review-queue--empty--1440.png",
         "sha256": "a1a71fdbc6901661dac37015c1e3b374a6677c5a25dd11a7f0bfaa09a6e8bc18",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/review-queue--empty--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -875,29 +925,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 5,
-        "dom_content_loaded_ms": 85,
-        "load_ms": 137,
-        "lcp_ms": 260,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 70,
+        "load_ms": 112,
+        "lcp_ms": 284,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 16,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
         "long_frames": 1,
-        "max_frame_blocking_ms": 3,
+        "max_frame_blocking_ms": 0,
         "dom_nodes": 292,
         "api_reads": 4,
-        "api_read_max_ms": 71,
-        "api_read_total_ms": 164,
+        "api_read_max_ms": 75,
+        "api_read_total_ms": 159,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/calendar--empty--360.png",
         "sha256": "37c80bbe083422841c567f7e5d6f414eceb6140a7589c047e4273d5026b75429",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/calendar--empty--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -953,10 +1008,10 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 7,
-        "dom_content_loaded_ms": 54,
-        "load_ms": 136,
-        "lcp_ms": 288,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 31,
+        "load_ms": 111,
+        "lcp_ms": 256,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
@@ -965,17 +1020,22 @@
         "total_blocking_ms": 0,
         "long_frames": 1,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 291,
+        "dom_nodes": 293,
         "api_reads": 4,
-        "api_read_max_ms": 42,
-        "api_read_total_ms": 112,
+        "api_read_max_ms": 34,
+        "api_read_total_ms": 105,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/calendar--empty--1440.png",
         "sha256": "3447f839eacc4bcc5a24b72de6f293634ce5bc2c1bc439d57db0c97076109848",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/calendar--empty--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -1031,29 +1091,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 6,
-        "dom_content_loaded_ms": 39,
-        "load_ms": 143,
-        "lcp_ms": 236,
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 25,
+        "load_ms": 113,
+        "lcp_ms": 300,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
-        "max_frame_blocking_ms": 0,
-        "dom_nodes": 355,
+        "long_frames": 2,
+        "max_frame_blocking_ms": 33,
+        "dom_nodes": 362,
         "api_reads": 10,
-        "api_read_max_ms": 66,
-        "api_read_total_ms": 493,
+        "api_read_max_ms": 52,
+        "api_read_total_ms": 388,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/food--empty--360.png",
         "sha256": "0659526ab28ac05d14d4e8606b2498fa53cc525e108320f2b7440a3116084f1b",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/food--empty--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -1110,28 +1175,33 @@
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
         "ttfb_ms": 6,
-        "dom_content_loaded_ms": 35,
-        "load_ms": 135,
-        "lcp_ms": 256,
+        "dom_content_loaded_ms": 33,
+        "load_ms": 123,
+        "lcp_ms": 296,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 16,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
-        "max_frame_blocking_ms": 0,
-        "dom_nodes": 354,
+        "long_frames": 2,
+        "max_frame_blocking_ms": 9,
+        "dom_nodes": 367,
         "api_reads": 10,
-        "api_read_max_ms": 71,
-        "api_read_total_ms": 454,
+        "api_read_max_ms": 62,
+        "api_read_total_ms": 393,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/food--empty--1440.png",
         "sha256": "8e288806cf26f21aa727ac69d1758ec45f21f90807701b210fbe78b3c2413e25",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/food--empty--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -1158,7 +1228,7 @@
         "small_target_examples": [],
         "alerts": 0,
         "alert_texts": [],
-        "document_height": 918
+        "document_height": 850
       },
       "axe": {
         "engine": "axe-core 4.14.0",
@@ -1177,39 +1247,45 @@
           "minor": 0
         },
         "rules": [],
-        "incomplete": 2
+        "incomplete": 1
       },
       "density": {
         "visible_hints": 2,
-        "visible_chars": 196,
+        "visible_chars": 173,
         "first_view_controls": 4,
         "first_view_controls_all": 11
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
         "ttfb_ms": 4,
-        "dom_content_loaded_ms": 64,
-        "load_ms": 119,
-        "lcp_ms": 176,
+        "dom_content_loaded_ms": 61,
+        "load_ms": 103,
+        "lcp_ms": 228,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 16,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
         "long_frames": 0,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 255,
+        "dom_nodes": 249,
         "api_reads": 2,
-        "api_read_max_ms": 78,
-        "api_read_total_ms": 91,
+        "api_read_max_ms": 38,
+        "api_read_total_ms": 45,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/day-close--empty--360.png",
-        "sha256": "99f8f2628d41fab267d79fc65bb88a1baf28645a1bd28b21b7b5ba7948518778",
-        "diff": null,
+        "sha256": "0e444c36084d638d04ead2293ad966b8dd702cfc39389c0110899508988d8870",
+        "diff": {
+          "compared_with": "baseline/day-close--empty--360.png",
+          "same_bytes": false,
+          "size_mismatch": true,
+          "changed_ratio": null,
+          "diff_file": null
+        },
         "masked": []
       },
       "errors": []
@@ -1259,35 +1335,41 @@
       },
       "density": {
         "visible_hints": 2,
-        "visible_chars": 196,
+        "visible_chars": 173,
         "first_view_controls": 4,
         "first_view_controls_all": 22
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
         "ttfb_ms": 4,
-        "dom_content_loaded_ms": 30,
-        "load_ms": 117,
-        "lcp_ms": 184,
+        "dom_content_loaded_ms": 24,
+        "load_ms": 102,
+        "lcp_ms": 228,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 16,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
         "long_frames": 0,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 256,
+        "dom_nodes": 250,
         "api_reads": 2,
-        "api_read_max_ms": 82,
-        "api_read_total_ms": 91,
+        "api_read_max_ms": 38,
+        "api_read_total_ms": 45,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/day-close--empty--1440.png",
-        "sha256": "621508a6dcd9b5a22933d466cdc01b8a5ad078cd37e0ff36ad872059a042a415",
-        "diff": null,
+        "sha256": "ead3fd2b371a3f7d85a1801b1d98ba416fd56dc0b53b02a7d2a82853090c3ff0",
+        "diff": {
+          "compared_with": "baseline/day-close--empty--1440.png",
+          "same_bytes": false,
+          "size_mismatch": false,
+          "changed_ratio": 0.062892,
+          "diff_file": "diffs/day-close--empty--1440.png"
+        },
         "masked": []
       },
       "errors": []
@@ -1343,29 +1425,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 4,
-        "dom_content_loaded_ms": 30,
-        "load_ms": 122,
-        "lcp_ms": 184,
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 63,
+        "load_ms": 105,
+        "lcp_ms": 220,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 16,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
+        "long_frames": 0,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 310,
+        "dom_nodes": 301,
         "api_reads": 2,
-        "api_read_max_ms": 24,
-        "api_read_total_ms": 36,
+        "api_read_max_ms": 42,
+        "api_read_total_ms": 48,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/inventory--empty--360.png",
         "sha256": "c68dc7366b98e35f66455d0cb189baa649e4183f887a4a40cc7b6e8b7ca3fd2d",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/inventory--empty--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -1421,29 +1508,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 3,
-        "dom_content_loaded_ms": 40,
-        "load_ms": 109,
-        "lcp_ms": 224,
+        "ttfb_ms": 7,
+        "dom_content_loaded_ms": 67,
+        "load_ms": 111,
+        "lcp_ms": 252,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 64,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
         "long_frames": 0,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 305,
+        "dom_nodes": 307,
         "api_reads": 2,
-        "api_read_max_ms": 8,
-        "api_read_total_ms": 16,
+        "api_read_max_ms": 13,
+        "api_read_total_ms": 20,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/inventory--empty--1440.png",
         "sha256": "6527b34fc94b6b75c53d9962fedce5ef89bed3c6dcd95db59b404a46d27259dc",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/inventory--empty--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -1500,28 +1592,33 @@
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
         "ttfb_ms": 9,
-        "dom_content_loaded_ms": 34,
-        "load_ms": 107,
-        "lcp_ms": 192,
+        "dom_content_loaded_ms": 30,
+        "load_ms": 109,
+        "lcp_ms": 224,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
+        "long_frames": 0,
         "max_frame_blocking_ms": 0,
         "dom_nodes": 533,
         "api_reads": 4,
-        "api_read_max_ms": 14,
-        "api_read_total_ms": 52,
+        "api_read_max_ms": 25,
+        "api_read_total_ms": 75,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/settings--empty--360.png",
         "sha256": "b3255b0c231ceb858cfbcd5e12480ef8ce8fee205b7ef7b58e8a4263025d8567",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/settings--empty--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -1577,29 +1674,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 6,
-        "dom_content_loaded_ms": 41,
-        "load_ms": 144,
-        "lcp_ms": 228,
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 31,
+        "load_ms": 109,
+        "lcp_ms": 240,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": 16,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
+        "long_frames": 0,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 535,
+        "dom_nodes": 532,
         "api_reads": 4,
-        "api_read_max_ms": 36,
-        "api_read_total_ms": 108,
+        "api_read_max_ms": 19,
+        "api_read_total_ms": 64,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/settings--empty--1440.png",
         "sha256": "20a292dc15adc13d9d0c00f28b97ed922af41b3634f32c4e5c065cdc94b0a09d",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/settings--empty--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -1622,11 +1724,11 @@
         "occluded_controls": 0,
         "occluded_examples": [],
         "small_targets": 0,
-        "small_targets_raw": 3,
+        "small_targets_raw": 4,
         "small_target_examples": [],
         "alerts": 0,
         "alert_texts": [],
-        "document_height": 1089
+        "document_height": 1311
       },
       "axe": {
         "engine": "axe-core 4.14.0",
@@ -1648,17 +1750,17 @@
         "incomplete": 1
       },
       "density": {
-        "visible_hints": 0,
-        "visible_chars": 213,
+        "visible_hints": 2,
+        "visible_chars": 297,
         "first_view_controls": 12,
         "first_view_controls_all": 19
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
         "ttfb_ms": 6,
-        "dom_content_loaded_ms": 39,
-        "load_ms": 133,
-        "lcp_ms": 196,
+        "dom_content_loaded_ms": 30,
+        "load_ms": 111,
+        "lcp_ms": 296,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
@@ -1667,17 +1769,23 @@
         "total_blocking_ms": 0,
         "long_frames": 1,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 298,
+        "dom_nodes": 305,
         "api_reads": 6,
-        "api_read_max_ms": 119,
-        "api_read_total_ms": 453,
+        "api_read_max_ms": 126,
+        "api_read_total_ms": 402,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/home--normal--360.png",
-        "sha256": "1e0e119f55ee612fb032efce62967f93be757e5365dce9139f84d074086907f0",
-        "diff": null,
+        "sha256": "15cf2009e40062db636b3f2e39f26338c5da405486f034f7b71fd8f89d371bca",
+        "diff": {
+          "compared_with": "baseline/home--normal--360.png",
+          "same_bytes": false,
+          "size_mismatch": true,
+          "changed_ratio": null,
+          "diff_file": null
+        },
         "masked": []
       },
       "errors": []
@@ -1700,11 +1808,11 @@
         "occluded_controls": 0,
         "occluded_examples": [],
         "small_targets": 0,
-        "small_targets_raw": 3,
+        "small_targets_raw": 5,
         "small_target_examples": [],
         "alerts": 0,
         "alert_texts": [],
-        "document_height": 900
+        "document_height": 957
       },
       "axe": {
         "engine": "axe-core 4.14.0",
@@ -1726,36 +1834,42 @@
         "incomplete": 1
       },
       "density": {
-        "visible_hints": 0,
-        "visible_chars": 213,
-        "first_view_controls": 15,
-        "first_view_controls_all": 33
+        "visible_hints": 2,
+        "visible_chars": 297,
+        "first_view_controls": 19,
+        "first_view_controls_all": 37
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 9,
-        "dom_content_loaded_ms": 35,
-        "load_ms": 132,
-        "lcp_ms": 104,
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 31,
+        "load_ms": 114,
+        "lcp_ms": 316,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 24,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
         "long_frames": 1,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 296,
+        "dom_nodes": 319,
         "api_reads": 6,
-        "api_read_max_ms": 142,
-        "api_read_total_ms": 462,
+        "api_read_max_ms": 127,
+        "api_read_total_ms": 378,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/home--normal--1440.png",
-        "sha256": "e17c850b84d13dbc9251b66f75798419eee32b4983538679d952f7cbd350828f",
-        "diff": null,
+        "sha256": "dd2d134a74580ef13c1e3cdd4a0f3b1b248c441ad4fb129fd8a02ed9c91f9480",
+        "diff": {
+          "compared_with": "baseline/home--normal--1440.png",
+          "same_bytes": false,
+          "size_mismatch": true,
+          "changed_ratio": null,
+          "diff_file": null
+        },
         "masked": []
       },
       "errors": []
@@ -1811,13 +1925,13 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 5,
-        "dom_content_loaded_ms": 29,
-        "load_ms": 114,
-        "lcp_ms": 64,
+        "ttfb_ms": 6,
+        "dom_content_loaded_ms": 30,
+        "load_ms": 105,
+        "lcp_ms": 68,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 16,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
@@ -1825,15 +1939,20 @@
         "max_frame_blocking_ms": 0,
         "dom_nodes": 303,
         "api_reads": 1,
-        "api_read_max_ms": 11,
-        "api_read_total_ms": 11,
+        "api_read_max_ms": 8,
+        "api_read_total_ms": 8,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/record-new--normal--360.png",
         "sha256": "85565aacb0f948d3124d026b7b37d9b3a80604ea615782dbcea131130f50ba8e",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/record-new--normal--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -1890,12 +2009,12 @@
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
         "ttfb_ms": 4,
-        "dom_content_loaded_ms": 27,
-        "load_ms": 95,
+        "dom_content_loaded_ms": 65,
+        "load_ms": 108,
         "lcp_ms": 72,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": null,
+        "inp_proxy_ms": 16,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
@@ -1903,15 +2022,20 @@
         "max_frame_blocking_ms": 0,
         "dom_nodes": 303,
         "api_reads": 1,
-        "api_read_max_ms": 13,
-        "api_read_total_ms": 13,
+        "api_read_max_ms": 6,
+        "api_read_total_ms": 6,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/record-new--normal--1440.png",
         "sha256": "bff3b05920bd2ea1874fd6b2bdaeaa61fa9ba947bf21c47df9ea3d5d51462513",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/record-new--normal--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -1967,10 +2091,10 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 4,
-        "dom_content_loaded_ms": 41,
-        "load_ms": 131,
-        "lcp_ms": 212,
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 26,
+        "load_ms": 105,
+        "lcp_ms": 252,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": 16,
@@ -1979,17 +2103,22 @@
         "total_blocking_ms": 0,
         "long_frames": 1,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 343,
+        "dom_nodes": 346,
         "api_reads": 2,
-        "api_read_max_ms": 16,
-        "api_read_total_ms": 31,
+        "api_read_max_ms": 8,
+        "api_read_total_ms": 14,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/purchase-new--normal--360.png",
         "sha256": "ea1ea7a83e69576bb61146d41b5883bb8a58b72f2d692b4568036cb5aeaaea99",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/purchase-new--normal--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -2045,29 +2174,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 5,
-        "dom_content_loaded_ms": 91,
-        "load_ms": 145,
-        "lcp_ms": 100,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 65,
+        "load_ms": 107,
+        "lcp_ms": 72,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": null,
+        "inp_proxy_ms": 16,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
+        "long_frames": 0,
         "max_frame_blocking_ms": 0,
         "dom_nodes": 343,
         "api_reads": 2,
-        "api_read_max_ms": 15,
-        "api_read_total_ms": 23,
+        "api_read_max_ms": 8,
+        "api_read_total_ms": 15,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/purchase-new--normal--1440.png",
         "sha256": "9028eb6faa2f871a0c660f02a6be9c649673839973acca0f99ce5d44731f6e7e",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/purchase-new--normal--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -2123,29 +2257,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 3,
-        "dom_content_loaded_ms": 22,
-        "load_ms": 115,
-        "lcp_ms": 184,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 60,
+        "load_ms": 101,
+        "lcp_ms": 216,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
+        "long_frames": 0,
         "max_frame_blocking_ms": 0,
         "dom_nodes": 347,
         "api_reads": 3,
-        "api_read_max_ms": 71,
-        "api_read_total_ms": 115,
+        "api_read_max_ms": 75,
+        "api_read_total_ms": 112,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/records--normal--360.png",
         "sha256": "02ad20e17cc99cd527af5b28844c9460db4de07c5fbe0924bfee0ab43eb7344f",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/records--normal--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -2201,29 +2340,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 5,
-        "dom_content_loaded_ms": 48,
-        "load_ms": 141,
-        "lcp_ms": 224,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 64,
+        "load_ms": 106,
+        "lcp_ms": 244,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": null,
+        "inp_proxy_ms": 16,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
+        "long_frames": 0,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 348,
+        "dom_nodes": 368,
         "api_reads": 3,
-        "api_read_max_ms": 67,
-        "api_read_total_ms": 115,
+        "api_read_max_ms": 74,
+        "api_read_total_ms": 113,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/records--normal--1440.png",
         "sha256": "4b7e2b65758397d43adcfe6d2ed4b43aa6d643b12ba66b3419d710933b136772",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/records--normal--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -2250,7 +2394,7 @@
         "small_target_examples": [],
         "alerts": 0,
         "alert_texts": [],
-        "document_height": 800
+        "document_height": 2819
       },
       "axe": {
         "engine": "axe-core 4.14.0",
@@ -2269,39 +2413,45 @@
           "minor": 0
         },
         "rules": [],
-        "incomplete": 0
+        "incomplete": 1
       },
       "density": {
-        "visible_hints": 1,
-        "visible_chars": 121,
-        "first_view_controls": 3,
-        "first_view_controls_all": 10
+        "visible_hints": 2,
+        "visible_chars": 674,
+        "first_view_controls": 5,
+        "first_view_controls_all": 12
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 6,
-        "dom_content_loaded_ms": 120,
-        "load_ms": 120,
-        "lcp_ms": 220,
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 28,
+        "load_ms": 106,
+        "lcp_ms": 344,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 16,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
-        "long_tasks": 1,
-        "total_blocking_ms": 3,
-        "long_frames": 1,
-        "max_frame_blocking_ms": 6,
-        "dom_nodes": 245,
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 516,
         "api_reads": 3,
-        "api_read_max_ms": 9,
-        "api_read_total_ms": 25,
+        "api_read_max_ms": 93,
+        "api_read_total_ms": 190,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/review-queue--normal--360.png",
-        "sha256": "40987fe07ccfe67df12b0411d8339b29af2ebc9c794cc4d6d0975a2c96733589",
-        "diff": null,
+        "sha256": "e29df37c06577ddda10166349431b8f2aa0525dfccf0cf917382bd8c7c6444ec",
+        "diff": {
+          "compared_with": "baseline/review-queue--normal--360.png",
+          "same_bytes": false,
+          "size_mismatch": true,
+          "changed_ratio": null,
+          "diff_file": null
+        },
         "masked": []
       },
       "errors": []
@@ -2328,7 +2478,7 @@
         "small_target_examples": [],
         "alerts": 0,
         "alert_texts": [],
-        "document_height": 900
+        "document_height": 2184
       },
       "axe": {
         "engine": "axe-core 4.14.0",
@@ -2350,36 +2500,42 @@
         "incomplete": 0
       },
       "density": {
-        "visible_hints": 1,
-        "visible_chars": 121,
-        "first_view_controls": 3,
-        "first_view_controls_all": 21
+        "visible_hints": 2,
+        "visible_chars": 674,
+        "first_view_controls": 6,
+        "first_view_controls_all": 24
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 3,
-        "dom_content_loaded_ms": 130,
-        "load_ms": 164,
-        "lcp_ms": 256,
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 27,
+        "load_ms": 109,
+        "lcp_ms": 276,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": null,
+        "inp_proxy_ms": 16,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
-        "long_tasks": 1,
-        "total_blocking_ms": 21,
-        "long_frames": 1,
-        "max_frame_blocking_ms": 22,
-        "dom_nodes": 245,
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 2,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 515,
         "api_reads": 3,
-        "api_read_max_ms": 18,
-        "api_read_total_ms": 46,
+        "api_read_max_ms": 26,
+        "api_read_total_ms": 57,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/review-queue--normal--1440.png",
-        "sha256": "a1a71fdbc6901661dac37015c1e3b374a6677c5a25dd11a7f0bfaa09a6e8bc18",
-        "diff": null,
+        "sha256": "e77a9dd3b2fcc0da5708f4e5c2c470d88beb940a90b91a02bcc52638c16fb968",
+        "diff": {
+          "compared_with": "baseline/review-queue--normal--1440.png",
+          "same_bytes": false,
+          "size_mismatch": true,
+          "changed_ratio": null,
+          "diff_file": null
+        },
         "masked": []
       },
       "errors": []
@@ -2435,29 +2591,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 7,
-        "dom_content_loaded_ms": 202,
-        "load_ms": 257,
-        "lcp_ms": 388,
+        "ttfb_ms": 3,
+        "dom_content_loaded_ms": 61,
+        "load_ms": 103,
+        "lcp_ms": 228,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": 16,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
-        "long_tasks": 1,
-        "total_blocking_ms": 105,
-        "long_frames": 1,
-        "max_frame_blocking_ms": 117,
-        "dom_nodes": 339,
+        "long_tasks": 0,
+        "total_blocking_ms": 0,
+        "long_frames": 0,
+        "max_frame_blocking_ms": 0,
+        "dom_nodes": 335,
         "api_reads": 4,
-        "api_read_max_ms": 74,
-        "api_read_total_ms": 141,
+        "api_read_max_ms": 48,
+        "api_read_total_ms": 116,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/calendar--normal--360.png",
         "sha256": "eb6e189b80e44ff9685d38ca757c90600b396222279aa89f71c6968c5c0ee540",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/calendar--normal--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -2513,29 +2674,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 4,
-        "dom_content_loaded_ms": 35,
-        "load_ms": 111,
-        "lcp_ms": 264,
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 27,
+        "load_ms": 104,
+        "lcp_ms": 248,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
+        "long_frames": 0,
         "max_frame_blocking_ms": 0,
         "dom_nodes": 340,
         "api_reads": 4,
-        "api_read_max_ms": 34,
-        "api_read_total_ms": 104,
+        "api_read_max_ms": 40,
+        "api_read_total_ms": 111,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/calendar--normal--1440.png",
         "sha256": "4e872920436b8586fcdca7ab1cb38b482fc1397b081c5d11d9c22425eb64880e",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/calendar--normal--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -2591,29 +2757,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 3,
-        "dom_content_loaded_ms": 30,
-        "load_ms": 121,
-        "lcp_ms": 220,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 26,
+        "load_ms": 128,
+        "lcp_ms": 316,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 16,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
-        "max_frame_blocking_ms": 0,
+        "long_frames": 2,
+        "max_frame_blocking_ms": 32,
         "dom_nodes": 392,
         "api_reads": 10,
-        "api_read_max_ms": 113,
-        "api_read_total_ms": 655,
+        "api_read_max_ms": 55,
+        "api_read_total_ms": 380,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/food--normal--360.png",
         "sha256": "3957f3000a4746d99320348804fff925ab81576640c3b7e72bb36ccc00df26cf",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/food--normal--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -2670,28 +2841,33 @@
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
         "ttfb_ms": 4,
-        "dom_content_loaded_ms": 72,
-        "load_ms": 102,
-        "lcp_ms": 236,
+        "dom_content_loaded_ms": 23,
+        "load_ms": 115,
+        "lcp_ms": 316,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": null,
+        "inp_proxy_ms": 16,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
-        "max_frame_blocking_ms": 0,
-        "dom_nodes": 401,
+        "long_frames": 2,
+        "max_frame_blocking_ms": 34,
+        "dom_nodes": 403,
         "api_reads": 10,
-        "api_read_max_ms": 91,
-        "api_read_total_ms": 616,
+        "api_read_max_ms": 43,
+        "api_read_total_ms": 284,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/food--normal--1440.png",
         "sha256": "378e37649d7d249ee03a9139d064af54f30e82dd5e3131853f5c538489d56e11",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/food--normal--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -2714,11 +2890,11 @@
         "occluded_controls": 0,
         "occluded_examples": [],
         "small_targets": 0,
-        "small_targets_raw": 0,
+        "small_targets_raw": 1,
         "small_target_examples": [],
         "alerts": 0,
         "alert_texts": [],
-        "document_height": 918
+        "document_height": 1271
       },
       "axe": {
         "engine": "axe-core 4.14.0",
@@ -2740,36 +2916,42 @@
         "incomplete": 2
       },
       "density": {
-        "visible_hints": 2,
-        "visible_chars": 196,
-        "first_view_controls": 4,
-        "first_view_controls_all": 11
+        "visible_hints": 3,
+        "visible_chars": 344,
+        "first_view_controls": 5,
+        "first_view_controls_all": 12
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 3,
-        "dom_content_loaded_ms": 23,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 29,
         "load_ms": 108,
-        "lcp_ms": 176,
+        "lcp_ms": 216,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": 48,
+        "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
         "long_frames": 0,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 255,
+        "dom_nodes": 279,
         "api_reads": 2,
-        "api_read_max_ms": 77,
-        "api_read_total_ms": 90,
+        "api_read_max_ms": 42,
+        "api_read_total_ms": 49,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/day-close--normal--360.png",
-        "sha256": "99f8f2628d41fab267d79fc65bb88a1baf28645a1bd28b21b7b5ba7948518778",
-        "diff": null,
+        "sha256": "20c63f549615c747e56780f99e5e3c01f66218cc30cc68bba0584335d316e623",
+        "diff": {
+          "compared_with": "baseline/day-close--normal--360.png",
+          "same_bytes": false,
+          "size_mismatch": true,
+          "changed_ratio": null,
+          "diff_file": null
+        },
         "masked": []
       },
       "errors": []
@@ -2792,11 +2974,11 @@
         "occluded_controls": 0,
         "occluded_examples": [],
         "small_targets": 0,
-        "small_targets_raw": 0,
+        "small_targets_raw": 1,
         "small_target_examples": [],
         "alerts": 0,
         "alert_texts": [],
-        "document_height": 900
+        "document_height": 943
       },
       "axe": {
         "engine": "axe-core 4.14.0",
@@ -2818,17 +3000,17 @@
         "incomplete": 1
       },
       "density": {
-        "visible_hints": 2,
-        "visible_chars": 196,
-        "first_view_controls": 4,
-        "first_view_controls_all": 22
+        "visible_hints": 3,
+        "visible_chars": 344,
+        "first_view_controls": 10,
+        "first_view_controls_all": 28
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 6,
-        "dom_content_loaded_ms": 32,
-        "load_ms": 121,
-        "lcp_ms": 208,
+        "ttfb_ms": 4,
+        "dom_content_loaded_ms": 23,
+        "load_ms": 107,
+        "lcp_ms": 72,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
@@ -2837,17 +3019,23 @@
         "total_blocking_ms": 0,
         "long_frames": 0,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 259,
+        "dom_nodes": 273,
         "api_reads": 2,
-        "api_read_max_ms": 73,
-        "api_read_total_ms": 86,
+        "api_read_max_ms": 30,
+        "api_read_total_ms": 40,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/day-close--normal--1440.png",
-        "sha256": "621508a6dcd9b5a22933d466cdc01b8a5ad078cd37e0ff36ad872059a042a415",
-        "diff": null,
+        "sha256": "b1fc2c33a64fcadd0a392edfd80774cc1d546c74724d46ae93d578cbe7a76b7f",
+        "diff": {
+          "compared_with": "baseline/day-close--normal--1440.png",
+          "same_bytes": false,
+          "size_mismatch": true,
+          "changed_ratio": null,
+          "diff_file": null
+        },
         "masked": []
       },
       "errors": []
@@ -2903,29 +3091,34 @@
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 6,
-        "dom_content_loaded_ms": 33,
-        "load_ms": 130,
-        "lcp_ms": 200,
+        "ttfb_ms": 5,
+        "dom_content_loaded_ms": 67,
+        "load_ms": 113,
+        "lcp_ms": 232,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 1,
+        "long_frames": 0,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 368,
+        "dom_nodes": 374,
         "api_reads": 2,
-        "api_read_max_ms": 17,
-        "api_read_total_ms": 26,
+        "api_read_max_ms": 24,
+        "api_read_total_ms": 31,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/inventory--normal--360.png",
         "sha256": "e811b8f052a7f972c86a008da2ec727383ef16d552b62d018471caf16fc2cdfd",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/inventory--normal--360.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -2982,28 +3175,33 @@
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
         "ttfb_ms": 4,
-        "dom_content_loaded_ms": 89,
-        "load_ms": 89,
-        "lcp_ms": 192,
+        "dom_content_loaded_ms": 42,
+        "load_ms": 125,
+        "lcp_ms": 276,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 0,
+        "long_frames": 1,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 370,
+        "dom_nodes": 374,
         "api_reads": 2,
-        "api_read_max_ms": 18,
-        "api_read_total_ms": 30,
+        "api_read_max_ms": 32,
+        "api_read_total_ms": 42,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/inventory--normal--1440.png",
         "sha256": "efa97816339e88495a97ed105dd8b1c7ea6fe824d950d6d5065cfe26d784c341",
-        "diff": null,
+        "diff": {
+          "compared_with": "baseline/inventory--normal--1440.png",
+          "same_bytes": true,
+          "size_mismatch": false,
+          "changed_ratio": 0
+        },
         "masked": []
       },
       "errors": []
@@ -3030,7 +3228,7 @@
         "small_target_examples": [],
         "alerts": 0,
         "alert_texts": [],
-        "document_height": 8267
+        "document_height": 8344
       },
       "axe": {
         "engine": "axe-core 4.14.0",
@@ -3053,35 +3251,41 @@
       },
       "density": {
         "visible_hints": 8,
-        "visible_chars": 2590,
+        "visible_chars": 2607,
         "first_view_controls": 11,
         "first_view_controls_all": 18
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
-        "ttfb_ms": 3,
-        "dom_content_loaded_ms": 23,
-        "load_ms": 112,
-        "lcp_ms": 172,
+        "ttfb_ms": 6,
+        "dom_content_loaded_ms": 40,
+        "load_ms": 116,
+        "lcp_ms": 300,
         "cls": 0.029,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
         "inp_proxy_ms": null,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 0,
-        "max_frame_blocking_ms": 0,
-        "dom_nodes": 533,
+        "long_frames": 2,
+        "max_frame_blocking_ms": 15,
+        "dom_nodes": 525,
         "api_reads": 4,
-        "api_read_max_ms": 23,
-        "api_read_total_ms": 69,
+        "api_read_max_ms": 10,
+        "api_read_total_ms": 35,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/settings--normal--360.png",
-        "sha256": "b3255b0c231ceb858cfbcd5e12480ef8ce8fee205b7ef7b58e8a4263025d8567",
-        "diff": null,
+        "sha256": "82908ae109063aa672099d18978d8205d0cbdb524ef2c655ecd29609b0341d47",
+        "diff": {
+          "compared_with": "baseline/settings--normal--360.png",
+          "same_bytes": false,
+          "size_mismatch": true,
+          "changed_ratio": null,
+          "diff_file": null
+        },
         "masked": []
       },
       "errors": []
@@ -3131,35 +3335,41 @@
       },
       "density": {
         "visible_hints": 8,
-        "visible_chars": 2590,
+        "visible_chars": 2607,
         "first_view_controls": 35,
         "first_view_controls_all": 53
       },
       "performance": {
         "basis": "lab: automated local Chromium on synthetic data, production build on loopback",
         "ttfb_ms": 4,
-        "dom_content_loaded_ms": 27,
-        "load_ms": 115,
-        "lcp_ms": 204,
+        "dom_content_loaded_ms": 37,
+        "load_ms": 123,
+        "lcp_ms": 268,
         "cls": 0,
         "cls_note": "largest session window of layout shifts up to this point of the lab run",
-        "inp_proxy_ms": null,
+        "inp_proxy_ms": 16,
         "inp_proxy_note": "longest Event Timing entry >= 16 ms in this document; a lab proxy, not field INP",
         "long_tasks": 0,
         "total_blocking_ms": 0,
-        "long_frames": 0,
+        "long_frames": 1,
         "max_frame_blocking_ms": 0,
-        "dom_nodes": 527,
+        "dom_nodes": 534,
         "api_reads": 4,
-        "api_read_max_ms": 16,
-        "api_read_total_ms": 60,
+        "api_read_max_ms": 27,
+        "api_read_total_ms": 86,
         "blocking_note": "long tasks > 50 ms (total_blocking_ms sums the part over 50 ms) and long animation frames (blocking duration) up to this point of the lab run; null = entry type not supported"
       },
       "cross_check": null,
       "screenshot": {
         "file": "captures/settings--normal--1440.png",
-        "sha256": "20a292dc15adc13d9d0c00f28b97ed922af41b3634f32c4e5c065cdc94b0a09d",
-        "diff": null,
+        "sha256": "345de0a1df22d9a73fdc19aa18c510d8b6cf4d732732da0efbfcfce3e26893fb",
+        "diff": {
+          "compared_with": "baseline/settings--normal--1440.png",
+          "same_bytes": false,
+          "size_mismatch": false,
+          "changed_ratio": 0.005107,
+          "diff_file": "diffs/settings--normal--1440.png"
+        },
         "masked": []
       },
       "errors": []

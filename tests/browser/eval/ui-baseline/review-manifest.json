@@ -32,30 +32,30 @@
     },
     {
       "baseline_id": "day-close--empty--1440",
-      "sha256": "621508a6dcd9b5a22933d466cdc01b8a5ad078cd37e0ff36ad872059a042a415",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: not-yet-arrived notice and no estimates. No error, loading state or broken text.",
+      "sha256": "ead3fd2b371a3f7d85a1801b1d98ba416fd56dc0b53b02a7d2a82853090c3ff0",
+      "diff_summary": "changed: 0.062892 of the pixels differ (diff image in the evidence artifact: diffs/day-close--empty--1440.png)",
+      "reason": "UI gate normal state extended (#3, CI run 51910366255). Looked at the image: the server clock now starts on the captured day, so 2105-04-01 is a closable day: zero estimates, zero waiting items. No error, loading state or broken text.",
       "reviewed_by": "Claude"
     },
     {
       "baseline_id": "day-close--empty--360",
-      "sha256": "99f8f2628d41fab267d79fc65bb88a1baf28645a1bd28b21b7b5ba7948518778",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: not-yet-arrived notice and no estimates. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "sha256": "0e444c36084d638d04ead2293ad966b8dd702cfc39389c0110899508988d8870",
+      "diff_summary": "changed: page size changed",
+      "reason": "UI gate normal state extended (#3, CI run 51910366255). Looked at the image: the server clock now starts on the captured day, so 2105-04-01 is a closable day: zero estimates, zero waiting items. No error, loading state or broken text.",
       "reviewed_by": "Claude"
     },
     {
       "baseline_id": "day-close--normal--1440",
-      "sha256": "621508a6dcd9b5a22933d466cdc01b8a5ad078cd37e0ff36ad872059a042a415",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: not-yet-arrived notice; byte-identical to the empty state because the server clock is before the seeded 2105 day, so estimate rows are not covered. No error, loading state or broken text.",
+      "sha256": "b1fc2c33a64fcadd0a392edfd80774cc1d546c74724d46ae93d578cbe7a76b7f",
+      "diff_summary": "changed: page size changed",
+      "reason": "UI gate normal state extended (#3, CI run 51910366255). Looked at the image: an estimated row (おにぎりの献立) with its choices, the unclosed 2105-03-31 with one estimate, three waiting items. No error, loading state or broken text.",
       "reviewed_by": "Claude"
     },
     {
       "baseline_id": "day-close--normal--360",
-      "sha256": "99f8f2628d41fab267d79fc65bb88a1baf28645a1bd28b21b7b5ba7948518778",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: not-yet-arrived notice; byte-identical to the empty state because the server clock is before the seeded 2105 day, so estimate rows are not covered. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "sha256": "20c63f549615c747e56780f99e5e3c01f66218cc30cc68bba0584335d316e623",
+      "diff_summary": "changed: page size changed",
+      "reason": "UI gate normal state extended (#3, CI run 51910366255). Looked at the image: an estimated row (おにぎりの献立) with its choices, the unclosed 2105-03-31 with one estimate, three waiting items. No error, loading state or broken text.",
       "reviewed_by": "Claude"
     },
     {
@@ -102,16 +102,16 @@
     },
     {
       "baseline_id": "home--normal--1440",
-      "sha256": "e17c850b84d13dbc9251b66f75798419eee32b4983538679d952f7cbd350828f",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: three to-dos with their actions, totals 5h50m / 1,000 yen / 5 items. No error, loading state or broken text.",
+      "sha256": "dd2d134a74580ef13c1e3cdd4a0f3b1b248c441ad4fb129fd8a02ed9c91f9480",
+      "diff_summary": "changed: page size changed",
+      "reason": "UI gate normal state extended (#3, CI run 51910366255). Looked at the image: the unclosed-day line, one estimate and 確認待ち 3件 in the today list; totals unchanged. No error, loading state or broken text.",
       "reviewed_by": "Claude"
     },
     {
       "baseline_id": "home--normal--360",
-      "sha256": "1e0e119f55ee612fb032efce62967f93be757e5365dce9139f84d074086907f0",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: three to-dos with their actions, totals 5h50m / 1,000 yen / 5 items. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts.",
+      "sha256": "15cf2009e40062db636b3f2e39f26338c5da405486f034f7b71fd8f89d371bca",
+      "diff_summary": "changed: page size changed",
+      "reason": "UI gate normal state extended (#3, CI run 51910366255). Looked at the image: the unclosed-day line, one estimate and 確認待ち 3件 in the today list; totals unchanged. No error, loading state or broken text.",
       "reviewed_by": "Claude"
     },
     {
@@ -242,16 +242,16 @@
     },
     {
       "baseline_id": "review-queue--normal--1440",
-      "sha256": "a1a71fdbc6901661dac37015c1e3b374a6677c5a25dd11a7f0bfaa09a6e8bc18",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty queue; byte-identical to the empty state because the seed creates no review candidates, so candidate cards are not covered. No error, loading state or broken text.",
+      "sha256": "e77a9dd3b2fcc0da5708f4e5c2c470d88beb940a90b91a02bcc52638c16fb968",
+      "diff_summary": "changed: page size changed",
+      "reason": "UI gate normal state extended (#3, CI run 51910366255). Looked at the image: three candidate cards: one conflict, one needing input, one that can be applied in bulk. No error, loading state or broken text.",
       "reviewed_by": "Claude"
     },
     {
       "baseline_id": "review-queue--normal--360",
-      "sha256": "40987fe07ccfe67df12b0411d8339b29af2ebc9c794cc4d6d0975a2c96733589",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: empty queue; byte-identical to the empty state because the seed creates no review candidates, so candidate cards are not covered. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts; the fold marker sits on its own line above the wrapped summary.",
+      "sha256": "e29df37c06577ddda10166349431b8f2aa0525dfccf0cf917382bd8c7c6444ec",
+      "diff_summary": "changed: page size changed",
+      "reason": "UI gate normal state extended (#3, CI run 51910366255). Looked at the image: three candidate cards: one conflict, one needing input, one that can be applied in bulk. No error, loading state or broken text.",
       "reviewed_by": "Claude"
     },
     {
@@ -270,16 +270,16 @@
     },
     {
       "baseline_id": "settings--normal--1440",
-      "sha256": "20a292dc15adc13d9d0c00f28b97ed922af41b3634f32c4e5c065cdc94b0a09d",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: default settings; byte-identical to the empty state because the seed changes no settings. No error, loading state or broken text. Accepted cosmetic points: checkbox labels sit low.",
+      "sha256": "345de0a1df22d9a73fdc19aa18c510d8b6cf4d732732da0efbfcfce3e26893fb",
+      "diff_summary": "changed: 0.005107 of the pixels differ (diff image in the evidence artifact: diffs/settings--normal--1440.png)",
+      "reason": "UI gate normal state extended (#3, CI run 51910366255). Looked at the image: saved depths differ from the default: 衣服・所有物 自動取得だけ, 学習 差分だけ, also in the preview table. No error, loading state or broken text.",
       "reviewed_by": "Claude"
     },
     {
       "baseline_id": "settings--normal--360",
-      "sha256": "b3255b0c231ceb858cfbcd5e12480ef8ce8fee205b7ef7b58e8a4263025d8567",
-      "diff_summary": "new baseline image (no earlier image)",
-      "reason": "First baseline (#231 A09, CI run 51522557591). Looked at the image: default settings; byte-identical to the empty state because the seed changes no settings. No error, loading state or broken text. Accepted cosmetic points: header labels wrap with the CI fonts; checkbox labels sit low, and the preview table scrolls sideways with one-character-wide area names.",
+      "sha256": "82908ae109063aa672099d18978d8205d0cbdb524ef2c655ecd29609b0341d47",
+      "diff_summary": "changed: page size changed",
+      "reason": "UI gate normal state extended (#3, CI run 51910366255). Looked at the image: saved depths differ from the default: 衣服・所有物 自動取得だけ, 学習 差分だけ, also in the preview table. No error, loading state or broken text.",
       "reviewed_by": "Claude"
     }
   ]
