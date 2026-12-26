@@ -50,9 +50,21 @@ export async function stopProcess(cluster) {
 }
 
 /**
+ * Updates the planner's statistics of one database, as autovacuum has long done on a database in use. Right after a bulk
+ * seed they are missing until autovacuum's next minute, and a Home read that takes 0.02 s took 1.2 s meanwhile (#266 A3):
+ * a measurement then shows when autovacuum came by, not the app.
+ */
+async function analyze(cluster, name) {
+  const client = cluster.getPgClient(name, "127.0.0.1");
+  await client.connect();
+  try { await client.query("ANALYZE"); } finally { await client.end(); }
+}
+
+/**
  * Initialises and starts a cluster in `<runDir>/postgres` and creates one empty database per purpose.
  * `register(stop)` is called before anything starts, so an interrupt at any point can still stop and remove it.
- * Returns the URLs, `exited` (resolves if postgres ends on its own) and `stop({ keep })`.
+ * Returns the URLs, `analyze(purpose)` (for after a bulk seed), `exited` (resolves if postgres ends on its own) and
+ * `stop({ keep })`.
  */
 export async function startDisposablePostgres(runDir, { port, register = () => {} } = {}) {
   const dataDir = join(runDir, "postgres");
@@ -94,7 +106,7 @@ export async function startDisposablePostgres(runDir, { port, register = () => {
     await client.connect();
     const version = (await client.query("SHOW server_version")).rows[0].server_version;
     await client.end();
-    return { urls, port: chosenPort, version, dataDir, exited, stop };
+    return { urls, port: chosenPort, version, dataDir, exited, stop, analyze: purpose => analyze(cluster, new URL(urls[purpose]).pathname.slice(1)) };
   } catch (error) {
     await stop();
     throw error;

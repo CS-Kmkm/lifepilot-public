@@ -324,7 +324,20 @@ export class Lp2TaskService {
     return (await this.getRoutineProjectionsInTransaction(tx, owner, [id], rawAsOf)).get(id)!;
   }
   /**
-   * Current projections of many Routines in four owner-bound set queries, never one query set per Routine.
+   * Many Routines with their unfinished Task and the next candidate as of any day, in three set queries whatever the
+   * number of days asked about. ids: at most one projection batch of canonical UUIDs; a missing or foreign id refuses all.
+   */
+  async routineCandidatesInTransaction(tx: SqlConnection, owner: string, ids: string[]): Promise<Map<string, { routine: RoutineRow; pending_task: TaskRow | null; candidateOn: (asOf: string) => string | null }>> {
+    const routines = new Map((await tx.query<RoutineRow>(`SELECT ${routineColumns} FROM lp2.routines t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.id=ANY($2::uuid[])`, [owner, ids])).rows.map(row => [row.id, row]));
+    if (routines.size !== ids.length) fail("not_found", "繰返しが見つかりません。", 404);
+    const pending = await this.pendingTasks(tx, owner, ids), histories = await this.histories(tx, owner, ids);
+    return new Map(ids.map(id => {
+      const routine = routines.get(id)!, pendingTask = pending.get(id) ?? null;
+      return [id, { routine, pending_task: pendingTask, candidateOn: asOf => candidateFor(routine, pendingTask !== null, histories.get(id) ?? noHistory, asOf) }];
+    }));
+  }
+  /**
+   * Current projections of many Routines in six owner-bound set queries, never one query set per Routine.
    * The Map iterates in requested order, keyed by canonical lowercase UUIDs; a missing or foreign id refuses the whole batch with 404.
    */
   async getRoutineProjectionsInTransaction(tx: SqlConnection, owner: string, rawIds: unknown, rawAsOf: string) {
@@ -332,9 +345,7 @@ export class Lp2TaskService {
     if (new Set(ids).size !== ids.length) fail("invalid_input", "繰返しが重複しています。", 422);
     const projections = new Map<string, RoutineProjection>();
     if (!ids.length) return projections;
-    const routines = new Map((await tx.query<RoutineRow>(`SELECT ${routineColumns} FROM lp2.routines t JOIN lp2.records r USING(owner_id,id) WHERE t.owner_id=$1 AND t.id=ANY($2::uuid[])`, [owner, ids])).rows.map(row => [row.id, row]));
-    if (routines.size !== ids.length) fail("not_found", "繰返しが見つかりません。", 404);
-    const pending = await this.pendingTasks(tx, owner, ids), last = await this.lastCompletions(tx, owner, ids), histories = await this.histories(tx, owner, ids);
+    const states = await this.routineCandidatesInTransaction(tx, owner, ids), last = await this.lastCompletions(tx, owner, ids);
     const templates = new Map((await tx.query<RoutineSchedule & { routine_id: string }>("SELECT routine_id,to_char(start_time,'HH24:MI') AS start_time,duration_minutes,occupancy FROM lp2.routine_schedule_templates WHERE owner_id=$1 AND routine_id=ANY($2::uuid[])", [owner, ids])).rows
       .map(t => [t.routine_id, { start_time: t.start_time, duration_minutes: Number(t.duration_minutes), occupancy: t.occupancy }]));
     const upcoming = (await tx.query<{ routine_id: string; schedule_id: string; revision: number; occurrence_on: string; start_epoch: number | null; end_epoch: number | null; timezone: string | null }>(`SELECT * FROM (SELECT l.routine_id,l.schedule_id,r.revision,to_char(l.occurrence_on,'YYYY-MM-DD') AS occurrence_on,
@@ -342,11 +353,11 @@ export class Lp2TaskService {
       FROM lp2.routine_schedules l JOIN lp2.schedules s ON s.owner_id=l.owner_id AND s.id=l.schedule_id JOIN lp2.records r ON r.owner_id=s.owner_id AND r.id=s.id
       WHERE l.owner_id=$1 AND l.routine_id=ANY($2::uuid[]) AND r.status='active' AND l.occurrence_on>=$3::date) x WHERE n<=10 ORDER BY routine_id,occurrence_on,schedule_id`, [owner, ids, asOf])).rows;
     for (const id of ids) {
-      const routine = routines.get(id)!, pendingTask = pending.get(id) ?? null;
+      const { routine, pending_task: pendingTask, candidateOn } = states.get(id)!;
       const occurrences = upcoming.filter(o => o.routine_id === id).map(o => ({ ref: { type: "schedule", id: o.schedule_id, revision: Number(o.revision) }, occurrence_on: o.occurrence_on,
         start: o.start_epoch === null || o.timezone === null ? null : formatZonedMinute(o.start_epoch / 60, o.timezone),
         end: o.end_epoch === null || o.timezone === null ? null : formatZonedMinute(o.end_epoch / 60, o.timezone), timezone: o.timezone }));
-      projections.set(id, { routine, pending_task: pendingTask, last_completion: last.get(id) ?? null, next_candidate: candidateFor(routine, pendingTask !== null, histories.get(id) ?? noHistory, asOf), as_of: asOf, refs: [planningRef(routine)],
+      projections.set(id, { routine, pending_task: pendingTask, last_completion: last.get(id) ?? null, next_candidate: candidateOn(asOf), as_of: asOf, refs: [planningRef(routine)],
         schedule: templates.get(id) ?? null, occurrences });
     }
     return projections;

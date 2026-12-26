@@ -153,13 +153,17 @@ async function historyProduct(tx: SqlConnection, owner: string, productId: strin
 /**
  * Every inventory state with its Product and Domain eligibility: confirmed Product Domains plus confirmed Domains of
  * active purchase lines, movements and observations. Cancelled facts alone never make a Product eligible.
+ * The array inside the lateral join makes the planner look the Domains up record by record. As `record_id IN (those
+ * records)`, or as a plain join, a planner without statistics (a database just filled or restored) tried every
+ * assignment of the owner for every Product and ran past the 30 s limit (#266).
  */
 const inventoryScope = `WITH scope AS (SELECT p.id,p.name,p.unit,p.product_kind,pr.revision AS product_revision,pr.status AS product_status,${confirmedDomains("p")} AS product_domains,
  s.id AS state_id,s.tracking,sr.revision AS state_revision,
- ARRAY(SELECT DISTINCT d.domain FROM lp2.domain_assignments d WHERE d.owner_id=p.owner_id AND d.confirmed AND d.record_id IN (SELECT p.id
+ ARRAY(SELECT DISTINCT u.domain FROM (SELECT p.id AS record_id
   UNION ALL SELECT l.id FROM lp2.purchase_lines l ${active("l")} WHERE l.owner_id=p.owner_id AND l.product_id=p.id
   UNION ALL SELECT m.id FROM lp2.stock_movements m ${active("m")} WHERE m.owner_id=p.owner_id AND m.product_id=p.id
-  UNION ALL SELECT o.id FROM lp2.stock_observations o ${active("o")} WHERE o.owner_id=p.owner_id AND o.product_id=p.id) ORDER BY 1) AS domains,
+  UNION ALL SELECT o.id FROM lp2.stock_observations o ${active("o")} WHERE o.owner_id=p.owner_id AND o.product_id=p.id) f
+  CROSS JOIN LATERAL unnest(ARRAY(SELECT d.domain FROM lp2.domain_assignments d WHERE d.owner_id=p.owner_id AND d.record_id=f.record_id AND d.confirmed)) AS u(domain) ORDER BY 1) AS domains,
  (SELECT count(*) FROM lp2.stock_observations o WHERE o.owner_id=p.owner_id AND o.product_id=p.id)::int AS observation_count,
  (SELECT count(*) FROM lp2.stock_observations o ${active("o")} WHERE o.owner_id=p.owner_id AND o.product_id=p.id)::int AS active_observation_count
  FROM lp2.inventory_states s JOIN lp2.records sr ON sr.owner_id=s.owner_id AND sr.id=s.id
