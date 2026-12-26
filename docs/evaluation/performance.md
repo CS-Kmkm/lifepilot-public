@@ -52,6 +52,7 @@ node scripts/eval/perf.mjs <run-id...> --baseline <基準 run-id または perf-
 
 各 run の `run.json` から OS・arch・Node・commit・作業ツリーの変更の有無を読み、`conditions.environment` に、混ざった項目（`mixed`）、commit（`commits`）、変更のある run（`dirty`）、環境の分からない run（`unknown`）、基準との違い（`baseline_mismatch`）を記録する。違う環境・commit の run はまとめず、違う環境の基準とは比べない（上の終了コード2）。明示の指定でまとめたとき、比べたときは、`perf-report.md` の「同じ環境の確認」に太字で示す。
 - 競合検知や最新性を犠牲にしたキャッシュや、不要な preload は追加しない。
+- 撮影のrunは、シナリオを投入した後に `ANALYZE` を実行してから測る（#266 A3）。大量に書いた直後は、自動のANALYZE（約1分おき）が走るまでPostgreSQLの統計がなく、実行計画が大きく外れる。使い続けているDBにはない状態で、測るたびに当たり外れが出る。これより前のrun（基準 `20261125T125723Z-5d7772c-2f12` を含む）は統計の有無がそろっていないので、通常のHomeの `lcp_ms`・`api_read_max_ms` は比べない。
 
 ## バケットと目標値
 

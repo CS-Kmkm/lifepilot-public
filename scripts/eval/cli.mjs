@@ -167,6 +167,7 @@ async function commandUi(options) {
       writeJson(join(dir, "seed-report.json"), { ...seeded, run_id: context.runId, seed });
       record.seed = { ok: seeded.ok, totals: seeded.totals, series: seeded.series };
       if (!seeded.ok) throw new Error("seeding the scenarios failed (see seed-report.json)");
+      await step("analyze", () => postgres.analyze("live"));
       extra.LIFEPILOT_EVAL_SCENARIOS_DIR = join(dir, "scenarios");
     }
     const report = join(dir, "playwright-report.json");
