@@ -11,7 +11,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 # Repository pointers
 
 - Toolchain, local startup, and DB rules: README.md (ローカルで起動). Verify with `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`; CI-gate script tests: `node --test scripts/ci/*.test.mjs` (docs/ci-quality-gates.md).
-- Layout: `src/` app; `tests/` vitest (`tests/browser` = Playwright); `scripts/` ai-worker, ci, derived-search; `docs/` specs; `.ai/` agent records (history, not requirements).
+- Layout: `src/` app; `tests/` vitest (`tests/browser` = Playwright); `scripts/` ai-worker, ci, derived-search; `docs/` specs; `.ai/` local agent records, never committed (history, not requirements; docs that point there refer to local files).
 - Spec entry: docs/refactoring/README.md. Older-version docs are history.
 - Use only synthetic loopback databases named `lifepilot_lp2_*`; never point tests or browser runs at real data.
 - Evaluation (#229): `pnpm eval:doctor` / `eval:ui` / `eval:test` / `eval:ie` / `eval:smoke` run on disposable embedded PostgreSQL and write `.ai/eval-runs/<run-id>/run.json`; contract and result formats in docs/evaluation/README.md. Prefer them over hand-started servers.

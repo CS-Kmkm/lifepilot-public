@@ -6,15 +6,9 @@ coverage/
 .env
 .env.local
 .env.*.local
-.ai/workspaces/
-.ai/worktrees/
-.ai/integration/
-.ai/test-results/
-.ai/browser-cache/
+# Agent records, evaluation runs and test output stay on this machine
+.ai/
 .data/
-.ai/eval-runs/
-.ai/eval-data/
-.ai/eval-data-full/
 
 # Claude Code local state (project skills under .claude/skills are tracked)
 .claude/scheduled_tasks.lock
