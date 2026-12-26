@@ -345,9 +345,11 @@ test("a login that expired while the recent list was read brings the list back a
   const title = `読み直し-${tag}`;
   await command(page, "activity.create", { title, time: { kind: "duration", local_date: today(), duration_minutes: 5 }, domains: [] });
   await page.goto("/home");
-  await page.route("**/api/lp2/work?*", route => route.fulfill({ status: 401, json: {} }), { times: 1 });
+  await page.route("**/api/lp2/work?*", route => route.fulfill({ status: 401, json: {} }));
   await plus(page).click();
+  await expect(page.getByLabel("パスワード", { exact: true })).toBeVisible();
   await expect(dialog(page)).toBeHidden();
+  await page.unroute("**/api/lp2/work?*");
   await formLogin(page);
   await expect(recentItem(page, title)).toBeVisible();
 });

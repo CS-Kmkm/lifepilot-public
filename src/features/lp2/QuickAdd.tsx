@@ -12,12 +12,12 @@ import { Icon, type IconName } from "./Icon";
 import { addDays, domainText, formatDate, formatMinutes, todayIn, type ViewState } from "./model";
 import { againEntryHref, RerecordPanel } from "./AgainPanel";
 import { List, Dialog, Notification } from "./primitives";
-import { recentDays, recentFrom, recentLimit, recentRecords, type Recent } from "./rerecord";
+import { recentFrom, recentLimit, recentRecords, type Recent } from "./rerecord";
 import { formatYen, resourcesUrl, type ResourceView } from "./resources/resourceApi";
 import { GuardedLink as Link, useGuardedNavigate, useSameView, useShell } from "./Shell";
 import { useDisplaySettings } from "./settings/SettingsContext";
 import { mapLimit, ReadFailure, useFreshRead } from "./wardrobe/hooks";
-import { sessionListUrl, type LearningView, type Page, type WorkView } from "./work-learning/sessions";
+import { sessionListUrl, type LearningView, type WorkView } from "./work-learning/sessions";
 import type { InventoryDetailDto } from "@/contracts/lp2-inventory";
 import { areas, type Area } from "@/contracts/lp2-settings";
 import type { Domain } from "@/lp2/types";
@@ -189,32 +189,16 @@ function QuickFood({ today, href, follow, mayDismiss, onSaved, settledRef }: {
 }
 
 type Loaded = { kind: "loading" } | { kind: "failed" } | { kind: "ok"; items: Recent[] };
-const maximumTimelinePages = 10;
+const maximumPages = 10;
+type Read = <T>(url: string) => Promise<Outcome<T>>;
+interface RecentRows { activities: TimelineView["items"]; work: WorkView[]; learning: LearningView[] }
 
-/** How many days back the Activities are read when the longer period does not fit in maximumTimelinePages. */
-const activityWindows = [recentDays, 7, 1] as const;
-
-/**
- * The Activities of the longest recent period that can be read to its end. The endpoint orders by oldest first, so a
- * truncated result misses the newest: it is dropped and a shorter period ending today is read instead.
- */
-export async function recentActivities(today: string, tz: string, read: (url: string) => Promise<Outcome<TimelineView>> = getJson): Promise<Outcome<TimelineView["items"]>> {
-  for (const days of activityWindows) {
-    const outcome = await activitiesOf({ from: addDays(today, 1 - days), to: today, tz }, read);
-    if (outcome.kind !== "ok") return outcome;
-    if (outcome.data !== null) return { kind: "ok", data: outcome.data };
-  }
-  return { kind: "ok", data: [] };
-}
-
-/** Every Activity of the period, or null when it holds more than maximumTimelinePages pages. */
-async function activitiesOf(period: { from: string; to: string; tz: string }, read: (url: string) => Promise<Outcome<TimelineView>>): Promise<Outcome<TimelineView["items"] | null>> {
-  const items: TimelineView["items"] = [];
+/** Every row of a list, or null when it holds more than maximumPages pages. */
+async function allPages<T>(url: string, read: Read): Promise<Outcome<T[] | null>> {
+  const items: T[] = [];
   let cursor: string | null = null;
-  for (let page = 0; page < maximumTimelinePages; page++) {
-    const params = new URLSearchParams({ ...period, status: "active", types: "activity", limit: "100" });
-    if (cursor) params.set("cursor", cursor);
-    const outcome: Outcome<TimelineView> = await read(`/api/lp2/timeline?${params}`);
+  for (let page = 0; page < maximumPages; page++) {
+    const outcome: Outcome<{ items: T[]; has_more: boolean; next_cursor: string | null }> = await read(cursor ? `${url}&cursor=${encodeURIComponent(cursor)}` : url);
     if (outcome.kind !== "ok") return outcome;
     items.push(...outcome.data.items);
     cursor = outcome.data.has_more ? outcome.data.next_cursor : null;
@@ -224,8 +208,31 @@ async function activitiesOf(period: { from: string; to: string; tz: string }, re
 }
 
 /**
+ * The newest Activities and sessions of the period. No list is ordered newest first, so a period that cannot be read
+ * to its end is split, and the newer half that holds anything is used. The three lists always share one period: a
+ * session's own Activity is then never read without its session. null when a single day cannot be read to its end.
+ */
+export async function newestRows(period: { from: string; to: string; tz: string }, read: Read = getJson): Promise<Outcome<RecentRows | null>> {
+  const [activities, work, learning] = await Promise.all([
+    allPages<TimelineView["items"][number]>(`/api/lp2/timeline?${new URLSearchParams({ ...period, status: "active", types: "activity", limit: "100" })}`, read),
+    allPages<WorkView>(sessionListUrl("work", { ...period, status: "active" }, 100), read),
+    allPages<LearningView>(sessionListUrl("learning", { ...period, status: "active" }, 100), read),
+  ]);
+  if (activities.kind !== "ok") return activities;
+  if (work.kind !== "ok") return work;
+  if (learning.kind !== "ok") return learning;
+  if (activities.data && work.data && learning.data) return { kind: "ok", data: { activities: activities.data, work: work.data, learning: learning.data } };
+  if (period.from === period.to) return { kind: "ok", data: null };
+  const days = Math.round((Date.parse(period.to) - Date.parse(period.from)) / 86_400_000);
+  const middle = addDays(period.from, Math.floor(days / 2));
+  const newer = await newestRows({ ...period, from: addDays(middle, 1) }, read);
+  if (newer.kind !== "ok" || !newer.data || newer.data.activities.length + newer.data.work.length + newer.data.learning.length > 0) return newer;
+  return newestRows({ ...period, to: middle }, read);
+}
+
+/**
  * The recent records of the last 30 days, read once when the list opens. A read refused by an expired login is made
- * again after the login; a list already read stays as it is, with the record opened in it.
+ * again after the login; a list already read is not read again.
  */
 export function useRecent(state: Pick<ViewState, "tz">, today: string): Loaded {
   const { expire, authVersion } = useShell();
@@ -235,28 +242,21 @@ export function useRecent(state: Pick<ViewState, "tz">, today: string): Loaded {
     const key = `${state.tz}#${today}`;
     if (readFor.current === key) return;
     readFor.current = null;
-    let live = true;
+    let live = true, refused = false;
     const period = { from: recentFrom(today), to: today, tz: state.tz };
-    const read = async () => {
-      const [activities, work, learning, resources] = await Promise.all([
-        recentActivities(today, state.tz),
-        getJson<Page<WorkView>>(sessionListUrl("work", { ...period, status: "active" }, 100)),
-        getJson<Page<LearningView>>(sessionListUrl("learning", { ...period, status: "active" }, 100)),
-        getJson<ResourceView>(resourcesUrl({ ...period, domains: [] }, 100)),
-      ]);
-      if (activities.kind !== "ok") return activities;
-      if (work.kind !== "ok") return work;
-      if (learning.kind !== "ok") return learning;
-      if (resources.kind !== "ok") return resources;
-      // Every recent record of the period; RecentList keeps those of areas shown in 「＋」 and the first recentLimit of them.
-      return { kind: "ok" as const, items: recentRecords({ activities: activities.data, work: work.data.items, learning: learning.data.items, purchases: resources.data.purchases.items }, Number.MAX_SAFE_INTEGER) };
+    // The first 401 asks for the login at once, whatever the other reads answer.
+    const read: Read = async <T,>(url: string) => {
+      const outcome = await getJson<T>(url);
+      if (outcome.kind === "unauthenticated" && live && !refused) { refused = true; expire(); }
+      return outcome;
     };
-    void read().then(outcome => {
-      if (!live) return;
-      // The login covers the list; the read after it settles what is shown.
-      if (outcome.kind === "unauthenticated") { expire(); return; }
-      if (outcome.kind === "ok") readFor.current = key;
-      setLoaded(outcome.kind === "ok" && "items" in outcome ? { kind: "ok", items: outcome.items } : { kind: "failed" });
+    void Promise.all([newestRows(period, read), read<ResourceView>(resourcesUrl({ ...period, domains: [] }, 100))]).then(([rows, resources]) => {
+      // After a 401 the login covers the list; the read after it settles what is shown.
+      if (!live || refused) return;
+      if (rows.kind !== "ok" || !rows.data || resources.kind !== "ok") { setLoaded({ kind: "failed" }); return; }
+      readFor.current = key;
+      // Every recent record of the period; RecentList keeps those of areas shown in 「＋」 and the first recentLimit of them.
+      setLoaded({ kind: "ok", items: recentRecords({ ...rows.data, purchases: resources.data.purchases.items }, Number.MAX_SAFE_INTEGER) });
     });
     return () => { live = false; };
   }, [state.tz, today, expire, authVersion]);
@@ -273,18 +273,28 @@ export function quickRecentShown(items: readonly Recent[], show: (area: Area) =>
   return items.filter(item => item.type === "work" ? show("work") : item.type === "learning" ? show("learning") : item.type === "activity" ? !item.domains.length || item.domains.some(domainShown) : true);
 }
 
+const recentKey = (item: Recent) => `${item.type}-${item.id}`;
+/**
+ * The first recentLimit records shown in 「＋」, with the opened one always kept: while the login is renewed the saved
+ * settings do not apply, and the record opened in the list must not leave it with its input or unsettled Command.
+ */
+export function quickRecentList(items: readonly Recent[], show: (area: Area) => boolean, open: string | null): Recent[] {
+  const listed = new Set(quickRecentShown(items, show).slice(0, recentLimit).map(recentKey));
+  return items.filter(item => listed.has(recentKey(item)) || recentKey(item) === open);
+}
+
 function RecentList({ state, today, here, onSaved, canDismiss }: { state: ViewState; today: string; here: string; onSaved(): void; canDismiss: RefObject<(() => boolean) | null> }) {
   const loaded = useRecent(state, today);
   const settings = useDisplaySettings();
   const [open, setOpen] = useState<string | null>(null);
   if (loaded.kind === "loading") return <p role="status" className="lp2-muted">最近の記録を読み込んでいます…</p>;
   if (loaded.kind === "failed") return <Notification tone="warning">最近の記録を読み込めませんでした。下の「新しく記録」から記録できます。</Notification>;
-  const items = quickRecentShown(loaded.items, settings.showInQuickAdd).slice(0, recentLimit);
+  const items = quickRecentList(loaded.items, settings.showInQuickAdd, open);
   return (
-    <List variant="plain" className="lp2-quick-recent" data-testid="quick-recent" items={items} itemKey={item => `${item.type}-${item.id}`}
+    <List variant="plain" className="lp2-quick-recent" data-testid="quick-recent" items={items} itemKey={recentKey}
       empty={<p className="lp2-empty" data-testid="quick-recent-empty">直近30日の記録はまだありません。</p>}
       renderItem={item => {
-        const key = `${item.type}-${item.id}`, expanded = open === key;
+        const key = recentKey(item), expanded = open === key;
         const meta = `${kindLabels[item.type]}・${formatDate(item.day)}・${detail(item)}`;
         return (
           <>

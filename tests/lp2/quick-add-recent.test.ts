@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Outcome, TimelineView } from "@/features/lp2/api";
 import { addDays } from "@/features/lp2/model";
+import type { Recent } from "@/features/lp2/rerecord";
 import { renderHook, settle } from "./hook-harness";
 
 // The reads behind 「＋」's 最近の記録 (#212): a period with more Activities than can be read never hides the newest
@@ -9,39 +9,71 @@ vi.mock("react", async importOriginal => (await import("./hook-harness")).mockRe
 const env = vi.hoisted(() => ({ authVersion: 1, expire: (() => {}) as () => void, getJson: (async () => ({})) as (url: string) => Promise<unknown> }));
 vi.mock("@/features/lp2/Shell", async importOriginal => ({ ...await importOriginal<object>(), useShell: () => ({ expire: env.expire, authVersion: env.authVersion }) }));
 vi.mock("@/features/lp2/api", async importOriginal => ({ ...await importOriginal<object>(), getJson: (url: string) => env.getJson(url) }));
-const { recentActivities, useRecent } = await import("@/features/lp2/QuickAdd");
+const { newestRows, quickRecentList, useRecent } = await import("@/features/lp2/QuickAdd");
 
-const today = "2093-05-14", tz = "Asia/Tokyo";
-const activity = (title: string) => ({ type: "activity", id: title, title, status: "active", activity_kind: "generic", domains: [], time: { kind: "duration", local_date: today, duration_minutes: 30 } });
-const page = (titles: string[], next: string | null = null) => ({ kind: "ok", data: { items: titles.map(activity), has_more: next !== null, next_cursor: next } }) as unknown as Outcome<TimelineView>;
-const fromOf = (url: string) => new URL(url, "http://local").searchParams.get("from");
+const today = "2093-05-14", tz = "Asia/Tokyo", month = { from: addDays(today, -29), to: today, tz };
+const time = (day: string) => ({ kind: "duration", local_date: day, duration_minutes: 30 });
+const activity = (id: string, day = today) => ({ type: "activity", id, title: id, status: "active", activity_kind: "generic", domains: [], time: time(day) });
+const work = (id: string, day: string) => ({ work: { id, activity_id: `${id}-activity`, content: id, status: "active" }, activity: { activity: { title: id, domains: ["work"], time: time(day) } } });
+type Row = { day: string; row: unknown };
+/** The three lists on real periods and cursors: oldest first, 100 rows a page, as the server pages them. */
+const server = (rows: { timeline?: Row[]; work?: Row[] }) => vi.fn(async (url: string) => {
+  const { pathname, searchParams: query } = new URL(url, "http://local");
+  const all = (pathname.endsWith("/timeline") ? rows.timeline : pathname.endsWith("/work") ? rows.work : undefined) ?? [];
+  const found = all.filter(row => row.day >= query.get("from")! && row.day <= query.get("to")!).sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0);
+  const at = Number(query.get("cursor") ?? 0), next = at + 100;
+  return { kind: "ok", data: { items: found.slice(at, next).map(row => row.row), has_more: next < found.length, next_cursor: next < found.length ? String(next) : null } };
+});
+const many = (count: number, day: string, make: (id: string, day: string) => unknown = activity): Row[] => Array.from({ length: count }, (_, i) => ({ day, row: make(`${day}-${i}`, day) }));
+const rowsOf = async (read: ReturnType<typeof server>) => {
+  const outcome = await newestRows(month, read as never);
+  if (outcome.kind !== "ok") throw new Error(outcome.kind);
+  return outcome.data;
+};
 
-describe("recentActivities", () => {
-  /** Periods that start on one of endless never end; every other period is one page named after its first day. */
-  const reader = (...endless: string[]) => vi.fn(async (url: string) => endless.includes(fromOf(url)!) ? page(["old"], "more") : page([fromOf(url)!]));
-  it("reads the 30 days once when they fit", async () => {
-    const read = reader();
-    expect(await recentActivities(today, tz, read)).toMatchObject({ kind: "ok", data: [{ id: addDays(today, -29) }] });
-    expect(read).toHaveBeenCalledTimes(1);
+describe("newestRows", () => {
+  it("reads each list once when the 30 days fit in a page, and follows the cursor when they do not", async () => {
+    const small = server({ timeline: many(3, today) });
+    expect((await rowsOf(small))!.activities).toHaveLength(3);
+    expect(small).toHaveBeenCalledTimes(3);
+    expect((await rowsOf(server({ timeline: many(1000, today) })))!.activities).toHaveLength(1000);
   });
-  it("reads the last 7 days, then today, when the longer period does not end within its pages", async () => {
-    const month = addDays(today, -29), week = addDays(today, -6);
-    expect(await recentActivities(today, tz, reader(month))).toMatchObject({ kind: "ok", data: [{ id: week }] });
-    const read = reader(month, week);
-    expect(await recentActivities(today, tz, read)).toMatchObject({ kind: "ok", data: [{ id: today }] });
-    expect(read).toHaveBeenCalledTimes(21);
+  it("keeps the newest records when the 30 days hold too many", async () => {
+    const data = await rowsOf(server({ timeline: [...many(1500, addDays(today, -20)), ...many(2, today)] }));
+    expect(data!.activities.map(item => item.id)).toEqual([`${today}-0`, `${today}-1`]);
   });
-  it("returns a failed page as it is, without trying a shorter period", async () => {
-    const read = vi.fn(async () => ({ kind: "unauthenticated" }) as Outcome<TimelineView>);
-    expect(await recentActivities(today, tz, read)).toEqual({ kind: "unauthenticated" });
-    expect(read).toHaveBeenCalledTimes(1);
+  it("goes back to the older half when the newer one is empty, instead of showing no records", async () => {
+    const data = await rowsOf(server({ timeline: [...many(900, addDays(today, -20)), ...many(900, addDays(today, -19))] }));
+    expect(new Set(data!.activities.map(item => item.id.slice(0, 10)))).toEqual(new Set([addDays(today, -19)]));
+  });
+  it("shortens the Activities with the sessions, so a session's Activity never comes without it", async () => {
+    const old = addDays(today, -20);
+    const data = await rowsOf(server({ work: [...many(1500, old, work), ...many(1, today, work)], timeline: [{ day: old, row: activity(`${old}-0-activity`, old) }, { day: today, row: activity("new") }] }));
+    expect(data!.work).toHaveLength(1);
+    expect(data!.activities.map(item => item.id)).toEqual(["new"]);
+  });
+  it("answers null, not an empty list, when one day alone holds too many", async () => {
+    expect(await rowsOf(server({ timeline: many(1001, today) }))).toBeNull();
+  });
+});
+
+describe("quickRecentList", () => {
+  const item = (id: string, domains: string[]) => ({ type: "activity", id, title: id, time: time(today), domains, day: today, at: "" }) as unknown as Recent;
+  it("keeps the opened record when others push it past the limit or its area is hidden", () => {
+    const items = [...Array.from({ length: 6 }, (_, i) => item(`w${i}`, ["work"])), item("run", ["exercise"])];
+    const ids = (show: (area: string) => boolean, open: string | null) => quickRecentList(items, show, open).map(entry => entry.id);
+    expect(ids(() => true, null)).toEqual(["w0", "w1", "w2", "w3", "w4", "w5"]);
+    expect(ids(() => true, "activity-run")).toEqual(["w0", "w1", "w2", "w3", "w4", "w5", "run"]);
+    expect(ids(area => area !== "exercise" && area !== "work", "activity-run")).toEqual(["run"]);
   });
 });
 
 describe("useRecent", () => {
   let expire: ReturnType<typeof vi.fn>;
-  const answers = (titles: string[]) => vi.fn(async (url: string) =>
-    url.startsWith("/api/lp2/timeline") ? page(titles) : { kind: "ok", data: url.startsWith("/api/lp2/work") || url.startsWith("/api/lp2/learning") ? { items: [] } : { purchases: { items: [] } } });
+  const answers = (titles: string[]) => {
+    const lists = server({ timeline: titles.map(title => ({ day: today, row: activity(title) })) });
+    return vi.fn(async (url: string): Promise<unknown> => url.startsWith("/api/lp2/resources") ? { kind: "ok", data: { purchases: { items: [] } } } : lists(url));
+  };
   beforeEach(() => { env.authVersion = 1; expire = vi.fn(); env.expire = expire as unknown as () => void; });
   it("reads again after the login that ended the first read", async () => {
     env.getJson = async () => ({ kind: "unauthenticated" });
@@ -53,7 +85,7 @@ describe("useRecent", () => {
     await settle();
     expect(view.current).toMatchObject({ kind: "ok", items: [{ id: "散歩" }] });
   });
-  it("keeps a list already read across a later login, so the record opened in it stays", async () => {
+  it("keeps a list already read across a later login, without another read", async () => {
     env.getJson = answers(["散歩"]);
     const view = renderHook(() => useRecent({ tz }, today));
     await settle();
@@ -74,6 +106,25 @@ describe("useRecent", () => {
     env.getJson = answers(["散歩"]); zone = tz; view.rerender();
     await settle();
     expect(view.current).toMatchObject({ kind: "ok", items: [{ id: "散歩" }] });
+  });
+  it("asks for the login on a 401 of any read, though another read failed first and one is still waiting", async () => {
+    env.getJson = async url => url.startsWith("/api/lp2/timeline") ? { kind: "unknown", message: "failed" } : url.startsWith("/api/lp2/work") ? { kind: "unauthenticated" } : new Promise(() => {});
+    const view = renderHook(() => useRecent({ tz }, today));
+    await settle();
+    expect(expire).toHaveBeenCalledTimes(1);
+    expect(view.current).toEqual({ kind: "loading" });
+  });
+  it("drops the answer of an earlier time zone that arrives after the current one", async () => {
+    let zone = tz, release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; }), late = answers(["古い"]);
+    env.getJson = async url => { await held; return late(url); };
+    const view = renderHook(() => useRecent({ tz: zone }, today));
+    env.getJson = answers(["新しい"]); zone = "UTC"; view.rerender();
+    await settle();
+    release();
+    await settle();
+    expect(late).toHaveBeenCalled();
+    expect(view.current).toMatchObject({ kind: "ok", items: [{ id: "新しい" }] });
   });
   it("says so when a read fails for another reason", async () => {
     env.getJson = async () => ({ kind: "unknown", message: "failed" });
