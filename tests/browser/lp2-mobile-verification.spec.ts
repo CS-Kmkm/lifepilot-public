@@ -142,6 +142,24 @@ test("320px: long unbroken Japanese and ASCII text wraps without scrolling sidew
   expect(await overflow(page)).toEqual([]);
 });
 
+test("360px: a deadline continuation that is no longer valid leads back to the first page (#5)", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await useSession(page);
+  const day = dayAt(4), cursor = Buffer.from(JSON.stringify({ f: "old" })).toString("base64url");
+  await page.goto(`/manage/calendar?${view(day, `&domains=exercise&deadlines_cursor=${cursor}`)}`);
+  await settled(page);
+  const section = page.getByRole("region", { name: "期限と確保した時間" });
+  await expect(section.getByRole("alert")).toContainText("もう使えません");
+  await expect(section.getByRole("button", { name: "もう一度読み込む" })).toHaveCount(0);
+  expect(await overflow(page)).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("deadline-invalid-cursor.png") });
+  await section.getByRole("link", { name: "期限の一覧を最初から表示" }).click();
+  await expect(page).not.toHaveURL(/deadlines_cursor/);
+  await expect(page).toHaveURL(/domains=exercise/);
+  await expect(section.getByRole("alert")).toHaveCount(0);
+  await expect(section.getByText("期限を過ぎた未照合の請求も表示します。")).toBeVisible();
+});
+
 test("320px: a failed read on /manage/time shows its alert inside the screen", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await useSession(page);

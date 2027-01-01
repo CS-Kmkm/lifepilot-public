@@ -23,6 +23,10 @@ export function Deadlines({ state, here, cursor, onSettled }: { state: ViewState
   if (cursor) query.set("cursor", cursor);
   const load = useLoad<DeadlinesPage>(`/api/lp2/deadlines?${query}`);
   useReportSettled(load.current !== null, onSettled);
+  // A continuation the server refuses stays refused however often it is read again: the way on is the first page (#5).
+  if (cursor && load.outcome?.kind === "rejected" && load.outcome.code === "invalid_cursor") return <section className="lp2-card lp2-stack" aria-labelledby="deadlines-heading"><h2 id="deadlines-heading">期限と確保した時間</h2>
+    <div role="alert" className="lp2-notice lp2-warn"><p>このURLが示す一覧の続きは、もう使えません。期限の一覧を最初から表示してください。</p>
+      <Link className="lp2-button" href={`/manage/calendar?${viewQuery(state)}`}>期限の一覧を最初から表示</Link></div></section>;
   return <section className="lp2-card lp2-stack" aria-labelledby="deadlines-heading"><h2 id="deadlines-heading">期限と確保した時間</h2><LoadState outcome={load.outcome} noun="期限" back={here} onReload={load.reload}>{page => <>
     <p className="lp2-hint">{page.note} 領域・状態の上部フィルタにかかわらず、有効な全領域の期限と予定を表示します。期限を過ぎた未照合の請求も表示します。</p>
     {!page.items.length && <p>この期間の期限・保護時間はありません。</p>}
