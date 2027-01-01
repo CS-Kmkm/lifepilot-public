@@ -162,8 +162,7 @@ test("360px: a filtered list keeps its URL filters and position through a detail
   await page.setViewportSize({ width: 360, height: 800 });
   await useSession(page);
   const day = dayAt(2);
-  // The calendar lists every unpaid bill due before the period above this list. A long one is read after Back has placed
-  // the page, which then stays at the top; that is not what this test is about.
+  // The calendar lists every unpaid bill due before the period above this list; a long list has its own test below.
   await onlyDeadlinesNamed(page, tag);
   const walk = await command<{ activity_id: string }>(page, "activity.create", { title: `朝の散歩 ${tag}`, time: { kind: "interval", start: `${day}T08:00:00+09:00`, end: `${day}T08:30:00+09:00`, timezone: zone }, domains: ["exercise"] });
   await command(page, "activity.create", { title: `学習 ${tag}`, time: { kind: "duration", local_date: day, duration_minutes: 40 }, domains: ["learning"] });
@@ -195,6 +194,88 @@ test("360px: a filtered list keeps its URL filters and position through a detail
   await page.goBack();
   await expect(page).toHaveURL(listHref);
   await expect(page.getByTestId("view-conditions")).toContainText("運動");
+});
+
+test("360px: Back to the calendar shows the opened plan again below a long, slow deadline list (#4)", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await useSession(page);
+  const day = dayAt(3), title = `長い一覧の下の散歩 ${tag}`;
+  const deadlines = Array.from({ length: 30 }, (_, index) => ({ type: "finance_bill", id: crypto.randomUUID(), title: `合成の請求 ${index} ${tag}`, state: "unpaid", kind: "date", due_on: dayAt(-30), due_at: null, end_at: null, outstanding_amount: "1000", occupancy: null, overdue: true, href: "/manage/money" }));
+  let delay = 0;
+  await page.route(url => url.pathname === "/api/lp2/deadlines", async route => {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    await route.fulfill({ json: { items: deadlines, has_more: false, next_cursor: null, note: "" } });
+  });
+  await command(page, "activity.create", { title, time: { kind: "interval", start: `${day}T08:00:00+09:00`, end: `${day}T08:30:00+09:00`, timezone: zone }, domains: ["exercise"] });
+  await page.goto(`/manage/calendar?${view(day)}`);
+  await settled(page);
+  const link = page.getByRole("link", { name: title }), scrollY = () => page.evaluate(() => window.scrollY);
+  // 1500 ms is past the wait of AfterLoad: the plan is laid out first and the list then pushes it down.
+  for (delay of [0, 300, 1500]) {
+    await link.scrollIntoViewIfNeeded();
+    await expect(link).toBeInViewport();
+    const before = await scrollY();
+    expect(before).toBeGreaterThan(1500);
+    await link.click();
+    await expect(page.getByTestId("activity-time")).toContainText("08:00〜08:30");
+    await page.goBack();
+    await expect(page.getByRole("link", { name: `合成の請求 29 ${tag}` })).toBeAttached();
+    await expect.poll(scrollY, { message: `delay ${delay}` }).toBeGreaterThan(before - 5);
+    expect(await scrollY()).toBeLessThan(before + 5);
+    await expect(link).toBeInViewport();
+  }
+  // A slow move from a deadline shows its notice above the page being left; the position to come back to is the one
+  // before it. The link is just under the top bar, where a shift by the notice's height would hide it. Every request for
+  // the destination is held, so a prefetch cannot answer the click.
+  delay = 300;
+  const bill = page.getByRole("link", { name: `合成の請求 15 ${tag}` }), money = (url: URL) => url.pathname === "/manage/money";
+  let arrive = () => {};
+  const held = new Promise<void>(resolve => { arrive = resolve; });
+  await page.route(money, async route => { await held; await route.continue(); });
+  await page.goto(`/manage/calendar?${view(day)}`);
+  await settled(page);
+  await expect(bill).toBeVisible();
+  await bill.evaluate(element => window.scrollBy(0, element.getBoundingClientRect().top - 100));
+  await page.waitForTimeout(100);
+  const placed = await scrollY();
+  await bill.click();
+  await expect(page.getByTestId("lp2-moving")).toBeVisible();
+  await page.waitForTimeout(200);
+  arrive();
+  await expect(page).toHaveURL(/\/manage\/money/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("お金");
+  await page.goBack();
+  await expect.poll(scrollY, { message: "after a slow move" }).toBeGreaterThan(placed - 5);
+  expect(await scrollY()).toBeLessThan(placed + 5);
+  await expect(bill).toBeInViewport();
+  await page.unroute(money);
+  // Leaving from the top of the still short page without scrolling: that top is what Back shows next.
+  delay = 3000;
+  await link.click();
+  await expect(page.getByTestId("activity-time")).toContainText("08:00〜08:30");
+  await page.goBack();
+  await expect(page.locator("#deadlines-heading")).toBeAttached();
+  const left = await scrollY();
+  expect(left).toBeLessThan(1000);
+  await page.getByRole("link", { name: "予定を作る" }).evaluate(element => { element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); (element as HTMLElement).click(); });
+  await expect(page).toHaveURL(/\/records\/new/);
+  delay = 0;
+  await page.goBack();
+  await expect(page.getByRole("link", { name: `合成の請求 29 ${tag}` })).toBeAttached();
+  await page.waitForTimeout(500);
+  expect(await scrollY()).toBeLessThan(left + 5);
+  await link.scrollIntoViewIfNeeded();
+  delay = 1500;
+  // Scrolling while the list is still being read is the person's own choice: the page is not moved back.
+  await link.click();
+  await expect(page.getByTestId("activity-time")).toContainText("08:00〜08:30");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/manage\/calendar\?/);
+  await expect(page.locator("#deadlines-heading")).toBeAttached();
+  await page.mouse.wheel(0, -5000);
+  await expect(page.getByRole("link", { name: `合成の請求 29 ${tag}` })).toBeAttached();
+  await page.waitForTimeout(500);
+  expect(await scrollY()).toBeLessThan(100);
 });
 
 for (const size of [{ width: 1440, height: 900 }, { width: 360, height: 800 }] as const) {
