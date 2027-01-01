@@ -194,6 +194,8 @@ test("360px: a filtered list keeps its URL filters and position through a detail
   await page.goBack();
   await expect(page).toHaveURL(listHref);
   await expect(page.getByTestId("view-conditions")).toContainText("運動");
+  // The last Back reads the deadlines again: a read still open here would fail the test that runs next.
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("360px: Back to the calendar shows the opened plan again below a long, slow deadline list (#4)", async ({ page }) => {
