@@ -9,6 +9,7 @@ import type { Area, ManagementSection } from "@/contracts/lp2-settings";
 import { getJson, postJson } from "./api";
 import { Icon, type IconName } from "./Icon";
 import { QuickAdd, type QuickEntry } from "./QuickAdd";
+import { useScrollRestore } from "./scrollRestore";
 import { areaLabels, clockFor, destinationLabel, hrefWith, opensOnMonth, readPageState, viewIdentity, zoneQuery, type ShownClock, type ViewState } from "./model";
 
 type Auth = "checking" | "in" | "out" | "expired" | "unavailable";
@@ -489,6 +490,8 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
     },
   }), [setMove]);
   useHistoryGuard(leaveText, left, navigation);
+  const restoreScroll = useScrollRestore(useCallback(() => move.current !== null, []));
+  const onLocation = useCallback((href: string) => { onShown(href); restoreScroll(href); }, [onShown, restoreScroll]);
   /**
    * Stays on the shown page after an accepted link move that has not arrived. A newer navigation
    * supersedes the one still loading, so the abandoned target is not shown over this page later.
@@ -560,7 +563,7 @@ export function Lp2Shell({ children }: { children: ReactNode }) {
         <SettingsProvider enabled={auth === "in"} early={auth === "checking"} version={authVersion}>
         <div className={framed ? "lp2 lp2-signed" : "lp2"} data-menu={menuOpen ? "open" : undefined} onKeyDown={escape}>
           <a className="lp2-skip" href="#lp2-main">本文へ移動</a>
-          <Suspense fallback={null}><LocationWatch onShown={onShown} /></Suspense>
+          <Suspense fallback={null}><LocationWatch onShown={onLocation} /></Suspense>
           {framed && (
             <div className="lp2-sidebar" id="lp2-menu-panel" ref={panel}>
               <div className="lp2-sidebar-brand">
